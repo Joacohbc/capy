@@ -25,6 +25,7 @@
     keepOpen = true,
     focused = true,
     focusTick = 0,
+    themeTick = 0,
     passthrough = false,
     onSession = () => {},
     onTitle = () => {},
@@ -330,9 +331,23 @@
     mark(`latency-p95 ${percentile(results, 95).toFixed(1)}`);
   }
 
+  // Derived props only notify on real changes, so unrelated workspace updates never steal focus.
+  const isFocused = $derived(focused);
+  const focusRequest = $derived(focusTick);
+
   $effect(() => {
-    void focusTick;
-    if (focused && input && document.activeElement !== input) input.focus({ preventScroll: true });
+    void focusRequest;
+    if (isFocused && input && document.activeElement !== input) input.focus({ preventScroll: true });
+  });
+
+  let appliedThemeTick = themeTick;
+  $effect(() => {
+    if (themeTick === appliedThemeTick || !renderer) return;
+    appliedThemeTick = themeTick;
+    renderer.setPalette(terminalPalette());
+    forceFull = true;
+    handleResize();
+    schedulePull();
   });
 
   onMount(() => {

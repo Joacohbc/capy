@@ -16,7 +16,7 @@ export function newTab(cwd, title = null) {
 
 export function newSpace(name, cwd) {
   const tab = newTab(cwd);
-  return { id: newId("w"), name, cwd, tabs: [tab], activeTab: tab.id, mru: [tab.id] };
+  return { id: newId("w"), name, cwd, tabs: [tab], activeTab: tab.id, mru: [tab.id], explorer: [] };
 }
 
 export function emptyWorkspace(home) {
@@ -117,6 +117,10 @@ export function addSpace(ws, name, cwd) {
   return { ...ws, spaces: [...ws.spaces, space], activeSpace: space.id };
 }
 
+export function updateSpace(ws, spaceId, fn) {
+  return mapSpace(ws, spaceId, fn);
+}
+
 export function cycleSpace(ws, step) {
   const i = ws.spaces.findIndex((s) => s.id === ws.activeSpace);
   const next = ws.spaces[(i + step + ws.spaces.length) % ws.spaces.length];
@@ -182,7 +186,8 @@ export function deserialize(json, home) {
       if (!tabs.length) return null;
       const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
       const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
-      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, tabs, activeTab, mru };
+      const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
+      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, tabs, activeTab, mru, explorer };
     })
     .filter(Boolean);
   if (!spaces.length) return emptyWorkspace(home);

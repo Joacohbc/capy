@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launches capy under Xvfb, sends a sequence of xdotool actions and captures a screenshot.
-# Usage: bench/drive.sh <output.png> <action>...   actions: key:<chord> | type:<text> | sleep:<s> | restart
+# Usage: bench/drive.sh <output.png> <action>...
+#   actions: key:<chord> | type:<text> | sleep:<s> | click:<x> <y> | rclick:<x> <y> | restart
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,6 +32,8 @@ for action in "$@"; do
     key:*) xdotool key --clearmodifiers "${action#key:}"; sleep 0.35 ;;
     type:*) xdotool type --delay 15 "${action#type:}"; sleep 0.2 ;;
     sleep:*) sleep "${action#sleep:}" ;;
+    click:*) xdotool mousemove ${action#click:} click 1; sleep 0.4 ;;
+    rclick:*) xdotool mousemove ${action#rclick:} click 3; sleep 0.4 ;;
     restart) sleep 1; stop; sleep 0.5; start ;;
   esac
 done
@@ -38,5 +41,5 @@ sleep "${SHOT_DELAY:-1}"
 mkdir -p "$(dirname "$OUT_PNG")"
 xwd -root -silent | xwdtopnm 2>/dev/null | pnmtopng >"$OUT_PNG"
 stop
-grep -v '^mark ' "$LOG" | head -20 || true
+grep -v "^mark [^e]" "$LOG" | head -20 || true
 rm -f "$LOG"

@@ -13,6 +13,11 @@
   import { benchConfig, mark } from "./lib/bench.js";
   import Palette from "./palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "./palette/sources.js";
+  import Sidebar from "./layout/Sidebar.svelte";
+  import Explorer from "./explorer/Explorer.svelte";
+  import { loadIcons, setLightIcons } from "./icons/icons.js";
+  import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
+  import { applySettings, parseSettings } from "./lib/settings.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -33,6 +38,12 @@
   let paletteState = $state({ commandMru: [], recentRuns: [] });
   let aliases = $state([]);
   let focusTick = $state(0);
+  let themeTick = $state(0);
+  let settings = $state(parseSettings(null));
+  let ui = $state({ left: { open: true, width: 260 } });
+  let iconsReady = $state(false);
+  let explorer = $state();
+  let themeLabel = $state(null);
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
@@ -65,6 +76,10 @@
 
   async function openTerminal(cwd) {
     setWs(W.splitFocused(ws, W.terminalPanel(cwd), autoDir(layout.panelRect(tab.focus))));
+  }
+
+  function openFile(path) {
+    notice = `El editor llega en S5: ${path}`;
   }
 
   function closePanel(panelId) {
@@ -107,6 +122,66 @@
     else setWs(W.selectTab(ws, entry.id));
   }
 
+  function saveUi(next) {
+    ui = next;
+    invoke("state_save", { name: "ui", json: JSON.stringify(next) });
+  }
+
+  function openTerminalAt(dir) {
+    const p = W.terminalPanel(dir);
+    setWs(W.splitFocused(ws, p, autoDir(layout.panelRect(tab.focus))));
+  }
+
+  async function applyTheme() {
+    if (!settings.theme) {
+      applyThemeVars({});
+      setLightIcons(false);
+      themeLabel = null;
+    } else {
+      try {
+        const theme = await invoke("theme_load", { value: settings.theme });
+        const { vars, light } = themeToCss(theme);
+        applyThemeVars(vars);
+        setLightIcons(light);
+        themeLabel = theme.name ?? settings.theme;
+      } catch (e) {
+        notice = String(e);
+      }
+    }
+    applySettings(settings);
+    themeTick++;
+  }
+
+  async function loadSettings() {
+    try {
+      const text = await invoke("config_read", { name: "settings" });
+      settings = parseSettings(text);
+    } catch (e) {
+      notice = `settings.json inválido: ${e}`;
+    }
+    await applyTheme();
+  }
+
+  async function pickTheme() {
+    const themes = await invoke("theme_list");
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: themes.length ? "Tema de VS Code instalado o de ~/.config/capy/themes" : "No hay temas: instala uno en VS Code o copia su JSON a ~/.config/capy/themes",
+        items: [{ label: "Dark (por defecto)", key: "" }, ...themes.map((t) => ({ label: t, key: t, active: t === settings.theme }))],
+        onPick: async (item) => {
+          try {
+            await invoke("config_set_key", { name: "settings", key: "theme", value: item.key || null });
+          } catch (e) {
+            settings = { ...settings, theme: item.key || null };
+            await applyTheme();
+            notice = `${e}. Tema aplicado solo en esta sesión.`;
+          }
+        },
+      },
+    };
+  }
+
   function openPalette(initial) {
     palette = palette?.initial === initial ? null : { initial };
   }
@@ -115,6 +190,14 @@
     commands.register("palette.open", "Paleta: comandos", () => openPalette(""));
     commands.register("palette.switch", "Paleta: cambiar de espacio o pestaña", () => openPalette("@"));
     commands.register("palette.run", "Paleta: ejecutar comando", () => openPalette(">"));
+    commands.register("sidebar.left.toggle", "Sidebar: mostrar/ocultar explorador", () => saveUi({ ...ui, left: { ...ui.left, open: !ui.left.open } }));
+    commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
+    commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
+    commands.register("theme.select", "Tema: elegir tema de color", pickTheme);
+    commands.register("space.setRoot", "Espacio: usar la carpeta de la terminal como raíz", async () => {
+      const cwd = await focusedCwd();
+      setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd, name: cwd.split("/").filter(Boolean).pop() ?? s.name, explorer: [] })));
+    });
     commands.register("config.openFolder", "Config: mostrar carpeta", async () => {
       const dir = await invoke("config_dir_path");
       runInTerminal({ kind: "alias", command: `cd ${JSON.stringify(dir)} && ls -la`, name: "config", place: "split", keepOpen: true });
@@ -229,10 +312,18 @@
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
     ws = initial;
-    await Promise.all([loadKeys(), loadAliases()]);
+    const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
+    try {
+      if (savedUi) ui = { ...ui, ...JSON.parse(savedUi) };
+    } catch {
+      // Panel sizes are cosmetic; a corrupt file just resets them.
+    }
+    loadIcons().then(() => (iconsReady = true));
+    await Promise.all([loadKeys(), loadAliases(), loadSettings()]);
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
+      if (event.payload === "settings") loadSettings();
     });
     mark("ready");
   });
@@ -255,6 +346,27 @@
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
     />
+    <div class="body">
+    {#if ui.left.open}
+      <Sidebar side="left" width={ui.left.width} title={space.name} subtitle={space.cwd} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+        {#snippet actions()}
+          <button title="Nuevo archivo" onclick={() => explorer?.newFile()}>＋</button>
+          <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}>⊟</button>
+        {/snippet}
+        {#key space.id}
+          <Explorer
+            bind:this={explorer}
+            root={space.cwd}
+            initialExpanded={space.explorer ?? []}
+            {iconsReady}
+            onExpandedChange={(paths) => setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
+            onOpen={(path) => openFile(path)}
+            onOpenTerminal={openTerminalAt}
+            onNotice={(text) => (notice = text)}
+          />
+        {/key}
+      </Sidebar>
+    {/if}
     <main>
       {#key tab.id}
         <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} onRatio={(tree) => setTab((t) => ({ ...t, tree }))}>
@@ -267,6 +379,7 @@
                 keepOpen={p.state.keepOpen ?? true}
                 focused={p.id === tab.focus}
                 {focusTick}
+                {themeTick}
                 passthrough={passthrough}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null })}
@@ -284,6 +397,7 @@
         {#key palette}
           <Palette
             initial={palette.initial}
+            picker={palette.picker ?? null}
             commands={commands.list().filter((c) => !c.id.startsWith("pane.resize.") && c.id !== "pane.resizeMode.exit")}
             commandMru={paletteState.commandMru}
             chordFor={(id) => keymap.chordFor(id)}
@@ -302,12 +416,14 @@
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>
       {/if}
     </main>
+    </div>
   {/if}
 </div>
 
 <style>
   .window { display: flex; flex-direction: column; height: 100%; }
-  main { position: relative; flex: 1; min-height: 0; }
+  .body { flex: 1; min-height: 0; display: flex; }
+  main { flex: 1; min-width: 0; position: relative; flex: 1; min-height: 0; }
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
   .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 6px 10px; border-radius: 4px; background: var(--bg-elevated); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
   kbd { font-family: var(--font-mono); font-size: 11px; }

@@ -1,4 +1,5 @@
 mod daemon;
+mod files;
 mod platform;
 mod terminal;
 
@@ -89,6 +90,13 @@ fn main() {
                 .map_err(|e| eprintln!("capy: config hot reload disabled: {e}"))
                 .ok();
             app.manage(ConfigWatcher(watcher));
+            let fs_handle = app.handle().clone();
+            let dir_watcher = capy_core::fs::DirWatcher::new(move |dir| {
+                let _ = fs_handle.emit("fs-changed", dir.to_string_lossy());
+            })
+            .map_err(|e| eprintln!("capy: explorer watch disabled: {e}"))
+            .ok();
+            app.manage(dir_watcher);
             app.manage(config);
             app.manage(daemon::DaemonClient::new());
             Ok(())
@@ -102,6 +110,14 @@ fn main() {
             config_read,
             config_dir_path,
             terminal::term_cwd,
+            files::fs_list,
+            files::fs_create,
+            files::fs_rename,
+            files::fs_trash,
+            files::fs_watch,
+            files::theme_load,
+            files::theme_list,
+            files::config_set_key,
             terminal::term_spawn,
             terminal::term_attach,
             terminal::term_detach,

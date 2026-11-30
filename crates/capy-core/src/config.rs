@@ -42,6 +42,20 @@ impl ConfigStore {
         }
     }
 
+    /// Sets one top-level key, refusing files with comments so user formatting is never lost.
+    pub fn set_key(&self, name: &str, key: &str, value: serde_json::Value) -> Result<(), String> {
+        let existing = self.read(name)?.unwrap_or_else(|| "{}".into());
+        if crate::theme::strip_jsonc(&existing) != existing {
+            return Err(format!("{name}.json tiene comentarios; edítalo a mano"));
+        }
+        let mut doc: serde_json::Value = serde_json::from_str(&existing).map_err(|e| e.to_string())?;
+        let obj = doc.as_object_mut().ok_or_else(|| format!("{name}.json no es un objeto"))?;
+        obj.insert(key.to_owned(), value);
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
+        crate::state::write_atomic(&self.dir.join(format!("{name}.json")), text.as_bytes()).map_err(|e| e.to_string())
+    }
+
     /// Calls `on_change(document)` (debounced) whenever a known document changes on disk.
     pub fn watch(&self, on_change: impl Fn(&str) + Send + 'static) -> notify::Result<RecommendedWatcher> {
         std::fs::create_dir_all(&self.dir)?;
@@ -94,6 +108,19 @@ mod tests {
         assert_eq!(store.read("keys").unwrap().as_deref(), Some("{}"));
         assert_eq!(store.read("settings").unwrap(), None);
         assert!(store.read("../etc/passwd").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn set_key_preserves_other_keys_and_refuses_comments() {
+        let dir = temp_dir("set");
+        let store = ConfigStore::new(dir.clone());
+        store.set_key("settings", "theme", serde_json::json!("Dark")).unwrap();
+        store.set_key("settings", "x", serde_json::json!(1)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&store.read("settings").unwrap().unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"theme": "Dark", "x": 1}));
+        std::fs::write(dir.join("settings.json"), "{ // mine\n \"a\": 1 }").unwrap();
+        assert!(store.set_key("settings", "theme", serde_json::json!("Light")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

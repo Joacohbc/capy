@@ -90,3 +90,30 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 | `/` o `~` | Archivos y rutas (llega con el editor) |
 
 `~/.config/capy/aliases.json` usa el mismo formato que `command-aliases.json` de my-herdr (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.
+
+## Explorador, iconos y temas
+
+- `Ctrl+Shift+E` muestra u oculta el explorador del espacio (carga perezosa, se actualiza solo al cambiar archivos). Clic derecho: nuevo archivo o carpeta (acepta `a/b/c.txt`), renombrar (`F2`), mover a la papelera (`Supr`, con confirmación), copiar ruta y abrir una terminal ahí.
+- Paleta → **Espacio: usar la carpeta de la terminal como raíz** fija la raíz del espacio en la carpeta donde está la shell enfocada.
+- Iconos: **Material Icon Theme** (MIT), mismo mapeo que la extensión de VS Code; los SVG se cargan solo cuando se ven.
+- Temas: paleta → **Tema: elegir tema de color** lista los temas de tus extensiones de VS Code (`~/.vscode/extensions`, también VSCodium, Cursor y Windsurf) y los JSON de `~/.config/capy/themes/`. El tema pinta la UI y la paleta ANSI de la terminal.
+
+### `~/.config/capy/settings.json`
+
+Acepta comentarios y se recarga al guardar:
+
+```jsonc
+{
+  "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
+  "ui.fontSize": 13,
+  "terminal.fontSize": 14,
+  "terminal.fontFamily": "JetBrains Mono",
+  "terminal.lineHeight": 1.25,
+  "editor.fontSize": 14,
+  "editor.tabSize": 4,
+  "editor.wordWrap": false,
+  "editor.vim": false
+}
+```
+
+Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene comentarios; si los tiene, se aplica para la sesión y te avisa que lo edites a mano.

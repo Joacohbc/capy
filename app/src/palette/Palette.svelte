@@ -5,7 +5,7 @@
   import { chordLabel } from "../keymap/keymap.js";
 
   const MAX_VISIBLE = 200;
-  const MODES = { commands: "Comandos", switch: "Cambiar", run: "Ejecutar", files: "Archivos" };
+  const MODES = { commands: "Comandos", switch: "Cambiar", run: "Ejecutar", files: "Archivos", pick: "Elegir" };
 
   let {
     initial = "",
@@ -17,6 +17,7 @@
     aliases,
     recentRuns,
     files = null,
+    picker = null,
     onCommand,
     onSwitch,
     onRun,
@@ -32,10 +33,15 @@
   let list;
   let fileRequest = 0;
 
-  const parsed = $derived(detectMode(text));
+  const parsed = $derived(picker ? { mode: "pick", query: text } : detectMode(text));
 
   const results = $derived.by(() => {
     const { mode, query } = parsed;
+    if (mode === "pick") {
+      return rank(picker.items, query, (i) => i.label, MAX_VISIBLE).map(({ item, positions }) => ({
+        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, active: item.active, run: () => picker.onPick(item),
+      }));
+    }
     if (mode === "commands") {
       return rank(orderCommands(commands, commandMru), query, (c) => c.title, MAX_VISIBLE).map(({ item, positions }) => ({
         key: item.id, label: item.title, positions, hint: chordFor(item.id) ? chordLabel(chordFor(item.id)) : "", icon: "›", run: () => onCommand(item.id),
@@ -105,7 +111,7 @@
   <div class="palette" onmousedown={(e) => e.stopPropagation()}>
     <div class="head">
       <span class="mode">{MODES[parsed.mode]}</span>
-      <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder="Comando · @ cambiar · > ejecutar · / ruta" />
+      <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder={picker?.placeholder ?? "Comando · @ cambiar · > ejecutar · / ruta"} />
     </div>
     {#if parsed.mode === "switch"}
       <div class="chips">

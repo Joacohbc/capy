@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "icons": "node scripts/icons.mjs",
+    "prebuild": "node scripts/icons.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
@@ -13,6 +15,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "material-icon-theme": "5.40.0",
     "svelte": "5.59.2",
     "vite": "8.4.0",
     "vitest": "5.1.2"
