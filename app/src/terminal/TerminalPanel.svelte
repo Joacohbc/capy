@@ -21,7 +21,10 @@
     sessionId = null,
     cwd = null,
     argv = null,
+    run = null,
+    keepOpen = true,
     focused = true,
+    focusTick = 0,
     passthrough = false,
     onSession = () => {},
     onTitle = () => {},
@@ -118,9 +121,11 @@
       }
     }
     try {
-      const info = await invoke("term_spawn", { cwd, argv, cols, rows, events });
+      const spawnArgv = run && !keepOpen ? ["bash", "-lc", run] : argv;
+      const info = await invoke("term_spawn", { cwd, argv: spawnArgv, cols, rows, events });
       id = info.id;
       status = "running";
+      if (run && keepOpen) send(run + "\r");
       onSession(info);
       pull();
     } catch (e) {
@@ -326,6 +331,7 @@
   }
 
   $effect(() => {
+    void focusTick;
     if (focused && input && document.activeElement !== input) input.focus({ preventScroll: true });
   });
 

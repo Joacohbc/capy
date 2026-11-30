@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { fuzzyMatch, highlight, rank } from "./fuzzy.js";
+import { detectMode, orderCommands, parseAliases, runEntries, switchEntries, touch } from "./sources.js";
+import { addSpace, addTab, emptyWorkspace, newTab } from "../layout/workspace.js";
+
+describe("fuzzy", () => {
+  it("matches subsequences and prefers word starts", () => {
+    expect(fuzzyMatch("pnt", "Panel: nueva terminal")).not.toBeNull();
+    expect(fuzzyMatch("xyz", "Panel")).toBeNull();
+    const ranked = rank(["Pestaña: nueva", "Panel: nueva terminal"], "nt", (s) => s);
+    expect(ranked[0].item).toBe("Panel: nueva terminal");
+  });
+
+  it("keeps order on empty query and highlights hits", () => {
+    expect(rank(["b", "a"], "", (s) => s).map((r) => r.item)).toEqual(["b", "a"]);
+    expect(highlight("abc", [0, 1])).toEqual([{ text: "ab", hit: true }, { text: "c", hit: false }]);
+  });
+});
+
+describe("modes", () => {
+  it("detects prefixes", () => {
+    expect(detectMode(">ls")).toEqual({ mode: "run", query: "ls" });
+    expect(detectMode("@ main").mode).toBe("switch");
+    expect(detectMode("~/x").mode).toBe("files");
+    expect(detectMode("zoom").mode).toBe("commands");
+  });
+
+  it("orders commands by recent use", () => {
+    const cmds = [{ id: "a", title: "B" }, { id: "b", title: "A" }, { id: "c", title: "C" }];
+    expect(orderCommands(cmds, ["c"]).map((c) => c.id)).toEqual(["c", "b", "a"]);
+    expect(touch(["x", "y"], "y", 2)).toEqual(["y", "x"]);
+  });
+
+  it("parses my-herdr aliases and builds run entries", () => {
+    const aliases = parseAliases({ aliases: [{ name: "htop", command: "htop", place: "tab", keepOpen: false }, { name: "bad" }] });
+    expect(aliases).toEqual([{ name: "htop", command: "htop", description: "", place: "tab", keepOpen: false }]);
+    const { entries, typed } = runEntries(aliases, ["htop", "make"], "cargo test");
+    expect(entries.map((e) => e.command)).toEqual(["htop", "make"]);
+    expect(typed.command).toBe("cargo test");
+  });
+
+  it("lists spaces and tabs with filters", () => {
+    let ws = addTab(emptyWorkspace("/h"), newTab("/a"));
+    ws = addSpace(ws, "work", "/w");
+    const all = switchEntries(ws, () => "t");
+    expect(all.filter((e) => e.kind === "space")).toHaveLength(2);
+    expect(all.filter((e) => e.kind === "tab")).toHaveLength(3);
+    expect(switchEntries(ws, () => "t", "spaces").every((e) => e.kind === "space")).toBe(true);
+    expect(switchEntries(ws, () => "t", "tabs").every((e) => e.kind === "tab")).toBe(true);
+  });
+});

@@ -11,6 +11,8 @@
   import { autoDir, findPanel, neighbor, panels, resize, swap } from "./layout/model.js";
   import * as W from "./layout/workspace.js";
   import { benchConfig, mark } from "./lib/bench.js";
+  import Palette from "./palette/Palette.svelte";
+  import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "./palette/sources.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -27,6 +29,10 @@
   let saveTimer;
   let mruCycling = false;
   let stopConfigWatch;
+  let palette = $state(null);
+  let paletteState = $state({ commandMru: [], recentRuns: [] });
+  let aliases = $state([]);
+  let focusTick = $state(0);
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
@@ -73,7 +79,46 @@
     setWs(W.closeTab(ws, tabId));
   }
 
+  function savePaletteState(next) {
+    paletteState = next;
+    invoke("state_save", { name: "palette", json: JSON.stringify(next) });
+  }
+
+  function runCommand(id) {
+    savePaletteState({ ...paletteState, commandMru: touch(paletteState.commandMru, id, MAX_COMMAND_MRU) });
+    commands.run(id);
+  }
+
+  function runInTerminal(entry) {
+    if (entry.kind !== "alias") savePaletteState({ ...paletteState, recentRuns: touch(paletteState.recentRuns, entry.command, MAX_RECENT_RUNS) });
+    const p = W.terminalPanel(space.cwd);
+    p.state.run = entry.command;
+    p.state.keepOpen = entry.keepOpen;
+    if (entry.place === "tab") {
+      setWs(W.addTab(ws, { ...W.newTab(space.cwd), tree: p, focus: p.id, title: entry.name }));
+      return;
+    }
+    const dir = entry.place === "right" ? "row" : entry.place === "down" ? "column" : autoDir(layout.panelRect(tab.focus));
+    setWs(W.splitFocused(ws, p, dir));
+  }
+
+  function switchTo(entry) {
+    if (entry.kind === "space") setWs({ ...ws, activeSpace: entry.spaceId });
+    else setWs(W.selectTab(ws, entry.id));
+  }
+
+  function openPalette(initial) {
+    palette = palette?.initial === initial ? null : { initial };
+  }
+
   function registerCommands() {
+    commands.register("palette.open", "Paleta: comandos", () => openPalette(""));
+    commands.register("palette.switch", "Paleta: cambiar de espacio o pestaña", () => openPalette("@"));
+    commands.register("palette.run", "Paleta: ejecutar comando", () => openPalette(">"));
+    commands.register("config.openFolder", "Config: mostrar carpeta", async () => {
+      const dir = await invoke("config_dir_path");
+      runInTerminal({ kind: "alias", command: `cd ${JSON.stringify(dir)} && ls -la`, name: "config", place: "split", keepOpen: true });
+    });
     for (const dir of DIRECTIONS) {
       commands.register(`pane.focus.${dir}`, `Panel: enfocar ${dir}`, () => {
         const id = neighbor(tab.tree, tab.focus, dir);
@@ -111,6 +156,7 @@
   function onKeyDown(e) {
     if (e.isComposing) return;
     const command = keymap.resolve(chordFromEvent(e), keyContext());
+    if (palette && !command?.startsWith("palette.")) return;
     if (command && commands.run(command)) {
       e.preventDefault();
       e.stopPropagation();
@@ -126,6 +172,15 @@
     if (e.key !== "Control" || !mruCycling) return;
     mruCycling = false;
     setWs(W.selectTab(ws, tab.id));
+  }
+
+  async function loadAliases() {
+    try {
+      const text = await invoke("config_read", { name: "aliases" });
+      aliases = text ? parseAliases(JSON.parse(text)) : [];
+    } catch (e) {
+      notice = `aliases.json inválido: ${e}`;
+    }
   }
 
   async function loadKeys() {
@@ -156,15 +211,29 @@
 
   onMount(async () => {
     registerCommands();
-    const [info, saved, bench] = await Promise.all([invoke("app_info"), invoke("state_load", { name: "workspace" }), benchConfig()]);
+    const [info, saved, bench, savedPalette] = await Promise.all([
+      invoke("app_info"),
+      invoke("state_load", { name: "workspace" }),
+      benchConfig(),
+      invoke("state_load", { name: "palette" }),
+    ]);
+    try {
+      const parsed = savedPalette ? JSON.parse(savedPalette) : {};
+      paletteState = { commandMru: Array.isArray(parsed.commandMru) ? parsed.commandMru : [], recentRuns: Array.isArray(parsed.recentRuns) ? parsed.recentRuns : [] };
+    } catch {
+      // A corrupt palette history only loses recency ordering.
+    }
     home = info.home ?? "/";
     let initial = saved ? W.deserialize(saved, home) : W.emptyWorkspace(home);
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
     ws = initial;
-    await loadKeys();
-    stopConfigWatch = await listen("config-changed", (event) => event.payload === "keys" && loadKeys());
+    await Promise.all([loadKeys(), loadAliases()]);
+    stopConfigWatch = await listen("config-changed", (event) => {
+      if (event.payload === "keys") loadKeys();
+      if (event.payload === "aliases") loadAliases();
+    });
     mark("ready");
   });
 
@@ -194,10 +263,13 @@
               <TerminalPanel
                 sessionId={p.state.sessionId ?? null}
                 cwd={p.state.cwd ?? space.cwd}
+                run={p.state.run ?? null}
+                keepOpen={p.state.keepOpen ?? true}
                 focused={p.id === tab.focus}
+                {focusTick}
                 passthrough={passthrough}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd })}
+                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
                 onClosed={() => closePanel(p.id)}
               />
@@ -207,6 +279,24 @@
       {/key}
       {#if resizeMode}
         <div class="mode">Resize · <kbd>←↓↑→</kbd> · <kbd>Esc</kbd> salir</div>
+      {/if}
+      {#if palette}
+        {#key palette}
+          <Palette
+            initial={palette.initial}
+            commands={commands.list().filter((c) => !c.id.startsWith("pane.resize.") && c.id !== "pane.resizeMode.exit")}
+            commandMru={paletteState.commandMru}
+            chordFor={(id) => keymap.chordFor(id)}
+            {ws}
+            titleOf={labelFor}
+            {aliases}
+            recentRuns={paletteState.recentRuns}
+            onCommand={runCommand}
+            onSwitch={switchTo}
+            onRun={runInTerminal}
+            onClose={() => { palette = null; focusTick++; }}
+          />
+        {/key}
       {/if}
       {#if notice}
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>

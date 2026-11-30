@@ -72,6 +72,8 @@ export const DEFAULT_BINDINGS = [
   { key: "ctrl+pageup", command: "space.previous" },
   { key: "ctrl+pagedown", command: "space.next" },
   { key: "ctrl+shift+p", command: "palette.open" },
+  { key: "ctrl+shift+o", command: "palette.switch" },
+  { key: "ctrl+shift+r", command: "palette.run" },
   { key: "ctrl+p", command: "palette.files", when: "!terminalFocus" },
   { key: "ctrl+shift+f", command: "search.open" },
   { key: "ctrl+shift+e", command: "sidebar.left.toggle" },

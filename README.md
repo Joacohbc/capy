@@ -79,3 +79,14 @@ Se recarga al guardar. Cada entrada reemplaza o, con `"-"`, desactiva un atajo:
 ```
 
 También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resizeMode" }] }`. `Ctrl+W` cierra pestaña también dentro de la terminal; si lo usas para borrar palabras en la shell, desactívalo con `"ctrl+w": "-"`.
+
+## Paleta `Ctrl+Shift+P`
+
+| Prefijo | Modo |
+| --- | --- |
+| *(nada)* | Comandos, con su atajo y ordenados por uso reciente |
+| `@` (`Ctrl+Shift+O`) | Cambiar de espacio o pestaña; `Tab` alterna los filtros All / Spaces / Tabs |
+| `>` (`Ctrl+Shift+R`) | Ejecutar un alias de `aliases.json` o lo que escribas en una terminal nueva |
+| `/` o `~` | Archivos y rutas (llega con el editor) |
+
+`~/.config/capy/aliases.json` usa el mismo formato que `command-aliases.json` de my-herdr (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.

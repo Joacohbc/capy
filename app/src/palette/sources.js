@@ -1,0 +1,68 @@
+// Pure data for the palette modes. Each item: { id, label, detail?, hint?, icon?, run }.
+
+export const MAX_COMMAND_MRU = 50;
+export const MAX_ALIASES = 100;
+export const MAX_RECENT_RUNS = 10;
+
+export function detectMode(text) {
+  if (text.startsWith(">")) return { mode: "run", query: text.slice(1).trimStart() };
+  if (text.startsWith("@")) return { mode: "switch", query: text.slice(1).trimStart() };
+  if (text.startsWith("/") || text.startsWith("~")) return { mode: "files", query: text };
+  return { mode: "commands", query: text };
+}
+
+export function touch(list, value, max) {
+  return [value, ...list.filter((v) => v !== value)].slice(0, max);
+}
+
+/** Commands sorted by recent use, then alphabetically. */
+export function orderCommands(commands, mru) {
+  const rankOf = new Map(mru.map((id, i) => [id, i]));
+  return [...commands].sort((a, b) => {
+    const ra = rankOf.get(a.id) ?? Infinity;
+    const rb = rankOf.get(b.id) ?? Infinity;
+    return ra - rb || a.title.localeCompare(b.title);
+  });
+}
+
+/** Parses aliases.json (`{ aliases: [...] }` or a plain array) into validated entries. */
+export function parseAliases(json) {
+  const list = Array.isArray(json) ? json : Array.isArray(json?.aliases) ? json.aliases : [];
+  return list
+    .filter((a) => a && typeof a.command === "string" && a.command.trim())
+    .slice(0, MAX_ALIASES)
+    .map((a) => ({
+      name: String(a.name ?? a.command),
+      command: a.command,
+      description: a.description ? String(a.description) : "",
+      place: ["tab", "right", "down", "split"].includes(a.place) ? a.place : "split",
+      keepOpen: a.keepOpen !== false,
+    }));
+}
+
+/** Entries for the `>` mode: aliases first, then recent ad-hoc commands, then the typed text itself. */
+export function runEntries(aliases, recent, query) {
+  const entries = [
+    ...aliases.map((a) => ({ kind: "alias", key: `${a.name} ${a.command}`, ...a })),
+    ...recent
+      .filter((cmd) => !aliases.some((a) => a.command === cmd))
+      .map((cmd) => ({ kind: "recent", key: cmd, name: cmd, command: cmd, description: "reciente", place: "split", keepOpen: true })),
+  ];
+  return { entries, typed: query.trim() ? { kind: "typed", key: query, name: query.trim(), command: query.trim(), description: "ejecutar", place: "split", keepOpen: true } : null };
+}
+
+/** Entries for the `@` mode, most recently used tab first. */
+export function switchEntries(ws, titleOf, filter = "all") {
+  const out = [];
+  for (const space of ws.spaces) {
+    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: `${space.tabs.length} pestañas · ${space.cwd ?? ""}`, spaceId: space.id, active: space.id === ws.activeSpace });
+    if (filter === "spaces") continue;
+    const order = [...space.mru, ...space.tabs.map((t) => t.id)].filter((id, i, all) => all.indexOf(id) === i);
+    for (const tabId of order) {
+      const tab = space.tabs.find((t) => t.id === tabId);
+      if (!tab) continue;
+      out.push({ kind: "tab", id: tab.id, label: titleOf(tab), detail: space.name, spaceId: space.id, active: space.id === ws.activeSpace && tab.id === space.activeTab });
+    }
+  }
+  return out;
+}
