@@ -1,0 +1,232 @@
+use std::collections::HashSet;
+use std::io::{Read, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use capy_proto::{DaemonMsg, SessionId, SessionInfo, SpawnSpec};
+use capy_term::{SelectionKind, Size, TermEvent, Terminal};
+use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
+
+use crate::server::{ClientId, Hub};
+
+const READ_BUFFER_BYTES: usize = 64 * 1024;
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Session {
+    pub id: SessionId,
+    info: Mutex<SessionInfo>,
+    term: Mutex<Terminal>,
+    writer: Mutex<Box<dyn Write + Send>>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    dirty: AtomicBool,
+    notified: AtomicBool,
+    subscribers: Mutex<HashSet<ClientId>>,
+}
+
+impl Session {
+    pub fn spawn(id: SessionId, spec: SpawnSpec, scrollback: usize, hub: Arc<Hub>) -> Result<Arc<Self>, String> {
+        let size = PtySize { rows: spec.rows.max(2), cols: spec.cols.max(2), pixel_width: 0, pixel_height: 0 };
+        let pty = native_pty_system().openpty(size).map_err(|e| format!("openpty: {e}"))?;
+
+        let mut cmd = match spec.argv.split_first() {
+            Some((program, args)) => {
+                let mut c = CommandBuilder::new(program);
+                c.args(args);
+                c
+            }
+            None => CommandBuilder::new_default_prog(),
+        };
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "capy");
+        cmd.env("CAPY_SESSION_ID", id.to_string());
+        for (k, v) in &spec.env {
+            cmd.env(k, v);
+        }
+        let cwd = spec.cwd.clone().filter(|p| p.is_dir()).or_else(|| std::env::var_os("HOME").map(Into::into));
+        if let Some(cwd) = &cwd {
+            cmd.cwd(cwd);
+        }
+
+        let child = pty.slave.spawn_command(cmd).map_err(|e| format!("spawn: {e}"))?;
+        drop(pty.slave);
+        let reader = pty.master.try_clone_reader().map_err(|e| format!("reader: {e}"))?;
+        let writer = pty.master.take_writer().map_err(|e| format!("writer: {e}"))?;
+
+        let info = SessionInfo {
+            id,
+            cwd,
+            argv: spec.argv,
+            title: None,
+            cols: size.cols,
+            rows: size.rows,
+            exit_code: None,
+            alive: true,
+            started_unix: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        };
+        let session = Arc::new(Session {
+            id,
+            info: Mutex::new(info),
+            term: Mutex::new(Terminal::new(Size { cols: size.cols, rows: size.rows }, scrollback)),
+            writer: Mutex::new(writer),
+            master: Mutex::new(pty.master),
+            killer: Mutex::new(child.clone_killer()),
+            dirty: AtomicBool::new(true),
+            notified: AtomicBool::new(false),
+            subscribers: Mutex::new(HashSet::new()),
+        });
+
+        let worker = session.clone();
+        std::thread::Builder::new()
+            .name(format!("pty-{id}"))
+            .spawn(move || worker.pump(reader, child, hub))
+            .map_err(|e| format!("thread: {e}"))?;
+        Ok(session)
+    }
+
+    fn pump(self: Arc<Self>, mut reader: Box<dyn Read + Send>, mut child: Box<dyn Child + Send + Sync>, hub: Arc<Hub>) {
+        let mut buf = vec![0u8; READ_BUFFER_BYTES];
+        let outcome = catch_unwind(AssertUnwindSafe(|| loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            let events = {
+                let mut term = lock(&self.term);
+                term.feed(&buf[..n]);
+                term.take_events()
+            };
+            self.dirty.store(true, Ordering::Release);
+            self.handle_events(events, &hub);
+            self.notify(&hub);
+        }));
+        if outcome.is_err() {
+            eprintln!("capyd: session {} panicked while parsing output", self.id);
+            let _ = lock(&self.killer).kill();
+        }
+
+        let code = child.wait().ok().map(|s| s.exit_code() as i32);
+        {
+            let mut info = lock(&self.info);
+            info.alive = false;
+            info.exit_code = code;
+        }
+        self.dirty.store(true, Ordering::Release);
+        hub.send_to(&self.subscribers(), DaemonMsg::Exited { id: self.id, code });
+    }
+
+    fn handle_events(&self, events: Vec<TermEvent>, hub: &Hub) {
+        for event in events {
+            match event {
+                TermEvent::Reply(bytes) => {
+                    let _ = lock(&self.writer).write_all(&bytes);
+                }
+                TermEvent::Title(title) => {
+                    lock(&self.info).title = title.clone();
+                    hub.send_to(&self.subscribers(), DaemonMsg::Title { id: self.id, title });
+                }
+                TermEvent::Bell => hub.send_to(&self.subscribers(), DaemonMsg::Bell { id: self.id }),
+            }
+        }
+    }
+
+    pub fn info(&self) -> SessionInfo {
+        lock(&self.info).clone()
+    }
+
+    pub fn subscribers(&self) -> Vec<ClientId> {
+        lock(&self.subscribers).iter().copied().collect()
+    }
+
+    pub fn subscribe(&self, client: ClientId) {
+        lock(&self.subscribers).insert(client);
+        self.notified.store(false, Ordering::Release);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn unsubscribe(&self, client: ClientId) {
+        lock(&self.subscribers).remove(&client);
+    }
+
+    /// Sends `Dirty` right away unless one is already outstanding, so latency stays minimal
+    /// while a flood still produces at most one notification per frame the client pulls.
+    pub fn notify(&self, hub: &Hub) {
+        let subscribers = self.subscribers();
+        if !subscribers.is_empty() && self.claim_notification() {
+            hub.send_to(&subscribers, DaemonMsg::Dirty { id: self.id });
+        }
+    }
+
+    /// Returns true once per batch of output so the hub can send a single `Dirty`.
+    pub fn claim_notification(&self) -> bool {
+        self.dirty.load(Ordering::Acquire) && !self.notified.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn input(&self, bytes: &[u8]) -> std::io::Result<()> {
+        {
+            let mut term = lock(&self.term);
+            term.scroll_to_bottom();
+        }
+        self.dirty.store(true, Ordering::Release);
+        lock(&self.writer).write_all(bytes)
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
+        let (cols, rows) = (cols.max(2), rows.max(2));
+        lock(&self.master)
+            .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| e.to_string())?;
+        lock(&self.term).resize(Size { cols, rows });
+        let mut info = lock(&self.info);
+        info.cols = cols;
+        info.rows = rows;
+        self.dirty.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn scroll(&self, lines: i32) {
+        lock(&self.term).scroll(lines);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn select_start(&self, col: u16, row: u16, kind: SelectionKind) {
+        lock(&self.term).select_start(col, row, kind);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn select_update(&self, col: u16, row: u16) {
+        lock(&self.term).select_update(col, row);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn select_clear(&self) {
+        lock(&self.term).select_clear();
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn selection_text(&self) -> Option<String> {
+        lock(&self.term).selection_text()
+    }
+
+    pub fn frame(&self, full: bool) -> Vec<u8> {
+        let bytes = {
+            let mut term = lock(&self.term);
+            self.dirty.store(false, Ordering::Release);
+            term.take_frame(full)
+        };
+        self.notified.store(false, Ordering::Release);
+        bytes
+    }
+
+    pub fn kill(&self) {
+        if lock(&self.info).alive {
+            let _ = lock(&self.killer).kill();
+        }
+    }
+}

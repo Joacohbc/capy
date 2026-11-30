@@ -36,3 +36,14 @@ El binario queda en `target/release/capy` y corre en el host si tiene `libwebkit
 | --- | --- |
 | `CAPY_GPU_COMPOSITING=1` | Reactiva el compositing acelerado de WebKit (desactivado por defecto: ~100 MB menos con NVIDIA) |
 | `CAPY_BENCH=1` | Imprime marcas de tiempo para `bench/` |
+
+## Terminales persistentes
+
+`capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.
+
+| Atajo en la terminal | Acción |
+| --- | --- |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copiar selección / pegar (pegado seguro con *bracketed paste*) |
+| Clic / doble clic / triple clic + arrastrar | Seleccionar caracteres / palabras / líneas |
+| Rueda, `Shift+PgUp/PgDn` | Historial (10 000 líneas) |
+| `Shift` + clic | Seleccionar aunque la app capture el mouse (vim, htop) |

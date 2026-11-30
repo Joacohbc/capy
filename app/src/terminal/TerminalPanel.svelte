@@ -1,0 +1,395 @@
+<script>
+  import { onMount } from "svelte";
+  import { invoke, Channel } from "@tauri-apps/api/core";
+  import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { TerminalRenderer } from "./renderer.js";
+  import { decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE } from "./frame.js";
+  import { encodeKey, encodePaste } from "./keys.js";
+  import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "./mouse.js";
+  import { terminalPalette } from "../lib/theme.js";
+  import { benchConfig, mark, percentile } from "../lib/bench.js";
+
+  const MIN_PULL_INTERVAL_MS = 8;
+  const RESIZE_DEBOUNCE_MS = 30;
+
+  let {
+    sessionId = null,
+    cwd = null,
+    argv = null,
+    onSession = () => {},
+    onTitle = () => {},
+    onClosed = () => {},
+  } = $props();
+
+  let host;
+  let canvas;
+  let input;
+  let status = $state("connecting");
+  let exitCode = $state(null);
+  let scrollOffset = $state(0);
+  let pendingPaste = $state(null);
+  let errorText = $state("");
+
+  let renderer;
+  let id = null;
+  let disposed = false;
+  let inflight = false;
+  let pending = false;
+  let forceFull = true;
+  let lastPull = 0;
+  let pullTimer = null;
+  let resizeTimer = null;
+  let frameWaiter = null;
+  let selecting = false;
+  let selectionMoved = false;
+  let mouseDragging = false;
+  let lastMouseCell = null;
+  let wheelAccumulator = 0;
+
+  const events = new Channel();
+  events.onmessage = (event) => {
+    switch (event.kind) {
+      case "dirty": return schedulePull();
+      case "title": return onTitle(event.title);
+      case "exited": status = "exited"; exitCode = event.code; return schedulePull();
+      case "disconnected": status = "disconnected"; return;
+      case "reconnected": status = "running"; forceFull = true; return schedulePull();
+      case "gone": status = "gone"; return;
+    }
+  };
+
+  const send = (data) => id !== null && data && invoke("term_input", { id, data });
+
+  async function pull() {
+    if (id === null || disposed) return;
+    if (inflight) { pending = true; return; }
+    inflight = true;
+    lastPull = performance.now();
+    const full = forceFull;
+    forceFull = false;
+    try {
+      const frame = decodeFrame(await invoke("term_frame", { id, full }));
+      renderer.apply(frame);
+      scrollOffset = frame.displayOffset;
+      afterFrame();
+    } catch (e) {
+      errorText = String(e);
+    }
+    inflight = false;
+    if (pending) { pending = false; schedulePull(); }
+  }
+
+  function schedulePull() {
+    if (pullTimer) return;
+    const wait = Math.max(0, MIN_PULL_INTERVAL_MS - (performance.now() - lastPull));
+    pullTimer = setTimeout(() => { pullTimer = null; pull(); }, wait);
+  }
+
+  function gridSize() {
+    const style = getComputedStyle(host);
+    const width = host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const height = host.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return renderer.gridFor(width, height);
+  }
+
+  async function connect() {
+    const { cols, rows } = gridSize();
+    if (sessionId !== null) {
+      try {
+        const info = await invoke("term_attach", { id: sessionId, events });
+        id = info.id;
+        status = info.alive ? "running" : "exited";
+        exitCode = info.exit_code;
+        if (info.cols !== cols || info.rows !== rows) await invoke("term_resize", { id, cols, rows });
+        onSession(info);
+        if (info.title) onTitle(info.title);
+        forceFull = true;
+        return pull();
+      } catch {
+        // The session no longer exists in the daemon: start a fresh one in the same folder.
+      }
+    }
+    try {
+      const info = await invoke("term_spawn", { cwd, argv, cols, rows, events });
+      id = info.id;
+      status = "running";
+      onSession(info);
+      pull();
+    } catch (e) {
+      status = "error";
+      errorText = String(e);
+    }
+  }
+
+  function handleResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(async () => {
+      if (id === null) return;
+      const { cols, rows } = gridSize();
+      if (cols === renderer.cols && rows === renderer.rows) return;
+      await invoke("term_resize", { id, cols, rows });
+      forceFull = true;
+      schedulePull();
+    }, RESIZE_DEBOUNCE_MS);
+  }
+
+  async function copySelection() {
+    const text = await invoke("term_selection_text", { id });
+    if (text) await writeText(text);
+  }
+
+  async function paste() {
+    const text = await readText().catch(() => "");
+    if (!text) return;
+    const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
+    if (!bracketed && text.includes("\n")) {
+      pendingPaste = text;
+      return;
+    }
+    send(encodePaste(text, bracketed));
+  }
+
+  function confirmPaste(accept) {
+    if (accept && pendingPaste) send(encodePaste(pendingPaste, false));
+    pendingPaste = null;
+    input.focus();
+  }
+
+  function scrollToBottom() {
+    invoke("term_scroll", { id, lines: -scrollOffset });
+  }
+
+  function onKeyDown(e) {
+    if (status === "exited" || status === "gone") {
+      if (e.key === "Enter") { e.preventDefault(); restart(); }
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      return;
+    }
+    const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey;
+    if (ctrlShift && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
+    if ((ctrlShift && e.code === "KeyV") || (e.shiftKey && e.key === "Insert")) { e.preventDefault(); return paste(); }
+    if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown") && !(renderer.modes & MODE_ALT_SCREEN)) {
+      e.preventDefault();
+      return invoke("term_scroll", { id, lines: (e.key === "PageUp" ? 1 : -1) * (renderer.rows - 1) });
+    }
+    if (ctrlShift) return;
+    const data = encodeKey(e, renderer.modes);
+    if (data === null) return;
+    e.preventDefault();
+    send(data);
+  }
+
+  function onInput(e) {
+    if (e.isComposing) return;
+    send(input.value);
+    input.value = "";
+  }
+
+  function onCompositionEnd() {
+    send(input.value);
+    input.value = "";
+  }
+
+  function cellFromEvent(e) {
+    const rect = canvas.getBoundingClientRect();
+    return renderer.cellAt(e.clientX - rect.left, e.clientY - rect.top);
+  }
+
+  const wantsMouse = (e) => renderer.modes & MODE_MOUSE && !e.shiftKey;
+
+  function onMouseDown(e) {
+    input.focus({ preventScroll: true });
+    e.preventDefault();
+    const cell = cellFromEvent(e);
+    if (wantsMouse(e)) {
+      mouseDragging = true;
+      lastMouseCell = cell;
+      return send(encodeMouse({ kind: "press", button: e.button, ...cell, alt: e.altKey, ctrl: e.ctrlKey }, renderer.modes));
+    }
+    if (e.button !== 0) return;
+    const action = e.detail >= 3 ? "line" : e.detail === 2 ? "word" : "simple";
+    selecting = true;
+    selectionMoved = action !== "simple";
+    invoke("term_select", { id, action, ...cell });
+  }
+
+  function onMouseMove(e) {
+    if (!selecting && !mouseDragging) return;
+    const cell = cellFromEvent(e);
+    if (lastMouseCell && cell.col === lastMouseCell.col && cell.row === lastMouseCell.row) return;
+    lastMouseCell = cell;
+    if (mouseDragging) {
+      return send(encodeMouse({ kind: "drag", button: 0, ...cell }, renderer.modes));
+    }
+    selectionMoved = true;
+    invoke("term_select", { id, action: "update", ...cell });
+  }
+
+  function onMouseUp(e) {
+    if (mouseDragging) {
+      mouseDragging = false;
+      send(encodeMouse({ kind: "release", button: e.button, ...cellFromEvent(e) }, renderer.modes));
+    }
+    if (selecting && !selectionMoved) invoke("term_select", { id, action: "clear", col: 0, row: 0 });
+    selecting = false;
+    lastMouseCell = null;
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    const pixels = e.deltaMode === 1 ? e.deltaY * renderer.cellHeight : e.deltaY;
+    wheelAccumulator += pixels;
+    const lines = Math.trunc(wheelAccumulator / renderer.cellHeight);
+    if (!lines) return;
+    wheelAccumulator -= lines * renderer.cellHeight;
+    const steps = Math.min(Math.abs(lines), 10);
+    if (wantsMouse(e)) {
+      const button = lines < 0 ? WHEEL_UP : WHEEL_DOWN;
+      const report = encodeMouse({ kind: "press", button, ...cellFromEvent(e) }, renderer.modes);
+      return send(report?.repeat(steps));
+    }
+    if (renderer.modes & MODE_ALT_SCREEN) {
+      const arrow = renderer.modes & MODE_APP_CURSOR ? (lines < 0 ? "\x1bOA" : "\x1bOB") : lines < 0 ? "\x1b[A" : "\x1b[B";
+      return send(arrow.repeat(steps));
+    }
+    invoke("term_scroll", { id, lines: -lines });
+  }
+
+  function onFocusChange(focused) {
+    renderer?.setFocused(focused);
+    if (renderer && renderer.modes & MODE_FOCUS_EVENTS) send(focused ? "\x1b[I" : "\x1b[O");
+  }
+
+  async function restart() {
+    const old = id;
+    id = null;
+    status = "connecting";
+    sessionId = null;
+    if (old !== null) await invoke("term_kill", { id: old });
+    connect();
+  }
+
+  async function close() {
+    if (id !== null) await invoke("term_kill", { id });
+    id = null;
+    onClosed();
+  }
+
+  let benchFirstFrame = true;
+  let benchExpectFound = false;
+  async function afterFrame() {
+    frameWaiter?.();
+    frameWaiter = null;
+    const bench = await benchConfig();
+    if (!bench.enabled) return;
+    if (benchFirstFrame) {
+      benchFirstFrame = false;
+      mark("terminal-ready");
+      if (bench.command) setTimeout(() => send(bench.command + "\r"), 300);
+      if (bench.latency_samples) setTimeout(() => measureLatency(bench.latency_samples), 800);
+    }
+    if (bench.expect && !benchExpectFound && renderer.text().includes(bench.expect)) {
+      benchExpectFound = true;
+      mark("expect-found");
+    }
+  }
+
+  const nextFrame = () => new Promise((resolve) => (frameWaiter = resolve));
+
+  async function measureLatency(samples) {
+    const results = [];
+    for (let i = 0; i < samples; i++) {
+      const frame = nextFrame();
+      const start = performance.now();
+      send("x");
+      await frame;
+      results.push(performance.now() - start);
+      const erased = nextFrame();
+      send("\x7f");
+      await erased;
+    }
+    mark(`latency-p95 ${percentile(results, 95).toFixed(1)}`);
+  }
+
+  onMount(() => {
+    renderer = new TerminalRenderer(canvas, terminalPalette());
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(host);
+    input.focus();
+    document.fonts?.ready.then(() => {
+      renderer.setPalette(terminalPalette());
+      connect();
+    });
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      clearTimeout(pullTimer);
+      clearTimeout(resizeTimer);
+      if (id !== null) invoke("term_detach", { id });
+    };
+  });
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="term"
+  bind:this={host}
+  onmousedown={onMouseDown}
+  onmousemove={onMouseMove}
+  onmouseup={onMouseUp}
+  onwheel={onWheel}
+>
+  <canvas bind:this={canvas}></canvas>
+  <textarea
+    bind:this={input}
+    class="input"
+    autocapitalize="off"
+    autocomplete="off"
+    spellcheck="false"
+    aria-label="Terminal"
+    onkeydown={onKeyDown}
+    oninput={onInput}
+    oncompositionend={onCompositionEnd}
+    onfocus={() => onFocusChange(true)}
+    onblur={() => onFocusChange(false)}
+  ></textarea>
+
+  {#if scrollOffset > 0}
+    <button class="pill" onmousedown={(e) => e.stopPropagation()} onclick={scrollToBottom}>↓ {scrollOffset} líneas arriba</button>
+  {/if}
+
+  {#if status === "exited"}
+    <div class="banner">Proceso terminado{exitCode !== null ? ` (código ${exitCode})` : ""} · <kbd>Enter</kbd> reiniciar · <kbd>Esc</kbd> cerrar</div>
+  {:else if status === "disconnected"}
+    <div class="banner warn">Reconectando con capyd…</div>
+  {:else if status === "gone"}
+    <div class="banner warn">La sesión ya no existe · <kbd>Enter</kbd> nueva terminal</div>
+  {:else if status === "error"}
+    <div class="banner warn">{errorText}</div>
+  {/if}
+
+  {#if pendingPaste !== null}
+    <div class="confirm" onmousedown={(e) => e.stopPropagation()}>
+      <p>¿Pegar {pendingPaste.split("\n").length} líneas? La shell no soporta pegado seguro y podría ejecutarlas.</p>
+      <div class="actions">
+        <button class="danger" onclick={() => confirmPaste(true)}>Pegar</button>
+        <button onclick={() => confirmPaste(false)}>Cancelar</button>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
+  canvas { display: block; }
+  .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; caret-color: transparent; pointer-events: none; }
+  .pill { position: absolute; right: 12px; bottom: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
+  .banner { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: var(--bg-elevated); border-top: 1px solid var(--border); color: var(--fg-muted); }
+  .banner.warn { color: var(--warning); }
+  kbd { font-family: var(--font-mono); font-size: 11px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
+  .confirm { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); width: min(420px, 90%); background: var(--bg-elevated); border: 1px solid var(--danger); border-radius: 6px; padding: 12px 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); cursor: default; }
+  .confirm p { margin: 0 0 10px; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .actions button { background: var(--bg-active); border: 1px solid var(--border); border-radius: 4px; padding: 3px 12px; cursor: pointer; }
+  .actions .danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+</style>

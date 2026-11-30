@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { decodeFrame, runWidth, MODE_APP_CURSOR, MODE_SGR_MOUSE } from "./frame.js";
+import { encodeKey, encodePaste } from "./keys.js";
+import { encodeMouse, WHEEL_UP } from "./mouse.js";
+
+const key = (key, mods = {}) => ({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...mods });
+
+function buildFrame() {
+  const parts = [];
+  const u16 = (v) => parts.push(v & 0xff, v >> 8);
+  const u32 = (v) => parts.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff);
+  u16(10); u16(2); u16(3); u16(0); u16(1); u32(0); u32(5); u16(1);
+  u16(0); u16(1);
+  const text = new TextEncoder().encode("hola");
+  u32(0xff0000); u32(0x02000000); parts.push(1); u16(text.length); parts.push(...text);
+  return new Uint8Array(parts).buffer;
+}
+
+describe("decodeFrame", () => {
+  it("reads header and runs", () => {
+    const f = decodeFrame(buildFrame());
+    expect([f.cols, f.rows, f.cursor.col, f.history]).toEqual([10, 2, 3, 5]);
+    expect(f.lines[0].runs[0]).toEqual({ fg: 0xff0000, bg: 0x02000000, style: 1, text: "hola" });
+  });
+
+  it("counts wide characters as two cells", () => {
+    expect(runWidth("日本x")).toBe(5);
+  });
+});
+
+describe("encodeKey", () => {
+  it("leaves plain printable characters to the text input", () => {
+    expect(encodeKey(key("a"))).toBeNull();
+    expect(encodeKey(key("Dead"))).toBeNull();
+  });
+
+  it("encodes control and alt combinations", () => {
+    expect(encodeKey(key("c", { ctrlKey: true }))).toBe("\x03");
+    expect(encodeKey(key("b", { altKey: true }))).toBe("\x1bb");
+    expect(encodeKey(key("Backspace", { altKey: true }))).toBe("\x1b\x7f");
+  });
+
+  it("respects application cursor mode and modifiers on arrows", () => {
+    expect(encodeKey(key("ArrowUp"))).toBe("\x1b[A");
+    expect(encodeKey(key("ArrowUp"), MODE_APP_CURSOR)).toBe("\x1bOA");
+    expect(encodeKey(key("ArrowRight", { ctrlKey: true }))).toBe("\x1b[1;5C");
+  });
+
+  it("encodes function and editing keys", () => {
+    expect(encodeKey(key("F1"))).toBe("\x1bOP");
+    expect(encodeKey(key("F5"))).toBe("\x1b[15~");
+    expect(encodeKey(key("Delete"))).toBe("\x1b[3~");
+    expect(encodeKey(key("Tab", { shiftKey: true }))).toBe("\x1b[Z");
+  });
+});
+
+describe("encodePaste", () => {
+  it("brackets and strips injected end markers", () => {
+    expect(encodePaste("a\nb\x1b[201~", true)).toBe("\x1b[200~a\rb\x1b[201~");
+    expect(encodePaste("a\nb", false)).toBe("a\rb");
+  });
+});
+
+describe("encodeMouse", () => {
+  it("uses SGR when enabled", () => {
+    expect(encodeMouse({ kind: "press", button: 0, col: 4, row: 2 }, MODE_SGR_MOUSE)).toBe("\x1b[<0;5;3M");
+    expect(encodeMouse({ kind: "release", button: 0, col: 4, row: 2 }, MODE_SGR_MOUSE)).toBe("\x1b[<0;5;3m");
+  });
+
+  it("falls back to X10 and rejects far cells", () => {
+    expect(encodeMouse({ kind: "press", button: WHEEL_UP, col: 0, row: 0 }, 0)).toBe("\x1b[M" + String.fromCharCode(96, 33, 33));
+    expect(encodeMouse({ kind: "press", button: 0, col: 300, row: 0 }, 0)).toBeNull();
+  });
+});

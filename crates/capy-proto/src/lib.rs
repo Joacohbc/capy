@@ -1,0 +1,152 @@
+//! Wire protocol between the capy UI and the `capyd` daemon.
+//!
+//! Every message is a little-endian `u32` length prefix followed by a `postcard` payload.
+
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// Bumped on any incompatible change; the UI refuses to talk to a daemon with another value.
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
+pub type SessionId = u64;
+pub type RequestId = u64;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpawnSpec {
+    pub cwd: Option<PathBuf>,
+    /// Empty means the user's login shell.
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SelectKind {
+    Simple,
+    Word,
+    Line,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientMsg {
+    Hello { version: u32, client: String },
+    Spawn { req: RequestId, spec: SpawnSpec },
+    Attach { req: RequestId, id: SessionId },
+    Detach { id: SessionId },
+    Input { id: SessionId, bytes: Vec<u8> },
+    Resize { id: SessionId, cols: u16, rows: u16 },
+    Scroll { id: SessionId, lines: i32 },
+    Frame { req: RequestId, id: SessionId, full: bool },
+    SelectStart { id: SessionId, col: u16, row: u16, kind: SelectKind },
+    SelectUpdate { id: SessionId, col: u16, row: u16 },
+    SelectClear { id: SessionId },
+    SelectionText { req: RequestId, id: SessionId },
+    List { req: RequestId },
+    Kill { id: SessionId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: SessionId,
+    pub cwd: Option<PathBuf>,
+    pub argv: Vec<String>,
+    pub title: Option<String>,
+    pub cols: u16,
+    pub rows: u16,
+    pub exit_code: Option<i32>,
+    pub alive: bool,
+    pub started_unix: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DaemonMsg {
+    Welcome { version: u32, daemon_version: String },
+    Spawned { req: RequestId, info: SessionInfo },
+    Attached { req: RequestId, info: SessionInfo },
+    Sessions { req: RequestId, sessions: Vec<SessionInfo> },
+    Frame { req: RequestId, id: SessionId, bytes: Vec<u8> },
+    SelectionText { req: RequestId, text: Option<String> },
+    Error { req: Option<RequestId>, message: String },
+    Dirty { id: SessionId },
+    Exited { id: SessionId, code: Option<i32> },
+    Title { id: SessionId, title: Option<String> },
+    Bell { id: SessionId },
+}
+
+pub fn write_msg<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {
+    let payload = postcard::to_stdvec(msg).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut buf = Vec::with_capacity(4 + payload.len());
+    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&payload);
+    w.write_all(&buf)?;
+    w.flush()
+}
+
+pub fn read_msg<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<T> {
+    let mut len = [0u8; 4];
+    r.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len > MAX_MESSAGE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("message too large: {len} bytes")));
+    }
+    let mut payload = vec![0u8; len];
+    r.read_exact(&mut payload)?;
+    postcard::from_bytes(&payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Default socket: `$XDG_RUNTIME_DIR/capy/capyd.sock`, falling back to `/tmp/capy-<uid>/capyd.sock`.
+pub fn default_socket_path() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|d| PathBuf::from(d).join("capy"))
+        .unwrap_or_else(|| PathBuf::from(format!("/tmp/capy-{}", current_uid())));
+    dir.join("capyd.sock")
+}
+
+fn current_uid() -> u32 {
+    std::fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_round_trip_through_framing() {
+        let msgs = vec![
+            ClientMsg::Hello { version: PROTOCOL_VERSION, client: "test".into() },
+            ClientMsg::Spawn {
+                req: 7,
+                spec: SpawnSpec { cwd: Some("/tmp".into()), argv: vec!["sh".into()], env: vec![], cols: 80, rows: 24 },
+            },
+            ClientMsg::Input { id: 3, bytes: b"ls\r".to_vec() },
+        ];
+        let mut wire = Vec::new();
+        for m in &msgs {
+            write_msg(&mut wire, m).unwrap();
+        }
+        let mut reader = wire.as_slice();
+        for m in &msgs {
+            assert_eq!(&read_msg::<_, ClientMsg>(&mut reader).unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn oversized_length_prefix_is_rejected() {
+        let mut wire = ((MAX_MESSAGE_BYTES + 1) as u32).to_le_bytes().to_vec();
+        wire.extend_from_slice(&[0; 8]);
+        let err = read_msg::<_, DaemonMsg>(&mut wire.as_slice()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn garbage_payload_is_a_typed_error() {
+        let mut wire = 3u32.to_le_bytes().to_vec();
+        wire.extend_from_slice(&[0xff, 0xff, 0xff]);
+        assert!(read_msg::<_, DaemonMsg>(&mut wire.as_slice()).is_err());
+    }
+}

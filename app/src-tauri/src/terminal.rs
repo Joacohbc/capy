@@ -1,0 +1,106 @@
+//! Tauri commands for terminal panels; thin adapters over the daemon client.
+
+use std::sync::Arc;
+
+use capy_proto::{ClientMsg, DaemonMsg, SelectKind, SessionId, SessionInfo, SpawnSpec};
+use serde_json::Value;
+use tauri::ipc::{Channel, Response};
+use tauri::State;
+
+use crate::daemon::DaemonClient;
+
+type Daemon<'a> = State<'a, Arc<DaemonClient>>;
+
+#[tauri::command]
+pub fn term_spawn(
+    cwd: Option<String>,
+    argv: Option<Vec<String>>,
+    cols: u16,
+    rows: u16,
+    events: Channel<Value>,
+    daemon: Daemon,
+) -> Result<SessionInfo, String> {
+    let spec = SpawnSpec { cwd: cwd.map(Into::into), argv: argv.unwrap_or_default(), env: vec![], cols, rows };
+    match daemon.request(|req| ClientMsg::Spawn { req, spec })? {
+        DaemonMsg::Spawned { info, .. } => {
+            daemon.listen(info.id, events);
+            Ok(info)
+        }
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub fn term_attach(id: SessionId, events: Channel<Value>, daemon: Daemon) -> Result<SessionInfo, String> {
+    match daemon.request(|req| ClientMsg::Attach { req, id })? {
+        DaemonMsg::Attached { info, .. } => {
+            daemon.listen(id, events);
+            Ok(info)
+        }
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub fn term_detach(id: SessionId, daemon: Daemon) -> Result<(), String> {
+    daemon.unlisten(id);
+    daemon.send(ClientMsg::Detach { id })
+}
+
+#[tauri::command]
+pub fn term_kill(id: SessionId, daemon: Daemon) -> Result<(), String> {
+    daemon.unlisten(id);
+    daemon.send(ClientMsg::Kill { id })
+}
+
+#[tauri::command]
+pub fn term_input(id: SessionId, data: String, daemon: Daemon) -> Result<(), String> {
+    daemon.send(ClientMsg::Input { id, bytes: data.into_bytes() })
+}
+
+#[tauri::command]
+pub fn term_resize(id: SessionId, cols: u16, rows: u16, daemon: Daemon) -> Result<(), String> {
+    daemon.send(ClientMsg::Resize { id, cols, rows })
+}
+
+#[tauri::command]
+pub fn term_scroll(id: SessionId, lines: i32, daemon: Daemon) -> Result<(), String> {
+    daemon.send(ClientMsg::Scroll { id, lines })
+}
+
+#[tauri::command]
+pub fn term_frame(id: SessionId, full: bool, daemon: Daemon) -> Result<Response, String> {
+    match daemon.request(|req| ClientMsg::Frame { req, id, full })? {
+        DaemonMsg::Frame { bytes, .. } => Ok(Response::new(bytes)),
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub fn term_select(id: SessionId, action: String, col: u16, row: u16, daemon: Daemon) -> Result<(), String> {
+    let msg = match action.as_str() {
+        "simple" => ClientMsg::SelectStart { id, col, row, kind: SelectKind::Simple },
+        "word" => ClientMsg::SelectStart { id, col, row, kind: SelectKind::Word },
+        "line" => ClientMsg::SelectStart { id, col, row, kind: SelectKind::Line },
+        "update" => ClientMsg::SelectUpdate { id, col, row },
+        "clear" => ClientMsg::SelectClear { id },
+        other => return Err(format!("unknown selection action {other}")),
+    };
+    daemon.send(msg)
+}
+
+#[tauri::command]
+pub fn term_selection_text(id: SessionId, daemon: Daemon) -> Result<Option<String>, String> {
+    match daemon.request(|req| ClientMsg::SelectionText { req, id })? {
+        DaemonMsg::SelectionText { text, .. } => Ok(text),
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub fn term_list(daemon: Daemon) -> Result<Vec<SessionInfo>, String> {
+    match daemon.request(|req| ClientMsg::List { req })? {
+        DaemonMsg::Sessions { sessions, .. } => Ok(sessions),
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}

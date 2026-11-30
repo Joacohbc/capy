@@ -1,0 +1,11 @@
+[package]
+name = "capyd"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+capy-term = { path = "../capy-term" }
+capy-proto = { path = "../capy-proto" }
+portable-pty.workspace = true
+libc.workspace = true

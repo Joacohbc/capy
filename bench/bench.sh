@@ -9,6 +9,7 @@ OUT="$ROOT/bench/results"
 DISPLAY_NUM=":99"
 CLK_TCK=$(getconf CLK_TCK)
 FAILURES=0
+APP_PID=""
 
 mkdir -p "$OUT"
 
@@ -30,8 +31,15 @@ capy_pids() {
       queue+=("$child")
     done
   done
-  pids+=($(pgrep -x capyd || true))
+  pids+=($(live_daemons))
   echo "${pids[@]}"
+}
+
+# Containers without an init leave reaped-by-nobody zombies; only count live daemons.
+live_daemons() {
+  for pid in $(pgrep -x capyd || true); do
+    [[ "$(awk '{ print $3 }' "/proc/$pid/stat" 2>/dev/null)" != Z ]] && echo "$pid"
+  done
 }
 
 mem_mb() {
@@ -84,6 +92,21 @@ stop_app() {
   sleep 0.5
 }
 
+stop_daemon() {
+  pkill -x capyd 2>/dev/null || true
+  sleep 0.3
+}
+
+# Isolated state and socket so the bench never touches the user's real sessions.
+export XDG_STATE_HOME="$OUT/state"
+export XDG_RUNTIME_DIR="$OUT/runtime"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+
+reset_state() {
+  stop_daemon
+  rm -rf "$XDG_STATE_HOME"
+}
+
 gate() {
   local label=$1 value=$2 op=$3 limit=$4
   if awk -v v="$value" -v l="$limit" -v op="$op" 'BEGIN { exit !((op == "<=") ? v <= l : v >= l) }'; then
@@ -96,8 +119,9 @@ gate() {
 
 scenario_idle() {
   local log="$OUT/idle.log"
+  reset_state
   launch "$log"
-  wait_for_mark "$log" ready
+  wait_for_mark "$log" terminal-ready
   sleep 4
   local pids t0 t1 pss cpu
   read -ra pids <<<"$(capy_pids "$APP_PID")"
@@ -112,16 +136,80 @@ scenario_idle() {
   stop_app
 }
 
-scenario_startup() {
-  local log="$OUT/startup.log" start end
+scenario_flood() {
+  local log="$OUT/flood.log" done_file="$OUT/flood.ms" go_file="$OUT/flood.go"
+  reset_state
+  rm -f "$done_file" "$go_file"
+  launch "$log" CAPY_BENCH_CMD="clear; while [ ! -f $go_file ]; do sleep 0.05; done; s=\$(date +%s%N); yes 'lorem ipsum dolor sit amet 0123456789' | head -n 1000000; e=\$(date +%s%N); echo \$(( (e-s)/1000000 )) > $done_file"
+  wait_for_mark "$log" terminal-ready
+  sleep 1.5
+  local pids peak=0
+  read -ra pids <<<"$(capy_pids "$APP_PID")"
+  touch "$go_file"
+  for _ in $(seq 1 1200); do
+    [[ -f "$done_file" ]] && break
+    local pss
+    pss=$(mem_mb Pss "${pids[@]}")
+    ((pss > peak)) && peak=$pss
+    sleep 0.05
+  done
+  local ms mbps
+  ms=$(cat "$done_file" 2>/dev/null || echo 999999)
+  mbps=$(awk -v ms="$ms" 'BEGIN { printf "%.1f", 39000000 / 1048576 / (ms / 1000) }')
+  echo "flood: ${ms}ms (${mbps} MB/s) peak_pss=${peak}MB" | tee -a "$OUT/report.txt"
+  gate "Flood throughput (MB/s)" "$mbps" ">=" 40
+  stop_app
+}
+
+scenario_latency() {
+  local log="$OUT/latency.log"
+  reset_state
+  launch "$log" CAPY_BENCH_LATENCY=60
+  wait_for_mark "$log" terminal-ready
+  for _ in $(seq 1 300); do grep -q '^mark latency-p95' "$log" && break; sleep 0.1; done
+  local p95
+  p95=$(awk '/^mark latency-p95/ { print $3 }' "$log")
+  echo "latency: p95=${p95:-?}ms" | tee -a "$OUT/report.txt"
+  gate "Keystroke latency p95 (ms)" "${p95:-999}" "<=" 16
+  stop_app
+}
+
+scenario_reattach() {
+  local log="$OUT/reattach.log"
+  reset_state
+  launch "$log" CAPY_BENCH_CMD="echo capy-marker-\$((6*7))"
+  wait_for_mark "$log" expect-found 2>/dev/null || true
+  sleep 1
+  stop_app
+  local ok=0
+  launch "$OUT/reattach2.log" CAPY_BENCH_EXPECT="capy-marker-42"
+  wait_for_mark "$OUT/reattach2.log" expect-found && ok=1
+  echo "reattach: ok=$ok daemons=$(live_daemons | wc -l)" | tee -a "$OUT/report.txt"
+  gate "Terminal survives UI restart" "$ok" ">=" 1
+  stop_app
+}
+
+startup_ms() {
+  local log=$1 start end
   start=$(date +%s%N)
   launch "$log"
-  wait_for_mark "$log" ready
+  wait_for_mark "$log" terminal-ready
   end=$(date +%s%N)
-  local ms=$(((end - start) / 1000000))
-  echo "startup: ${ms}ms" | tee -a "$OUT/report.txt"
-  gate "Startup to ready (ms)" "$ms" "<=" 1500
+  STARTUP_MS=$(((end - start) / 1000000))
+}
+
+scenario_startup() {
+  reset_state
+  local cold warm
+  startup_ms "$OUT/startup-cold.log"
+  cold=$STARTUP_MS
   stop_app
+  startup_ms "$OUT/startup-warm.log"
+  warm=$STARTUP_MS
+  stop_app
+  echo "startup: cold=${cold}ms warm=${warm}ms" | tee -a "$OUT/report.txt"
+  gate "Startup without daemon (ms)" "$cold" "<=" 1500
+  gate "Startup with daemon alive (ms)" "$warm" "<=" 1000
 }
 
 main() {
@@ -131,11 +219,12 @@ main() {
   printf '| Gate | Valor | Límite | |\n|---|---|---|---|\n' >"$OUT/gates.md"
 
   local scenarios=("$@")
-  ((${#scenarios[@]})) || scenarios=(startup idle)
+  ((${#scenarios[@]})) || scenarios=(startup idle flood latency reattach)
   for s in "${scenarios[@]}"; do
     "scenario_$s"
   done
 
+  stop_daemon
   echo
   cat "$OUT/gates.md"
   ((FAILURES == 0)) || { echo "$FAILURES gate(s) failed" >&2; exit 1; }
