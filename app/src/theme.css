@@ -1,0 +1,24 @@
+:root {
+  --font-ui: system-ui, "Noto Sans", sans-serif;
+  --font-mono: "DejaVu Sans Mono", "Noto Sans Mono", monospace;
+  --font-size-ui: 13px;
+
+  --bg: #1e1e1e;
+  --bg-panel: #252526;
+  --bg-elevated: #2d2d30;
+  --bg-hover: #2a2d2e;
+  --bg-active: #37373d;
+  --border: #3c3c3c;
+  --fg: #cccccc;
+  --fg-muted: #858585;
+  --accent: #0078d4;
+  --accent-fg: #ffffff;
+  --danger: #f14c4c;
+  --warning: #cca700;
+  --success: #23d18b;
+}
+
+html, body, #app { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; }
+* { box-sizing: border-box; }
+button { font: inherit; color: inherit; }

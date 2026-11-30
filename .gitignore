@@ -1,0 +1,7 @@
+node_modules/
+dist/
+target/
+app/src-tauri/gen/
+devcontainer.config.json
+.dc_*/
+bench/results/
