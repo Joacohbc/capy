@@ -53,6 +53,11 @@ export function remove(node, id) {
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
+export function replacePanel(node, id, replacement) {
+  if (node.type === "panel") return node.id === id ? replacement : node;
+  return { ...node, a: replacePanel(node.a, id, replacement), b: replacePanel(node.b, id, replacement) };
+}
+
 export function swap(node, idA, idB) {
   const pa = findPanel(node, idA);
   const pb = findPanel(node, idB);

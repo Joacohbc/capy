@@ -117,3 +117,14 @@ Acepta comentarios y se recarga al guardar:
 ```
 
 Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene comentarios; si los tiene, se aplica para la sesión y te avisa que lo edites a mano.
+
+## Editor
+
+- `Ctrl+P` busca archivos del espacio con un índice difuso que respeta `.gitignore` (hasta 200 000 rutas). Si escribes una ruta que empieza con `/` o `~`, autocompleta carpetas y ofrece crear el archivo si no existe.
+- Abrir un archivo reutiliza un editor sin cambios de la pestaña; si no hay, abre un split. `Ctrl+S` guarda; `Ctrl+G` va a una línea; `Ctrl+F` / `Ctrl+H` buscan y reemplazan; `Alt+clic` y `Ctrl+D` agregan cursores.
+- **Guardar con versión esperada:** si el archivo cambió en disco desde que lo abriste, no se pisa: puedes sobrescribir, recargar o cancelar. Si cambia fuera y no tienes cambios, se recarga solo; si los tienes, aparece un aviso.
+- **Hot exit:** los cambios sin guardar se respaldan cada segundo en `~/.local/state/capy/backups/` (máx. 50 archivos y 20 MB) y vuelven marcados con `●` al reabrir.
+- **Hibernación:** un editor oculto más de 45 s y sin cambios libera su memoria; uno con cambios nunca.
+- Límites: más de 2 MB sin resaltado, más de 20 MB solo lectura, más de 100 MB se ofrece abrirlo con `less` en una terminal.
+- Modo vim opcional con `"editor.vim": true` en `settings.json`.
+- `Ctrl+P` también funciona con el foco en una terminal, como en VS Code; si lo prefieres en la shell, agrega `"ctrl+p": "-"` a `keys.json`.

@@ -148,16 +148,21 @@ pub struct DirWatcher {
 }
 
 impl DirWatcher {
-    pub fn new(on_change: impl Fn(&Path) + Send + Sync + 'static) -> notify::Result<Self> {
+    /// `on_change(dir, path)` fires for every changed entry inside a watched directory.
+    pub fn new(on_change: impl Fn(&Path, &Path) + Send + Sync + 'static) -> notify::Result<Self> {
         let on_change = Arc::new(on_change);
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else { return };
             if matches!(event.kind, notify::EventKind::Access(_)) {
                 return;
             }
-            let dirs: HashSet<PathBuf> = event.paths.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
-            for dir in dirs {
-                on_change(&dir);
+            let mut seen = HashSet::new();
+            for path in &event.paths {
+                if let Some(dir) = path.parent() {
+                    if seen.insert(path.clone()) {
+                        on_change(dir, path);
+                    }
+                }
             }
         })?;
         Ok(Self { watcher: Mutex::new(watcher), watched: Mutex::new(Vec::new()) })
@@ -230,7 +235,7 @@ mod tests {
         let dir = temp("watch");
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
-        let watcher = DirWatcher::new(move |d| sink.lock().unwrap().push(d.to_path_buf())).unwrap();
+        let watcher = DirWatcher::new(move |d, _| sink.lock().unwrap().push(d.to_path_buf())).unwrap();
         watcher.set(&[dir.clone()]);
         std::fs::write(dir.join("new.txt"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(300));

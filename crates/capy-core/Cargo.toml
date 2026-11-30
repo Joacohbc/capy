@@ -9,3 +9,5 @@ serde_json.workspace = true
 notify = "9"
 serde.workspace = true
 trash = "5"
+ignore = "0.4"
+nucleo-matcher = "0.3"

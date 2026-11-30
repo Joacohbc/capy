@@ -2,7 +2,7 @@
   // Red confirmation for destructive actions; Esc or clicking outside cancels.
   import { onMount } from "svelte";
 
-  let { message, detail = "", action = "Confirmar", onConfirm, onCancel } = $props();
+  let { message, detail = "", action = "Confirmar", secondary = null, onConfirm, onCancel } = $props();
   let button;
 
   onMount(() => button.focus());
@@ -19,6 +19,7 @@
     {#if detail}<p class="detail">{detail}</p>{/if}
     <div class="actions">
       <button class="cancel" onclick={onCancel}>Cancelar <kbd>Esc</kbd></button>
+      {#if secondary}<button class="secondary" onclick={secondary.run}>{secondary.label}</button>{/if}
       <button class="danger" bind:this={button} onclick={onConfirm}>{action}</button>
     </div>
   </div>
@@ -31,6 +32,7 @@
   .detail { margin: 0 0 10px; color: var(--fg-muted); white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   button { border-radius: 4px; padding: 4px 12px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-active); }
+  .secondary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
   .danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
   kbd { font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
 </style>

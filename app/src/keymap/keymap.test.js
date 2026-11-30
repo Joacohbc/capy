@@ -27,9 +27,15 @@ describe("Keymap", () => {
     expect(km.resolve("ctrl+shift+p")).toBe("palette.open");
   });
 
-  it("leaves Ctrl+P to the shell when a terminal is focused", () => {
-    expect(km.resolve("ctrl+p", { terminalFocus: true })).toBeNull();
+  it("opens files with Ctrl+P everywhere, like VS Code", () => {
+    expect(km.resolve("ctrl+p", { terminalFocus: true })).toBe("palette.files");
     expect(km.resolve("ctrl+p", { terminalFocus: false })).toBe("palette.files");
+  });
+
+  it("supports negated contexts", () => {
+    const custom = new Keymap([{ key: "ctrl+k", command: "x", when: "!terminalFocus" }]);
+    expect(custom.resolve("ctrl+k", { terminalFocus: true })).toBeNull();
+    expect(custom.resolve("ctrl+k", {})).toBe("x");
   });
 
   it("resize mode captures arrows and suspends normal bindings", () => {

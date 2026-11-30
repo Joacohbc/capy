@@ -74,7 +74,7 @@ export const DEFAULT_BINDINGS = [
   { key: "ctrl+shift+p", command: "palette.open" },
   { key: "ctrl+shift+o", command: "palette.switch" },
   { key: "ctrl+shift+r", command: "palette.run" },
-  { key: "ctrl+p", command: "palette.files", when: "!terminalFocus" },
+  { key: "ctrl+p", command: "palette.files" },
   { key: "ctrl+shift+f", command: "search.open" },
   { key: "ctrl+shift+e", command: "sidebar.left.toggle" },
   { key: "ctrl+shift+g", command: "sidebar.right.toggle" },

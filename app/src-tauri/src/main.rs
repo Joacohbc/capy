@@ -1,4 +1,5 @@
 mod daemon;
+mod editor;
 mod files;
 mod platform;
 mod terminal;
@@ -22,6 +23,7 @@ struct BenchConfig {
     expect: Option<String>,
     latency_samples: u32,
     terminals: u32,
+    open: Option<String>,
 }
 
 #[tauri::command]
@@ -41,6 +43,7 @@ fn bench_config() -> BenchConfig {
         command: var("CAPY_BENCH_CMD"),
         expect: var("CAPY_BENCH_EXPECT"),
         latency_samples: var("CAPY_BENCH_LATENCY").and_then(|v| v.parse().ok()).unwrap_or(0),
+        open: var("CAPY_BENCH_OPEN"),
         terminals: var("CAPY_BENCH_TERMINALS").and_then(|v| v.parse().ok()).unwrap_or(1),
     }
 }
@@ -91,12 +94,21 @@ fn main() {
                 .ok();
             app.manage(ConfigWatcher(watcher));
             let fs_handle = app.handle().clone();
-            let dir_watcher = capy_core::fs::DirWatcher::new(move |dir| {
+            let dir_watcher = capy_core::fs::DirWatcher::new(move |dir, _| {
                 let _ = fs_handle.emit("fs-changed", dir.to_string_lossy());
             })
             .map_err(|e| eprintln!("capy: explorer watch disabled: {e}"))
             .ok();
             app.manage(dir_watcher);
+            let file_handle = app.handle().clone();
+            let open_files = capy_core::fs::DirWatcher::new(move |_, path| {
+                let _ = file_handle.emit("file-changed", path.to_string_lossy());
+            })
+            .map_err(|e| eprintln!("capy: open-file watch disabled: {e}"))
+            .ok();
+            app.manage(editor::OpenFileWatcher(open_files));
+            app.manage(capy_core::backups::Backups::new(state_dir().join("backups")));
+            app.manage(std::sync::Arc::new(capy_core::index::FileIndex::default()));
             app.manage(config);
             app.manage(daemon::DaemonClient::new());
             Ok(())
@@ -118,6 +130,16 @@ fn main() {
             files::theme_load,
             files::theme_list,
             files::config_set_key,
+            editor::file_read,
+            editor::file_write,
+            editor::file_version,
+            editor::file_watch,
+            editor::backup_write,
+            editor::backup_read,
+            editor::backup_delete,
+            editor::backup_keys,
+            editor::index_search,
+            editor::index_invalidate,
             terminal::term_spawn,
             terminal::term_attach,
             terminal::term_detach,

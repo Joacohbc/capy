@@ -18,6 +18,7 @@
     recentRuns,
     files = null,
     picker = null,
+    filesOnly = false,
     onCommand,
     onSwitch,
     onRun,
@@ -33,7 +34,7 @@
   let list;
   let fileRequest = 0;
 
-  const parsed = $derived(picker ? { mode: "pick", query: text } : detectMode(text));
+  const parsed = $derived(picker ? { mode: "pick", query: text } : filesOnly ? { mode: "files", query: text } : detectMode(text));
 
   const results = $derived.by(() => {
     const { mode, query } = parsed;
@@ -111,7 +112,7 @@
   <div class="palette" onmousedown={(e) => e.stopPropagation()}>
     <div class="head">
       <span class="mode">{MODES[parsed.mode]}</span>
-      <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder={picker?.placeholder ?? "Comando · @ cambiar · > ejecutar · / ruta"} />
+      <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder={picker?.placeholder ?? (filesOnly ? "Buscar archivo por nombre, o pegar una ruta" : "Comando · @ cambiar · > ejecutar · / ruta")} />
     </div>
     {#if parsed.mode === "switch"}
       <div class="chips">

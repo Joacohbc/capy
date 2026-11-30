@@ -159,6 +159,25 @@ scenario_terminals() {
   gate "PSS per extra terminal (MB)" "$per" "<=" 3
 }
 
+scenario_editor() {
+  local file="$OUT/big.rs"
+  awk 'BEGIN { for (i = 1; i <= 50000; i++) printf "fn function_%d(value: u64) -> u64 { value * %d + 1 } // line %d\n", i, i, i }' >"$file"
+  idle_pss_with 1
+  local base=$IDLE_PSS log="$OUT/editor.log"
+  reset_state
+  launch "$log" CAPY_BENCH_OPEN="$file"
+  wait_for_mark "$log" editor-ready
+  sleep 6
+  local pids
+  read -ra pids <<<"$(capy_pids "$APP_PID")"
+  local pss delta
+  pss=$(mem_mb Pss "${pids[@]}")
+  delta=$((pss - base))
+  echo "editor: base=${base}MB with_50k_lines=${pss}MB delta=${delta}MB" | tee -a "$OUT/report.txt"
+  gate "Editor 50k lines (MB)" "$delta" "<=" 60
+  stop_app
+}
+
 scenario_flood() {
   local log="$OUT/flood.log" done_file="$OUT/flood.ms" go_file="$OUT/flood.go"
   reset_state
@@ -242,7 +261,7 @@ main() {
   printf '| Gate | Valor | Límite | |\n|---|---|---|---|\n' >"$OUT/gates.md"
 
   local scenarios=("$@")
-  ((${#scenarios[@]})) || scenarios=(startup idle terminals flood latency reattach)
+  ((${#scenarios[@]})) || scenarios=(startup idle terminals editor flood latency reattach)
   for s in "${scenarios[@]}"; do
     "scenario_$s"
   done

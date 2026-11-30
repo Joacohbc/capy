@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoDir, findPanel, neighbor, panel, panels, rects, remove, resize, sanitize, split, swap } from "./model.js";
+import { autoDir, findPanel, neighbor, panel, panels, rects, remove, replacePanel, resize, sanitize, split, swap } from "./model.js";
 
 function threeWay() {
   // [ A | [ B / C ] ]
@@ -84,5 +84,15 @@ describe("sanitize", () => {
     expect(clamped.ratio).toBe(0.9);
     expect(sanitize(null)).toBeNull();
     expect(findPanel(clamped, good.id)).toEqual(good);
+  });
+});
+
+describe("replacePanel", () => {
+  it("swaps a panel in place keeping the split", () => {
+    const { tree, b } = threeWay();
+    const editor = panel("editor", { path: "/x" });
+    const next = replacePanel(tree, b.id, editor);
+    expect(next.b.a).toBe(editor);
+    expect(findPanel(next, b.id)).toBeNull();
   });
 });

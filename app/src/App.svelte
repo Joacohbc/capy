@@ -8,7 +8,7 @@
   import TabBar from "./layout/TabBar.svelte";
   import { CommandRegistry } from "./commands/registry.js";
   import { chordFromEvent, Keymap, parseKeysJson } from "./keymap/keymap.js";
-  import { autoDir, findPanel, neighbor, panels, resize, swap } from "./layout/model.js";
+  import { autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "./layout/model.js";
   import * as W from "./layout/workspace.js";
   import { benchConfig, mark } from "./lib/bench.js";
   import Palette from "./palette/Palette.svelte";
@@ -18,6 +18,10 @@
   import { loadIcons, setLightIcons } from "./icons/icons.js";
   import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
   import { applySettings, parseSettings } from "./lib/settings.js";
+  import { fileName, stateCache } from "./editor/session.js";
+  import Confirm from "./lib/Confirm.svelte";
+  import { fileSource } from "./palette/files.js";
+  import { relativeTo } from "./explorer/tree.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -44,6 +48,13 @@
   let iconsReady = $state(false);
   let explorer = $state();
   let themeLabel = $state(null);
+  let tokenColors = $state([]);
+  let dirtyPanels = $state({});
+  let editorRefs = {};
+  let confirmDialog = $state(null);
+  // CodeMirror is loaded on first use so startup only pays for the terminal UI.
+  let editorModule = null;
+  const loadEditor = () => (editorModule ??= import("./editor/EditorPanel.svelte"));
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
@@ -78,19 +89,73 @@
     setWs(W.splitFocused(ws, W.terminalPanel(cwd), autoDir(layout.panelRect(tab.focus))));
   }
 
-  function openFile(path) {
-    notice = `El editor llega en S5: ${path}`;
+  function allPanels() {
+    return ws.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree).map((p) => ({ space: s, tab: t, panel: p }))));
   }
 
-  function closePanel(panelId) {
+  function openFile(path) {
+    const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === "editor" && p.state.path === path);
+    if (inSpace) {
+      const next = W.selectTab(ws, inSpace.tab.id);
+      setWs(W.updateTab(next, (t) => ({ ...t, focus: inSpace.panel.id, zoom: false })));
+      focusTick++;
+      return;
+    }
+    const editor = makePanel("editor", { path });
+    const reusable = panels(tab.tree).find((p) => p.kind === "editor" && !dirtyPanels[p.id]);
+    if (reusable) {
+      stateCache.drop(reusable.id);
+      setTab((t) => ({ ...t, tree: replacePanel(t.tree, reusable.id, editor), focus: editor.id }));
+      return;
+    }
+    setWs(W.splitFocused(ws, editor, autoDir(layout.panelRect(tab.focus))));
+  }
+
+  function forgetEditor(p) {
+    if (p.kind !== "editor") return;
+    editorRefs[p.id]?.discard();
+    invoke("backup_delete", { key: p.id });
+    stateCache.drop(p.id);
+    const { [p.id]: _, ...rest } = dirtyPanels;
+    dirtyPanels = rest;
+  }
+
+  function confirmDiscard(dirty, onDiscard, onSave = null) {
+    const names = dirty.map((p) => fileName(p.state.path));
+    confirmDialog = {
+      message: dirty.length === 1 ? `«${names[0]}» tiene cambios sin guardar` : `${dirty.length} archivos tienen cambios sin guardar`,
+      detail: dirty.length > 1 ? names.join("\n") : "",
+      action: "Descartar cambios",
+      secondary: onSave ? { label: "Guardar", run: () => { confirmDialog = null; onSave(); } } : null,
+      run: onDiscard,
+    };
+  }
+
+  function closePanel(panelId, force = false) {
     const p = findPanel(tab.tree, panelId);
-    if (p) killPanels(p);
+    if (!p) return;
+    if (!force && p.kind === "editor" && dirtyPanels[p.id]) {
+      confirmDiscard([p], () => closePanel(panelId, true), async () => {
+        await editorRefs[p.id]?.saveNow();
+        if (!dirtyPanels[p.id]) closePanel(panelId, true);
+      });
+      return;
+    }
+    killPanels(p);
+    forgetEditor(p);
     setWs(W.closePanel(ws, panelId).ws);
   }
 
-  function closeTab(tabId) {
+  function closeTab(tabId, force = false) {
     const t = space.tabs.find((x) => x.id === tabId);
-    if (t) killPanels(t.tree);
+    if (!t) return;
+    const dirty = panels(t.tree).filter((p) => p.kind === "editor" && (dirtyPanels[p.id] || stateCache.isDirty(p.id)));
+    if (!force && dirty.length) {
+      confirmDiscard(dirty, () => closeTab(tabId, true));
+      return;
+    }
+    killPanels(t.tree);
+    panels(t.tree).forEach(forgetEditor);
     setWs(W.closeTab(ws, tabId));
   }
 
@@ -136,11 +201,15 @@
     if (!settings.theme) {
       applyThemeVars({});
       setLightIcons(false);
+      tokenColors = [];
+      document.documentElement.dataset.light = "";
       themeLabel = null;
     } else {
       try {
         const theme = await invoke("theme_load", { value: settings.theme });
         const { vars, light } = themeToCss(theme);
+        tokenColors = theme.tokenColors ?? [];
+        document.documentElement.dataset.light = light ? "1" : "";
         applyThemeVars(vars);
         setLightIcons(light);
         themeLabel = theme.name ?? settings.theme;
@@ -190,6 +259,13 @@
     commands.register("palette.open", "Paleta: comandos", () => openPalette(""));
     commands.register("palette.switch", "Paleta: cambiar de espacio o pestaña", () => openPalette("@"));
     commands.register("palette.run", "Paleta: ejecutar comando", () => openPalette(">"));
+    commands.register("palette.files", "Ir a archivo…", () => (palette = palette?.filesOnly ? null : { initial: "", filesOnly: true }));
+    commands.register("editor.save", "Archivo: guardar", () => editorRefs[tab.focus]?.saveNow());
+    commands.register("editor.saveAll", "Archivo: guardar todos", () => Object.entries(editorRefs).forEach(([id, ref]) => dirtyPanels[id] && ref?.saveNow()));
+    commands.register("editor.revealInExplorer", "Archivo: mostrar en el explorador", () => {
+      const p = findPanel(tab.tree, tab.focus);
+      if (p?.kind === "editor") explorer?.reveal(p.state.path);
+    });
     commands.register("sidebar.left.toggle", "Sidebar: mostrar/ocultar explorador", () => saveUi({ ...ui, left: { ...ui.left, open: !ui.left.open } }));
     commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
@@ -237,7 +313,7 @@
   }
 
   function onKeyDown(e) {
-    if (e.isComposing) return;
+    if (e.isComposing || confirmDialog) return;
     const command = keymap.resolve(chordFromEvent(e), keyContext());
     if (palette && !command?.startsWith("palette.")) return;
     if (command && commands.run(command)) {
@@ -280,12 +356,18 @@
 
   function labelFor(t) {
     const focused = findPanel(t.tree, t.focus);
+    if (focused?.kind === "editor") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     const title = focused && titles[focused.id];
     if (t.title) return t.title;
     if (title) return title;
     const cwd = focused?.state.cwd ?? "";
     return cwd.split("/").filter(Boolean).pop() ?? "~";
   }
+
+  const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => p.kind === "editor").map(({ panel: p }) => p.state.path))].sort().join("\n") : "");
+  $effect(() => {
+    invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [] });
+  });
 
   $effect(() => {
     if (!tab) return;
@@ -325,6 +407,9 @@
       if (event.payload === "aliases") loadAliases();
       if (event.payload === "settings") loadSettings();
     });
+    const live = new Set(allPanels().map(({ panel: p }) => p.id));
+    for (const key of await invoke("backup_keys").catch(() => [])) if (!live.has(key)) invoke("backup_delete", { key });
+    if (bench.open) openFile(bench.open);
     mark("ready");
   });
 
@@ -386,6 +471,25 @@
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
                 onClosed={() => closePanel(p.id)}
               />
+            {:else if p.kind === "editor"}
+              {#await loadEditor() then { default: EditorPanel }}
+              <EditorPanel
+                bind:this={editorRefs[p.id]}
+                panelId={p.id}
+                path={p.state.path}
+                relativePath={relativeTo(space.cwd, p.state.path)}
+                viewState={p.state.view ?? null}
+                focused={p.id === tab.focus}
+                {focusTick}
+                {themeTick}
+                {tokenColors}
+                {settings}
+                onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
+                onViewState={(v) => patchPanelState(p.id, { view: v })}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
+              />
+              {/await}
             {/if}
           {/snippet}
         </LayoutView>
@@ -398,6 +502,16 @@
           <Palette
             initial={palette.initial}
             picker={palette.picker ?? null}
+            filesOnly={palette.filesOnly ?? false}
+            files={fileSource(space.cwd, home)}
+            onOpenFile={async (item) => {
+              if (item.kind === "dir") return setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd: item.path, name: fileName(item.path), explorer: [] })));
+              if (item.kind === "create") {
+                const { dir, prefix } = { dir: item.path.slice(0, item.path.lastIndexOf("/")) || "/", prefix: item.path.split("/").pop() };
+                try { await invoke("fs_create", { parent: dir, relative: prefix, dir: false }); } catch (e) { notice = String(e); return; }
+              }
+              openFile(item.path);
+            }}
             commands={commands.list().filter((c) => !c.id.startsWith("pane.resize.") && c.id !== "pane.resizeMode.exit")}
             commandMru={paletteState.commandMru}
             chordFor={(id) => keymap.chordFor(id)}
@@ -411,6 +525,16 @@
             onClose={() => { palette = null; focusTick++; }}
           />
         {/key}
+      {/if}
+      {#if confirmDialog}
+        <Confirm
+          message={confirmDialog.message}
+          detail={confirmDialog.detail}
+          action={confirmDialog.action}
+          secondary={confirmDialog.secondary}
+          onConfirm={() => { const c = confirmDialog; confirmDialog = null; c.run(); }}
+          onCancel={() => { confirmDialog = null; focusTick++; }}
+        />
       {/if}
       {#if notice}
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>
