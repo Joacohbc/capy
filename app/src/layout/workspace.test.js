@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { panels } from "./model.js";
+import {
+  activeSpace, activeTab, addSpace, addTab, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
+  gotoTab, movePanelToTab, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
+} from "./workspace.js";
+
+const base = () => emptyWorkspace("/home/u");
+
+describe("tabs", () => {
+  it("adds after the active tab and focuses it", () => {
+    let ws = base();
+    const first = activeTab(ws).id;
+    ws = addTab(ws, newTab("/a"));
+    ws = selectTab(ws, first);
+    const third = newTab("/b");
+    ws = addTab(ws, third);
+    expect(activeSpace(ws).tabs.map((t) => t.id)[1]).toBe(third.id);
+    expect(activeTab(ws).id).toBe(third.id);
+  });
+
+  it("closing goes to the most recently used tab and can be reopened without sessions", () => {
+    let ws = base();
+    const a = activeTab(ws).id;
+    ws = addTab(ws, newTab("/b"));
+    const b = activeTab(ws).id;
+    ws = addTab(ws, newTab("/c"));
+    ws = selectTab(ws, a);
+    ws = selectTab(ws, activeSpace(ws).tabs[2].id);
+    ws = closeTab(ws, activeTab(ws).id);
+    expect(activeTab(ws).id).toBe(a);
+    ws = reopenTab(ws);
+    expect(activeSpace(ws).tabs).toHaveLength(3);
+    expect(panels(activeTab(ws).tree)[0].state.sessionId).toBeNull();
+    expect(activeSpace(ws).tabs.some((t) => t.id === b)).toBe(true);
+  });
+
+  it("closing the last tab leaves a fresh one", () => {
+    let ws = base();
+    ws = closeTab(ws, activeTab(ws).id);
+    expect(activeSpace(ws).tabs).toHaveLength(1);
+    expect(ws.closedTabs).toHaveLength(1);
+  });
+
+  it("cycles by recent use and jumps by number", () => {
+    let ws = base();
+    const a = activeTab(ws).id;
+    ws = addTab(ws, newTab("/b"));
+    const b = activeTab(ws).id;
+    ws = addTab(ws, newTab("/c"));
+    expect(activeTab(cycleMru(ws, 1)).id).toBe(b);
+    expect(activeTab(gotoTab(ws, 1)).id).toBe(a);
+    expect(activeTab(gotoTab(ws, 9)).id).toBe(activeSpace(ws).tabs[2].id);
+  });
+});
+
+describe("panels", () => {
+  it("splits, zoom resets, and closing the last panel closes the tab", () => {
+    let ws = base();
+    ws = { ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => ({ ...t, zoom: true })) })) };
+    const p = terminalPanel("/x");
+    ws = splitFocused(ws, p, "row");
+    expect(activeTab(ws).focus).toBe(p.id);
+    expect(activeTab(ws).zoom).toBe(false);
+    let result = closePanel(ws, p.id);
+    expect(result.tabClosed).toBe(false);
+    result = closePanel(result.ws, activeTab(result.ws).focus);
+    expect(result.tabClosed).toBe(true);
+  });
+
+  it("moves a panel to another tab", () => {
+    let ws = base();
+    const p = terminalPanel("/x");
+    ws = splitFocused(ws, p, "row");
+    const source = activeTab(ws).id;
+    ws = addTab(ws, newTab("/y"));
+    const target = activeTab(ws).id;
+    ws = selectTab(ws, source);
+    ws = movePanelToTab(ws, p.id, target);
+    expect(activeTab(ws).id).toBe(target);
+    expect(panels(activeTab(ws).tree).map((x) => x.id)).toContain(p.id);
+    expect(panels(activeSpace(ws).tabs.find((t) => t.id === source).tree)).toHaveLength(1);
+  });
+});
+
+describe("spaces and persistence", () => {
+  it("adds and cycles spaces", () => {
+    let ws = addSpace(base(), "work", "/w");
+    expect(activeSpace(ws).name).toBe("work");
+    expect(activeSpace(cycleSpace(ws, 1)).name).toBe("main");
+  });
+
+  it("round-trips and survives corrupt input", () => {
+    const ws = splitFocused(base(), terminalPanel("/x"), "column");
+    expect(deserialize(serialize(ws), "/h")).toEqual(ws);
+    expect(activeSpace(deserialize("{nope", "/h")).cwd).toBe("/h");
+    const broken = JSON.parse(serialize(ws));
+    broken.spaces[0].tabs[0].tree.b = { type: "weird" };
+    broken.spaces[0].tabs[0].focus = "missing";
+    const fixed = deserialize(JSON.stringify(broken), "/h");
+    expect(activeTab(fixed).tree.type).toBe("panel");
+    expect(activeTab(fixed).focus).toBe(activeTab(fixed).tree.id);
+  });
+});

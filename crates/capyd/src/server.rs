@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 
-use capy_proto::{read_msg, write_msg, ClientMsg, DaemonMsg, RequestId, SelectKind, SessionId, PROTOCOL_VERSION};
+use capy_proto::{is_decode_error, read_msg, write_msg, ClientMsg, DaemonMsg, RequestId, SelectKind, SessionId, PROTOCOL_VERSION};
 use capy_term::SelectionKind;
 
 use crate::session::{lock, Session};
@@ -95,7 +95,15 @@ impl Hub {
         if self.handshake(&mut input, &tx) {
             lock(&self.clients).insert(client, tx.clone());
             self.touch();
-            while let Ok(msg) = read_msg::<_, ClientMsg>(&mut input) {
+            loop {
+                let msg = match read_msg::<_, ClientMsg>(&mut input) {
+                    Ok(msg) => msg,
+                    Err(e) if is_decode_error(&e) => {
+                        let _ = tx.send(DaemonMsg::Error { req: None, message: format!("unsupported message: {e}") });
+                        continue;
+                    }
+                    Err(_) => break,
+                };
                 self.touch();
                 let target = session_of(&msg);
                 if let Err((req, message)) = self.handle(client, msg, &tx) {
@@ -176,6 +184,10 @@ impl Hub {
                 let mut sessions: Vec<_> = lock(&self.sessions).values().map(|s| s.info()).collect();
                 sessions.sort_by_key(|s| s.id);
                 let _ = tx.send(DaemonMsg::Sessions { req, sessions });
+            }
+            ClientMsg::Cwd { req, id } => {
+                let path = self.session(id).map_err(|e| (Some(req), e))?.cwd();
+                let _ = tx.send(DaemonMsg::Cwd { req, path });
             }
             ClientMsg::Kill { id } => {
                 if let Some(session) = lock(&self.sessions).remove(&id) {

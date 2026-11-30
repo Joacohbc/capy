@@ -47,3 +47,35 @@ El binario queda en `target/release/capy` y corre en el host si tiene `libwebkit
 | Clic / doble clic / triple clic + arrastrar | Seleccionar caracteres / palabras / líneas |
 | Rueda, `Shift+PgUp/PgDn` | Historial (10 000 líneas) |
 | `Shift` + clic | Seleccionar aunque la app capture el mouse (vim, htop) |
+
+## Paneles, pestañas y espacios
+
+Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una terminal nueva parte el panel enfocado por su lado más largo. Todo (espacios, pestañas, splits, tamaños y terminales vivas) se restaura al reabrir.
+
+| Atajo | Acción |
+| --- | --- |
+| `Alt+←↓↑→` / `Alt+Shift+←↓↑→` | Enfocar / intercambiar panel |
+| `Alt+Enter` / `Alt+Shift+Enter` | Nueva terminal / duplicar en la carpeta actual |
+| `Alt+Shift+Backspace` | Cerrar panel |
+| `Alt+\` | Zoom del panel |
+| `Alt+=` | Modo resize: las flechas mueven el borde; `Esc`/`Enter` salen |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Nueva / cerrar / reabrir pestaña |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña por uso reciente |
+| `Ctrl+1..9` | Ir a la pestaña N (`9` = última) |
+| `Ctrl+Shift+N` / `Ctrl+PgUp/PgDn` | Nuevo espacio / cambiar de espacio |
+| `Ctrl+Alt+Shift+K` | Passthrough: todas las teclas van a la terminal |
+
+Los atajos se buscan por **tecla física**, así funcionan igual con teclado US o ES.
+
+### `~/.config/capy/keys.json`
+
+Se recarga al guardar. Cada entrada reemplaza o, con `"-"`, desactiva un atajo:
+
+```json
+{
+  "alt+z": "pane.zoom",
+  "ctrl+w": "-"
+}
+```
+
+También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resizeMode" }] }`. `Ctrl+W` cierra pestaña también dentro de la terminal; si lo usas para borrar palabras en la shell, desactívalo con `"ctrl+w": "-"`.

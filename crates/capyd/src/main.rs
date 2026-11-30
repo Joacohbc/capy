@@ -67,6 +67,7 @@ fn main() {
         }
     };
     let _ = fs::set_permissions(&args.socket, fs::Permissions::from_mode(0o600));
+    let _ = fs::write(dir.join("capyd.pid"), std::process::id().to_string());
     eprintln!("capyd {} listening on {}", env!("CARGO_PKG_VERSION"), args.socket.display());
 
     let hub = Hub::new(args.scrollback);

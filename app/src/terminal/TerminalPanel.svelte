@@ -1,3 +1,8 @@
+<script module>
+  // Bench hooks run in a single terminal even when the layout holds several.
+  let benchClaimed = false;
+</script>
+
 <script>
   import { onMount } from "svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
@@ -16,9 +21,12 @@
     sessionId = null,
     cwd = null,
     argv = null,
+    focused = true,
+    passthrough = false,
     onSession = () => {},
     onTitle = () => {},
     onClosed = () => {},
+    onFocusRequest = () => {},
   } = $props();
 
   let host;
@@ -198,6 +206,7 @@
   const wantsMouse = (e) => renderer.modes & MODE_MOUSE && !e.shiftKey;
 
   function onMouseDown(e) {
+    onFocusRequest();
     input.focus({ preventScroll: true });
     e.preventDefault();
     const cell = cellFromEvent(e);
@@ -276,6 +285,7 @@
   }
 
   let benchFirstFrame = true;
+  let benchOwner = false;
   let benchExpectFound = false;
   async function afterFrame() {
     frameWaiter?.();
@@ -284,10 +294,14 @@
     if (!bench.enabled) return;
     if (benchFirstFrame) {
       benchFirstFrame = false;
+      if (benchClaimed) return;
+      benchClaimed = true;
+      benchOwner = true;
       mark("terminal-ready");
       if (bench.command) setTimeout(() => send(bench.command + "\r"), 300);
       if (bench.latency_samples) setTimeout(() => measureLatency(bench.latency_samples), 800);
     }
+    if (!benchOwner) return;
     if (bench.expect && !benchExpectFound && renderer.text().includes(bench.expect)) {
       benchExpectFound = true;
       mark("expect-found");
@@ -311,11 +325,15 @@
     mark(`latency-p95 ${percentile(results, 95).toFixed(1)}`);
   }
 
+  $effect(() => {
+    if (focused && input && document.activeElement !== input) input.focus({ preventScroll: true });
+  });
+
   onMount(() => {
     renderer = new TerminalRenderer(canvas, terminalPalette());
+    renderer.setFocused(document.activeElement === input);
     const observer = new ResizeObserver(handleResize);
     observer.observe(host);
-    input.focus();
     document.fonts?.ready.then(() => {
       renderer.setPalette(terminalPalette());
       connect();
@@ -343,6 +361,7 @@
   <textarea
     bind:this={input}
     class="input"
+    data-terminal-input
     autocapitalize="off"
     autocomplete="off"
     spellcheck="false"
@@ -353,6 +372,10 @@
     onfocus={() => onFocusChange(true)}
     onblur={() => onFocusChange(false)}
   ></textarea>
+
+  {#if passthrough && focused}
+    <div class="badge">PASSTHROUGH</div>
+  {/if}
 
   {#if scrollOffset > 0}
     <button class="pill" onmousedown={(e) => e.stopPropagation()} onclick={scrollToBottom}>↓ {scrollOffset} líneas arriba</button>
@@ -383,6 +406,7 @@
   .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
   canvas { display: block; }
   .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; caret-color: transparent; pointer-events: none; }
+  .badge { position: absolute; right: 8px; top: 6px; font-size: 10px; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 3px; background: var(--warning); color: #000; pointer-events: none; }
   .pill { position: absolute; right: 12px; bottom: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
   .banner { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: var(--bg-elevated); border-top: 1px solid var(--border); color: var(--fg-muted); }
   .banner.warn { color: var(--warning); }

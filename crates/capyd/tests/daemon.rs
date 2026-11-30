@@ -189,3 +189,27 @@ fn idle_daemon_exits_and_removes_socket() {
     wait_for(|| matches!(daemon.child.try_wait(), Ok(Some(_))), "idle exit");
     assert!(!daemon.socket.exists());
 }
+
+#[test]
+fn cwd_follows_the_shell() {
+    let daemon = start_daemon(60);
+    let mut c = Client::connect(&daemon.socket);
+    c.send(ClientMsg::Spawn { req: 1, spec: spawn_spec("cd /usr && sleep 30") });
+    let id = c.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    let start = Instant::now();
+    loop {
+        c.send(ClientMsg::Cwd { req: 2, id });
+        let path = c.recv_until(|m| match m {
+            DaemonMsg::Cwd { req: 2, path } => Some(path),
+            _ => None,
+        });
+        if path.as_deref() == Some(Path::new("/usr")) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "cwd never became /usr: {path:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

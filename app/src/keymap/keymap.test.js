@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { chordFromEvent, chordLabel, Keymap, normalizeChord, parseKeysJson } from "./keymap.js";
+
+const ev = (code, mods = {}) => ({ code, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
+
+describe("chords", () => {
+  it("uses physical keys so layouts do not matter", () => {
+    expect(chordFromEvent(ev("Backslash", { altKey: true }))).toBe("alt+\\");
+    expect(chordFromEvent(ev("KeyP", { ctrlKey: true, shiftKey: true }))).toBe("ctrl+shift+p");
+    expect(chordFromEvent(ev("Digit3", { ctrlKey: true }))).toBe("ctrl+3");
+    expect(chordFromEvent(ev("ArrowLeft", { altKey: true, shiftKey: true }))).toBe("alt+shift+left");
+    expect(chordFromEvent(ev("ShiftLeft", { shiftKey: true }))).toBeNull();
+  });
+
+  it("normalizes user-written chords", () => {
+    expect(normalizeChord("Shift+Alt+ArrowLeft")).toBe("alt+shift+left");
+    expect(normalizeChord("Control+P")).toBe("ctrl+p");
+    expect(chordLabel("ctrl+shift+p")).toBe("Ctrl+Shift+P");
+  });
+});
+
+describe("Keymap", () => {
+  const km = new Keymap();
+
+  it("resolves default bindings", () => {
+    expect(km.resolve("alt+left")).toBe("pane.focus.left");
+    expect(km.resolve("ctrl+shift+p")).toBe("palette.open");
+  });
+
+  it("leaves Ctrl+P to the shell when a terminal is focused", () => {
+    expect(km.resolve("ctrl+p", { terminalFocus: true })).toBeNull();
+    expect(km.resolve("ctrl+p", { terminalFocus: false })).toBe("palette.files");
+  });
+
+  it("resize mode captures arrows and suspends normal bindings", () => {
+    expect(km.resolve("left", { resizeMode: true })).toBe("pane.resize.left");
+    expect(km.resolve("left", {})).toBeNull();
+    expect(km.resolve("alt+left", { resizeMode: true })).toBeNull();
+  });
+
+  it("passthrough sends everything to the terminal except its own toggle", () => {
+    const ctx = { terminalFocus: true, passthrough: true };
+    expect(km.resolve("alt+left", ctx)).toBeNull();
+    expect(km.resolve("ctrl+alt+shift+k", ctx)).toBe("terminal.togglePassthrough");
+  });
+
+  it("user overrides replace and unbind", () => {
+    const custom = new Keymap(undefined, [
+      { key: "alt+z", command: "pane.zoom" },
+      { key: "ctrl+w", command: "-" },
+    ]);
+    expect(custom.resolve("alt+z")).toBe("pane.zoom");
+    expect(custom.resolve("ctrl+w")).toBeNull();
+    expect(custom.chordFor("pane.zoom")).toBe("alt+\\");
+  });
+
+  it("parses every keys.json shape", () => {
+    expect(parseKeysJson({ "alt+z": "pane.zoom" })).toEqual([{ key: "alt+z", command: "pane.zoom" }]);
+    expect(parseKeysJson({ bindings: [{ key: "a", command: "b" }] })).toHaveLength(1);
+    expect(parseKeysJson(null)).toEqual([]);
+  });
+
+  it("has no conflicts by default", () => {
+    expect(km.conflicts()).toEqual([]);
+  });
+});

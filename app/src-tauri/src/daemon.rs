@@ -172,7 +172,8 @@ fn request_id(msg: &DaemonMsg) -> Option<RequestId> {
         | DaemonMsg::Attached { req, .. }
         | DaemonMsg::Sessions { req, .. }
         | DaemonMsg::Frame { req, .. }
-        | DaemonMsg::SelectionText { req, .. } => Some(*req),
+        | DaemonMsg::SelectionText { req, .. }
+        | DaemonMsg::Cwd { req, .. } => Some(*req),
         DaemonMsg::Error { req, .. } => *req,
         _ => None,
     }

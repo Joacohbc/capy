@@ -19,6 +19,7 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub struct Session {
     pub id: SessionId,
+    pid: Option<u32>,
     info: Mutex<SessionInfo>,
     term: Mutex<Terminal>,
     writer: Mutex<Box<dyn Write + Send>>,
@@ -55,6 +56,7 @@ impl Session {
         }
 
         let child = pty.slave.spawn_command(cmd).map_err(|e| format!("spawn: {e}"))?;
+        let pid = child.process_id();
         drop(pty.slave);
         let reader = pty.master.try_clone_reader().map_err(|e| format!("reader: {e}"))?;
         let writer = pty.master.take_writer().map_err(|e| format!("writer: {e}"))?;
@@ -72,6 +74,7 @@ impl Session {
         };
         let session = Arc::new(Session {
             id,
+            pid,
             info: Mutex::new(info),
             term: Mutex::new(Terminal::new(Size { cols: size.cols, rows: size.rows }, scrollback)),
             writer: Mutex::new(writer),
@@ -222,6 +225,12 @@ impl Session {
         };
         self.notified.store(false, Ordering::Release);
         bytes
+    }
+
+    /// The shell's live working directory (follows `cd`), falling back to the spawn directory.
+    pub fn cwd(&self) -> Option<std::path::PathBuf> {
+        let live = self.pid.and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok());
+        live.or_else(|| lock(&self.info).cwd.clone())
     }
 
     pub fn kill(&self) {

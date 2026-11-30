@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Bumped on any incompatible change; the UI refuses to talk to a daemon with another value.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 pub type SessionId = u64;
@@ -48,6 +48,8 @@ pub enum ClientMsg {
     SelectionText { req: RequestId, id: SessionId },
     List { req: RequestId },
     Kill { id: SessionId },
+    /// Current working directory of the session's shell.
+    Cwd { req: RequestId, id: SessionId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +73,7 @@ pub enum DaemonMsg {
     Sessions { req: RequestId, sessions: Vec<SessionInfo> },
     Frame { req: RequestId, id: SessionId, bytes: Vec<u8> },
     SelectionText { req: RequestId, text: Option<String> },
+    Cwd { req: RequestId, path: Option<PathBuf> },
     Error { req: Option<RequestId>, message: String },
     Dirty { id: SessionId },
     Exited { id: SessionId, code: Option<i32> },
@@ -97,6 +100,12 @@ pub fn read_msg<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<T> {
     let mut payload = vec![0u8; len];
     r.read_exact(&mut payload)?;
     postcard::from_bytes(&payload).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// True for payloads that were framed correctly but could not be decoded (unknown message from a
+/// newer peer); the connection is still usable.
+pub fn is_decode_error(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::InvalidData && e.get_ref().is_some_and(|inner| inner.is::<postcard::Error>())
 }
 
 /// Default socket: `$XDG_RUNTIME_DIR/capy/capyd.sock`, falling back to `/tmp/capy-<uid>/capyd.sock`.
@@ -144,9 +153,13 @@ mod tests {
     }
 
     #[test]
-    fn garbage_payload_is_a_typed_error() {
+    fn garbage_payload_is_a_recoverable_decode_error() {
         let mut wire = 3u32.to_le_bytes().to_vec();
         wire.extend_from_slice(&[0xff, 0xff, 0xff]);
-        assert!(read_msg::<_, DaemonMsg>(&mut wire.as_slice()).is_err());
+        write_msg(&mut wire, &ClientMsg::List { req: 1 }).unwrap();
+        let mut reader = wire.as_slice();
+        let err = read_msg::<_, DaemonMsg>(&mut reader).unwrap_err();
+        assert!(is_decode_error(&err));
+        assert_eq!(read_msg::<_, ClientMsg>(&mut reader).unwrap(), ClientMsg::List { req: 1 });
     }
 }

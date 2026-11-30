@@ -1,0 +1,192 @@
+// Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
+import { findPanel, newId, panel, panels, remove, sanitize, split } from "./model.js";
+
+export const WORKSPACE_VERSION = 1;
+export const MAX_CLOSED_TABS = 10;
+export const MAX_MRU = 20;
+
+export function terminalPanel(cwd, sessionId = null) {
+  return panel("terminal", { cwd, sessionId });
+}
+
+export function newTab(cwd, title = null) {
+  const first = terminalPanel(cwd);
+  return { id: newId("t"), title, tree: first, focus: first.id, zoom: false };
+}
+
+export function newSpace(name, cwd) {
+  const tab = newTab(cwd);
+  return { id: newId("w"), name, cwd, tabs: [tab], activeTab: tab.id, mru: [tab.id] };
+}
+
+export function emptyWorkspace(home) {
+  const space = newSpace("main", home);
+  return { version: WORKSPACE_VERSION, spaces: [space], activeSpace: space.id, closedTabs: [] };
+}
+
+export const activeSpace = (ws) => ws.spaces.find((s) => s.id === ws.activeSpace) ?? ws.spaces[0];
+export const activeTab = (ws) => {
+  const space = activeSpace(ws);
+  return space.tabs.find((t) => t.id === space.activeTab) ?? space.tabs[0];
+};
+
+function mapSpace(ws, spaceId, fn) {
+  return { ...ws, spaces: ws.spaces.map((s) => (s.id === spaceId ? fn(s) : s)) };
+}
+
+function mapActiveTab(ws, fn) {
+  const space = activeSpace(ws);
+  return mapSpace(ws, space.id, (s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === s.activeTab ? fn(t) : t)) }));
+}
+
+function touchMru(mru, tabId) {
+  return [tabId, ...mru.filter((id) => id !== tabId)].slice(0, MAX_MRU);
+}
+
+export function updateTab(ws, fn) {
+  return mapActiveTab(ws, fn);
+}
+
+export function selectTab(ws, tabId) {
+  const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
+  if (!space) return ws;
+  return { ...mapSpace(ws, space.id, (s) => ({ ...s, activeTab: tabId, mru: touchMru(s.mru, tabId) })), activeSpace: space.id };
+}
+
+export function addTab(ws, tab) {
+  const space = activeSpace(ws);
+  const index = space.tabs.findIndex((t) => t.id === space.activeTab);
+  const withTab = mapSpace(ws, space.id, (s) => {
+    const tabs = [...s.tabs];
+    tabs.splice(index + 1, 0, tab);
+    return { ...s, tabs };
+  });
+  return selectTab(withTab, tab.id);
+}
+
+/** Closes a tab, remembering its layout (without live sessions) for `reopenTab`. */
+export function closeTab(ws, tabId) {
+  const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
+  if (!space) return ws;
+  const tab = space.tabs.find((t) => t.id === tabId);
+  const closed = [{ spaceId: space.id, tab: forgetSessions(tab) }, ...ws.closedTabs].slice(0, MAX_CLOSED_TABS);
+  const remaining = space.tabs.filter((t) => t.id !== tabId);
+  if (remaining.length === 0) {
+    const fresh = newTab(space.cwd);
+    return { ...mapSpace(ws, space.id, (s) => ({ ...s, tabs: [fresh], activeTab: fresh.id, mru: [fresh.id] })), closedTabs: closed };
+  }
+  const mru = space.mru.filter((id) => id !== tabId);
+  const index = space.tabs.findIndex((t) => t.id === tabId);
+  const next = space.activeTab === tabId ? (mru.find((id) => remaining.some((t) => t.id === id)) ?? remaining[Math.max(0, index - 1)].id) : space.activeTab;
+  return { ...mapSpace(ws, space.id, (s) => ({ ...s, tabs: remaining, activeTab: next, mru })), closedTabs: closed };
+}
+
+export function reopenTab(ws) {
+  const [last, ...rest] = ws.closedTabs;
+  if (!last) return ws;
+  const target = ws.spaces.some((s) => s.id === last.spaceId) ? last.spaceId : activeSpace(ws).id;
+  return addTab({ ...ws, activeSpace: target, closedTabs: rest }, last.tab);
+}
+
+function forgetSessions(tab) {
+  const strip = (node) =>
+    node.type === "panel"
+      ? { ...node, state: { ...node.state, sessionId: null } }
+      : { ...node, a: strip(node.a), b: strip(node.b) };
+  return { ...tab, tree: strip(tab.tree) };
+}
+
+export function cycleMru(ws, step) {
+  const space = activeSpace(ws);
+  const order = space.mru.filter((id) => space.tabs.some((t) => t.id === id));
+  for (const t of space.tabs) if (!order.includes(t.id)) order.push(t.id);
+  if (order.length < 2) return ws;
+  const pos = order.indexOf(space.activeTab);
+  const next = order[(pos + step + order.length) % order.length];
+  return mapSpace(ws, space.id, (s) => ({ ...s, activeTab: next }));
+}
+
+export function gotoTab(ws, n) {
+  const tabs = activeSpace(ws).tabs;
+  const tab = n >= 9 ? tabs[tabs.length - 1] : tabs[n - 1];
+  return tab ? selectTab(ws, tab.id) : ws;
+}
+
+export function addSpace(ws, name, cwd) {
+  const space = newSpace(name, cwd);
+  return { ...ws, spaces: [...ws.spaces, space], activeSpace: space.id };
+}
+
+export function cycleSpace(ws, step) {
+  const i = ws.spaces.findIndex((s) => s.id === ws.activeSpace);
+  const next = ws.spaces[(i + step + ws.spaces.length) % ws.spaces.length];
+  return { ...ws, activeSpace: next.id };
+}
+
+/** Inserts `newPanel` next to the focused panel and focuses it. */
+export function splitFocused(ws, newPanel, dir) {
+  return mapActiveTab(ws, (t) => ({ ...t, tree: split(t.tree, t.focus, newPanel, dir), focus: newPanel.id, zoom: false }));
+}
+
+/** Removes a panel from the active tab. Returns `{ ws, tabClosed }`; closing the last panel closes the tab. */
+export function closePanel(ws, panelId) {
+  const tab = activeTab(ws);
+  const tree = remove(tab.tree, panelId);
+  if (!tree) return { ws: closeTab(ws, tab.id), tabClosed: true };
+  const focus = tab.focus === panelId || !findPanel(tree, tab.focus) ? panels(tree)[0].id : tab.focus;
+  return { ws: mapActiveTab(ws, (t) => ({ ...t, tree, focus, zoom: false })), tabClosed: false };
+}
+
+/** Moves a panel into another tab of the same space (split along `dir` next to that tab's focus). */
+export function movePanelToTab(ws, panelId, targetTabId, dir = "row") {
+  const source = activeTab(ws);
+  const moving = findPanel(source.tree, panelId);
+  if (!moving || source.id === targetTabId) return ws;
+  const space = activeSpace(ws);
+  if (!space.tabs.some((t) => t.id === targetTabId)) return ws;
+  const rest = remove(source.tree, panelId);
+  const tabs = space.tabs
+    .map((t) => {
+      if (t.id === targetTabId) return { ...t, tree: split(t.tree, t.focus, moving, dir), focus: moving.id, zoom: false };
+      if (t.id === source.id) return rest ? { ...t, tree: rest, focus: panels(rest)[0].id, zoom: false } : null;
+      return t;
+    })
+    .filter(Boolean);
+  const moved = mapSpace(ws, space.id, (s) => ({ ...s, tabs, mru: s.mru.filter((id) => tabs.some((t) => t.id === id)) }));
+  return selectTab(moved, targetTabId);
+}
+
+export function serialize(ws) {
+  return JSON.stringify(ws);
+}
+
+/** Parses a saved workspace; anything malformed falls back to an empty one rooted at `home`. */
+export function deserialize(json, home) {
+  let raw;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return emptyWorkspace(home);
+  }
+  if (!raw || raw.version !== WORKSPACE_VERSION || !Array.isArray(raw.spaces)) return emptyWorkspace(home);
+  const spaces = raw.spaces
+    .map((s) => {
+      const tabs = (Array.isArray(s.tabs) ? s.tabs : [])
+        .map((t) => {
+          const tree = sanitize(t.tree);
+          if (!tree) return null;
+          const focus = findPanel(tree, t.focus) ? t.focus : panels(tree)[0].id;
+          return { id: String(t.id ?? newId("t")), title: t.title ?? null, tree, focus, zoom: Boolean(t.zoom) };
+        })
+        .filter(Boolean);
+      if (!tabs.length) return null;
+      const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
+      const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
+      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, tabs, activeTab, mru };
+    })
+    .filter(Boolean);
+  if (!spaces.length) return emptyWorkspace(home);
+  const active = spaces.some((s) => s.id === raw.activeSpace) ? raw.activeSpace : spaces[0].id;
+  const closedTabs = (Array.isArray(raw.closedTabs) ? raw.closedTabs : []).slice(0, MAX_CLOSED_TABS);
+  return { version: WORKSPACE_VERSION, spaces, activeSpace: active, closedTabs };
+}

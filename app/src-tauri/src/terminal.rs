@@ -104,3 +104,11 @@ pub fn term_list(daemon: Daemon) -> Result<Vec<SessionInfo>, String> {
         other => Err(format!("unexpected reply: {other:?}")),
     }
 }
+
+#[tauri::command]
+pub fn term_cwd(id: SessionId, daemon: Daemon) -> Result<Option<String>, String> {
+    match daemon.request(|req| ClientMsg::Cwd { req, id })? {
+        DaemonMsg::Cwd { path, .. } => Ok(path.map(|p| p.to_string_lossy().into_owned())),
+        other => Err(format!("unexpected reply: {other:?}")),
+    }
+}

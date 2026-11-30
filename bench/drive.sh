@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Launches capy under Xvfb, sends a sequence of xdotool actions and captures a screenshot.
+# Usage: bench/drive.sh <output.png> <action>...   actions: key:<chord> | type:<text> | sleep:<s> | restart
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="${CAPY_BIN:-$ROOT/target/release/capy}"
+OUT_PNG=$1
+shift
+
+pgrep -x Xvfb >/dev/null || { Xvfb :99 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & sleep 1; }
+export DISPLAY=:99
+
+LOG=$(mktemp)
+start() {
+  : >"$LOG"
+  env LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 CAPY_BENCH=1 "$BIN" >"$LOG" 2>&1 &
+  APP=$!
+  for _ in $(seq 1 200); do grep -q "^mark terminal-ready$" "$LOG" && break; sleep 0.1; done
+  sleep 0.8
+  xdotool search --sync --pid "$APP" --class capy windowactivate --sync 2>/dev/null || true
+}
+stop() {
+  kill "$APP" 2>/dev/null || true
+  wait "$APP" 2>/dev/null || true
+}
+
+start
+for action in "$@"; do
+  case $action in
+    key:*) xdotool key --clearmodifiers "${action#key:}"; sleep 0.35 ;;
+    type:*) xdotool type --delay 15 "${action#type:}"; sleep 0.2 ;;
+    sleep:*) sleep "${action#sleep:}" ;;
+    restart) sleep 1; stop; sleep 0.5; start ;;
+  esac
+done
+sleep "${SHOT_DELAY:-1}"
+mkdir -p "$(dirname "$OUT_PNG")"
+xwd -root -silent | xwdtopnm 2>/dev/null | pnmtopng >"$OUT_PNG"
+stop
+grep -v '^mark ' "$LOG" | head -20 || true
+rm -f "$LOG"

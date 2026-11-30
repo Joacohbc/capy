@@ -122,18 +122,41 @@ scenario_idle() {
   reset_state
   launch "$log"
   wait_for_mark "$log" terminal-ready
-  sleep 4
+  sleep 8
   local pids t0 t1 pss cpu
   read -ra pids <<<"$(capy_pids "$APP_PID")"
   t0=$(cpu_ticks "${pids[@]}")
-  sleep 10
+  sleep 20
   t1=$(cpu_ticks "${pids[@]}")
   pss=$(mem_mb Pss "${pids[@]}")
-  cpu=$(awk -v d=$((t1 - t0)) -v hz="$CLK_TCK" 'BEGIN { printf "%.2f", d / hz / 10 * 100 }')
+  cpu=$(awk -v d=$((t1 - t0)) -v hz="$CLK_TCK" 'BEGIN { printf "%.2f", d / hz / 20 * 100 }')
   echo "idle: pss=${pss}MB cpu=${cpu}% $(breakdown "${pids[@]}")" | tee -a "$OUT/report.txt"
   gate "Idle PSS (MB)" "$pss" "<=" "${CAPY_BUDGET_IDLE_MB:-250}"
   gate "Idle CPU (%)" "$cpu" "<=" 0.5
   stop_app
+}
+
+idle_pss_with() {
+  local terminals=$1 log="$OUT/terminals-$1.log"
+  reset_state
+  launch "$log" CAPY_BENCH_TERMINALS="$terminals"
+  wait_for_mark "$log" terminal-ready
+  sleep 6
+  local pids
+  read -ra pids <<<"$(capy_pids "$APP_PID")"
+  IDLE_PSS=$(mem_mb Pss "${pids[@]}")
+  stop_app
+}
+
+scenario_terminals() {
+  idle_pss_with 1
+  local one=$IDLE_PSS
+  idle_pss_with 8
+  local eight=$IDLE_PSS
+  local per
+  per=$(awk -v a="$one" -v b="$eight" 'BEGIN { printf "%.1f", (b - a) / 7 }')
+  echo "terminals: 1=${one}MB 8=${eight}MB per_terminal=${per}MB" | tee -a "$OUT/report.txt"
+  gate "PSS per extra terminal (MB)" "$per" "<=" 3
 }
 
 scenario_flood() {
@@ -219,7 +242,7 @@ main() {
   printf '| Gate | Valor | Límite | |\n|---|---|---|---|\n' >"$OUT/gates.md"
 
   local scenarios=("$@")
-  ((${#scenarios[@]})) || scenarios=(startup idle flood latency reattach)
+  ((${#scenarios[@]})) || scenarios=(startup idle terminals flood latency reattach)
   for s in "${scenarios[@]}"; do
     "scenario_$s"
   done

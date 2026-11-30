@@ -1,0 +1,114 @@
+//! User configuration under `$XDG_CONFIG_HOME/capy` (default `~/.config/capy`), hot-reloaded.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+
+/// Documents the UI may read; anything else is rejected to keep the surface small.
+pub const DOCUMENTS: &[&str] = &["settings", "keys", "aliases", "agents"];
+const DEBOUNCE: Duration = Duration::from_millis(150);
+
+pub fn config_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join("capy")
+}
+
+pub struct ConfigStore {
+    dir: PathBuf,
+}
+
+impl ConfigStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn read(&self, name: &str) -> Result<Option<String>, String> {
+        if !DOCUMENTS.contains(&name) {
+            return Err(format!("unknown config document: {name}"));
+        }
+        match std::fs::read_to_string(self.dir.join(format!("{name}.json"))) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Calls `on_change(document)` (debounced) whenever a known document changes on disk.
+    pub fn watch(&self, on_change: impl Fn(&str) + Send + 'static) -> notify::Result<RecommendedWatcher> {
+        std::fs::create_dir_all(&self.dir)?;
+        let (tx, rx) = mpsc::channel::<String>();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(event) = res else { return };
+            for path in event.paths {
+                let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                let is_json = path.extension().is_some_and(|e| e == "json");
+                if is_json && DOCUMENTS.contains(&name) {
+                    let _ = tx.send(name.to_string());
+                }
+            }
+        })?;
+        watcher.watch(&self.dir, RecursiveMode::NonRecursive)?;
+        std::thread::spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut changed = vec![first];
+                while let Ok(more) = rx.recv_timeout(DEBOUNCE) {
+                    changed.push(more);
+                }
+                changed.sort();
+                changed.dedup();
+                for name in changed {
+                    on_change(&name);
+                }
+            }
+        });
+        Ok(watcher)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("capy-config-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn reads_known_documents_only() {
+        let dir = temp_dir("read");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keys.json"), "{}").unwrap();
+        let store = ConfigStore::new(dir.clone());
+        assert_eq!(store.read("keys").unwrap().as_deref(), Some("{}"));
+        assert_eq!(store.read("settings").unwrap(), None);
+        assert!(store.read("../etc/passwd").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn watch_reports_changes_debounced() {
+        let dir = temp_dir("watch");
+        let store = ConfigStore::new(dir.clone());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let _watcher = store.watch(move |name| sink.lock().unwrap().push(name.to_string())).unwrap();
+        std::fs::write(dir.join("keys.json"), "{}").unwrap();
+        std::fs::write(dir.join("keys.json"), "{\"a\":1}").unwrap();
+        std::fs::write(dir.join("ignored.txt"), "x").unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(*seen.lock().unwrap(), vec!["keys".to_string()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

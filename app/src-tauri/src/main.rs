@@ -2,9 +2,10 @@ mod daemon;
 mod platform;
 mod terminal;
 
+use capy_core::config::{config_dir, ConfigStore};
 use capy_core::state::{state_dir, StateStore};
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
 struct AppInfo {
@@ -19,6 +20,7 @@ struct BenchConfig {
     command: Option<String>,
     expect: Option<String>,
     latency_samples: u32,
+    terminals: u32,
 }
 
 #[tauri::command]
@@ -38,6 +40,7 @@ fn bench_config() -> BenchConfig {
         command: var("CAPY_BENCH_CMD"),
         expect: var("CAPY_BENCH_EXPECT"),
         latency_samples: var("CAPY_BENCH_LATENCY").and_then(|v| v.parse().ok()).unwrap_or(0),
+        terminals: var("CAPY_BENCH_TERMINALS").and_then(|v| v.parse().ok()).unwrap_or(1),
     }
 }
 
@@ -58,12 +61,35 @@ fn state_save(name: String, json: String, store: State<StateStore>) -> Result<()
     store.save(&name, &json).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn config_read(name: String, store: State<ConfigStore>) -> Result<Option<String>, String> {
+    store.read(&name)
+}
+
+#[tauri::command]
+fn config_dir_path(store: State<ConfigStore>) -> String {
+    store.dir().to_string_lossy().into_owned()
+}
+
+/// Keeps the file watcher alive for the whole app lifetime.
+struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
+
 fn main() {
     platform::configure_webkit();
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             app.manage(StateStore::new(state_dir()));
+            let config = ConfigStore::new(config_dir());
+            let handle = app.handle().clone();
+            let watcher = config
+                .watch(move |name| {
+                    let _ = handle.emit("config-changed", name);
+                })
+                .map_err(|e| eprintln!("capy: config hot reload disabled: {e}"))
+                .ok();
+            app.manage(ConfigWatcher(watcher));
+            app.manage(config);
             app.manage(daemon::DaemonClient::new());
             Ok(())
         })
@@ -73,6 +99,9 @@ fn main() {
             bench_mark,
             state_load,
             state_save,
+            config_read,
+            config_dir_path,
+            terminal::term_cwd,
             terminal::term_spawn,
             terminal::term_attach,
             terminal::term_detach,
