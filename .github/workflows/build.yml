@@ -1,0 +1,78 @@
+# Builds the frontend and the Rust workspace and runs every test. Called by ci.yml (pull
+# requests) and release.yml (main).
+name: build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to stamp into the binaries (empty keeps the repository's).
+        type: string
+        default: ""
+      upload:
+        description: Upload capy and capyd as a workflow artifact.
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stamp version
+        if: inputs.version != ''
+        run: .github/scripts/set-version.sh "${{ inputs.version }}"
+
+      - name: System libraries (Tauri / WebKitGTK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev pkg-config build-essential file
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Frontend tests
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+
+      - name: Frontend build
+        working-directory: app
+        run: pnpm build
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Rust tests
+        run: cargo test --workspace --release
+
+      - name: Rust build
+        run: cargo build --release
+
+      - name: Package
+        if: inputs.upload
+        run: |
+          name="capy-${{ inputs.version || 'dev' }}-linux-x86_64"
+          mkdir -p "dist/$name"
+          cp target/release/capy target/release/capyd README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.upload
+        with:
+          name: capy-linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error

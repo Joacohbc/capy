@@ -30,6 +30,11 @@ devcontainer-cli agent exec -w -- bench/bench.sh
 
 El binario queda en `target/release/capy` y corre en el host si tiene `libwebkit2gtk-4.1` (Linux Mint 22 / Ubuntu 24.04 ya la traen).
 
+### CI y releases
+
+- **Pull requests** (`.github/workflows/ci.yml`): instala dependencias, corre los tests del frontend (`pnpm test`) y de Rust (`cargo test --workspace`) y compila todo en release.
+- **Push a `main`** (`release.yml`): mismo build y tests; si pasan, publica un release `vX.Y.Z` con `capy` y `capyd` en un `.tar.gz` (más su `sha256`). La versión sale de los commits desde el último tag: `feat` sube el minor, un cambio incompatible (`feat!:` o `BREAKING CHANGE:`) el major (el minor mientras sea 0.x) y el resto el patch. El primer release usa la versión del workspace. La versión se estampa solo en el build de CI, el repo no cambia.
+
 ## Variables de entorno
 
 | Variable | Efecto |
