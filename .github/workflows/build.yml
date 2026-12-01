@@ -1,5 +1,5 @@
 # Builds the frontend and the Rust workspace and runs every test. Called by ci.yml (pull
-# requests) and release.yml (main).
+# requests and main) and release.yml (version tags).
 name: build
 
 on:
@@ -52,6 +52,11 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+
+      - name: Mark release builds
+        if: inputs.version != ''
+        # Only binaries published by CI update themselves (app/src-tauri/src/update.rs).
+        run: echo "CAPY_RELEASE=${{ inputs.version }}" >> "$GITHUB_ENV"
 
       - name: Rust tests
         run: cargo test --workspace --release

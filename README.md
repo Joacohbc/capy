@@ -25,6 +25,8 @@ curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 
 Baja el último release, verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a correrlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta. Necesita `libwebkit2gtk-4.1` (el script avisa si falta).
 
+**Actualizaciones:** los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. Por defecto la instalan solos (mismo reemplazo que `install.sh`) y en la barra de estado aparece «Reiniciar para vX»: reinicia la ventana y las terminales siguen abiertas. Si la versión nueva cambia el protocolo con `capyd`, avisa antes que al reiniciar se cierran las terminales. `"updates.mode"` en `settings.json` (o Ajustes → Actualizaciones): `"notify"` solo avisa, `"off"` no busca. La paleta tiene «capy: buscar actualizaciones». Una compilación local (`cargo build`) nunca se actualiza sola.
+
 ## Desarrollo
 
 Todo se compila y prueba dentro del devcontainer (no se instala nada en el host):
@@ -40,8 +42,8 @@ El binario queda en `target/release/capy` y corre en el host si tiene `libwebkit
 
 ### CI y releases
 
-- **Pull requests** (`.github/workflows/ci.yml`): instala dependencias, corre los tests del frontend (`pnpm test`) y de Rust (`cargo test --workspace`) y compila todo en release.
-- **Push a `main`** (`release.yml`): mismo build y tests; si pasan, publica un release `vX.Y.Z` con `capy` y `capyd` en un `.tar.gz` (más su `sha256`). La versión sale de los commits desde el último tag: `feat` sube el minor, un cambio incompatible (`feat!:` o `BREAKING CHANGE:`) el major (el minor mientras sea 0.x) y el resto el patch. El primer release usa la versión del workspace. La versión se estampa solo en el build de CI, el repo no cambia.
+- **Pull requests y push a `main`** (`.github/workflows/ci.yml`): instala dependencias, corre los tests del frontend (`pnpm test`) y de Rust (`cargo test --workspace`) y compila todo en release. No publica nada.
+- **Tag de versión** (`release.yml`): `git tag v0.3.0 && git push origin v0.3.0` corre el mismo build y tests y, si pasan, publica el release `v0.3.0` con `capy` y `capyd` en un `.tar.gz` (con su `sha256` e íconos). La versión sale del tag y se estampa solo en el build de CI; las notas listan los commits desde el tag anterior.
 
 ## Variables de entorno
 
