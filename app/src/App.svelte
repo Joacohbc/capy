@@ -718,6 +718,7 @@
         onHide={() => commands.run("nav.toggle")}
         onSettings={openSettingsFile}
         onToggleAgents={() => saveUi({ ...ui, nav: { ...ui.nav, agents: !ui.nav.agents } })}
+        onResize={(width) => saveUi({ ...ui, nav: { ...ui.nav, width } })}
       >
         {#snippet agents()}<AgentsView entries={agentEntries} onSelect={selectAgent} />{/snippet}
       </NavSidebar>

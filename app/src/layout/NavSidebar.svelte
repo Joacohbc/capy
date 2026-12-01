@@ -19,8 +19,30 @@
     onHide,
     onSettings,
     onToggleAgents,
+    onResize = () => {},
     agents,
   } = $props();
+
+  const MIN_WIDTH = 160;
+  const MAX_WIDTH = 480;
+  let liveWidth = $state(null);
+
+  function startDrag(e) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = width;
+    const move = (ev) => (liveWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + ev.clientX - startX)));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("dragging-row");
+      if (liveWidth !== null) onResize(liveWidth);
+      liveWidth = null;
+    };
+    document.body.classList.add("dragging-row");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
 
   let menu = $state(null);
   let renaming = $state(null);
@@ -50,7 +72,7 @@
 
 <svelte:window onclick={() => (menu = null)} />
 
-<aside class="nav" style="width:{width}px">
+<aside class="nav" style="width:{liveWidth ?? width}px">
   <header class="brand">
     <img src={logo} alt="" width="18" height="18" />
     <span class="name">capy</span>
@@ -110,6 +132,8 @@
   <footer>
     <button class="settings" onclick={onSettings}><Icon name="settings" size={15} /> Ajustes</button>
   </footer>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="grip" title="Arrastra para cambiar el ancho; doble clic restablece" onmousedown={startDrag} ondblclick={() => onResize(240)}></div>
 </aside>
 
 {#if menu}
@@ -122,10 +146,11 @@
 {/if}
 
 <style>
-  .nav { display: flex; flex-direction: column; flex-shrink: 0; min-height: 0; background: var(--bg-panel); border-right: 1px solid var(--border); }
+  .nav { position: relative; display: flex; flex-direction: column; flex-shrink: 0; min-height: 0; background: var(--bg-panel); border-right: 1px solid var(--border); }
   button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; }
   .brand { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; flex-shrink: 0; }
-  .brand .name { flex: 1; font-weight: 600; }
+  .brand .name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brand button { flex-shrink: 0; }
   .brand button, .section-head > button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--fg-muted); }
   .brand button:hover, .section-head > button:hover { background: var(--bg-hover); color: var(--fg); }
   .section-head { display: flex; align-items: center; gap: 4px; justify-content: space-between; height: 26px; padding: 0 8px 0 12px; font-size: 11px; color: var(--fg-muted); }
@@ -152,6 +177,8 @@
   footer { border-top: 1px solid var(--border); padding: 4px 6px; flex-shrink: 0; margin-top: auto; }
   .settings { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border-radius: 4px; color: var(--fg-muted); }
   .settings:hover { background: var(--bg-hover); color: var(--fg); }
+  .grip { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; z-index: 3; }
+  .grip:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
   .menu { position: fixed; z-index: 20; min-width: 180px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; padding: 4px; display: flex; flex-direction: column; box-shadow: 0 4px 16px rgb(0 0 0 / 0.4); }
   .menu .head { font-size: 11px; color: var(--fg-muted); padding: 2px 8px 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu button { text-align: left; padding: 4px 8px; border-radius: 3px; color: var(--fg); }
