@@ -64,14 +64,21 @@
   const railShown = $derived(liveRail ?? rail);
 
   let liveSpaces = $state(null);
+  const SPACES_MIN = 64;
+  // A collapsed or squeezed section still shows its header row (row height + block padding).
+  const BLOCK_MIN = 36;
+  const sectionsMin = $derived(sections.length * BLOCK_MIN);
   let spacesHost;
 
   function startSectionDrag(e) {
     e.preventDefault();
     const startY = e.clientY;
     const startHeight = spacesHost.getBoundingClientRect().height;
-    const limit = spacesHost.parentElement.getBoundingClientRect().height - 140;
-    const move = (ev) => (liveSpaces = Math.min(limit, Math.max(60, startHeight + ev.clientY - startY)));
+    // Keep every section header on screen: the spaces list may only take what the sections leave free.
+    const nav = spacesHost.parentElement;
+    const footer = nav.querySelector("footer")?.offsetHeight ?? 0;
+    const limit = Math.max(SPACES_MIN, nav.clientHeight - spacesHost.offsetTop - footer - sectionsMin - 8);
+    const move = (ev) => (liveSpaces = Math.min(limit, Math.max(SPACES_MIN, startHeight + ev.clientY - startY)));
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
@@ -215,10 +222,10 @@
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="divider" title="Arrastra para cambiar la altura; doble clic restablece" onmousedown={startSectionDrag} ondblclick={() => onSpacesResize(null)}></div>
-  <div class="sections">
+  <div class="sections" style="min-height:{sectionsMin}px">
     {#each sections as section (section.key)}
       {@const open = isOpen(section.key)}
-      <section class="block">
+      <section class="block" class:open>
         <div class="block-head">
           <button class="toggle" onclick={() => onSectionChange(section.key, { open: !open })}>
             <span class="block-title">{section.title}</span>
@@ -275,7 +282,7 @@
   .section-head { display: flex; align-items: center; gap: 4px; justify-content: space-between; height: 28px; padding: 0 8px 0 14px; font-size: 11px; font-weight: 600; color: var(--fg-muted); }
   .section-head.toggle { justify-content: flex-start; width: 100%; padding-left: 8px; font-weight: 600; color: var(--fg); }
   .section-head.toggle:hover { background: var(--bg-hover); }
-  .spaces { display: flex; flex-direction: column; padding-bottom: 6px; overflow-y: auto; max-height: 45%; flex-shrink: 0; }
+  .spaces { display: flex; flex-direction: column; padding-bottom: 6px; overflow-y: auto; max-height: 45%; flex-shrink: 1; min-height: 64px; }
   .divider { height: 7px; margin: -3px 0; flex-shrink: 0; cursor: row-resize; position: relative; z-index: 2; background: linear-gradient(var(--line), var(--line)) center / calc(100% - 24px) 1px no-repeat; }
   .divider:hover { background: color-mix(in srgb, var(--accent) 50%, transparent); }
   .space { display: flex; align-items: center; gap: 10px; min-height: var(--row-h); margin: 1px 8px; padding: 4px 8px; border-radius: var(--radius-ctl); text-align: left; transition: background var(--ease); }
@@ -290,8 +297,11 @@
   .dot.waiting { background: var(--warning); }
   .dot.done { background: var(--success, #73c991); }
   .rename { margin: 1px 8px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); padding: 5px 6px; font: inherit; outline: none; }
-  .sections { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-  .block { display: flex; flex-direction: column; padding: 2px 0 6px; }
+  /* Open sections give up height first (their bodies scroll), so every header stays visible. */
+  .sections { flex: 1 0 auto; flex-basis: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+  .block { display: flex; flex-direction: column; padding: 2px 0 6px; flex: 0 0 auto; min-height: 36px; }
+  .block.open { flex-shrink: 1; }
+  .block-head, .block > .divider { flex-shrink: 0; }
   .block + .block { border-top: 1px solid var(--line); }
   .block-head { display: flex; align-items: center; gap: 2px; height: var(--row-h); padding-right: 8px; }
   .toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 4px 0 14px; font-size: 11px; font-weight: 600; color: var(--fg-muted); text-align: left; transition: color var(--ease); }
@@ -303,7 +313,7 @@
   .block-actions button { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; border-radius: var(--radius-chip); font-size: 10px; font-weight: 600; color: var(--fg-muted); }
   .block-actions button:hover { background: var(--bg-hover); color: var(--fg); }
   .block-actions button.on { background: var(--bg-selected); color: var(--fg); }
-  .block-body { overflow-y: auto; overflow-x: hidden; max-height: 60vh; }
+  .block-body { overflow-y: auto; overflow-x: hidden; max-height: 60vh; min-height: 0; flex: 0 1 auto; }
   .block-body[style*="height"] { max-height: none; }
   .block-body.compact { max-height: none; overflow: hidden; }
   .nav { container-type: inline-size; }

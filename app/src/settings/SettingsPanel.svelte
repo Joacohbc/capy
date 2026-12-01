@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Icon from "../lib/Icon.svelte";
+  import Combo from "../lib/Combo.svelte";
   import { DEFAULT_SETTINGS, SETTINGS_SCHEMA, matchesQuery, withBundledFonts } from "../lib/settings.js";
 
   const OTHER_FILES = [
@@ -48,8 +49,6 @@
   });
 </script>
 
-<datalist id="settings-fonts-mono">{#each monoFonts as f}<option value={f}></option>{/each}</datalist>
-<datalist id="settings-fonts-all">{#each allFonts as f}<option value={f}></option>{/each}</datalist>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="settings" onmousedown={onFocusRequest}>
@@ -85,13 +84,25 @@
                   <input class="num" type="number" min={item.min} max={item.max} step={item.step} value={settings[item.key]} onchange={(e) => setNumber(item, e.currentTarget.value)} />
                   {#if item.unit}<span class="unit">{item.unit}</span>{/if}
                 {:else if item.type === "font"}
-                  <input id="set-{item.key}" class="wide" list={item.mono ? "settings-fonts-mono" : "settings-fonts-all"} value={settings[item.key] ?? ""} placeholder="Por defecto" spellcheck="false" onchange={(e) => onSet(item.key, e.currentTarget.value.trim() || null)} />
+                  {@const fonts = item.mono ? monoFonts : allFonts}
+                  {@const own = settings[item.key]}
+                  <div class="wide"><Combo
+                    id="set-{item.key}"
+                    wide
+                    value={own ?? ""}
+                    options={[{ value: "", label: "Por defecto" }, ...(own && !fonts.includes(own) ? [own] : []), ...fonts]}
+                    searchPlaceholder="Buscar fuente…"
+                    onChange={(v) => onSet(item.key, v || null)}
+                  /></div>
                 {:else if item.type === "theme"}
-                  <select id="set-{item.key}" class="wide" value={settings.theme ?? ""} onchange={(e) => onSet("theme", e.currentTarget.value || null)}>
-                    <option value="">Dark (por defecto)</option>
-                    {#if settings.theme && !themes.includes(settings.theme)}<option value={settings.theme}>{settings.theme}</option>{/if}
-                    {#each themes as t}<option value={t}>{t}</option>{/each}
-                  </select>
+                  <div class="wide"><Combo
+                    id="set-{item.key}"
+                    wide
+                    value={settings.theme ?? ""}
+                    options={[{ value: "", label: "Dark (por defecto)" }, ...(settings.theme && !themes.includes(settings.theme) ? [settings.theme] : []), ...themes]}
+                    searchPlaceholder="Buscar tema…"
+                    onChange={(v) => onSet("theme", v || null)}
+                  /></div>
                 {:else if item.type === "list"}
                   <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder="Un patrón por línea" value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}

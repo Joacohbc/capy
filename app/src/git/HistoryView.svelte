@@ -1,5 +1,6 @@
 <script>
   import { onDestroy, untrack } from "svelte";
+  import Combo from "../lib/Combo.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { iconUrl } from "../icons/icons.js";
   import { layoutGraph } from "./graph.js";
@@ -99,10 +100,13 @@
 <div class="history">
   <div class="filters">
     <input bind:value={model.query} oninput={schedule} placeholder="Buscar en mensajes" spellcheck="false" />
-    <select bind:value={model.branch} onchange={() => load(true)}>
-      <option value="">Todas las ramas</option>
-      {#each branches as b}<option value={b}>{b}</option>{/each}
-    </select>
+    <Combo
+      wide
+      value={model.branch}
+      options={[{ value: "", label: "Todas las ramas" }, ...branches]}
+      searchPlaceholder="Buscar rama…"
+      onChange={(b) => { model.branch = b; load(true); }}
+    />
   </div>
   <div class="list" bind:this={host} bind:clientHeight={viewHeight} onscroll={onScroll}>
     <div class="spacer" style="height:{rows.length * ROW}px">
@@ -134,9 +138,10 @@
 
 <style>
   .history { flex: 1; min-height: 0; display: flex; flex-direction: column; --lane-0: #4fc1ff; --lane-1: #c586c0; --lane-2: #73c991; --lane-3: #e2c08d; --lane-4: #f48771; --lane-5: #b5cea8; }
-  .filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
-  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 3px 6px; font: inherit; outline: none; }
-  input:focus, select:focus { border-color: var(--accent); }
+  .filters { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 8px; }
+  input { height: 28px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 0 10px; font: inherit; outline: none; }
+  input::placeholder { color: var(--fg-faint); }
+  input:focus { border-color: var(--accent); }
   .list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .spacer { position: relative; }
   .row { position: absolute; left: 0; right: 0; height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 4px; cursor: pointer; white-space: nowrap; overflow: hidden; }
