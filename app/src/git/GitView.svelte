@@ -128,6 +128,7 @@
       <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root }))}>↓{status.behind || ""}</button>
       <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root }))}>↑{status.ahead || ""}</button>
       <button title="Actualizar" onclick={onRefresh}>⟳</button>
+      <button title="Abrir en VS Code" onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}>VS</button>
     </div>
     <div class="commit">
       <textarea bind:value={model.message} onkeydown={onMessageKey} placeholder="Mensaje (Ctrl+Enter para commit)" rows="3" spellcheck="false"></textarea>

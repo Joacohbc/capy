@@ -1,0 +1,159 @@
+<script>
+  import { onDestroy, untrack } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { iconUrl } from "../icons/icons.js";
+  import { layoutGraph } from "./graph.js";
+  import { refChips, relativeTime, splitPath } from "./model.js";
+
+  const ROW = 24;
+  const LANE = 12;
+  const MAX_COMMITS = 3000;
+  const PAGE = 300;
+
+  let { root, model, gitTick = 0, iconsReady = false, onOpenCommitFile, onNotice } = $props();
+
+  let commits = $state.raw([]);
+  let branches = $state([]);
+  let files = $state.raw([]);
+  let loading = $state(false);
+  let exhausted = $state(false);
+  let host;
+  let scrollTop = $state(0);
+  let viewHeight = $state(400);
+  let timer = null;
+  let generation = 0;
+
+  const refresh = $derived(gitTick);
+  const graph = $derived(layoutGraph(commits));
+  const rows = $derived.by(() => {
+    const out = [];
+    commits.forEach((commit, i) => {
+      out.push({ kind: "commit", key: commit.hash, commit, graph: graph[i] });
+      if (commit.hash === model.expanded) for (const f of files) out.push({ kind: "file", key: `${commit.hash}:${f.path}`, commit, file: f, graph: graph[i] });
+    });
+    return out;
+  });
+  const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 10));
+  const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewHeight) / ROW) + 10));
+
+  async function load(reset) {
+    const gen = reset ? ++generation : generation;
+    loading = true;
+    try {
+      const page = await invoke("git_log", { root, branch: model.branch, query: model.query, skip: reset ? 0 : commits.length });
+      if (gen !== generation) return;
+      commits = reset ? page : [...commits, ...page].slice(0, MAX_COMMITS);
+      exhausted = page.length < PAGE || commits.length >= MAX_COMMITS;
+    } catch (e) {
+      onNotice(String(e));
+    } finally {
+      if (gen === generation) loading = false;
+    }
+  }
+
+  async function toggle(commit) {
+    if (model.expanded === commit.hash) {
+      model.expanded = null;
+      files = [];
+      return;
+    }
+    model.expanded = commit.hash;
+    files = await invoke("git_commit_files", { root, commit: commit.hash }).catch((e) => { onNotice(String(e)); return []; });
+  }
+
+  function onScroll() {
+    scrollTop = host.scrollTop;
+    if (!loading && !exhausted && host.scrollTop + host.clientHeight > host.scrollHeight - ROW * 20) load(false);
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => load(true), 300);
+  }
+
+  $effect(() => {
+    void refresh;
+    untrack(() => {
+      load(true);
+      invoke("git_branches", { root }).then((b) => (branches = b)).catch(() => {});
+    });
+  });
+
+  onDestroy(() => clearTimeout(timer));
+
+  const x = (lane) => lane * LANE + LANE / 2;
+</script>
+
+{#snippet lanes(g, node)}
+  <svg width={g.width * LANE} height={ROW} class="graph">
+    {#if node}
+      {#each g.top as [a, b]}<path d="M{x(a)} 0 C{x(a)} {ROW / 4} {x(b)} {ROW / 4} {x(b)} {ROW / 2}" stroke="var(--lane-{a % 6})" />{/each}
+      {#each g.bottom as [a, b]}<path d="M{x(a)} {ROW / 2} C{x(a)} {ROW * 3 / 4} {x(b)} {ROW * 3 / 4} {x(b)} {ROW}" stroke="var(--lane-{b % 6})" />{/each}
+      <circle cx={x(g.col)} cy={ROW / 2} r="3.5" fill="var(--lane-{g.col % 6})" />
+    {:else}
+      {#each g.bottom as [, b]}<path d="M{x(b)} 0 L{x(b)} {ROW}" stroke="var(--lane-{b % 6})" />{/each}
+    {/if}
+  </svg>
+{/snippet}
+
+<div class="history">
+  <div class="filters">
+    <input bind:value={model.query} oninput={schedule} placeholder="Buscar en mensajes" spellcheck="false" />
+    <select bind:value={model.branch} onchange={() => load(true)}>
+      <option value="">Todas las ramas</option>
+      {#each branches as b}<option value={b}>{b}</option>{/each}
+    </select>
+  </div>
+  <div class="list" bind:this={host} bind:clientHeight={viewHeight} onscroll={onScroll}>
+    <div class="spacer" style="height:{rows.length * ROW}px">
+      {#each rows.slice(start, end) as row, i (row.key)}
+        {@const top = (start + i) * ROW}
+        {#if row.kind === "commit"}
+          {@const c = row.commit}
+          <div class="row" class:open={model.expanded === c.hash} style="top:{top}px" role="button" tabindex="-1" title="{c.short} · {c.author}\n{c.subject}" onclick={() => toggle(c)} onkeydown={() => {}}>
+            {@render lanes(row.graph, true)}
+            {#each refChips(c.refs) as chip}<span class="chip {chip.kind}">{chip.label}</span>{/each}
+            <span class="subject">{c.subject}</span>
+            <span class="meta">{c.author.split(" ")[0]} · {relativeTime(c.time)}</span>
+          </div>
+        {:else}
+          {@const parts = splitPath(row.file.path)}
+          <div class="row file" style="top:{top}px" role="button" tabindex="-1" title={row.file.path} onclick={() => onOpenCommitFile(row.commit, row.file)} onkeydown={() => {}}>
+            {@render lanes(row.graph, false)}
+            {#if iconsReady}<img src={iconUrl(parts.name)} alt="" width="14" height="14" />{/if}
+            <span class="subject">{parts.name}</span>
+            <span class="meta dir">{parts.dir}</span>
+            <span class="status s{row.file.status}">{row.file.status}</span>
+          </div>
+        {/if}
+      {/each}
+    </div>
+    {#if !commits.length && !loading}<p class="empty">{model.query ? "Ningún commit coincide." : "Sin commits."}</p>{/if}
+  </div>
+</div>
+
+<style>
+  .history { flex: 1; min-height: 0; display: flex; flex-direction: column; --lane-0: #4fc1ff; --lane-1: #c586c0; --lane-2: #73c991; --lane-3: #e2c08d; --lane-4: #f48771; --lane-5: #b5cea8; }
+  .filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
+  input, select { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; font: inherit; outline: none; }
+  input:focus, select:focus { border-color: var(--accent); }
+  .list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .spacer { position: relative; }
+  .row { position: absolute; left: 0; right: 0; height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 4px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  .row:hover, .row.open { background: var(--bg-hover); }
+  .graph { flex-shrink: 0; }
+  .graph path { fill: none; stroke-width: 1.6; }
+  .chip { font-size: 10px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--border); color: var(--fg); flex-shrink: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .chip.head { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); }
+  .chip.remote { color: var(--fg-muted); }
+  .chip.tag { border-color: var(--warning); color: var(--warning); }
+  .subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .meta { color: var(--fg-muted); font-size: 10px; flex-shrink: 0; }
+  .meta.dir { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .file .subject { flex: 0 1 auto; }
+  .status { font-size: 10px; font-weight: 600; width: 10px; color: var(--git-modified, #e2c08d); }
+  .status.sA { color: var(--git-added, #73c991); }
+  .status.sD { color: var(--git-deleted, #c74e39); }
+  .status.sR { color: var(--git-added, #73c991); }
+  .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
+</style>

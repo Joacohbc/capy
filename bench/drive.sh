@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launches capy under Xvfb, sends a sequence of xdotool actions and captures a screenshot.
 # Usage: bench/drive.sh <output.png> <action>...
-#   actions: key:<chord> | type:<text> | sleep:<s> | click:<x> <y> | rclick:<x> <y> | restart
+#   actions: key:<chord> | type:<text> | sleep:<s> | click:<x> <y> | rclick:<x> <y> | move:<x> <y> | restart
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,6 +34,7 @@ for action in "$@"; do
     sleep:*) sleep "${action#sleep:}" ;;
     click:*) xdotool mousemove ${action#click:} click 1; sleep 0.4 ;;
     rclick:*) xdotool mousemove ${action#rclick:} click 3; sleep 0.4 ;;
+    move:*) xdotool mousemove ${action#move:}; sleep 0.4 ;;
     restart) sleep 1; stop; sleep 0.5; start ;;
   esac
 done

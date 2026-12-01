@@ -25,3 +25,20 @@ describe("git sections", () => {
     expect(hunkAt([], 3)).toBe(-1);
   });
 });
+
+import { refChips, relativeTime } from "./model.js";
+
+describe("history helpers", () => {
+  it("formats relative times", () => {
+    expect(relativeTime(1000, 1030)).toBe("ahora");
+    expect(relativeTime(0, 7200)).toBe("2 h");
+    expect(relativeTime(0, 86400 * 3)).toBe("3 d");
+    expect(relativeTime(0, 86400 * 400)).toBe("1 a");
+  });
+
+  it("turns decorations into chips", () => {
+    expect(refChips(["HEAD -> main", "origin/main", "tag: v1", "dev"])).toEqual([
+      { label: "main", kind: "head" }, { label: "origin/main", kind: "remote" }, { label: "v1", kind: "tag" }, { label: "dev", kind: "branch" },
+    ]);
+  });
+});

@@ -1,0 +1,49 @@
+<script>
+  import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import GitView from "./GitView.svelte";
+  import StashView from "./StashView.svelte";
+  import HistoryView from "./HistoryView.svelte";
+  import PrView from "./PrView.svelte";
+
+  let { status, model, gitTick = 0, iconsReady = false, onOpenDiff, onOpenCommitFile, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
+
+  let gh = $state(true);
+
+  const TABS = [["changes", "Cambios"], ["stash", "Stash"], ["history", "Historial"], ["prs", "PRs"]];
+
+  onMount(() => {
+    invoke("gh_available_cmd").then((ok) => (gh = ok)).catch(() => {});
+  });
+</script>
+
+<div class="panel">
+  {#if status}
+    <nav class="tabs">
+      {#each TABS as [id, label]}
+        <button class:on={model.tab === id} onclick={() => (model.tab = id)}>
+          {label}
+          {#if id === "prs" && !gh}<span class="nogh">no gh</span>{/if}
+        </button>
+      {/each}
+    </nav>
+  {/if}
+  {#if !status || model.tab === "changes"}
+    <GitView {status} {model} {iconsReady} {onOpenDiff} {onOpenFile} {onRefresh} {onNotice} {onConfirm} />
+  {:else if model.tab === "stash"}
+    <StashView root={status.root} {gitTick} {onNotice} {onConfirm} onChanged={onRefresh} />
+  {:else if model.tab === "history"}
+    <HistoryView root={status.root} model={model.history} {gitTick} {iconsReady} {onOpenCommitFile} {onNotice} />
+  {:else}
+    <PrView root={status.root} model={model.prs} {onNotice} onChanged={onRefresh} onGh={(ok) => (gh = ok)} />
+  {/if}
+</div>
+
+<style>
+  .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tabs { display: flex; gap: 2px; padding: 0 8px 6px; }
+  .tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 11px; padding: 2px 0 3px; white-space: nowrap; }
+  .tabs button:hover { color: var(--fg); }
+  .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
+  .nogh { font-size: 9px; padding: 0 3px; border-radius: 3px; border: 1px solid var(--warning); color: var(--warning); margin-left: 2px; }
+</style>

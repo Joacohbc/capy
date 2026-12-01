@@ -40,3 +40,22 @@ export function hunkAt(hunks, line) {
   const i = hunks.findIndex((h) => line < h.new_start + Math.max(1, h.new_lines));
   return i < 0 ? hunks.length - 1 : i;
 }
+
+/** Short Spanish relative time for a unix timestamp in seconds. */
+export function relativeTime(unix, now = Date.now() / 1000) {
+  const s = Math.max(0, now - unix);
+  if (s < 60) return "ahora";
+  const units = [[31536000, "a"], [2592000, "mes"], [604800, "sem"], [86400, "d"], [3600, "h"], [60, "min"]];
+  for (const [size, label] of units) if (s >= size) return `${Math.floor(s / size)} ${label}`;
+  return "ahora";
+}
+
+/** `HEAD -> main, origin/main, tag: v1` into display chips. */
+export function refChips(refs) {
+  return refs.flatMap((r) => {
+    if (r.startsWith("HEAD -> ")) return [{ label: r.slice(8), kind: "head" }];
+    if (r === "HEAD") return [{ label: "HEAD", kind: "head" }];
+    if (r.startsWith("tag: ")) return [{ label: r.slice(5), kind: "tag" }];
+    return [{ label: r, kind: r.includes("/") ? "remote" : "branch" }];
+  });
+}

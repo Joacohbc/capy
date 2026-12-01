@@ -23,7 +23,7 @@
   import { fileSource } from "./palette/files.js";
   import { relativeTo } from "./explorer/tree.js";
   import SearchView from "./search/SearchView.svelte";
-  import GitView from "./git/GitView.svelte";
+  import GitPanel from "./git/GitPanel.svelte";
   import { changeCount } from "./git/model.js";
   import { compareTexts } from "./git/compare.js";
 
@@ -53,7 +53,7 @@
   let ui = $state({ left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
   let gitStatus = $state.raw(null);
   let gitTick = $state(0);
-  let gitModel = $state({ message: "", collapsed: {} });
+  let gitModel = $state({ tab: "changes", message: "", collapsed: {}, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
   let gitTimer = null;
   let searchView = $state();
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
@@ -145,7 +145,7 @@
 
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
   function openDiff(state) {
-    const same = (p) => p.kind === "diff" && p.state.path === state.path && !!p.state.staged === !!state.staged && !!p.state.compare === !!state.compare;
+    const same = (p) => p.kind === "diff" && p.state.path === state.path && !!p.state.staged === !!state.staged && !!p.state.compare === !!state.compare && (p.state.commit ?? null) === (state.commit ?? null);
     const existing = panels(tab.tree).find(same);
     if (existing) {
       setTab((t) => ({ ...t, focus: existing.id, zoom: false }));
@@ -336,6 +336,10 @@
       else refreshGit(0);
     });
     commands.register("git.refresh", "Git: actualizar", () => refreshGit(0));
+    commands.register("git.openInVSCode", "Git: abrir en VS Code", () => invoke("open_in_vscode", { path: gitStatus?.root ?? space.cwd }).catch((e) => (notice = String(e))));
+    commands.register("git.history", "Git: historial", () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
+    commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
+    commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("search.open", "Buscar en el espacio", () => {
       saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
       setTimeout(() => searchView?.focus(), 0);
@@ -430,7 +434,7 @@
   function labelFor(t) {
     const focused = findPanel(t.tree, t.focus);
     if (focused?.kind === "editor") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
-    if (focused?.kind === "diff") return `${fileName(focused.state.path)} (diff)`;
+    if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
     const title = focused && titles[focused.id];
     if (t.title) return t.title;
     if (title) return title;
@@ -597,6 +601,8 @@
                 orig={p.state.orig ?? null}
                 staged={p.state.staged ?? false}
                 compare={p.state.compare ?? false}
+                commit={p.state.commit ?? null}
+                short={p.state.short ?? ""}
                 inline={p.state.inline ?? false}
                 {gitTick}
                 {themeTick}
@@ -661,11 +667,13 @@
     </main>
     {#if ui.right.open}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
-        <GitView
+        <GitPanel
           status={gitStatus}
           model={gitModel}
+          {gitTick}
           {iconsReady}
           onOpenDiff={(item) => openDiff({ root: gitStatus.root, path: item.path, orig: item.entry.orig, staged: item.staged })}
+          onOpenCommitFile={(commit, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, commit: commit.hash, short: commit.short })}
           onOpenFile={(path) => openFile(path)}
           onRefresh={() => refreshGit(0)}
           onNotice={(text) => (notice = text)}

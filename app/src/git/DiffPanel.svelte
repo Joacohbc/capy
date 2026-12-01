@@ -16,6 +16,8 @@
     orig = null,
     staged = false,
     compare = false,
+    commit = null,
+    short = "",
     inline = false,
     gitTick = 0,
     themeTick = 0,
@@ -94,6 +96,8 @@
         const buffer = compareTexts.get(panelId);
         if (buffer == null) throw "El texto a comparar ya no está disponible. Vuelve a usar «Comparar» desde el editor.";
         next = { original: disk.text, modified: buffer, hunks: [], binary: false };
+      } else if (commit) {
+        next = await invoke("git_commit_diff", { root, commit, path, orig });
       } else {
         next = await invoke("git_diff", { root, path, orig, staged });
       }
@@ -104,7 +108,8 @@
       }
       data = next;
       current = Math.min(current, Math.max(0, next.hunks.length - 1));
-      if (!next.binary) await build();
+      if (next.binary || (!compare && next.original === next.modified)) destroyView();
+      else await build();
     } catch (e) {
       error = String(e?.message ?? e);
       destroyView();
@@ -172,7 +177,7 @@
   <header>
     {#if iconSrc}<img src={iconSrc} alt="" width="16" height="16" />{/if}
     <span class="title" title={path}>{name}</span>
-    <span class="kind">{compare ? "disco ↔ sin guardar" : staged ? "HEAD ↔ staged" : "staged ↔ trabajo"}</span>
+    <span class="kind">{compare ? "disco ↔ sin guardar" : commit ? `${short}^ ↔ ${short}` : staged ? "HEAD ↔ staged" : "staged ↔ trabajo"}</span>
     <span class="spacer"></span>
     {#if data?.hunks.length}
       <span class="nav">
@@ -187,7 +192,7 @@
         <button class="danger" disabled={busy} onclick={() => hunkAction("revert")}>Revertir bloque</button>
       {/if}
     {/if}
-    {#if !compare}
+    {#if !compare && !commit}
       {#if staged}
         <button disabled={busy} onclick={() => fileAction("unstage")}>Unstage archivo</button>
       {:else}
@@ -201,7 +206,7 @@
     <p class="message">{error}</p>
   {:else if data?.binary}
     <p class="message">Archivo binario: no se puede mostrar el diff.</p>
-  {:else if data && !data.hunks.length && !compare && data.original === data.modified}
+  {:else if data && !data.hunks.length && !compare && !commit && data.original === data.modified}
     <p class="message">Sin cambios {staged ? "en stage" : "sin stage"}.</p>
   {/if}
   <div class="host" bind:this={host}></div>

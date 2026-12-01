@@ -231,6 +231,22 @@ pub struct Diff {
     pub binary: bool,
 }
 
+fn valid_rev(rev: &str) -> Result<(), String> {
+    if rev.is_empty() || rev.starts_with('-') || rev.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("referencia inválida: {rev}"));
+    }
+    Ok(())
+}
+
+/// Both sides of a file as changed by `commit` (parent vs commit).
+pub fn commit_diff(root: &Path, commit: &str, path: &str, orig: Option<&str>) -> Result<Diff, String> {
+    valid_rev(commit)?;
+    let original = show(root, &format!("{commit}^:{}", orig.unwrap_or(path))).unwrap_or_default();
+    let modified = show(root, &format!("{commit}:{path}")).unwrap_or_default();
+    let binary = original.contains('\0') || modified.contains('\0');
+    Ok(Diff { original, modified, hunks: Vec::new(), binary })
+}
+
 /// Both sides of a file's change: HEAD vs index when `staged`, index vs worktree otherwise.
 pub fn diff(root: &Path, path: &str, orig: Option<&str>, staged: bool) -> Result<Diff, String> {
     let base = orig.unwrap_or(path);
@@ -410,6 +426,188 @@ pub fn pull(root: &Path) -> Result<String, String> {
     Ok(text(out).trim().to_string())
 }
 
+// ---------------------------------------------------------------------------------------------
+// Stash
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Stash {
+    pub index: u32,
+    pub message: String,
+    pub time: i64,
+}
+
+pub fn stash_list(root: &Path) -> Result<Vec<Stash>, String> {
+    let out = run({
+        let mut c = git(root);
+        c.args(["stash", "list", "--format=%gd%x1f%ct%x1f%gs"]);
+        c
+    })?;
+    Ok(text(out)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\x1f');
+            let name = parts.next()?;
+            let index = name.strip_prefix("stash@{")?.strip_suffix('}')?.parse().ok()?;
+            let time = parts.next()?.parse().unwrap_or(0);
+            Some(Stash { index, time, message: parts.next().unwrap_or("").to_string() })
+        })
+        .collect())
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StashMode {
+    /// Everything, untracked included (`-u`).
+    All,
+    Tracked,
+    Staged,
+}
+
+pub fn stash_push(root: &Path, mode: StashMode, message: &str) -> Result<(), String> {
+    let mut c = git(root);
+    c.args(["stash", "push"]);
+    match mode {
+        StashMode::All => c.arg("-u"),
+        StashMode::Tracked => &mut c,
+        StashMode::Staged => c.arg("--staged"),
+    };
+    if !message.trim().is_empty() {
+        c.arg("-m").arg(message.trim());
+    }
+    let out = run(c)?;
+    if text(out).contains("No local changes to save") {
+        return Err("No hay cambios para guardar en el stash.".into());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StashAction {
+    Apply,
+    Pop,
+    Drop,
+}
+
+pub fn stash_action(root: &Path, index: u32, action: StashAction) -> Result<(), String> {
+    let verb = match action {
+        StashAction::Apply => "apply",
+        StashAction::Pop => "pop",
+        StashAction::Drop => "drop",
+    };
+    let mut c = git(root);
+    c.args(["stash", verb, &format!("stash@{{{index}}}")]);
+    run(c).map(|_| ())
+}
+
+pub fn stash_clear(root: &Path) -> Result<(), String> {
+    let mut c = git(root);
+    c.args(["stash", "clear"]);
+    run(c).map(|_| ())
+}
+
+// ---------------------------------------------------------------------------------------------
+// History
+
+pub const LOG_PAGE: u32 = 300;
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Commit {
+    pub hash: String,
+    pub short: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub time: i64,
+    pub refs: Vec<String>,
+    pub subject: String,
+}
+
+fn parse_log(raw: &str) -> Vec<Commit> {
+    raw.split('\x1e')
+        .filter_map(|record| {
+            let record = record.trim_start_matches('\n');
+            if record.is_empty() {
+                return None;
+            }
+            let f: Vec<&str> = record.splitn(7, '\x1f').collect();
+            if f.len() < 7 {
+                return None;
+            }
+            Some(Commit {
+                hash: f[0].into(),
+                short: f[1].into(),
+                parents: f[2].split(' ').filter(|p| !p.is_empty()).map(String::from).collect(),
+                author: f[3].into(),
+                time: f[4].parse().unwrap_or(0),
+                refs: f[5].split(", ").filter(|r| !r.is_empty()).map(String::from).collect(),
+                subject: f[6].trim_end().into(),
+            })
+        })
+        .collect()
+}
+
+/// One page of history. `branch` empty means all refs; `query` filters messages literally.
+pub fn log(root: &Path, branch: &str, query: &str, skip: u32) -> Result<Vec<Commit>, String> {
+    let mut c = git(root);
+    c.args(["log", "--date-order", "--format=%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ct%x1f%D%x1f%s"]);
+    c.arg(format!("--max-count={LOG_PAGE}")).arg(format!("--skip={skip}"));
+    if !query.trim().is_empty() {
+        c.args(["--fixed-strings", "-i"]).arg(format!("--grep={}", query.trim()));
+    }
+    if branch.is_empty() {
+        c.arg("--all");
+    } else {
+        valid_rev(branch)?;
+        c.arg(branch);
+    }
+    c.arg("--");
+    match run(c) {
+        Ok(out) => Ok(parse_log(&text(out))),
+        Err(e) if e.contains("does not have any commits") => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn branches(root: &Path) -> Result<Vec<String>, String> {
+    let out = run({
+        let mut c = git(root);
+        c.args(["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes"]);
+        c
+    })?;
+    Ok(text(out).lines().filter(|l| !l.ends_with("/HEAD") && !l.is_empty()).map(String::from).collect())
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct CommitFile {
+    pub status: char,
+    pub path: String,
+    pub orig: Option<String>,
+}
+
+pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<CommitFile>, String> {
+    valid_rev(commit)?;
+    let out = run({
+        let mut c = git(root);
+        c.args(["diff-tree", "--no-commit-id", "-r", "-M", "--name-status", "-z", "--root", commit]);
+        c
+    })?;
+    let raw = text(out);
+    let mut fields = raw.split('\0').filter(|f| !f.is_empty());
+    let mut files = Vec::new();
+    while let Some(code) = fields.next() {
+        let status = code.chars().next().unwrap_or('M');
+        if matches!(status, 'R' | 'C') {
+            let orig = fields.next().map(String::from);
+            let Some(path) = fields.next() else { break };
+            files.push(CommitFile { status, path: path.into(), orig });
+        } else {
+            let Some(path) = fields.next() else { break };
+            files.push(CommitFile { status, path: path.into(), orig: None });
+        }
+    }
+    Ok(files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +726,67 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         let unstaged = diff(&repo.0, "f.txt", None, false).unwrap();
         apply_hunk(&repo.0, "f.txt", unstaged.hunks[1], HunkAction::Revert).unwrap();
         assert_eq!(repo.read("f.txt"), lines(20).replace("line 2\n", "line two\n"));
+    }
+
+    #[test]
+    fn stash_push_list_apply_drop_and_clear() {
+        let repo = Repo::new("stash");
+        repo.write("a.txt", "one\n");
+        commit(&repo.0, "base", CommitMode::Smart).unwrap();
+        assert_eq!(stash_push(&repo.0, StashMode::All, "").unwrap_err(), "No hay cambios para guardar en el stash.");
+
+        repo.write("a.txt", "two\n");
+        repo.write("new.txt", "untracked\n");
+        stash_push(&repo.0, StashMode::Tracked, "tracked only").unwrap();
+        assert_eq!(repo.read("a.txt"), "one\n");
+        assert!(repo.0.join("new.txt").exists(), "tracked mode leaves untracked files");
+        stash_push(&repo.0, StashMode::All, "with untracked").unwrap();
+        assert!(!repo.0.join("new.txt").exists());
+
+        let list = stash_list(&repo.0).unwrap();
+        assert_eq!(list.iter().map(|s| (s.index, s.message.ends_with("with untracked"))).collect::<Vec<_>>(), [(0, true), (1, false)]);
+        stash_action(&repo.0, 0, StashAction::Pop).unwrap();
+        assert!(repo.0.join("new.txt").exists());
+        stash_action(&repo.0, 0, StashAction::Apply).unwrap();
+        assert_eq!(repo.read("a.txt"), "two\n");
+        stash_action(&repo.0, 0, StashAction::Drop).unwrap();
+        assert!(stash_list(&repo.0).unwrap().is_empty());
+
+        repo.write("b.txt", "b\n");
+        stage(&repo.0, &["b.txt".into()]).unwrap();
+        stash_push(&repo.0, StashMode::Staged, "staged").unwrap();
+        assert!(!repo.0.join("b.txt").exists());
+        stash_clear(&repo.0).unwrap();
+        assert!(stash_list(&repo.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn log_search_branches_and_commit_files() {
+        let repo = Repo::new("log");
+        assert!(log(&repo.0, "", "", 0).unwrap().is_empty(), "empty repos have no history");
+        repo.write("a.txt", "1\n");
+        commit(&repo.0, "feat: first thing", CommitMode::Smart).unwrap();
+        repo.git(&["checkout", "-q", "-b", "side"]);
+        repo.write("b.txt", "2\n");
+        commit(&repo.0, "fix: Second", CommitMode::Smart).unwrap();
+        repo.git(&["mv", "a.txt", "c.txt"]);
+        commit(&repo.0, "refactor: rename", CommitMode::Smart).unwrap();
+
+        let all = log(&repo.0, "", "", 0).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].parents, vec![all[1].hash.clone()]);
+        assert!(all[0].refs.iter().any(|r| r.contains("side")));
+        assert_eq!(log(&repo.0, "main", "", 0).unwrap().len(), 1);
+        assert_eq!(log(&repo.0, "", "SECOND", 0).unwrap()[0].subject, "fix: Second");
+        assert!(log(&repo.0, "", "(", 0).unwrap().is_empty(), "queries are literal, not regex");
+        assert!(log(&repo.0, "--output=/tmp/x", "", 0).is_err());
+        assert_eq!(branches(&repo.0).unwrap(), ["main", "side"]);
+
+        let files = commit_files(&repo.0, &all[0].hash).unwrap();
+        assert_eq!(files, [CommitFile { status: 'R', path: "c.txt".into(), orig: Some("a.txt".into()) }]);
+        let d = commit_diff(&repo.0, &all[1].hash, "b.txt", None).unwrap();
+        assert_eq!((d.original.as_str(), d.modified.as_str()), ("", "2\n"));
+        assert_eq!(commit_files(&repo.0, &all[2].hash).unwrap()[0].path, "a.txt", "root commits list their files");
     }
 
     #[test]

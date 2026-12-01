@@ -144,3 +144,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - Commit con botón dividido: **Commit** (si no hay nada en stage, incluye todo), solo staged, commit y push, y amend. `Ctrl+Enter` en el mensaje hace commit. Push y pull desde la barra de la rama.
 - Descartar, borrar sin versionar, revertir un bloque y hacer amend de un commit ya publicado piden confirmación en rojo.
 - En el editor, «Comparar» (cuando el archivo cambió en disco) abre un diff entre el disco y tu versión sin guardar.
+- **Stash:** guardar todo (`-u`), solo versionados o solo staged, con mensaje opcional; aplicar, pop, borrar uno o borrar todos (estos dos con confirmación).
+- **Historial:** grafo de ramas con referencias, búsqueda literal en los mensajes (sin distinguir mayúsculas) y filtro por rama. Carga de a 300 commits al hacer scroll (máx. 3000). Clic en un commit muestra sus archivos; clic en un archivo abre su diff.
+- **PRs:** lista los pull requests con `gh` (abiertos, mergeados, cerrados o todos, con la búsqueda de GitHub). Clic abre el PR en el navegador; «Checkout» hace `gh pr checkout`. Sin `gh` instalado, la pestaña muestra `no gh`.
+- «Git: abrir en VS Code» (paleta o botón `VS`) abre el repositorio con `code`.
