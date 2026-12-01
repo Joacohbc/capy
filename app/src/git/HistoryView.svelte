@@ -5,6 +5,7 @@
   import { iconUrl } from "../icons/icons.js";
   import { layoutGraph } from "./graph.js";
   import { refChips, relativeTime, splitPath } from "./model.js";
+  import { t } from "../lib/i18n.js";
 
   const ROW = 24;
   const LANE = 12;
@@ -99,12 +100,12 @@
 
 <div class="history">
   <div class="filters">
-    <input bind:value={model.query} oninput={schedule} placeholder="Buscar en mensajes" spellcheck="false" />
+    <input bind:value={model.query} oninput={schedule} placeholder={t("Buscar en mensajes")} spellcheck="false" />
     <Combo
       wide
       value={model.branch}
-      options={[{ value: "", label: "Todas las ramas" }, ...branches]}
-      searchPlaceholder="Buscar rama…"
+      options={[{ value: "", label: t("Todas las ramas") }, ...branches]}
+      searchPlaceholder={t("Buscar rama…")}
       onChange={(b) => { model.branch = b; load(true); }}
     />
   </div>
@@ -132,7 +133,7 @@
         {/if}
       {/each}
     </div>
-    {#if !commits.length && !loading}<p class="empty">{model.query ? "Ningún commit coincide." : "Sin commits."}</p>{/if}
+    {#if !commits.length && !loading}<p class="empty">{model.query ? t("Ningún commit coincide.") : t("Sin commits.")}</p>{/if}
   </div>
 </div>
 

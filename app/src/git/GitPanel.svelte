@@ -5,12 +5,13 @@
   import StashView from "./StashView.svelte";
   import HistoryView from "./HistoryView.svelte";
   import PrView from "./PrView.svelte";
+  import { t } from "../lib/i18n.js";
 
   let { status, model, gitTick = 0, iconsReady = false, onOpenDiff, onOpenCommitFile, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 
   let gh = $state(true);
 
-  const TABS = [["changes", "Cambios"], ["stash", "Stash"], ["history", "Historial"], ["prs", "PRs"]];
+  const TABS = [["changes", t("Cambios")], ["stash", "Stash"], ["history", t("Historial")], ["prs", "PRs"]];
 
   onMount(() => {
     invoke("gh_available_cmd").then((ok) => (gh = ok)).catch(() => {});

@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { iconUrl } from "../icons/icons.js";
   import { sections, splitPath } from "./model.js";
+  import { t } from "../lib/i18n.js";
 
   let { status, model, iconsReady = false, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 
@@ -33,10 +34,10 @@
     const names = items.map((i) => i.path);
     onConfirm({
       message: untracked.length && !tracked.length
-        ? (items.length === 1 ? `¿Borrar «${names[0]}»? No está versionado.` : `¿Borrar ${items.length} archivos sin versionar?`)
-        : (items.length === 1 ? `¿Descartar los cambios de «${names[0]}»?` : `¿Descartar los cambios de ${items.length} archivos?`),
-      detail: (items.length > 1 ? names.join("\n") + "\n\n" : "") + (untracked.length ? "Los archivos sin versionar van a la papelera." : "Esta acción no se puede deshacer."),
-      action: untracked.length && !tracked.length ? "Borrar" : "Descartar",
+        ? (items.length === 1 ? t("¿Borrar «{name}»? No está versionado.", { name: names[0] }) : t("¿Borrar {n} archivos sin versionar?", { n: items.length }))
+        : (items.length === 1 ? t("¿Descartar los cambios de «{name}»?", { name: names[0] }) : t("¿Descartar los cambios de {n} archivos?", { n: items.length })),
+      detail: (items.length > 1 ? names.join("\n") + "\n\n" : "") + (untracked.length ? t("Los archivos sin versionar van a la papelera.") : t("Esta acción no se puede deshacer.")),
+      action: untracked.length && !tracked.length ? t("Borrar") : t("Descartar"),
       run: () => act("discard", async () => {
         if (tracked.length) await invoke("git_files", { root, paths: tracked.map((i) => i.path), action: "discard" });
         if (untracked.length) await invoke("git_files", { root, paths: untracked.map((i) => i.path), action: "delete" });
@@ -48,9 +49,9 @@
     menuOpen = false;
     if (mode === "amend" && (await invoke("git_head_pushed", { root }).catch(() => false))) {
       onConfirm({
-        message: "El último commit ya está publicado",
-        detail: "Hacer amend reescribe historia compartida y obliga a un push forzado.",
-        action: "Amend igualmente",
+        message: t("El último commit ya está publicado"),
+        detail: t("Hacer amend reescribe historia compartida y obliga a un push forzado."),
+        action: t("Amend igualmente"),
         run: () => doCommit(mode, push),
       });
       return;
@@ -64,7 +65,7 @@
       model.message = "";
       if (!push) return `Commit ${summary}`;
       await invoke("git_push", { root });
-      return `Commit ${summary} publicado`;
+      return t("Commit {summary} publicado", { summary });
     });
   }
 
@@ -92,12 +93,12 @@
     <span class="name" class:deleted={item.letter === "D"} style="color:{item.color}">{parts.name}</span>
     <span class="dir">{parts.dir}</span>
     <span class="tools">
-      {#if item.letter !== "D"}<button title="Abrir archivo" onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${item.path}`); }}><Icon name="external" size={14} /></button>{/if}
+      {#if item.letter !== "D"}<button title={t("Abrir archivo")} onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${item.path}`); }}><Icon name="external" size={14} /></button>{/if}
       {#if item.staged}
-        <button title="Quitar del stage" onclick={(e) => { e.stopPropagation(); files("unstage", [item]); }}><Icon name="unstage" size={14} /></button>
+        <button title={t("Quitar del stage")} onclick={(e) => { e.stopPropagation(); files("unstage", [item]); }}><Icon name="unstage" size={14} /></button>
       {:else}
-        <button title={item.entry.untracked ? "Borrar" : "Descartar cambios"} onclick={(e) => { e.stopPropagation(); discard([item]); }}><Icon name="discard" size={14} /></button>
-        <button title="Agregar al stage" onclick={(e) => { e.stopPropagation(); files("stage", [item]); }}><Icon name="stage" size={14} /></button>
+        <button title={item.entry.untracked ? t("Borrar") : t("Descartar cambios")} onclick={(e) => { e.stopPropagation(); discard([item]); }}><Icon name="discard" size={14} /></button>
+        <button title={t("Agregar al stage")} onclick={(e) => { e.stopPropagation(); files("stage", [item]); }}><Icon name="stage" size={14} /></button>
       {/if}
     </span>
     <span class="letter" style="color:{item.color}">{item.letter}</span>
@@ -122,25 +123,25 @@
 
 <div class="git">
   {#if !status}
-    <p class="empty">La carpeta del espacio no es un repositorio git.</p>
+    <p class="empty">{t("La carpeta del espacio no es un repositorio git.")}</p>
   {:else}
     <div class="branch">
-      <span class="name" title={status.upstream ?? "sin upstream"}><Icon name="branch" size={13} /> {status.branch ?? "HEAD separado"}</span>
+      <span class="name" title={status.upstream ?? t("sin upstream")}><Icon name="branch" size={13} /> {status.branch ?? t("HEAD separado")}</span>
       <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root }))}><Icon name="pull" size={14} />{status.behind || ""}</button>
       <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root }))}><Icon name="push" size={14} />{status.ahead || ""}</button>
-      <button title="Actualizar" onclick={onRefresh}><Icon name="refresh" size={14} /></button>
-      <button title="Abrir en VS Code" onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
+      <button title={t("Actualizar")} onclick={onRefresh}><Icon name="refresh" size={14} /></button>
+      <button title={t("Abrir en VS Code")} onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
     </div>
     <div class="commit">
-      <textarea bind:value={model.message} onkeydown={onMessageKey} placeholder="Mensaje (Ctrl+Enter para commit)" rows="3" spellcheck="false"></textarea>
+      <textarea bind:value={model.message} onkeydown={onMessageKey} placeholder={t("Mensaje (Ctrl+Enter para commit)")} rows="3" spellcheck="false"></textarea>
       <div class="split">
-        <button class="main" disabled={!!busy} onclick={() => commit("smart")}>{busy === "commit" ? "Haciendo commit…" : groups.staged.length ? "Commit" : "Commit (todo)"}</button>
-        <button class="more" aria-label="Más opciones de commit" disabled={!!busy} onclick={() => (menuOpen = !menuOpen)}><Icon name="chevronDown" size={14} /></button>
+        <button class="main" disabled={!!busy} onclick={() => commit("smart")}>{busy === "commit" ? t("Haciendo commit…") : groups.staged.length ? "Commit" : t("Commit (todo)")}</button>
+        <button class="more" aria-label={t("Más opciones de commit")} disabled={!!busy} onclick={() => (menuOpen = !menuOpen)}><Icon name="chevronDown" size={14} /></button>
         {#if menuOpen}
           <div class="menu">
-            <button onclick={() => commit("staged")}>Commit solo staged</button>
-            <button onclick={() => commit("smart", true)}>Commit y push</button>
-            <button onclick={async () => { await prefillAmend(); commit("amend"); }}>Amend del último commit</button>
+            <button onclick={() => commit("staged")}>{t("Commit solo staged")}</button>
+            <button onclick={() => commit("smart", true)}>{t("Commit y push")}</button>
+            <button onclick={async () => { await prefillAmend(); commit("amend"); }}>{t("Amend del último commit")}</button>
           </div>
         {/if}
       </div>
@@ -148,16 +149,16 @@
     <div class="list">
       {#snippet mergeActions()}<span></span>{/snippet}
       {#snippet stagedActions()}
-        <button title="Quitar todo del stage" onclick={(e) => { e.stopPropagation(); files("unstage", groups.staged); }}><Icon name="unstage" size={14} /></button>
+        <button title={t("Quitar todo del stage")} onclick={(e) => { e.stopPropagation(); files("unstage", groups.staged); }}><Icon name="unstage" size={14} /></button>
       {/snippet}
       {#snippet changesActions()}
-        <button title="Descartar todo" onclick={(e) => { e.stopPropagation(); discard(groups.changes); }}><Icon name="discard" size={14} /></button>
-        <button title="Agregar todo al stage" onclick={(e) => { e.stopPropagation(); files("stage", groups.changes); }}><Icon name="stage" size={14} /></button>
+        <button title={t("Descartar todo")} onclick={(e) => { e.stopPropagation(); discard(groups.changes); }}><Icon name="discard" size={14} /></button>
+        <button title={t("Agregar todo al stage")} onclick={(e) => { e.stopPropagation(); files("stage", groups.changes); }}><Icon name="stage" size={14} /></button>
       {/snippet}
       {@render section("merge", "Merge", groups.merge, mergeActions)}
       {@render section("staged", "Staged", groups.staged, stagedActions)}
-      {@render section("changes", "Cambios", groups.changes, changesActions)}
-      {#if !status.entries.length}<p class="empty">Sin cambios.</p>{/if}
+      {@render section("changes", t("Cambios"), groups.changes, changesActions)}
+      {#if !status.entries.length}<p class="empty">{t("Sin cambios.")}</p>{/if}
     </div>
   {/if}
 </div>

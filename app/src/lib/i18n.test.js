@@ -1,0 +1,73 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import en from "./locales/en.js";
+import { getLang, resolveLang, setLang, t, tn } from "./i18n.js";
+
+const SRC = join(import.meta.dirname, "..");
+
+function sources(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sources(path);
+    return /\.(svelte|js)$/.test(name) && !name.includes(".test.") ? [path] : [];
+  });
+}
+
+/** Every literal passed to t()/tn(), decoded the way JS would. */
+function usedKeys() {
+  const keys = new Map();
+  const literal = /"((?:[^"\\]|\\.)*)"/y;
+  for (const file of sources(SRC)) {
+    const text = readFileSync(file, "utf8");
+    for (const call of text.matchAll(/\btn?\(/g)) {
+      let at = call.index + call[0].length;
+      const isPlural = call[0].startsWith("tn");
+      if (isPlural) at = text.indexOf(",", at) + 1;
+      for (let n = 0; n < (isPlural ? 2 : 1); n++) {
+        while (text[at] === " ") at++;
+        literal.lastIndex = at;
+        const m = literal.exec(text);
+        if (!m) break;
+        keys.set(JSON.parse(`"${m[1]}"`), file.slice(SRC.length + 1));
+        at = literal.lastIndex;
+        while (text[at] === " " || text[at] === ",") at++;
+      }
+    }
+  }
+  return keys;
+}
+
+describe("i18n", () => {
+  afterEach(() => setLang("es"));
+
+  it("has an English text for every Spanish string the UI translates", () => {
+    const missing = [...usedKeys()].filter(([key]) => !(key in en)).map(([key, file]) => `${file}: ${key}`);
+    expect(missing).toEqual([]);
+  });
+
+  it("keeps the same placeholders in both languages", () => {
+    const names = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+    const wrong = Object.entries(en).filter(([es, text]) => names(es) !== names(text)).map(([es]) => es);
+    expect(wrong).toEqual([]);
+  });
+
+  it("follows the system language unless one is chosen", () => {
+    expect(resolveLang(null, "es-UY")).toBe("es");
+    expect(resolveLang(null, "en-US")).toBe("en");
+    expect(resolveLang(null, "de-DE")).toBe("en");
+    expect(resolveLang("es", "en-US")).toBe("es");
+    expect(resolveLang("fr", "es-AR")).toBe("es");
+  });
+
+  it("translates and fills placeholders", () => {
+    expect(t("Cerrar panel")).toBe("Cerrar panel");
+    setLang("en");
+    expect(getLang()).toBe("en");
+    expect(t("Cerrar panel")).toBe("Close panel");
+    expect(t("¿Mover «{name}» a la papelera?", { name: "a.txt" })).toBe("Move “a.txt” to the trash?");
+    expect(tn(1, "{n} agente", "{n} agentes")).toBe("1 agent");
+    expect(tn(3, "{n} agente", "{n} agentes")).toBe("3 agents");
+    expect(t("texto sin traducir")).toBe("texto sin traducir");
+  });
+});

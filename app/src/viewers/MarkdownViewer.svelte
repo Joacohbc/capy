@@ -5,6 +5,7 @@
   import ViewerShell from "./ViewerShell.svelte";
   import { renderMarkdown, resolveRelative } from "./markdown.js";
   import { extensionOf, MIME } from "./kinds.js";
+  import { t } from "../lib/i18n.js";
 
   const MAX_IMAGES = 50;
 
@@ -79,7 +80,7 @@
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info="vista previa">
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={t("vista previa")}>
   {#snippet actions()}
   {/snippet}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

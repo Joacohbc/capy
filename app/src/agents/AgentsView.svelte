@@ -1,15 +1,16 @@
 <script>
   import Icon from "../lib/Icon.svelte";
+  import { t } from "../lib/i18n.js";
 
   let { entries, iconFor = () => null, onSelect, rail = false } = $props();
 
-  const LABELS = { working: "trabajando", waiting: "esperando", done: "terminó", idle: "inactivo" };
+  const LABELS = { working: t("trabajando"), waiting: t("esperando"), done: t("terminó"), idle: t("inactivo") };
   const ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
   const sorted = $derived([...entries].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.label.localeCompare(b.label)));
 </script>
 
 {#if rail}
-  <div class="rail" title="Agentes: {entries.length}">
+  <div class="rail" title={t("Agentes: {n}", { n: entries.length })}>
     <span class="rail-head"><Icon name="agents" size={16} /><span>{entries.length}</span></span>
     {#each sorted.slice(0, 8) as e (e.sessionId)}
       <button class="icon" title="{e.agent} · {LABELS[e.state] ?? e.state}\n{e.space} › {e.label}" onclick={(ev) => { ev.stopPropagation(); onSelect(e); }}>
@@ -32,7 +33,7 @@
       </div>
     </div>
   {:else}
-    <p class="empty">Ningún agente detectado. Inicia <code>claude</code>, <code>codex</code>, <code>gemini</code>… en una terminal; agrega otros en <code>agents.json</code>.</p>
+    <p class="empty">{#each t("Ningún agente detectado. Inicia {examples} en una terminal; agrega otros en {file}.").split(/(\{\w+\})/) as part}{#if part === "{examples}"}<code>claude</code>, <code>codex</code>, <code>gemini</code>…{:else if part === "{file}"}<code>agents.json</code>{:else}{part}{/if}{/each}</p>
   {/each}
 </div>
 {/if}

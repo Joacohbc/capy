@@ -2,20 +2,21 @@
   // Panel buttons. When the panel is narrow (container query on the panel chrome) they fold into
   // one "⋯" menu that stays visible, so the header never clips or wraps them.
   import Icon from "../lib/Icon.svelte";
+  import { t } from "../lib/i18n.js";
 
   let { preview = null, raw = null, wrap = null, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
 
   let menu = $state(null);
 
   const items = $derived([
-    preview && { label: "Vista previa", icon: "eye", run: preview },
-    raw && { label: "Ver texto (raw)", icon: "code", run: raw },
-    wrap && { label: wrap.on ? "Sin ajuste de línea" : "Ajuste de línea", icon: "wrap", run: wrap.toggle },
-    onFloat && { label: floating ? "Volver al layout" : "Dejar flotante", icon: floating ? "dock" : "float", run: onFloat },
-    { label: zoomed ? "Restaurar (Alt+\\)" : "Maximizar (Alt+\\)", icon: zoomed ? "minimize" : "maximize", run: onZoom },
-    { label: "Dividir a la derecha", icon: "split", run: onSplitRight },
-    { label: "Dividir abajo", icon: "splitDown", run: onSplitDown },
-    { label: "Cerrar panel", icon: "close", run: onClose },
+    preview && { label: t("Vista previa"), icon: "eye", run: preview },
+    raw && { label: t("Ver texto (raw)"), icon: "code", run: raw },
+    wrap && { label: wrap.on ? t("Sin ajuste de línea") : t("Ajuste de línea"), icon: "wrap", run: wrap.toggle },
+    onFloat && { label: floating ? t("Volver al layout") : t("Dejar flotante"), icon: floating ? "dock" : "float", run: onFloat },
+    { label: zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)"), icon: zoomed ? "minimize" : "maximize", run: onZoom },
+    { label: t("Dividir a la derecha"), icon: "split", run: onSplitRight },
+    { label: t("Dividir abajo"), icon: "splitDown", run: onSplitDown },
+    { label: t("Cerrar panel"), icon: "close", run: onClose },
   ].filter(Boolean));
 
   function openMenu(e) {
@@ -33,17 +34,17 @@
 
 <div class="controls">
   <div class="full">
-    {#if preview}<button class="text" title="Ver la vista previa en este panel" onclick={preview}><Icon name="eye" size={13} /> Vista previa</button>{/if}
-    {#if raw}<button class="text" title="Ver el texto en este panel" onclick={raw}><Icon name="code" size={13} /> Raw</button>{/if}
-    {#if wrap}<button class:on={wrap.on} title="Ajuste de línea" aria-pressed={wrap.on} onclick={wrap.toggle}><Icon name="wrap" size={14} /></button>{/if}
+    {#if preview}<button class="text" title={t("Ver la vista previa en este panel")} onclick={preview}><Icon name="eye" size={13} /> {t("Vista previa")}</button>{/if}
+    {#if raw}<button class="text" title={t("Ver el texto en este panel")} onclick={raw}><Icon name="code" size={13} /> Raw</button>{/if}
+    {#if wrap}<button class:on={wrap.on} title={t("Ajuste de línea")} aria-pressed={wrap.on} onclick={wrap.toggle}><Icon name="wrap" size={14} /></button>{/if}
     {#if preview || raw || wrap}<span class="sep"></span>{/if}
-    {#if onFloat}<button class:on={floating} title={floating ? "Volver al layout" : "Dejar flotante"} onclick={onFloat}><Icon name={floating ? "dock" : "float"} size={14} /></button>{/if}
-    <button class:on={zoomed} title={zoomed ? "Restaurar (Alt+\\)" : "Maximizar (Alt+\\)"} onclick={onZoom}><Icon name={zoomed ? "minimize" : "maximize"} size={13} /></button>
-    <button title="Dividir a la derecha" onclick={onSplitRight}><Icon name="split" size={14} /></button>
-    <button title="Dividir abajo" onclick={onSplitDown}><Icon name="splitDown" size={14} /></button>
-    <button title="Cerrar panel" onclick={onClose}><Icon name="close" size={14} /></button>
+    {#if onFloat}<button class:on={floating} title={floating ? t("Volver al layout") : t("Dejar flotante")} onclick={onFloat}><Icon name={floating ? "dock" : "float"} size={14} /></button>{/if}
+    <button class:on={zoomed} title={zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)")} onclick={onZoom}><Icon name={zoomed ? "minimize" : "maximize"} size={13} /></button>
+    <button title={t("Dividir a la derecha")} onclick={onSplitRight}><Icon name="split" size={14} /></button>
+    <button title={t("Dividir abajo")} onclick={onSplitDown}><Icon name="splitDown" size={14} /></button>
+    <button title={t("Cerrar panel")} onclick={onClose}><Icon name="close" size={14} /></button>
   </div>
-  <button class="pc-more" class:on={!!menu} title="Acciones del panel" onclick={openMenu}><Icon name="more" size={16} /></button>
+  <button class="pc-more" class:on={!!menu} title={t("Acciones del panel")} onclick={openMenu}><Icon name="more" size={16} /></button>
 </div>
 
 {#if menu}

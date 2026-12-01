@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "../lib/Icon.svelte";
+  import { t } from "../lib/i18n.js";
 
   const win = getCurrentWindow();
   let maximized = $state(false);
@@ -16,9 +17,9 @@
 </script>
 
 <div class="controls">
-  <button title="Minimizar" aria-label="Minimizar" onclick={() => win.minimize()}><Icon name="winMinimize" size={14} /></button>
-  <button title={maximized ? "Restaurar" : "Maximizar"} aria-label={maximized ? "Restaurar" : "Maximizar"} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "winRestore" : "winMaximize"} size={13} /></button>
-  <button class="close" title="Cerrar" aria-label="Cerrar" onclick={() => win.close()}><Icon name="close" size={14} /></button>
+  <button title={t("Minimizar")} aria-label={t("Minimizar")} onclick={() => win.minimize()}><Icon name="winMinimize" size={14} /></button>
+  <button title={maximized ? t("Restaurar") : t("Maximizar")} aria-label={maximized ? t("Restaurar") : t("Maximizar")} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "winRestore" : "winMaximize"} size={13} /></button>
+  <button class="close" title={t("Cerrar")} aria-label={t("Cerrar")} onclick={() => win.close()}><Icon name="close" size={14} /></button>
 </div>
 
 <style>

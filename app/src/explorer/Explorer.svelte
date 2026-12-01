@@ -8,6 +8,7 @@
   import Confirm from "../lib/Confirm.svelte";
   import Icon from "../lib/Icon.svelte";
   import { excludeMatcher } from "../lib/settings.js";
+  import { t } from "../lib/i18n.js";
 
   const ROW_HEIGHT = 26;
   const OVERSCAN = 10;
@@ -22,8 +23,8 @@
   let viewHeight = $state(400);
   let menu = $state(null);
   let editing = $state(null);
-  const NEW_NOTE_NAME = "sin-titulo.capynote";
-  const PLACEHOLDER = { folder: "carpeta (a/b)", file: "archivo (a/b.txt)", note: "nota (ideas.capynote)" };
+  const NEW_NOTE_NAME = t("sin-titulo.capynote");
+  const PLACEHOLDER = { folder: t("carpeta (a/b)"), file: t("archivo (a/b.txt)"), note: t("nota (ideas.capynote)") };
   let confirm = $state(null);
   let host;
 
@@ -40,10 +41,10 @@
     try {
       const listing = await invoke("fs_list", { path: dir });
       listings.set(dir, listing);
-      if (listing.truncated) onNotice(`${relativeTo(root, dir)}: se muestran solo los primeros 5000 elementos`);
+      if (listing.truncated) onNotice(t("{dir}: se muestran solo los primeros 5000 elementos", { dir: relativeTo(root, dir) }));
     } catch (e) {
       listings.set(dir, { entries: [], truncated: false });
-      if (dir === root) onNotice(`No se pudo abrir ${dir}: ${e}`);
+      if (dir === root) onNotice(t("No se pudo abrir {dir}: {error}", { dir, error: e }));
     }
     version++;
   }
@@ -146,8 +147,8 @@
   function askTrash(row) {
     menu = null;
     confirm = {
-      message: `¿Mover «${row.name}» a la papelera?`,
-      action: "Mover a la papelera",
+      message: t("¿Mover «{name}» a la papelera?", { name: row.name }),
+      action: t("Mover a la papelera"),
       run: async () => {
         try {
           await invoke("fs_trash", { path: row.path });
@@ -276,24 +277,24 @@
     {/each}
   </div>
   {#if rows.length === 0 && listings.has(root)}
-    <div class="empty">Carpeta vacía</div>
+    <div class="empty">{t("Carpeta vacía")}</div>
   {/if}
 </div>
 
 {#if menu}
   {@const row = menu.row}
   <div class="menu" style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1" onmousedown={(e) => e.stopPropagation()}>
-    <button onclick={() => startCreate(row, false)}>Nuevo archivo…</button>
-    <button onclick={() => startCreate(row, true)}>Nueva carpeta…</button>
-    <button onclick={() => startCreate(row, "note")}>Nueva nota…</button>
+    <button onclick={() => startCreate(row, false)}>{t("Nuevo archivo…")}</button>
+    <button onclick={() => startCreate(row, true)}>{t("Nueva carpeta…")}</button>
+    <button onclick={() => startCreate(row, "note")}>{t("Nueva nota…")}</button>
     <hr />
-    <button onclick={() => { menu = null; onOpenTerminal(targetDir(row)); }}>Abrir terminal aquí</button>
+    <button onclick={() => { menu = null; onOpenTerminal(targetDir(row)); }}>{t("Abrir terminal aquí")}</button>
     {#if row}
-      <button onclick={() => copy(row.path)}>Copiar ruta</button>
-      <button onclick={() => copy(relativeTo(root, row.path))}>Copiar ruta relativa</button>
+      <button onclick={() => copy(row.path)}>{t("Copiar ruta")}</button>
+      <button onclick={() => copy(relativeTo(root, row.path))}>{t("Copiar ruta relativa")}</button>
       <hr />
-      <button onclick={() => startRename(row)}>Renombrar <kbd>F2</kbd></button>
-      <button class="danger" onclick={() => askTrash(row)}>Mover a la papelera <kbd>Supr</kbd></button>
+      <button onclick={() => startRename(row)}>{t("Renombrar")} <kbd>F2</kbd></button>
+      <button class="danger" onclick={() => askTrash(row)}>{t("Mover a la papelera")} <kbd>{t("Supr")}</kbd></button>
     {/if}
   </div>
 {/if}

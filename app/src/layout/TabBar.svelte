@@ -2,47 +2,48 @@
   import Icon from "../lib/Icon.svelte";
   import logo from "../../../assets/capy.svg?url";
   import WindowControls from "./WindowControls.svelte";
+  import { t } from "../lib/i18n.js";
 
   let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {} } = $props();
 </script>
 
 <header class="bar" data-tauri-drag-region>
-  {#if showLogo}<button class="logo" title="Mostrar espacios (Ctrl+Shift+B)" onclick={onShowNav}><img src={logo} alt="capy" width="18" height="18" /></button>{/if}
+  {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={logo} alt="capy" width="18" height="18" /></button>{/if}
   <nav class="tabs" data-tauri-drag-region>
-    {#each tabs as t, i (t.id)}
+    {#each tabs as tab, i (tab.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tab"
-        class:active={t.id === activeTab}
+        class:active={tab.id === activeTab}
         role="tab"
         tabindex="-1"
-        aria-selected={t.id === activeTab}
-        onmousedown={(e) => { if (e.button === 1) { e.preventDefault(); onCloseTab(t.id); } else if (e.button === 0) onSelectTab(t.id); }}
+        aria-selected={tab.id === activeTab}
+        onmousedown={(e) => { if (e.button === 1) { e.preventDefault(); onCloseTab(tab.id); } else if (e.button === 0) onSelectTab(tab.id); }}
       >
         {#if i < 9}<span class="index">{i + 1}</span>{/if}
-        {#if agentOf(t)}
-          {@const a = agentOf(t)}
+        {#if agentOf(tab)}
+          {@const a = agentOf(tab)}
           <span class="agent {a.state}" title="{a.name}: {a.state}"><img src={a.icon} alt="" width="14" height="14" /><span class="state"></span></span>
-        {:else if iconOf(t)}
-          <img class="kind" src={iconOf(t)} alt="" width="14" height="14" />
+        {:else if iconOf(tab)}
+          <img class="kind" src={iconOf(tab)} alt="" width="14" height="14" />
         {/if}
-        <span class="label">{labelFor(t)}</span>
-        <button class="close" aria-label="Cerrar pestaña" onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(t.id)}><Icon name="close" size={12} /></button>
+        <span class="label">{labelFor(tab)}</span>
+        <button class="close" aria-label={t("Cerrar pestaña")} onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(tab.id)}><Icon name="close" size={12} /></button>
       </div>
     {/each}
-    <button class="new" aria-label="Nueva pestaña" onclick={onNewTab}><Icon name="plus" size={16} /></button>
+    <button class="new" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
   </nav>
   <span class="fill" data-tauri-drag-region></span>
   {#if !editorMode}
-    <button class="tool" class:on={filesOpen} title="Mostrar u ocultar archivos (Ctrl+Shift+E)" onclick={onToggleFiles}>
-      <Icon name="files" size={14} /> Archivos
+    <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} onclick={onToggleFiles}>
+      <Icon name="files" size={14} /> {t("Archivos")}
     </button>
   {/if}
-  <button class="tool" class:on={editorMode} title={editorMode ? "Modo Editor: explorador fijo (Ctrl+Shift+M para modo Normal)" : "Modo Normal: explorador ocultable (Ctrl+Shift+M para modo Editor)"} onclick={onToggleMode}>
+  <button class="tool" class:on={editorMode} title={editorMode ? t("Modo Editor: explorador fijo (Ctrl+Shift+M para modo Normal)") : t("Modo Normal: explorador ocultable (Ctrl+Shift+M para modo Editor)")} onclick={onToggleMode}>
     <Icon name="editor" size={14} /> Editor
   </button>
   {#if gitBranch !== null || gitCount}
-    <button class="git" class:on={gitOpen} title="Cambios de git (Ctrl+Shift+G)" onclick={onToggleGit}>
+    <button class="git" class:on={gitOpen} title={t("Cambios de git (Ctrl+Shift+G)")} onclick={onToggleGit}>
       <Icon name="branch" size={14} /><span>{gitBranch ?? "HEAD"}</span>
       {#if gitCount}<span class="badge">{gitCount > 999 ? "999+" : gitCount}</span>{/if}
     </button>

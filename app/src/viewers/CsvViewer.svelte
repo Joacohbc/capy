@@ -4,6 +4,7 @@
   import { listen } from "@tauri-apps/api/event";
   import ViewerShell from "./ViewerShell.svelte";
   import { columnWidths, detectDelimiter, MAX_COLS, MAX_ROWS, parseDelimited } from "./csv.js";
+  import { t } from "../lib/i18n.js";
 
   const ROW = 24;
   const GUTTER = 52;
@@ -31,7 +32,7 @@
       table = parseDelimited(file.text, detectDelimiter(file.text, path));
       error = "";
     } catch (e) {
-      error = e?.kind === "too_large" ? "El archivo es demasiado grande para la tabla." : String(e?.message ?? e?.kind ?? e);
+      error = e?.kind === "too_large" ? t("El archivo es demasiado grande para la tabla.") : String(e?.message ?? e?.kind ?? e);
     }
   }
 
@@ -42,7 +43,7 @@
   onDestroy(() => stopWatch?.());
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={table ? `${body.length} filas × ${table.columns} columnas${table.truncated ? ` (se muestran como máx. ${MAX_ROWS} × ${MAX_COLS})` : ""}` : ""}>
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={table ? t("{rows} filas × {cols} columnas", { rows: body.length, cols: table.columns }) + (table.truncated ? " " + t("(se muestran como máx. {rows} × {cols})", { rows: MAX_ROWS, cols: MAX_COLS }) : "") : ""}>
   {#snippet actions()}
   {/snippet}
   {#if error}

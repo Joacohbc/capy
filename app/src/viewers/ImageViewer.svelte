@@ -4,6 +4,7 @@
   import { listen } from "@tauri-apps/api/event";
   import ViewerShell from "./ViewerShell.svelte";
   import { extensionOf, MIME } from "./kinds.js";
+  import { t } from "../lib/i18n.js";
 
   let { path, relativePath, controls = null, onOpenText, onOpenExternal, onFocusRequest } = $props();
 
@@ -48,9 +49,9 @@
 
 <ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={size ? `${size.w} × ${size.h} px · ${(bytes / 1024).toFixed(0)} KB${fit ? "" : ` · ${Math.round(zoom * 100)}%`}` : ""}>
   {#snippet actions()}
-    <button class:on={fit} onclick={() => (fit = true)}>Ajustar</button>
+    <button class:on={fit} onclick={() => (fit = true)}>{t("Ajustar")}</button>
     <button class:on={!fit && zoom === 1} onclick={() => { fit = false; zoom = 1; }}>100%</button>
-    <button onclick={() => onOpenExternal(path)}>Abrir con…</button>
+    <button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>
   {/snippet}
   <div class="stage" class:fit onwheel={onWheel}>
     {#if error}

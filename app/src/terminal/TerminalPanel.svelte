@@ -13,6 +13,7 @@
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "./mouse.js";
   import { terminalPalette } from "../lib/theme.js";
   import { benchConfig, mark, percentile } from "../lib/bench.js";
+  import { t } from "../lib/i18n.js";
 
   const MIN_PULL_INTERVAL_MS = 8;
   const RESIZE_DEBOUNCE_MS = 30;
@@ -419,7 +420,7 @@
 
   {#if agent && agent.state !== "idle"}
     <div class="agent {agent.state}" class:shifted={passthrough && focused}>
-      <span class="dot"></span>{agent.agent} · {{ working: "trabajando", waiting: "esperando", done: "terminó" }[agent.state]}
+      <span class="dot"></span>{agent.agent} · {{ working: t("trabajando"), waiting: t("esperando"), done: t("terminó") }[agent.state]}
     </div>
   {/if}
 
@@ -428,25 +429,25 @@
   {/if}
 
   {#if scrollOffset > 0}
-    <button class="pill" onmousedown={(e) => e.stopPropagation()} onclick={scrollToBottom}>↓ {scrollOffset} líneas arriba</button>
+    <button class="pill" onmousedown={(e) => e.stopPropagation()} onclick={scrollToBottom}>{t("↓ {n} líneas arriba", { n: scrollOffset })}</button>
   {/if}
 
   {#if status === "exited"}
-    <div class="banner">Proceso terminado{exitCode !== null ? ` (código ${exitCode})` : ""} · <kbd>Enter</kbd> reiniciar · <kbd>Esc</kbd> cerrar</div>
+    <div class="banner">{t("Proceso terminado")}{exitCode !== null ? ` ${t("(código {code})", { code: exitCode })}` : ""} · <kbd>Enter</kbd> {t("reiniciar")} · <kbd>Esc</kbd> {t("cerrar")}</div>
   {:else if status === "disconnected"}
-    <div class="banner warn">Reconectando con capyd…</div>
+    <div class="banner warn">{t("Reconectando con capyd…")}</div>
   {:else if status === "gone"}
-    <div class="banner warn">La sesión ya no existe · <kbd>Enter</kbd> nueva terminal</div>
+    <div class="banner warn">{t("La sesión ya no existe")} · <kbd>Enter</kbd> {t("nueva terminal")}</div>
   {:else if status === "error"}
     <div class="banner warn">{errorText}</div>
   {/if}
 
   {#if pendingPaste !== null}
     <div class="confirm" onmousedown={(e) => e.stopPropagation()}>
-      <p>¿Pegar {pendingPaste.split("\n").length} líneas? La shell no soporta pegado seguro y podría ejecutarlas.</p>
+      <p>{t("¿Pegar {n} líneas? La shell no soporta pegado seguro y podría ejecutarlas.", { n: pendingPaste.split("\n").length })}</p>
       <div class="actions">
-        <button class="danger" onclick={() => confirmPaste(true)}>Pegar</button>
-        <button onclick={() => confirmPaste(false)}>Cancelar</button>
+        <button class="danger" onclick={() => confirmPaste(true)}>{t("Pegar")}</button>
+        <button onclick={() => confirmPaste(false)}>{t("Cancelar")}</button>
       </div>
     </div>
   {/if}

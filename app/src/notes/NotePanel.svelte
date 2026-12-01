@@ -16,6 +16,7 @@
   } from "./doc.js";
   import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "./editing.js";
   import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "./dom.js";
+  import { t } from "../lib/i18n.js";
 
   let {
     panelId,
@@ -193,7 +194,7 @@
   }
 
   function changed(label = "Editar") {
-    lastAction = label;
+    lastAction = t(label);
     setDirty(true);
     clearTimeout(changeTimer);
     changeTimer = setTimeout(flush, CHECKPOINT_MS);
@@ -209,14 +210,14 @@
     invoke("note_draft", { token, draft: isDirty ? { path: path ?? "", doc, meta, title, savedJson } : null }).catch(() => {});
     if (historyOn && json !== checkpointJson) {
       checkpointJson = json;
-      history = await invoke("note_checkpoint", { token, payload: payloadOf(doc), message: lastAction }).catch((e) => { onNotice(`historial: ${e}`); return history; });
+      history = await invoke("note_checkpoint", { token, payload: payloadOf(doc), message: lastAction }).catch((e) => { onNotice(t("historial: {error}", { error: e })); return history; });
     }
   }
 
   /** Untitled notes ask where to go; the staging folder (images, history) moves with them. */
   async function chooseTarget(doc) {
-    const name = `${(title.trim() && slugifyTitle(title.trim())) || "sin-titulo"}.capynote`;
-    const chosen = await saveDialog({ title: "Guardar nota", defaultPath: defaultDir ? `${defaultDir}/${name}` : name, filters: [{ name: "Nota de capy", extensions: ["capynote"] }] });
+    const name = `${(title.trim() && slugifyTitle(title.trim())) || t("sin-titulo")}.capynote`;
+    const chosen = await saveDialog({ title: t("Guardar nota"), defaultPath: defaultDir ? `${defaultDir}/${name}` : name, filters: [{ name: t("Nota de capy"), extensions: ["capynote"] }] });
     if (!chosen) return null;
     return /\.capynote$/i.test(chosen) ? chosen : `${chosen}.capynote`;
   }
@@ -235,14 +236,14 @@
       checkpointJson = payload.docJson;
       setDirty(false);
       if (untitled) {
-        onNotice(`Nota guardada en ${target}`);
+        onNotice(t("Nota guardada en {path}", { path: target }));
         onPath(target);
       } else if (target !== path) {
-        onNotice(`Guardada como ${target.split("/").pop()} (el .hnote original no se modificó)`);
+        onNotice(t("Guardada como {name} (el .hnote original no se modificó)", { name: target.split("/").pop() }));
         onPath(target);
       }
     } catch (e) {
-      onNotice(`No se pudo guardar: ${e}`);
+      onNotice(t("No se pudo guardar: {error}", { error: e }));
     } finally {
       saving = false;
     }
@@ -293,7 +294,7 @@
   async function insertImages(staged) {
     const count = root.querySelectorAll(".nchip").length;
     if (count + staged.length > MAX_IMAGES) {
-      onNotice(`Una nota admite hasta ${MAX_IMAGES} adjuntos`);
+      onNotice(t("Una nota admite hasta {n} adjuntos", { n: MAX_IMAGES }));
       staged = staged.slice(0, Math.max(0, MAX_IMAGES - count));
     }
     if (!staged.length) return;
@@ -313,7 +314,7 @@
     const staged = [];
     for (const p of paths) {
       const ext = extensionOf(p);
-      if (!ALLOWED_MEDIA_EXTS.has(ext)) { onNotice(`${p.split("/").pop()}: formato no soportado`); continue; }
+      if (!ALLOWED_MEDIA_EXTS.has(ext)) { onNotice(t("{name}: formato no soportado", { name: p.split("/").pop() })); continue; }
       const assetName = sanitizeAssetName(p.split("/").pop(), ext);
       try {
         const res = await invoke("note_stage_file", { token, path: p, name: assetName });
@@ -338,11 +339,11 @@
   /** The native dialog steals focus; WebKit then restores an older caret, so keep ours. */
   async function pickImages() {
     const saved = selection()?.getRangeAt(0).cloneRange();
-    const picked = await openDialog({ multiple: true, title: "Insertar imágenes, video o audio", filters: [
-      { name: "Imágenes, video y audio", extensions: [...ALLOWED_MEDIA_EXTS] },
-      { name: "Imágenes", extensions: [...ALLOWED_IMAGE_EXTS] },
-      { name: "Video", extensions: [...VIDEO_EXTS] },
-      { name: "Audio", extensions: [...AUDIO_EXTS] },
+    const picked = await openDialog({ multiple: true, title: t("Insertar imágenes, video o audio"), filters: [
+      { name: t("Imágenes, video y audio"), extensions: [...ALLOWED_MEDIA_EXTS] },
+      { name: t("Imágenes"), extensions: [...ALLOWED_IMAGE_EXTS] },
+      { name: t("Video"), extensions: [...VIDEO_EXTS] },
+      { name: t("Audio"), extensions: [...AUDIO_EXTS] },
     ] }).catch(() => null);
     root.focus();
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -557,7 +558,7 @@
 
   function insertBlockAfter(after, el) {
     if (root.children.length >= MAX_BLOCKS) {
-      onNotice(`Una nota admite hasta ${MAX_BLOCKS} bloques`);
+      onNotice(t("Una nota admite hasta {n} bloques", { n: MAX_BLOCKS }));
       return null;
     }
     if (after) after.after(el);
@@ -880,7 +881,7 @@
     const media = img.dataset.media;
     if (!media) return onOpenPath(`${stageDir}/assets/${img.dataset.staged}`);
     const { url } = await urlFor(img.dataset.staged).catch(() => ({ url: null }));
-    if (!url) return onNotice("No se pudo leer el adjunto");
+    if (!url) return onNotice(t("No se pudo leer el adjunto"));
     const all = [...root.querySelectorAll(".nchip")];
     player = { media, url, n: all.indexOf(img) + 1, name: img.dataset.caption || img.dataset.asset || img.dataset.staged };
   }
@@ -891,7 +892,7 @@
   }
 
   const chipInfo = (el, i) => ({ el, n: i + 1, media: el.dataset.media || "image", name: el.dataset.asset || el.dataset.staged, caption: el.dataset.caption || "", size: Number(el.dataset.size) || 0, staged: el.dataset.staged });
-  const MEDIA_LABEL = { image: "Imagen", video: "Video", audio: "Audio" };
+  const MEDIA_LABEL = { image: t("Imagen"), video: t("Video"), audio: t("Audio") };
   const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
   async function showPreview(el) {
@@ -1042,7 +1043,7 @@
     const html = data?.getData("text/html") ?? "";
     const plain = data?.getData("text/plain") ?? "";
     if (!html && !plain) {
-      if (!(await pasteClipboardImage())) onNotice("El portapapeles no tiene texto ni una imagen que se pueda pegar");
+      if (!(await pasteClipboardImage())) onNotice(t("El portapapeles no tiene texto ni una imagen que se pueda pegar"));
       return;
     }
     record("paste");
@@ -1089,11 +1090,11 @@
   // ---- input pipeline ----
 
   function onBeforeInput(e) {
-    const t = e.inputType;
-    if (t === "historyUndo") { e.preventDefault(); undo(); return; }
-    if (t === "historyRedo") { e.preventDefault(); redo(); return; }
-    if (t === "insertParagraph") { e.preventDefault(); return; }
-    if (t === "insertText" && e.data && !inCode()) {
+    const kind = e.inputType;
+    if (kind === "historyUndo") { e.preventDefault(); undo(); return; }
+    if (kind === "historyRedo") { e.preventDefault(); redo(); return; }
+    if (kind === "insertParagraph") { e.preventDefault(); return; }
+    if (kind === "insertText" && e.data && !inCode()) {
       const sel = selection();
       const node = sel?.anchorNode;
       if (sel?.isCollapsed && node?.nodeType === 3) {
@@ -1113,7 +1114,7 @@
         }
       }
     }
-    record(t.startsWith("delete") ? "delete" : "type");
+    record(kind.startsWith("delete") ? "delete" : "type");
   }
 
   function onInput(e) {
@@ -1299,7 +1300,7 @@
       history = await invoke("note_history", { token });
       changed("Historial");
     } catch (e) {
-      onNotice(`historial: ${e}`);
+      onNotice(t("historial: {error}", { error: e }));
     }
   }
 
@@ -1311,11 +1312,11 @@
       const assets = listImageChips(doc.blocks).map((c) => ({ stagedName: c.image.stagedName, exportName: ordered.get(c.id) }));
       const markdown = serializeToMarkdown(doc, { imagePathPrefix: "{{ASSETS}}/" });
       const out = await invoke("note_export_prompt", { token, slug: slugifyTitle(doc.title), markdown, assets });
-      if (action === "path") { await writeText(out.mdPath); onNotice(`Ruta copiada: ${out.mdPath}`); }
-      else if (action === "markdown") { await writeText(out.markdown); onNotice("Markdown copiado"); }
+      if (action === "path") { await writeText(out.mdPath); onNotice(t("Ruta copiada: {path}", { path: out.mdPath })); }
+      else if (action === "markdown") { await writeText(out.markdown); onNotice(t("Markdown copiado")); }
       else onSendToAgent?.(out.markdown);
     } catch (e) {
-      onNotice(`exportar: ${e}`);
+      onNotice(t("exportar: {error}", { error: e }));
     }
   }
 
@@ -1355,45 +1356,45 @@
 
 <svelte:window onkeydown={(e) => { if (player && e.key === "Escape") { e.preventDefault(); closePlayer(); } }} />
 
-<ViewerShell path={path || "sin-titulo.capynote"} relativePath={untitled ? "Nota sin guardar" : relativePath} {onFocusRequest} {controls} info={saving ? "guardando…" : untitled ? "solo en memoria · Ctrl+S para guardar" : dirty ? "●" : ""}>
+<ViewerShell path={path || t("sin-titulo.capynote")} relativePath={untitled ? t("Nota sin guardar") : relativePath} {onFocusRequest} {controls} info={saving ? t("guardando…") : untitled ? t("solo en memoria · Ctrl+S para guardar") : dirty ? "●" : ""}>
   {#snippet actions()}
-    <button disabled={!canUndo} onclick={undo} title="Deshacer (Ctrl+Z)">↶</button>
-    <button disabled={!canRedo} onclick={redo} title="Rehacer (Ctrl+Y)">↷</button>
-    <button class:on={showAttachments} onclick={toggleAttachments} title="Imágenes y textos pegados de la nota, con su número">Adjuntos</button>
+    <button disabled={!canUndo} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
+    <button disabled={!canRedo} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
+    <button class:on={showAttachments} onclick={toggleAttachments} title={t("Imágenes y textos pegados de la nota, con su número")}>{t("Adjuntos")}</button>
     {#if historyOn}
-      <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} title="Checkpoints guardados en la nota">Historial · {history.total ?? 0}</button>
+      <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} title={t("Checkpoints guardados en la nota")}>{t("Historial")} · {history.total ?? 0}</button>
     {/if}
-    <button class:on={showExport} onclick={() => { showHistory = false; showAttachments = false; showExport = !showExport; }} title="Markdown con imágenes para un agente">Exportar prompt</button>
-    <button onclick={save} disabled={saving} title="Guardar (Ctrl+S)">Guardar</button>
+    <button class:on={showExport} onclick={() => { showHistory = false; showAttachments = false; showExport = !showExport; }} title={t("Markdown con imágenes para un agente")}>{t("Exportar prompt")}</button>
+    <button onclick={save} disabled={saving} title={t("Guardar (Ctrl+S)")}>{t("Guardar")}</button>
   {/snippet}
 
   <div class="note" style="--note-zoom:{zoom}">
     <div class="toolbar" role="toolbar" onfocusin={(e) => e.target.tagName === "BUTTON" && root?.focus()}>
-      <input class="title" bind:value={title} oninput={() => changed("Título")} placeholder="Título" spellcheck="false" />
+      <input class="title" bind:value={title} oninput={() => changed(t("Título"))} placeholder={t("Título")} spellcheck="false" />
       <span class="sep"></span>
-      <button class:on={active.type === "paragraph"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("paragraph")} title="Texto (Ctrl+Alt+0)">P</button>
+      <button class:on={active.type === "paragraph"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("paragraph")} title={t("Texto (Ctrl+Alt+0)")}>P</button>
       {#each [1, 2, 3] as level}
-        <button class:on={active.type === "heading" && active.level === level} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("heading", level)} title="Título {level} (Ctrl+Alt+{level})">H{level}</button>
+        <button class:on={active.type === "heading" && active.level === level} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("heading", level)} title={t("Título {level} (Ctrl+Alt+{level})", { level })}>H{level}</button>
       {/each}
       <span class="sep"></span>
-      <button class="b" class:on={active.bold} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("bold")} title="Negrita (Ctrl+B)">B</button>
-      <button class="i" class:on={active.italic} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("italic")} title="Itálica (Ctrl+I)">I</button>
-      <button class="u" class:on={active.underline} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("underline")} title="Subrayado (Ctrl+U)">U</button>
-      <button class="s" class:on={active.strike} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("strike")} title="Tachado (Alt+Shift+5)">S</button>
-      <button class:on={active.code} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("code")} title="Código (Ctrl+E)">&lt;/&gt;</button>
+      <button class="b" class:on={active.bold} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("bold")} title={t("Negrita (Ctrl+B)")}>B</button>
+      <button class="i" class:on={active.italic} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("italic")} title={t("Itálica (Ctrl+I)")}>I</button>
+      <button class="u" class:on={active.underline} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("underline")} title={t("Subrayado (Ctrl+U)")}>U</button>
+      <button class="s" class:on={active.strike} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("strike")} title={t("Tachado (Alt+Shift+5)")}>S</button>
+      <button class:on={active.code} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("code")} title={t("Código (Ctrl+E)")}>&lt;/&gt;</button>
       <button class:on={active.link} onmousedown={(e) => e.preventDefault()} onclick={openLinkBar} title="Link (Ctrl+K)">Link</button>
-      <button onmousedown={(e) => e.preventDefault()} onclick={clearFormatting} title="Limpiar formato (Ctrl+\)">Limpiar</button>
+      <button onmousedown={(e) => e.preventDefault()} onclick={clearFormatting} title={t("Limpiar formato (Ctrl+\\)")}>{t("Limpiar")}</button>
       <span class="sep"></span>
-      <button class:on={active.type === "bullet"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("bullet", 1, true)} title="Viñetas (Ctrl+Shift+8)">• Lista</button>
-      <button class:on={active.type === "numbered"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("numbered", 1, true)} title="Numerada (Ctrl+Shift+7)">1. Lista</button>
-      <button class:on={active.type === "check"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("check", 1, true)} title="Checks (Ctrl+Shift+9)">☑ Tarea</button>
-      <button class:on={active.type === "quote"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("quote", 1, true)} title="Cita">❝</button>
-      <button class:on={active.type === "codeblock"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("codeblock", 1, true)} title="Bloque de código">{"{ }"}</button>
+      <button class:on={active.type === "bullet"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("bullet", 1, true)} title={t("Viñetas (Ctrl+Shift+8)")}>• {t("Lista")}</button>
+      <button class:on={active.type === "numbered"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("numbered", 1, true)} title={t("Numerada (Ctrl+Shift+7)")}>1. {t("Lista")}</button>
+      <button class:on={active.type === "check"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("check", 1, true)} title={t("Checks (Ctrl+Shift+9)")}>☑ {t("Tarea")}</button>
+      <button class:on={active.type === "quote"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("quote", 1, true)} title={t("Cita")}>❝</button>
+      <button class:on={active.type === "codeblock"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("codeblock", 1, true)} title={t("Bloque de código")}>{"{ }"}</button>
       <span class="sep"></span>
-      <button onmousedown={(e) => e.preventDefault()} onclick={pickImages} title="Insertar imagen (también pegar o arrastrar)">Imagen</button>
-      <button class:on={bigImages} onmousedown={(e) => e.preventDefault()} onclick={toggleBig} title="Mostrar las imágenes dentro del texto en vez de «Imagen #N»">Ver imágenes</button>
-      <button onmousedown={(e) => e.preventDefault()} onclick={insertTable} title="Insertar tabla">Tabla</button>
-      <button onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title="Insertar divisor">―</button>
+      <button onmousedown={(e) => e.preventDefault()} onclick={pickImages} title={t("Insertar imagen (también pegar o arrastrar)")}>{t("Imagen")}</button>
+      <button class:on={bigImages} onmousedown={(e) => e.preventDefault()} onclick={toggleBig} title={t("Mostrar las imágenes dentro del texto en vez de «Imagen #N»")}>{t("Ver imágenes")}</button>
+      <button onmousedown={(e) => e.preventDefault()} onclick={insertTable} title={t("Insertar tabla")}>{t("Tabla")}</button>
+      <button onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title={t("Insertar divisor")}>―</button>
     </div>
 
     {#if linkBar}
@@ -1401,25 +1402,25 @@
         <span>Link</span>
         <!-- svelte-ignore a11y_autofocus -->
         <input bind:value={linkBar.url} autofocus onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyLink(); } else if (e.key === "Escape") { linkBar = null; root.focus(); } }} />
-        <button onclick={applyLink}>Aplicar</button>
-        {#if linkBar.editing}<button onclick={removeLink}>Quitar link</button>{/if}
-        <button onclick={() => { linkBar = null; root.focus(); }}>Cancelar</button>
+        <button onclick={applyLink}>{t("Aplicar")}</button>
+        {#if linkBar.editing}<button onclick={removeLink}>{t("Quitar link")}</button>{/if}
+        <button onclick={() => { linkBar = null; root.focus(); }}>{t("Cancelar")}</button>
       </div>
     {:else if chipBar}
       <div class="subbar">
         <span>{MEDIA_LABEL[chipBar.img.dataset.media || "image"]}</span>
-        <input bind:value={chipBar.caption} placeholder="Pie" onchange={commitCaption} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCaption(); } }} />
-        <button onclick={() => openChip(chipBar.img)}>{chipBar.img.dataset.media ? "Reproducir" : "Abrir"}</button>
-        <button onclick={removeChip}>Quitar</button>
+        <input bind:value={chipBar.caption} placeholder={t("Pie")} onchange={commitCaption} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCaption(); } }} />
+        <button onclick={() => openChip(chipBar.img)}>{chipBar.img.dataset.media ? t("Reproducir") : t("Abrir")}</button>
+        <button onclick={removeChip}>{t("Quitar")}</button>
       </div>
     {:else if tableActive}
       <div class="subbar">
-        <span>Tabla</span>
+        <span>{t("Tabla")}</span>
         <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("addRow")}>+ fila</button>
         <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("addCol")}>+ columna</button>
         <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("delRow")}>− fila</button>
         <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("delCol")}>− columna</button>
-        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("remove")}>Quitar tabla</button>
+        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("remove")}>{t("Quitar tabla")}</button>
       </div>
     {/if}
 
@@ -1427,10 +1428,10 @@
       <div class="popover history">
         {#each hist as c (c.hash)}
           <button class:current={c.hash === history.current} onclick={() => jump(c.hash)}>
-            <span class="when">{fmtTime(c.at)}</span><span class="msg">{c.message}</span>{#if c.hash === history.current}<span class="here">actual</span>{/if}
+            <span class="when">{fmtTime(c.at)}</span><span class="msg">{c.message}</span>{#if c.hash === history.current}<span class="here">{t("actual")}</span>{/if}
           </button>
         {:else}
-          <p class="empty">Todavía no hay checkpoints.</p>
+          <p class="empty">{t("Todavía no hay checkpoints.")}</p>
         {/each}
       </div>
     {/if}
@@ -1438,14 +1439,14 @@
       <div class="popover attachments">
         {#each attachments as item (item.el)}
           {#if item.paste}
-            <button onclick={() => revealChip(item)} title="Ir al texto pegado y desplegarlo">
+            <button onclick={() => revealChip(item)} title={t("Ir al texto pegado y desplegarlo")}>
               <span class="thumb">¶</span>
               <span class="num">#{item.n}</span>
               <span class="msg">{item.name}</span>
-              <span class="when">{item.lines} líneas</span>
+              <span class="when">{t("{n} líneas", { n: item.lines })}</span>
             </button>
           {:else}
-            <button onclick={() => revealChip(item)} ondblclick={() => openChip(item.el)} title="Clic: ir al adjunto · doble clic: abrir o reproducir">
+            <button onclick={() => revealChip(item)} ondblclick={() => openChip(item.el)} title={t("Clic: ir al adjunto · doble clic: abrir o reproducir")}>
               {#if item.media === "audio"}<span class="thumb">♪</span>
               {:else}{#await urlFor(item.staged) then { url }}{#if item.media === "video"}<video src={url} muted preload="metadata"></video>{:else}<img src={url} alt="" />{/if}{/await}{/if}
               <span class="num">#{item.n}</span>
@@ -1454,15 +1455,15 @@
             </button>
           {/if}
         {:else}
-          <p class="empty">La nota no tiene imágenes.</p>
+          <p class="empty">{t("La nota no tiene imágenes.")}</p>
         {/each}
       </div>
     {/if}
     {#if showExport}
       <div class="popover export">
-        <button onclick={() => exportPrompt("path")}>Copiar ruta de prompt.md</button>
-        <button onclick={() => exportPrompt("markdown")}>Copiar markdown</button>
-        {#if onSendToAgent}<button onclick={() => exportPrompt("agent")}>Enviar a un agente…</button>{/if}
+        <button onclick={() => exportPrompt("path")}>{t("Copiar ruta de prompt.md")}</button>
+        <button onclick={() => exportPrompt("markdown")}>{t("Copiar markdown")}</button>
+        {#if onSendToAgent}<button onclick={() => exportPrompt("agent")}>{t("Enviar a un agente…")}</button>{/if}
       </div>
     {/if}
 
@@ -1498,7 +1499,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div class="player" onclick={(e) => e.target === e.currentTarget && closePlayer()}>
         <div class="box">
-          <div class="meta"><span class="num">#{player.n}</span><span>{player.name}</span><button onclick={closePlayer} title="Cerrar (Esc)">✕</button></div>
+          <div class="meta"><span class="num">#{player.n}</span><span>{player.name}</span><button onclick={closePlayer} title={t("Cerrar (Esc)")}>✕</button></div>
           <!-- svelte-ignore a11y_media_has_caption -->
           {#if player.media === "video"}<video src={player.url} controls autoplay></video>
           {:else}<audio src={player.url} controls autoplay></audio>{/if}
@@ -1508,7 +1509,7 @@
     {#if preview}
       <div class="preview" style="left:{preview.left}px;{preview.top != null ? `top:${preview.top}px` : `bottom:${preview.bottom}px`}">
         {#if preview.media === "video"}<video src={preview.url} muted autoplay loop></video>
-        {:else if preview.media === "audio"}<div class="audio">♪ Doble clic para escuchar</div>
+        {:else if preview.media === "audio"}<div class="audio">♪ {t("Doble clic para escuchar")}</div>
         {:else}<img src={preview.url} alt="" />{/if}
         <div class="meta"><span class="num">#{preview.n}</span><span>{preview.caption || preview.name}</span><span class="when">{fmtSize(preview.size)}</span></div>
       </div>
@@ -1580,6 +1581,9 @@
   .doc :global(pre[data-extra*='"paste":true']) { counter-increment: paste; position: relative; padding-top: 30px; }
   .doc :global(pre[data-extra*='"paste":true']::before) { content: "Texto pegado #" counter(paste) " · " attr(data-lines) " líneas"; position: absolute; top: 7px; left: 12px; font-family: var(--font-ui); font-size: 12px; color: var(--accent); cursor: pointer; }
   .doc :global(pre[data-extra*='"paste":true']:not([data-open="true"])) { height: 30px; overflow: hidden; padding-bottom: 0; cursor: pointer; user-select: none; }
+  :global(:root:lang(en)) .doc:not(.big) :global(.nchip:not([data-media])::before) { content: "Image #" counter(chip); }
+  :global(:root:lang(en)) .doc :global(pre[data-extra*='"paste":true']::before) { content: "Pasted text #" counter(paste) " · " attr(data-lines) " lines"; }
+  :global(:root:lang(en)) .doc :global(pre[data-extra*='"paste":true']:not([data-open="true"])::after) { content: "click to view"; }
   .doc :global(pre[data-extra*='"paste":true']:not([data-open="true"])::after) { content: "clic para ver"; position: absolute; top: 7px; right: 12px; font-family: var(--font-ui); font-size: 11px; color: var(--fg-faint); }
   .doc :global(pre[data-extra*='"paste":true'].flash) { border-color: var(--accent); }
   .attachments .thumb { width: 44px; height: 32px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid var(--line); border-radius: var(--radius-chip); color: var(--fg-muted); }

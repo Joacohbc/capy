@@ -1,5 +1,7 @@
 // Groups `git status` entries into VS Code's SCM sections.
 
+import { t } from "../lib/i18n.js";
+
 const COLORS = {
   M: "var(--git-modified, #e2c08d)",
   T: "var(--git-modified, #e2c08d)",
@@ -44,10 +46,10 @@ export function hunkAt(hunks, line) {
 /** Short Spanish relative time for a unix timestamp in seconds. */
 export function relativeTime(unix, now = Date.now() / 1000) {
   const s = Math.max(0, now - unix);
-  if (s < 60) return "ahora";
-  const units = [[31536000, "a"], [2592000, "mes"], [604800, "sem"], [86400, "d"], [3600, "h"], [60, "min"]];
+  if (s < 60) return t("ahora");
+  const units = [[31536000, t("a")], [2592000, t("mes")], [604800, t("sem")], [86400, t("d")], [3600, t("h")], [60, t("min")]];
   for (const [size, label] of units) if (s >= size) return `${Math.floor(s / size)} ${label}`;
-  return "ahora";
+  return t("ahora");
 }
 
 /** `HEAD -> main, origin/main, tag: v1` into display chips. */

@@ -3,8 +3,9 @@
   // and cannot be filtered). Options: strings or { value, label, hint }.
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
+  import { t } from "./i18n.js";
 
-  let { value = "", options = [], placeholder = "Elegir…", searchPlaceholder = "Buscar…", id = undefined, wide = false, onChange = () => {} } = $props();
+  let { value = "", options = [], placeholder = t("Elegir…"), searchPlaceholder = t("Buscar…"), id = undefined, wide = false, onChange = () => {} } = $props();
 
   const MAX_VISIBLE = 300;
   const POPUP_MAX_HEIGHT = 320;
@@ -97,7 +98,7 @@
           {#if item.hint}<span class="hint">{item.hint}</span>{/if}
         </div>
       {:else}
-        <div class="none">Sin resultados</div>
+        <div class="none">{t("Sin resultados")}</div>
       {/each}
     </div>
   </div>

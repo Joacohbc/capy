@@ -1,5 +1,7 @@
 // Pure data for the palette modes. Each item: { id, label, detail?, hint?, icon?, run }.
 
+import { t } from "../lib/i18n.js";
+
 export const MAX_COMMAND_MRU = 50;
 export const MAX_ALIASES = 100;
 export const MAX_RECENT_RUNS = 10;
@@ -48,14 +50,14 @@ export function runEntries(aliases, recent, query) {
       .filter((cmd) => !aliases.some((a) => a.command === cmd))
       .map((cmd) => ({ kind: "recent", key: cmd, name: cmd, command: cmd, description: "reciente", place: "split", keepOpen: true })),
   ];
-  return { entries, typed: query.trim() ? { kind: "typed", key: query, name: query.trim(), command: query.trim(), description: "ejecutar", place: "split", keepOpen: true } : null };
+  return { entries, typed: query.trim() ? { kind: "typed", key: query, name: query.trim(), command: query.trim(), description: t("ejecutar"), place: "split", keepOpen: true } : null };
 }
 
 /** Entries for the `@` mode, most recently used tab first. */
 export function switchEntries(ws, titleOf, filter = "all") {
   const out = [];
   for (const space of ws.spaces) {
-    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: `${space.tabs.length} pestañas · ${space.cwd ?? ""}`, spaceId: space.id, active: space.id === ws.activeSpace });
+    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: t("{n} pestañas · {cwd}", { n: space.tabs.length, cwd: space.cwd ?? "" }), spaceId: space.id, active: space.id === ws.activeSpace });
     if (filter === "spaces") continue;
     const order = [...space.mru, ...space.tabs.map((t) => t.id)].filter((id, i, all) => all.indexOf(id) === i);
     for (const tabId of order) {

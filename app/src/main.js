@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
-import App from "./App.svelte";
+import { parseSettings } from "./lib/settings.js";
+import { resolveLang, setLang } from "./lib/i18n.js";
 import "@fontsource-variable/inter/wght.css";
 import "./theme.css";
 import "./plugins/kit.css";
@@ -16,4 +17,16 @@ const report = (label, error) => invoke("bench_mark", { label: `error ${label}: 
 window.addEventListener("error", (e) => report("uncaught", e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => report("unhandled", e.reason));
 
-mount(App, { target: document.getElementById("app") });
+// The language must be set before App (and every module with labels) is evaluated, so App is
+// imported only after reading ui.language from settings.json.
+async function start() {
+  let setting = null;
+  try {
+    setting = parseSettings(await invoke("config_read", { name: "settings" }))["ui.language"];
+  } catch {}
+  setLang(resolveLang(setting));
+  const { default: App } = await import("./App.svelte");
+  mount(App, { target: document.getElementById("app") });
+}
+
+start();

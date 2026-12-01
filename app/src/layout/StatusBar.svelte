@@ -1,5 +1,6 @@
 <script>
   import Icon from "../lib/Icon.svelte";
+  import { t, tn } from "../lib/i18n.js";
 
   const pretty = (chord) => chord.split("+").map((k) => (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))).join("+");
 
@@ -8,10 +9,10 @@
 
 <footer class="status" data-tauri-drag-region>
   <span class="item" title={spacePath}><Icon name="monitor" size={12} />{spaceName}</span>
-  {#if branch}<button class="item" title="Cambios de git (Ctrl+Shift+G)" onclick={onToggleGit}><Icon name="branch" size={12} />{branch}</button>{/if}
-  <span class="item"><span class="dot" class:waiting={waiting > 0} class:off={!agents}></span>{agents} {agents === 1 ? "agente" : "agentes"}{#if waiting} · {waiting} esperando{/if}</span>
+  {#if branch}<button class="item" title={t("Cambios de git (Ctrl+Shift+G)")} onclick={onToggleGit}><Icon name="branch" size={12} />{branch}</button>{/if}
+  <span class="item"><span class="dot" class:waiting={waiting > 0} class:off={!agents}></span>{tn(agents, "{n} agente", "{n} agentes")}{#if waiting} · {t("{n} esperando", { n: waiting })}{/if}</span>
   <span class="fill" data-tauri-drag-region></span>
-  <button class="item" title="Paleta de comandos" onclick={onPalette}>{#if paletteChord}<kbd>{pretty(paletteChord)}</kbd>{/if}comandos</button>
+  <button class="item" title={t("Paleta de comandos")} onclick={onPalette}>{#if paletteChord}<kbd>{pretty(paletteChord)}</kbd>{/if}{t("comandos")}</button>
 </footer>
 
 <style>

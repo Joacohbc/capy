@@ -2,6 +2,7 @@
   import logo from "../../../assets/capy.svg?url";
   import Icon from "../lib/Icon.svelte";
   import SpaceBadge from "./SpaceBadge.svelte";
+  import { t } from "../lib/i18n.js";
 
   let {
     width,
@@ -145,9 +146,9 @@
 {#if railShown}
 <aside class="nav rail" style="width:{RAIL_WIDTH}px">
   <div class="rail-top">
-    <button title="Expandir barra" onclick={() => onRail(false)}><Icon name="panel" size={15} /></button>
-    <button title="Paleta de comandos (Ctrl+Shift+P)" onclick={onPalette}><Icon name="search" size={15} /></button>
-    <button title="Nuevo espacio desde carpeta (Ctrl+Shift+N)" onclick={onCreate}><Icon name="plus" size={15} /></button>
+    <button title={t("Expandir barra")} onclick={() => onRail(false)}><Icon name="panel" size={15} /></button>
+    <button title={t("Paleta de comandos (Ctrl+Shift+P)")} onclick={onPalette}><Icon name="search" size={15} /></button>
+    <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={15} /></button>
   </div>
   <div class="rail-spaces">
     {#each spaces as s (s.id)}
@@ -166,23 +167,23 @@
       </div>
     {/each}
   </div>
-  <footer><button class="settings rail-settings" title="Ajustes" onclick={onSettings}><Icon name="settings" size={15} /></button></footer>
+  <footer><button class="settings rail-settings" title={t("Ajustes")} onclick={onSettings}><Icon name="settings" size={15} /></button></footer>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" title="Arrastra para expandir" onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
+  <div class="grip" title={t("Arrastra para expandir")} onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
 </aside>
 {:else}
 <aside class="nav" style="width:{liveWidth ?? width}px">
   <header class="brand" data-tauri-drag-region>
     <img src={logo} alt="" width="18" height="18" />
     <span class="name">capy</span>
-    <button title="Paleta de comandos (Ctrl+Shift+P)" onclick={onPalette}><Icon name="search" size={15} /></button>
-    <button title="Compactar barra (oculta con Ctrl+Shift+B)" onclick={() => onRail(true)}><Icon name="panel" size={15} /></button>
+    <button title={t("Paleta de comandos (Ctrl+Shift+P)")} onclick={onPalette}><Icon name="search" size={15} /></button>
+    <button title={t("Compactar barra (oculta con Ctrl+Shift+B)")} onclick={() => onRail(true)}><Icon name="panel" size={15} /></button>
   </header>
 
   <section class="spaces" bind:this={spacesHost} style={(liveSpaces ?? spacesHeight) != null ? `height:${liveSpaces ?? spacesHeight}px; max-height:none` : ""}>
     <div class="section-head">
-      <span>Espacios</span>
-      <button title="Nuevo espacio desde carpeta (Ctrl+Shift+N)" onclick={onCreate}><Icon name="plus" size={14} /></button>
+      <span>{t("Espacios")}</span>
+      <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={14} /></button>
     </div>
     {#each spaces as s, i (s.id)}
       {@const states = agentsOf(s.id)}
@@ -221,7 +222,7 @@
   </section>
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="divider" title="Arrastra para cambiar la altura; doble clic restablece" onmousedown={startSectionDrag} ondblclick={() => onSpacesResize(null)}></div>
+  <div class="divider" title={t("Arrastra para cambiar la altura; doble clic restablece")} onmousedown={startSectionDrag} ondblclick={() => onSpacesResize(null)}></div>
   <div class="sections" style="min-height:{sectionsMin}px">
     {#each sections as section (section.key)}
       {@const open = isOpen(section.key)}
@@ -247,27 +248,27 @@
         </div>
         {#if open}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="divider" title="Arrastra para cambiar la altura; doble clic la ajusta al contenido" onmousedown={(e) => startBodyResize(e, section.key)} ondblclick={() => onSectionChange(section.key, { height: null })}></div>
+          <div class="divider" title={t("Arrastra para cambiar la altura; doble clic la ajusta al contenido")} onmousedown={(e) => startBodyResize(e, section.key)} ondblclick={() => onSectionChange(section.key, { height: null })}></div>
         {/if}
       </section>
     {/each}
   </div>
 
   <footer>
-    <button class="settings" onclick={onSettings}><Icon name="settings" size={15} /> Ajustes</button>
+    <button class="settings" onclick={onSettings}><Icon name="settings" size={15} /> {t("Ajustes")}</button>
   </footer>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" title="Arrastra para cambiar el ancho (hacia la izquierda la compacta); doble clic restablece" onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
+  <div class="grip" title={t("Arrastra para cambiar el ancho (hacia la izquierda la compacta); doble clic restablece")} onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
 </aside>
 {/if}
 
 {#if menu}
   <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
     <div class="head">{home(menu.space.cwd)}</div>
-    <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}>Cambiar carpeta…</button>
-    <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>Renombrar</button>
-    <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}>Elegir ícono…</button>
-    <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>Cerrar espacio</button>
+    <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}>{t("Cambiar carpeta…")}</button>
+    <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>{t("Renombrar")}</button>
+    <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}>{t("Elegir ícono…")}</button>
+    <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>{t("Cerrar espacio")}</button>
   </div>
 {/if}
 

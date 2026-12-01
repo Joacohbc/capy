@@ -76,6 +76,7 @@ Herdr es cómodo pero cerrado: hay que extenderlo con mods GPUI en un sandbox co
 | D22 | Extensión **`.capynote`**, el mismo zip v3 que `.hnote` | Tiene nombre propio, pero el contenido es compatible: se abren las notas de Herdr sin convertir nada. |
 | D23 | El formato vive en el crate **`capy-note`** | Lo comparten capy y el editor multimedia, así el v4 se define una sola vez. |
 | D24 | Video y audio en un **formato v4 común** con el editor multimedia | Una sola nota con texto, imágenes y medios; capy la muestra y el editor la edita. |
+| D25 | **Interfaz en español e inglés**. El texto en español es la clave (`t("Cerrar panel")`), y `app/src/lib/locales/en.js` lo traduce. El idioma se fija al arrancar y cambiarlo recarga la ventana | No hace falta inventar claves y el código se lee como la UI. Las etiquetas definidas a nivel de módulo quedan bien sin volverlas reactivas, y las terminales sobreviven a la recarga porque viven en `capyd`. Un test exige que cada clave usada tenga su traducción. |
 
 ### 2.2 Procesos y módulos
 
@@ -211,6 +212,7 @@ Secciones `Merge`, `Staged` y `Changes` con los colores SCM de VSCode. Diff virt
 - Se cargan como módulos ES por un protocolo propio `capy-plugin://<id>/`. El ui-kit (Svelte + variables CSS del tema) se comparte por *import map*, así cada plugin no trae su propia copia de Svelte.
 - API `capy` por plugin: `commands`, `ui.mount(slot, el)`, `exec(argv)` (sin interpolar en una shell; Rust valida contra los permisos declarados), `fs`, `terminal.open`, `storage` (con tope de KB), `events` (equivale al `shared/setShared` de Herdr), `onHidden`/`onGc`.
 - Reglas heredadas de my-herdr: todas las cachés con tope, se liberan a los 30 s de quedar ocultas o ante `capy.gc`, y no hay timers mientras el plugin está oculto.
+- Idioma: `capy.lang` (`"es"` o `"en"`) y `capy.t(español, inglés)` devuelve el texto del idioma de la interfaz. Cada plugin trae sus propios textos.
 
 ### 2.11 Pre-mortem (6 meses después, ¿qué salió mal?)
 

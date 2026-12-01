@@ -4,9 +4,10 @@
   import { detectMode, orderCommands, runEntries, switchEntries } from "./sources.js";
   import { chordLabel } from "../keymap/keymap.js";
   import SpaceBadge from "../layout/SpaceBadge.svelte";
+  import { t } from "../lib/i18n.js";
 
   const MAX_VISIBLE = 200;
-  const MODES = { commands: "Comandos", switch: "Cambiar", run: "Ejecutar", files: "Archivos", pick: "Elegir" };
+  const MODES = { commands: t("Comandos"), switch: t("Cambiar"), run: t("Ejecutar"), files: t("Archivos"), pick: t("Elegir") };
 
   let {
     initial = "",
@@ -62,7 +63,7 @@
       const ranked = rank(entries, query, (e) => e.key, MAX_VISIBLE).map(({ item, positions }) => ({
         key: `${item.kind}:${item.name}`, label: item.name, positions: positions.filter((p) => p < item.name.length), detail: item.kind === "alias" ? `${item.command}${item.description ? ` — ${item.description}` : ""}` : item.description, icon: item.kind === "alias" ? "λ" : "↻", run: () => onRun(item),
       }));
-      return typed && !ranked.some((r) => r.label === typed.name) ? [{ key: "typed", label: typed.name, positions: [], detail: "ejecutar en una terminal nueva", icon: "▶", run: () => onRun(typed) }, ...ranked] : ranked;
+      return typed && !ranked.some((r) => r.label === typed.name) ? [{ key: "typed", label: typed.name, positions: [], detail: t("ejecutar en una terminal nueva"), icon: "▶", run: () => onRun(typed) }, ...ranked] : ranked;
     }
     return fileResults;
   });
@@ -116,14 +117,14 @@
   <div class="palette" onmousedown={(e) => e.stopPropagation()}>
     <div class="head">
       <span class="mode">{MODES[parsed.mode]}</span>
-      <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder={picker?.placeholder ?? (filesOnly ? "Buscar archivo por nombre, o pegar una ruta" : "Comando · @ cambiar · > ejecutar · / ruta")} />
+      <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder={picker?.placeholder ?? (filesOnly ? t("Buscar archivo por nombre, o pegar una ruta") : t("Comando · @ cambiar · > ejecutar · / ruta"))} />
     </div>
     {#if parsed.mode === "switch"}
       <div class="chips">
-        {#each [["all", "All"], ["spaces", "Spaces"], ["tabs", "Tabs"]] as [value, label]}
+        {#each [["all", t("Todo")], ["spaces", t("Espacios")], ["tabs", t("Pestañas")]] as [value, label]}
           <button class="chip" class:on={filter === value} onclick={() => { filter = value; input.focus(); }}>{label}</button>
         {/each}
-        <span class="tip"><kbd>Tab</kbd> cambia el filtro</span>
+        <span class="tip"><kbd>Tab</kbd> {t("cambia el filtro")}</span>
       </div>
     {/if}
     <div class="list" bind:this={list} role="listbox">
@@ -131,12 +132,12 @@
         <div class="item" class:selected={i === selected} role="option" aria-selected={i === selected} onmousemove={() => (selected = i)} onclick={() => accept(item)}>
           {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon glyph">{item.icon}</span>{/if}
           <span class="label">{#each highlight(item.label, item.positions) as part}<span class:hit={part.hit}>{part.text}</span>{/each}</span>
-          {#if item.active}<span class="badge">actual</span>{/if}
+          {#if item.active}<span class="badge">{t("actual")}</span>{/if}
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}
           {#if item.hint}<kbd class="hint">{item.hint}</kbd>{/if}
         </div>
       {:else}
-        <div class="empty">{parsed.mode === "files" && !files ? "La búsqueda de archivos llega con el editor" : "Sin resultados"}</div>
+        <div class="empty">{parsed.mode === "files" && !files ? t("La búsqueda de archivos llega con el editor") : t("Sin resultados")}</div>
       {/each}
     </div>
   </div>

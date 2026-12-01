@@ -137,6 +137,7 @@ Acepta comentarios y se recarga al guardar:
 ```jsonc
 {
   "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
+  "ui.language": null,            // "es", "en" o null (idioma del sistema)
   "ui.fontSize": 13,
   "terminal.fontSize": 14,
   "terminal.fontFamily": "JetBrains Mono",
@@ -155,6 +156,8 @@ capy incluye las 5 variantes de [Monaspace](https://monaspace.githubnext.com) co
 Las fuentes también se eligen desde la paleta («Fuente: elegir fuente de la terminal / del editor / de la interfaz»), que lista las instaladas. Detrás de la fuente elegida siempre van FiraCode Nerd Font Mono (incluida) y las Nerd Font comunes (Symbols, JetBrainsMono, MesloLGS, Hack), así los íconos del prompt se ven aunque la fuente principal no los tenga.
 
 El tema de color solo pinta la terminal, el código, git y los diffs. La interfaz (paneles en tarjetas, tabs, sidebar y barra de estado) mantiene siempre la paleta neutra de capy (ver §2.12 del SPEC).
+
+La interfaz está en español e inglés. Con `ui.language` en `null` sigue el idioma del sistema (español si empieza con `es`, si no inglés). Cambiarlo en Ajustes → Apariencia → Idioma, o en el JSON, recarga la ventana; las terminales siguen abiertas. Los mensajes de error que vienen del backend (Rust) siguen en español.
 
 Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene comentarios; si los tiene, se aplica para la sesión y te avisa que lo edites a mano.
 

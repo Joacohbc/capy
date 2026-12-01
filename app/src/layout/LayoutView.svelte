@@ -2,6 +2,7 @@
   // Panels are positioned absolutely from the tree's rects and keyed by id, so splitting or
   // swapping never remounts a panel (terminals keep their canvas and attachment).
   import { clampBox, docked, panels as listPanels, rects, setRatio } from "./model.js";
+  import { t } from "../lib/i18n.js";
 
   // Floating panels stay in the tree (so every lookup still finds them) and `floats` holds their
   // box; the tiled layout is computed from the tree without them.
@@ -119,7 +120,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="slot" class:focused={p.id === focus} class:floating style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : null}>
       {@render panel(p)}
-      {#if floating}<div class="grip" title="Redimensionar" onmousedown={(e) => { e.stopPropagation(); startFloat(e, p.id, "resize"); }}></div>{/if}
+      {#if floating}<div class="grip" title={t("Redimensionar")} onmousedown={(e) => { e.stopPropagation(); startFloat(e, p.id, "resize"); }}></div>{/if}
     </div>
   {/each}
   {#each dividers as d (d.id)}

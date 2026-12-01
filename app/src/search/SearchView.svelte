@@ -4,6 +4,7 @@
   import { iconUrl } from "../icons/icons.js";
   import Icon from "../lib/Icon.svelte";
   import { flattenResults, segments } from "./results.js";
+  import { t } from "../lib/i18n.js";
 
   const ROW_HEIGHT = 26;
   const DEBOUNCE_MS = 250;
@@ -95,20 +96,20 @@
   <div class="form">
     <div class="field">
       <span class="lead"><Icon name="search" size={13} /></span>
-      <input bind:this={input} bind:value={model.query} oninput={schedule} onkeydown={onKeyDown} placeholder="Buscar" spellcheck="false" />
-      <button class:on={model.caseSensitive} title="Distinguir mayúsculas" onclick={() => toggle("caseSensitive")}>Aa</button>
-      <button class:on={model.wholeWord} title="Palabra completa" onclick={() => toggle("wholeWord")}><u>ab</u></button>
-      <button class:on={model.regex} title="Expresión regular" onclick={() => toggle("regex")}>.*</button>
+      <input bind:this={input} bind:value={model.query} oninput={schedule} onkeydown={onKeyDown} placeholder={t("Buscar")} spellcheck="false" />
+      <button class:on={model.caseSensitive} title={t("Distinguir mayúsculas")} onclick={() => toggle("caseSensitive")}>Aa</button>
+      <button class:on={model.wholeWord} title={t("Palabra completa")} onclick={() => toggle("wholeWord")}><u>ab</u></button>
+      <button class:on={model.regex} title={t("Expresión regular")} onclick={() => toggle("regex")}>.*</button>
     </div>
-    <input class="glob" bind:value={model.include} oninput={schedule} onkeydown={onKeyDown} placeholder="Incluir (p. ej. src/**, *.rs)" spellcheck="false" />
-    <input class="glob" bind:value={model.exclude} oninput={schedule} onkeydown={onKeyDown} placeholder="Excluir (p. ej. **/*.test.js)" spellcheck="false" />
+    <input class="glob" bind:value={model.include} oninput={schedule} onkeydown={onKeyDown} placeholder={t("Incluir (p. ej. src/**, *.rs)")} spellcheck="false" />
+    <input class="glob" bind:value={model.exclude} oninput={schedule} onkeydown={onKeyDown} placeholder={t("Excluir (p. ej. **/*.test.js)")} spellcheck="false" />
     <div class="summary">
       {#if model.error}
         <span class="error">{model.error}</span>
       {:else if model.running}
-        Buscando… {totalMatches} resultados <button class="link" onclick={() => { invoke("search_cancel"); model.running = false; }}>Detener</button>
+        {t("Buscando… {n} resultados", { n: totalMatches })} <button class="link" onclick={() => { invoke("search_cancel"); model.running = false; }}>{t("Detener")}</button>
       {:else if model.summary}
-        {model.summary.matches} resultados en {model.summary.files} archivos{model.summary.truncated ? " (tope alcanzado: afina la búsqueda)" : ""}{model.summary.cancelled ? " (detenida)" : ""}
+        {t("{n} resultados en {files} archivos", { n: model.summary.matches, files: model.summary.files })}{model.summary.truncated ? " " + t("(tope alcanzado: afina la búsqueda)") : ""}{model.summary.cancelled ? " " + t("(detenida)") : ""}
       {/if}
     </div>
   </div>

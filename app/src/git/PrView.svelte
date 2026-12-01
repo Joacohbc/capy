@@ -2,8 +2,9 @@
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { relativeTime } from "./model.js";
+  import { t } from "../lib/i18n.js";
 
-  const STATES = [["open", "Abiertos"], ["merged", "Mergeados"], ["closed", "Cerrados"], ["all", "Todos"]];
+  const STATES = [["open", t("Abiertos")], ["merged", t("Mergeados")], ["closed", t("Cerrados")], ["all", t("Todos")]];
 
   let { root, model, onNotice, onChanged, onGh } = $props();
 
@@ -39,7 +40,7 @@
   async function checkout(pr) {
     try {
       await invoke("gh_pr_checkout", { root, number: pr.number });
-      onNotice(`Rama de #${pr.number} activa: ${pr.headRefName}`);
+      onNotice(t("Rama de #{n} activa: {branch}", { n: pr.number, branch: pr.headRefName }));
       onChanged();
     } catch (e) {
       onNotice(String(e));
@@ -58,10 +59,10 @@
 
 <div class="prs">
   {#if missing}
-    <p class="empty"><span class="nogh">no gh</span> Instala y autentica la CLI de GitHub (<code>gh auth login</code>) para ver los pull requests.</p>
+    <p class="empty"><span class="nogh">no gh</span> {t("Instala y autentica la CLI de GitHub ({cmd}) para ver los pull requests.", { cmd: "gh auth login" })}</p>
   {:else}
     <div class="filters">
-      <input bind:value={model.query} oninput={schedule} placeholder="Buscar (sintaxis de GitHub)" spellcheck="false" />
+      <input bind:value={model.query} oninput={schedule} placeholder={t("Buscar (sintaxis de GitHub)")} spellcheck="false" />
       <div class="chips">
         {#each STATES as [value, label]}
           <button class:on={model.state === value} onclick={() => { model.state = value; load(); }}>{label}</button>
@@ -72,7 +73,7 @@
       {#if error}<p class="empty error">{error}</p>{/if}
       {#each prs as pr (pr.number)}
         <div class="row" role="button" tabindex="-1" title={pr.url} onclick={() => open(pr)} onkeydown={() => {}}>
-          <span class="state {pr.isDraft ? 'draft' : pr.state.toLowerCase()}">{pr.isDraft ? "borrador" : { OPEN: "abierto", MERGED: "mergeado", CLOSED: "cerrado" }[pr.state] ?? pr.state}</span>
+          <span class="state {pr.isDraft ? 'draft' : pr.state.toLowerCase()}">{pr.isDraft ? t("borrador") : { OPEN: t("abierto"), MERGED: t("mergeado"), CLOSED: t("cerrado") }[pr.state] ?? pr.state}</span>
           <div class="text">
             <span class="title">#{pr.number} {pr.title}</span>
             <span class="meta">{pr.author?.login ?? ""} · {pr.headRefName} · {relativeTime(Date.parse(pr.updatedAt) / 1000)}</span>
@@ -80,9 +81,9 @@
           {#if pr.state === "OPEN"}<button class="tool" title="gh pr checkout" onclick={(e) => { e.stopPropagation(); checkout(pr); }}>Checkout</button>{/if}
         </div>
       {:else}
-        {#if !loading && !error}<p class="empty">No hay pull requests.</p>{/if}
+        {#if !loading && !error}<p class="empty">{t("No hay pull requests.")}</p>{/if}
       {/each}
-      {#if loading}<p class="empty">Cargando…</p>{/if}
+      {#if loading}<p class="empty">{t("Cargando…")}</p>{/if}
     </div>
   {/if}
 </div>

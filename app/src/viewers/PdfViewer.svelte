@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import ViewerShell from "./ViewerShell.svelte";
+  import { t } from "../lib/i18n.js";
 
   let { path, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
 
@@ -34,7 +35,7 @@
       error = "";
       await render();
     } catch (e) {
-      error = `No se pudo abrir el PDF: ${e?.message ?? e}`;
+      error = t("No se pudo abrir el PDF: {error}", { error: e?.message ?? e });
     }
   }
 
@@ -92,14 +93,14 @@
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={pages ? `página ${page} de ${pages}` : ""}>
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={pages ? t("página {page} de {pages}", { page, pages }) : ""}>
   {#snippet actions()}
     <button disabled={page <= 1} onclick={() => go(-1)}>◀</button>
     <button disabled={page >= pages} onclick={() => go(1)}>▶</button>
-    <button class:on={!zoom} onclick={() => setZoom(0)}>Ancho</button>
+    <button class:on={!zoom} onclick={() => setZoom(0)}>{t("Ancho")}</button>
     <button onclick={() => setZoom(Math.max(0.25, (zoom || 1) / 1.25))}>−</button>
     <button onclick={() => setZoom(Math.min(5, (zoom || 1) * 1.25))}>+</button>
-    <button onclick={() => onOpenExternal(path)}>Abrir con…</button>
+    <button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="stage" bind:this={stage} role="document" aria-label="PDF" tabindex="0" onkeydown={onKey}>

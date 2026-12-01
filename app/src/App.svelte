@@ -39,10 +39,12 @@
   import AgentsView from "./agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "./viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "./agents/agents.js";
+  import { getLang, resolveLang, t } from "./lib/i18n.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
   const DIRECTIONS = ["left", "right", "up", "down"];
+  const DIR_LABEL = { left: "izquierda", right: "derecha", up: "arriba", down: "abajo" };
 
   // The workspace is immutable (every change builds a new object), so no deep proxies.
   let ws = $state.raw(null);
@@ -98,7 +100,7 @@
   const loadNote = () => (noteModule ??= import("./notes/NotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
-  const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? "Nota sin guardar" : "");
+  const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
   const unsaved = (p) => (p.kind === "editor" || p.kind === "note") && Boolean(dirtyPanels[p.id] || (p.kind === "editor" && stateCache.isDirty(p.id)));
 
   const commands = new CommandRegistry();
@@ -261,8 +263,8 @@
   function switchIcon(item) {
     const s = latestWs?.spaces.find((sp) => sp.id === item.spaceId);
     if (item.kind === "space") return s ? { badge: s } : {};
-    const t = s?.tabs.find((tb) => tb.id === item.id);
-    return t ? { iconUrl: tabIconUrl(t) } : {};
+    const tb = s?.tabs.find((tb) => tb.id === item.id);
+    return tb ? { iconUrl: tabIconUrl(tb) } : {};
   }
 
   async function pickSpaceIcon(spaceId) {
@@ -271,8 +273,8 @@
     palette = {
       initial: "",
       picker: {
-        placeholder: `Ícono para «${current?.name ?? ""}» (Material Icon Theme)`,
-        items: [{ label: "Letra inicial (sin ícono)", key: "", icon: current?.name?.[0]?.toUpperCase() ?? "A" }, ...iconNames(manifest).map((name) => ({ label: name, key: name, iconUrl: `/icons/${name}.svg`, active: name === current?.icon }))],
+        placeholder: t("Ícono para «{name}» (Material Icon Theme)", { name: current?.name ?? "" }),
+        items: [{ label: t("Letra inicial (sin ícono)"), key: "", icon: current?.name?.[0]?.toUpperCase() ?? "A" }, ...iconNames(manifest).map((name) => ({ label: name, key: name, iconUrl: `/icons/${name}.svg`, active: name === current?.icon }))],
         onPick: (item) => setWs(W.updateSpace(latestWs, spaceId, (sp) => ({ ...sp, icon: item.key || null }))),
       },
     };
@@ -281,13 +283,13 @@
   /** Pastes a note's prompt into an agent terminal (the active tab's first, else any), after asking. */
   function sendToAgent(markdown) {
     const candidates = allPanels().filter(({ panel: p }) => agentOfPanel(p));
-    if (!candidates.length) return (notice = "No hay ninguna terminal con un agente");
+    if (!candidates.length) return (notice = t("No hay ninguna terminal con un agente"));
     const target = candidates.find(({ tab: t }) => t.id === tab.id) ?? candidates.find(({ space: s }) => s.id === space.id) ?? candidates[0];
     const agent = agentOfPanel(target.panel).agent;
     askConfirm({
-      message: `¿Enviar el prompt a ${agent}?`,
-      detail: "Se pega en su terminal sin pulsar Enter; revísalo y envíalo desde ahí.",
-      action: "Pegar en el agente",
+      message: t("¿Enviar el prompt a {agent}?", { agent }),
+      detail: t("Se pega en su terminal sin pulsar Enter; revísalo y envíalo desde ahí."),
+      action: t("Pegar en el agente"),
       run: () => invoke("term_input", { id: target.panel.state.sessionId, data: `\x1b[200~${markdown}\x1b[201~` }).catch((e) => (notice = String(e))),
     });
   }
@@ -308,7 +310,7 @@
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[event.id] ?? 0, now })) return;
     lastNotified[event.id] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
-    invoke("notify_desktop", { title: next === "done" ? `${event.agent} terminó` : `${event.agent} te espera`, body: place });
+    invoke("notify_desktop", { title: next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent }), body: place });
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
@@ -320,7 +322,7 @@
       agentConfig = text ? parseAgents(JSON.parse(text)) : DEFAULT_AGENTS;
       if (text) await invoke("agents_set", { agents: toSpecs(agentConfig) });
     } catch (e) {
-      notice = `agents.json inválido: ${e}`;
+      notice = t("agents.json inválido: {error}", { error: e });
     }
   }
 
@@ -403,10 +405,10 @@
   function confirmDiscard(dirty, onDiscard, onSave = null) {
     const names = dirty.map(nameOf);
     confirmDialog = {
-      message: dirty.length === 1 ? `«${names[0]}» tiene cambios sin guardar` : `${dirty.length} archivos tienen cambios sin guardar`,
+      message: dirty.length === 1 ? t("«{name}» tiene cambios sin guardar", { name: names[0] }) : t("{n} archivos tienen cambios sin guardar", { n: dirty.length }),
       detail: dirty.length > 1 ? names.join("\n") : "",
-      action: "Descartar cambios",
-      secondary: onSave ? { label: "Guardar", run: () => { confirmDialog = null; onSave(); } } : null,
+      action: t("Descartar cambios"),
+      secondary: onSave ? { label: t("Guardar"), run: () => { confirmDialog = null; onSave(); } } : null,
       run: onDiscard,
     };
   }
@@ -427,15 +429,15 @@
   }
 
   function closeTab(tabId, force = false) {
-    const t = space.tabs.find((x) => x.id === tabId);
-    if (!t) return;
-    const dirty = panels(t.tree).filter(unsaved);
+    const tb = space.tabs.find((x) => x.id === tabId);
+    if (!tb) return;
+    const dirty = panels(tb.tree).filter(unsaved);
     if (!force && dirty.length) {
       confirmDiscard(dirty, () => closeTab(tabId, true));
       return;
     }
-    killPanels(t.tree);
-    panels(t.tree).forEach(forgetEditor);
+    killPanels(tb.tree);
+    panels(tb.tree).forEach(forgetEditor);
     setWs(W.closeTab(ws, tabId));
   }
 
@@ -449,13 +451,13 @@
   }
 
   async function createSpace() {
-    const dir = await pickFolder("Carpeta del nuevo espacio", space?.cwd ?? home);
+    const dir = await pickFolder(t("Carpeta del nuevo espacio"), space?.cwd ?? home);
     if (dir) setWs(W.addSpace(latestWs, fileName(dir) || dir, dir));
   }
 
   async function changeSpaceFolder(spaceId) {
     const target = latestWs.spaces.find((s) => s.id === spaceId);
-    const dir = target && (await pickFolder(`Carpeta de «${target.name}»`, target.cwd));
+    const dir = target && (await pickFolder(t("Carpeta de «{name}»", { name: target.name }), target.cwd));
     if (!dir) return;
     const keepName = target.name !== fileName(target.cwd);
     setWs(W.updateSpace(latestWs, spaceId, (s) => ({ ...s, cwd: dir, name: keepName ? s.name : fileName(dir) || dir, explorer: [] })));
@@ -470,9 +472,9 @@
     const terminals = all.filter((p) => p.kind === "terminal" && p.state.sessionId != null).length;
     if (!force && terminals) {
       return askConfirm({
-        message: `¿Cerrar el espacio «${target.name}»?`,
-        detail: `Se cierran ${terminals === 1 ? "1 terminal" : `${terminals} terminales`} y los procesos que corren en ellas.`,
-        action: "Cerrar espacio",
+        message: t("¿Cerrar el espacio «{name}»?", { name: target.name }),
+        detail: terminals === 1 ? t("Se cierra 1 terminal y los procesos que corren en ella.") : t("Se cierran {n} terminales y los procesos que corren en ellas.", { n: terminals }),
+        action: t("Cerrar espacio"),
         run: () => closeSpace(spaceId, true),
       });
     }
@@ -507,7 +509,7 @@
     return headerHandles.get(key);
   }
   const navSections = $derived([
-    { key: "agents", title: "Agentes", badge: `(${agentEntries.length})` },
+    { key: "agents", title: t("Agentes"), badge: `(${agentEntries.length})` },
     ...pluginSections(loadedPlugins).map((s) => ({ ...s, badge: pluginHeaders[s.key]?.badge ?? "", actions: pluginHeaders[s.key]?.actions ?? [] })),
   ]);
   function patchNavSection(key, patch) {
@@ -571,8 +573,11 @@
     try {
       const text = await invoke("config_read", { name: "settings" });
       settings = parseSettings(text);
+      // Labels are resolved once at startup, so a language change reloads the window; terminals
+      // live in capyd and the layout is saved, so nothing is lost.
+      if (resolveLang(settings["ui.language"]) !== getLang()) return location.reload();
     } catch (e) {
-      notice = `settings.json inválido: ${e}`;
+      notice = t("settings.json inválido: {error}", { error: e });
     }
     await applyTheme();
   }
@@ -582,15 +587,15 @@
     palette = {
       initial: "",
       picker: {
-        placeholder: themes.length ? "Tema de VS Code instalado o de ~/.config/capy/themes" : "No hay temas: instala uno en VS Code o copia su JSON a ~/.config/capy/themes",
-        items: [{ label: "Dark (por defecto)", key: "" }, ...themes.map((t) => ({ label: t, key: t, active: t === settings.theme }))],
+        placeholder: themes.length ? t("Tema de VS Code instalado o de ~/.config/capy/themes") : t("No hay temas: instala uno en VS Code o copia su JSON a ~/.config/capy/themes"),
+        items: [{ label: t("Dark (por defecto)"), key: "" }, ...themes.map((t) => ({ label: t, key: t, active: t === settings.theme }))],
         onPick: async (item) => {
           try {
             await invoke("config_set_key", { name: "settings", key: "theme", value: item.key || null });
           } catch (e) {
             settings = { ...settings, theme: item.key || null };
             await applyTheme();
-            notice = `${e}. Tema aplicado solo en esta sesión.`;
+            notice = t("{error}. Tema aplicado solo en esta sesión.", { error: e });
           }
         },
       },
@@ -603,7 +608,7 @@
     } catch (e) {
       settings = { ...settings, [key]: value ?? DEFAULT_SETTINGS[key] };
       applySettings(settings);
-      notice = `${e}. Cambio aplicado solo en esta sesión.`;
+      notice = t("{error}. Cambio aplicado solo en esta sesión.", { error: e });
     }
   }
 
@@ -611,12 +616,12 @@
 
   /** Opens the visual settings in its own tab, reusing it if it is already open. */
   function openSettings() {
-    for (const t of space.tabs) {
-      const found = panels(t.tree).find((p) => p.kind === "settings");
-      if (found) return setWs(W.updateTab(W.selectTab(latestWs, t.id), (x) => ({ ...x, focus: found.id })));
+    for (const tb of space.tabs) {
+      const found = panels(tb.tree).find((p) => p.kind === "settings");
+      if (found) return setWs(W.updateTab(W.selectTab(latestWs, tb.id), (x) => ({ ...x, focus: found.id })));
     }
     const p = makePanel("settings", {});
-    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: p, focus: p.id, title: "Ajustes" }));
+    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: p, focus: p.id, title: t("Ajustes") }));
   }
 
   /** Opens a config file as JSON; from the settings panel it takes that panel's place. */
@@ -628,7 +633,7 @@
     const path = `${dir}/${name}.json`;
     if (!fromPanelId) return openFile(path, null, { as: "editor" });
     const next = makePanel("editor", { path });
-    setTab((t) => ({ ...t, tree: replacePanel(t.tree, fromPanelId, next), focus: next.id, title: t.title === "Ajustes" ? null : t.title }));
+    setTab((x) => ({ ...x, tree: replacePanel(x.tree, fromPanelId, next), focus: next.id, title: x.title === "Ajustes" || x.title === t("Ajustes") ? null : x.title }));
   }
 
   async function pickFont(key, monospace) {
@@ -636,8 +641,8 @@
     palette = {
       initial: "",
       picker: {
-        placeholder: monospace ? "Fuente monoespaciada (las incluidas en capy van primero)" : "Fuente de la interfaz (las incluidas en capy van primero)",
-        items: [{ label: "Por defecto", key: "" }, ...fonts.map((f) => ({ label: f, key: f, active: f === settings[key] }))],
+        placeholder: monospace ? t("Fuente monoespaciada (las incluidas en capy van primero)") : t("Fuente de la interfaz (las incluidas en capy van primero)"),
+        items: [{ label: t("Por defecto"), key: "" }, ...fonts.map((f) => ({ label: f, key: f, active: f === settings[key] }))],
         onPick: (item) => setSetting(key, item.key || null),
       },
     };
@@ -648,104 +653,104 @@
   }
 
   function registerCommands() {
-    commands.register("palette.open", "Paleta: comandos", () => openPalette(""));
-    commands.register("palette.switch", "Paleta: cambiar de espacio o pestaña", () => openPalette("@"));
-    commands.register("palette.run", "Paleta: ejecutar comando", () => openPalette(">"));
-    commands.register("palette.files", "Ir a archivo…", () => (palette = palette?.filesOnly ? null : { initial: "", filesOnly: true }));
-    commands.register("editor.save", "Archivo: guardar", () => editorRefs[tab.focus]?.saveNow());
-    commands.register("editor.saveAll", "Archivo: guardar todos", () => Object.entries(editorRefs).forEach(([id, ref]) => dirtyPanels[id] && ref?.saveNow()));
-    commands.register("editor.revealInExplorer", "Archivo: mostrar en el explorador", () => {
+    commands.register("palette.open", t("Paleta: comandos"), () => openPalette(""));
+    commands.register("palette.switch", t("Paleta: cambiar de espacio o pestaña"), () => openPalette("@"));
+    commands.register("palette.run", t("Paleta: ejecutar comando"), () => openPalette(">"));
+    commands.register("palette.files", t("Ir a archivo…"), () => (palette = palette?.filesOnly ? null : { initial: "", filesOnly: true }));
+    commands.register("editor.save", t("Archivo: guardar"), () => editorRefs[tab.focus]?.saveNow());
+    commands.register("editor.saveAll", t("Archivo: guardar todos"), () => Object.entries(editorRefs).forEach(([id, ref]) => dirtyPanels[id] && ref?.saveNow()));
+    commands.register("editor.revealInExplorer", t("Archivo: mostrar en el explorador"), () => {
       const p = findPanel(tab.tree, tab.focus);
       if (p?.kind === "editor") explorer?.reveal(p.state.path);
     });
-    commands.register("sidebar.left.toggle", "Explorador: mostrar/ocultar", () => {
+    commands.register("sidebar.left.toggle", t("Explorador: mostrar/ocultar"), () => {
       if (ui.mode === "editor") {
         if (ui.left.view !== "explorer") saveUi({ ...ui, left: { ...ui.left, view: "explorer" } });
-        else notice = "En modo Editor el explorador siempre está visible. Cambia a modo Normal para ocultarlo.";
+        else notice = t("En modo Editor el explorador siempre está visible. Cambia a modo Normal para ocultarlo.");
         return;
       }
       const showing = ui.left.open && ui.left.view === "explorer";
       saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "explorer" } });
     });
-    commands.register("mode.toggle", "Modo: alternar Editor / Normal", () => saveUi({ ...ui, mode: ui.mode === "editor" ? "normal" : "editor", left: { ...ui.left, view: "explorer" } }));
-    commands.register("nav.toggle", "Barra lateral: mostrar/ocultar espacios", () => saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } }));
-    commands.register("config.openSettings", "Ajustes: abrir", openSettings);
-    commands.register("config.openSettingsJson", "Ajustes: abrir settings.json", () => openConfigJson("settings"));
-    commands.register("sidebar.right.toggle", "Git: mostrar/ocultar cambios", () => {
+    commands.register("mode.toggle", t("Modo: alternar Editor / Normal"), () => saveUi({ ...ui, mode: ui.mode === "editor" ? "normal" : "editor", left: { ...ui.left, view: "explorer" } }));
+    commands.register("nav.toggle", t("Barra lateral: mostrar/ocultar espacios"), () => saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } }));
+    commands.register("config.openSettings", t("Ajustes: abrir"), openSettings);
+    commands.register("config.openSettingsJson", t("Ajustes: abrir settings.json"), () => openConfigJson("settings"));
+    commands.register("sidebar.right.toggle", t("Git: mostrar/ocultar cambios"), () => {
       saveUi({ ...ui, right: { ...ui.right, open: !ui.right.open } });
       if (!ui.right.open) focusTick++;
       else refreshGit(0);
     });
-    commands.register("git.refresh", "Git: actualizar", () => refreshGit(0));
-    commands.register("git.openInVSCode", "Git: abrir en VS Code", () => invoke("open_in_vscode", { path: gitStatus?.root ?? space.cwd }).catch((e) => (notice = String(e))));
-    commands.register("git.history", "Git: historial", () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
+    commands.register("git.refresh", t("Git: actualizar"), () => refreshGit(0));
+    commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => invoke("open_in_vscode", { path: gitStatus?.root ?? space.cwd }).catch((e) => (notice = String(e))));
+    commands.register("git.history", t("Git: historial"), () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
-    commands.register("agents.open", "Agentes: mostrar lista", () => {
+    commands.register("agents.open", t("Agentes: mostrar lista"), () => {
       const showing = ui.nav.open && (ui.nav.sections?.agents?.open ?? true);
       const sections = ui.nav.sections ?? {};
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
-    commands.register("agents.nextWaiting", "Agentes: ir al siguiente que espera", () => {
+    commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
       if (!waiting.length) return;
       const i = waiting.findIndex((e) => e.panelId === tab.focus);
       selectAgent(waiting[(i + 1) % waiting.length]);
     });
-    commands.register("search.open", "Buscar en el espacio", () => {
+    commands.register("search.open", t("Buscar en el espacio"), () => {
       saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
       setTimeout(() => searchView?.focus(), 0);
     });
-    commands.register("note.new", "Nueva nota", newNote);
-    commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
-    commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
-    commands.register("theme.select", "Tema: elegir tema de color", pickTheme);
-    commands.register("explorer.toggleHidden", "Explorador: mostrar u ocultar archivos ocultos", () => setSetting("explorer.showHidden", !settings["explorer.showHidden"]));
-    commands.register("font.terminal", "Fuente: elegir fuente de la terminal", () => pickFont("terminal.fontFamily", true));
-    commands.register("font.editor", "Fuente: elegir fuente del editor", () => pickFont("editor.fontFamily", true));
-    commands.register("font.ui", "Fuente: elegir fuente de la interfaz", () => pickFont("ui.fontFamily", false));
-    commands.register("space.setRoot", "Espacio: usar la carpeta de la terminal como raíz", async () => {
+    commands.register("note.new", t("Nueva nota"), newNote);
+    commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
+    commands.register("explorer.collapseAll", t("Explorador: colapsar todo"), () => explorer?.collapseAll());
+    commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
+    commands.register("explorer.toggleHidden", t("Explorador: mostrar u ocultar archivos ocultos"), () => setSetting("explorer.showHidden", !settings["explorer.showHidden"]));
+    commands.register("font.terminal", t("Fuente: elegir fuente de la terminal"), () => pickFont("terminal.fontFamily", true));
+    commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
+    commands.register("font.ui", t("Fuente: elegir fuente de la interfaz"), () => pickFont("ui.fontFamily", false));
+    commands.register("space.setRoot", t("Espacio: usar la carpeta de la terminal como raíz"), async () => {
       const cwd = await focusedCwd();
       setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd, name: cwd.split("/").filter(Boolean).pop() ?? s.name, explorer: [] })));
     });
-    commands.register("config.openFolder", "Config: mostrar carpeta", async () => {
+    commands.register("config.openFolder", t("Config: mostrar carpeta"), async () => {
       const dir = await invoke("config_dir_path");
       runInTerminal({ kind: "alias", command: `cd ${JSON.stringify(dir)} && ls -la`, name: "config", place: "split", keepOpen: true });
     });
     for (const dir of DIRECTIONS) {
-      commands.register(`pane.focus.${dir}`, `Panel: enfocar ${dir}`, () => {
+      commands.register(`pane.focus.${dir}`, t("Panel: enfocar {dir}", { dir: t(DIR_LABEL[dir]) }), () => {
         const id = neighbor(tab.tree, tab.focus, dir);
         if (id) setTab((t) => ({ ...t, focus: id, zoom: false }));
       });
-      commands.register(`pane.swap.${dir}`, `Panel: intercambiar ${dir}`, () => {
+      commands.register(`pane.swap.${dir}`, t("Panel: intercambiar {dir}", { dir: t(DIR_LABEL[dir]) }), () => {
         const id = neighbor(tab.tree, tab.focus, dir);
         if (id) setTab((t) => ({ ...t, tree: swap(t.tree, t.focus, id) }));
       });
-      commands.register(`pane.resize.${dir}`, `Panel: agrandar ${dir}`, () => setTab((t) => ({ ...t, tree: resize(t.tree, t.focus, dir, RESIZE_STEP) })));
+      commands.register(`pane.resize.${dir}`, t("Panel: agrandar {dir}", { dir: t(DIR_LABEL[dir]) }), () => setTab((t) => ({ ...t, tree: resize(t.tree, t.focus, dir, RESIZE_STEP) })));
     }
-    commands.register("pane.newTerminal", "Panel: nueva terminal", () => openTerminal(space.cwd));
-    commands.register("pane.duplicate", "Panel: duplicar", async () => openTerminal(await focusedCwd()));
-    commands.register("pane.close", "Panel: cerrar", () => closePanel(tab.focus));
-    commands.register("pane.zoom", "Panel: zoom", () => setTab((t) => ({ ...t, zoom: !t.zoom })));
+    commands.register("pane.newTerminal", t("Panel: nueva terminal"), () => openTerminal(space.cwd));
+    commands.register("pane.duplicate", t("Panel: duplicar"), async () => openTerminal(await focusedCwd()));
+    commands.register("pane.close", t("Panel: cerrar"), () => closePanel(tab.focus));
+    commands.register("pane.zoom", t("Panel: zoom"), () => setTab((t) => ({ ...t, zoom: !t.zoom })));
     const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note"].includes(p.kind)) zoomPanel(p, steps); };
-    commands.register("pane.textZoomIn", "Panel: agrandar texto (Ctrl+rueda)", () => zoomFocused(1));
-    commands.register("pane.textZoomOut", "Panel: achicar texto (Ctrl+rueda)", () => zoomFocused(-1));
-    commands.register("pane.textZoomReset", "Panel: texto al 100%", () => zoomFocused(0));
-    commands.register("pane.resizeMode", "Panel: modo resize", () => (resizeMode = true));
-    commands.register("pane.resizeMode.exit", "Panel: salir del modo resize", () => (resizeMode = false));
-    commands.register("tab.new", "Pestaña: nueva", () => setWs(W.addTab(ws, W.newTab(space.cwd))));
-    commands.register("tab.close", "Pestaña: cerrar", () => closeTab(tab.id));
-    commands.register("tab.reopen", "Pestaña: reabrir cerrada", () => setWs(W.reopenTab(ws)));
-    commands.register("tab.mruNext", "Pestaña: siguiente reciente", () => { mruCycling = true; setWs(W.cycleMru(ws, 1)); });
-    commands.register("tab.mruPrevious", "Pestaña: anterior reciente", () => { mruCycling = true; setWs(W.cycleMru(ws, -1)); });
-    for (let n = 1; n <= 9; n++) commands.register(`tab.goto.${n}`, `Pestaña: ir a ${n}`, () => setWs(W.gotoTab(ws, n)));
-    commands.register("space.new", "Espacio: nuevo desde carpeta…", createSpace);
-    commands.register("space.changeFolder", "Espacio: cambiar carpeta…", () => changeSpaceFolder(space.id));
-    commands.register("space.close", "Espacio: cerrar", () => closeSpace(space.id));
-    commands.register("space.icon", "Espacio: elegir ícono…", () => pickSpaceIcon(space.id));
-    commands.register("space.previous", "Espacio: anterior", () => setWs(W.cycleSpace(ws, -1)));
-    commands.register("space.next", "Espacio: siguiente", () => setWs(W.cycleSpace(ws, 1)));
-    commands.register("terminal.togglePassthrough", "Terminal: passthrough de teclas", () => (passthrough = !passthrough));
+    commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
+    commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
+    commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
+    commands.register("pane.resizeMode", t("Panel: modo resize"), () => (resizeMode = true));
+    commands.register("pane.resizeMode.exit", t("Panel: salir del modo resize"), () => (resizeMode = false));
+    commands.register("tab.new", t("Pestaña: nueva"), () => setWs(W.addTab(ws, W.newTab(space.cwd))));
+    commands.register("tab.close", t("Pestaña: cerrar"), () => closeTab(tab.id));
+    commands.register("tab.reopen", t("Pestaña: reabrir cerrada"), () => setWs(W.reopenTab(ws)));
+    commands.register("tab.mruNext", t("Pestaña: siguiente reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, 1)); });
+    commands.register("tab.mruPrevious", t("Pestaña: anterior reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, -1)); });
+    for (let n = 1; n <= 9; n++) commands.register(`tab.goto.${n}`, t("Pestaña: ir a {n}", { n }), () => setWs(W.gotoTab(ws, n)));
+    commands.register("space.new", t("Espacio: nuevo desde carpeta…"), createSpace);
+    commands.register("space.changeFolder", t("Espacio: cambiar carpeta…"), () => changeSpaceFolder(space.id));
+    commands.register("space.close", t("Espacio: cerrar"), () => closeSpace(space.id));
+    commands.register("space.icon", t("Espacio: elegir ícono…"), () => pickSpaceIcon(space.id));
+    commands.register("space.previous", t("Espacio: anterior"), () => setWs(W.cycleSpace(ws, -1)));
+    commands.register("space.next", t("Espacio: siguiente"), () => setWs(W.cycleSpace(ws, 1)));
+    commands.register("terminal.togglePassthrough", t("Terminal: passthrough de teclas"), () => (passthrough = !passthrough));
   }
 
   function keyContext() {
@@ -779,7 +784,7 @@
       const text = await invoke("config_read", { name: "aliases" });
       aliases = text ? parseAliases(JSON.parse(text)) : [];
     } catch (e) {
-      notice = `aliases.json inválido: ${e}`;
+      notice = t("aliases.json inválido: {error}", { error: e });
     }
   }
 
@@ -789,20 +794,20 @@
       const next = new Keymap(undefined, text ? parseKeysJson(JSON.parse(text)) : []);
       const conflicts = next.conflicts();
       keymap = next;
-      notice = conflicts.length ? `keys.json: conflicto en ${conflicts.map((c) => c.key).join(", ")}` : "";
+      notice = conflicts.length ? t("keys.json: conflicto en {keys}", { keys: conflicts.map((c) => c.key).join(", ") }) : "";
     } catch (e) {
-      notice = `keys.json inválido, se mantienen los atajos anteriores: ${e}`;
+      notice = t("keys.json inválido, se mantienen los atajos anteriores: {error}", { error: e });
     }
   }
 
-  function labelFor(t) {
-    const focused = findPanel(t.tree, t.focus);
+  function labelFor(tb) {
+    const focused = findPanel(tb.tree, tb.focus);
     if (focused?.kind === "editor" || focused?.kind === "note") return `${nameOf(focused)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
-    if (focused?.kind === "settings") return "Ajustes";
+    if (focused?.kind === "settings") return t("Ajustes");
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
     const title = focused && titles[focused.id];
-    if (t.title) return t.title;
+    if (tb.title) return tb.title;
     // Shells set "user@host:path"; the prefix is the same on every tab and hides the useful part.
     if (title) return title.replace(/^[^@\s]+@[^:\s]+:\s*/, "") || title;
     const cwd = focused?.state.cwd ?? "";
@@ -968,17 +973,17 @@
     />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? "Buscar" : "Explorador"} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? t("Buscar") : t("Explorador")} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title={ui.left.view === "search" ? "Volver al explorador" : "Buscar (Ctrl+Shift+F)"} class:on={ui.left.view === "search"} onclick={() => (ui.left.view === "search" ? saveUi({ ...ui, left: { ...ui.left, view: "explorer" } }) : commands.run("search.open"))}><Icon name="search" /></button>
+          <button title={ui.left.view === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={ui.left.view === "search"} onclick={() => (ui.left.view === "search" ? saveUi({ ...ui, left: { ...ui.left, view: "explorer" } }) : commands.run("search.open"))}><Icon name="search" /></button>
           {#if ui.left.view === "explorer"}
-            <button title={settings["explorer.showHidden"] ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos"} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
-            <button title="Nuevo archivo" onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
-            <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
+            <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
+            <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
+            <button title={t("Colapsar todo")} onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
           {/if}
           {#if ui.mode !== "editor"}
             <span class="sep"></span>
-            <button title="Cerrar (Ctrl+Shift+E)" onclick={() => saveUi({ ...ui, left: { ...ui.left, open: false } })}><Icon name="close" /></button>
+            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => saveUi({ ...ui, left: { ...ui.left, open: false } })}><Icon name="close" /></button>
           {/if}
         {/snippet}
         {#if ui.left.view === "search"}
@@ -1134,7 +1139,7 @@
               </NotePanel>
               {/await}
             {:else if p.kind === "settings"}
-              <PanelFrame title="Ajustes" iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
+              <PanelFrame title={t("Ajustes")} iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               {#await loadSettingsPanel() then { default: SettingsPanel }}
               <SettingsPanel
@@ -1150,7 +1155,7 @@
         </LayoutView>
       {/key}
       {#if resizeMode}
-        <div class="mode">Resize · <kbd>←↓↑→</kbd> · <kbd>Esc</kbd> salir</div>
+        <div class="mode">Resize · <kbd>←↓↑→</kbd> · <kbd>Esc</kbd> {t("salir")}</div>
       {/if}
       {#if palette}
         {#key palette}
@@ -1199,7 +1204,7 @@
     {#if ui.right.open}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
         {#snippet actions()}
-          <button title="Cerrar (Ctrl+Shift+G)" onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
+          <button title={t("Cerrar (Ctrl+Shift+G)")} onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
         {/snippet}
         <GitPanel
           status={gitStatus}

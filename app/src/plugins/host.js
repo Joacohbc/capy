@@ -2,6 +2,7 @@
 // Sections mount only while visible, and their timers stop when unmounted or the window hides.
 import { invoke } from "@tauri-apps/api/core";
 import * as kit from "./kit.js";
+import { getLang, t } from "../lib/i18n.js";
 
 export const MAX_STORAGE_BYTES = 64 * 1024;
 const bus = new EventTarget();
@@ -53,6 +54,10 @@ export function createApi(info, hooks, section) {
     id: info.id,
     dir: info.dir,
     kit: { ...kit, ...kit.iconScope() },
+    /** UI language ("es" | "en"); a change reloads the window, so it never changes while mounted. */
+    lang: getLang(),
+    /** Picks the plugin's own text for the UI language: capy.t(spanish, english). */
+    t: (es, en = es) => (getLang() === "en" ? en : es),
     exec: (argv, { cwd = null } = {}) => invoke("plugin_exec", { id: info.id, argv, cwd }),
     system: {
       snapshot: () => invoke("sys_snapshot", { id: info.id }),
@@ -61,7 +66,7 @@ export function createApi(info, hooks, section) {
     openUrl: (url) => invoke("open_url", { url }).catch((e) => hooks.notice(String(e))),
     terminal: {
       open: ({ argv, cwd = null, name = info.id }) => {
-        if (!has("terminal")) throw new Error(`el plugin ${info.id} no declaró el permiso «terminal»`);
+        if (!has("terminal")) throw new Error(t("el plugin {id} no declaró el permiso «terminal»", { id: info.id }));
         hooks.openTerminal({ command: shellQuote(argv), cwd, name });
       },
     },
@@ -75,7 +80,7 @@ export function createApi(info, hooks, section) {
       },
       set(key, value) {
         const raw = JSON.stringify(value);
-        if (raw.length > MAX_STORAGE_BYTES) throw new Error(`storage: «${key}» supera ${MAX_STORAGE_BYTES} bytes`);
+        if (raw.length > MAX_STORAGE_BYTES) throw new Error(t("storage: «{key}» supera {n} bytes", { key, n: MAX_STORAGE_BYTES }));
         localStorage.setItem(storageKey(key), raw);
       },
     },

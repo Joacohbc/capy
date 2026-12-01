@@ -1,8 +1,9 @@
 <script>
   // Red confirmation for destructive actions; Esc or clicking outside cancels.
   import { onMount } from "svelte";
+  import { t } from "./i18n.js";
 
-  let { message, detail = "", action = "Confirmar", secondary = null, onConfirm, onCancel } = $props();
+  let { message, detail = "", action = t("Confirmar"), secondary = null, onConfirm, onCancel } = $props();
   let button;
 
   onMount(() => button.focus());
@@ -18,7 +19,7 @@
     <p class="message">{message}</p>
     {#if detail}<p class="detail">{detail}</p>{/if}
     <div class="actions">
-      <button class="cancel" onclick={onCancel}>Cancelar <kbd>Esc</kbd></button>
+      <button class="cancel" onclick={onCancel}>{t("Cancelar")} <kbd>Esc</kbd></button>
       {#if secondary}<button class="secondary" onclick={secondary.run}>{secondary.label}</button>{/if}
       <button class="danger" bind:this={button} onclick={onConfirm}>{action}</button>
     </div>

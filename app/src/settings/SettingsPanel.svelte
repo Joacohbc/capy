@@ -3,22 +3,24 @@
   import { invoke } from "@tauri-apps/api/core";
   import Icon from "../lib/Icon.svelte";
   import Combo from "../lib/Combo.svelte";
-  import { DEFAULT_SETTINGS, SETTINGS_SCHEMA, matchesQuery, withBundledFonts } from "../lib/settings.js";
+  import { DEFAULT_SETTINGS, matchesQuery, settingsSchema, withBundledFonts } from "../lib/settings.js";
+  import { t } from "../lib/i18n.js";
 
   const OTHER_FILES = [
-    { name: "keys", label: "Atajos de teclado", description: "Reasigna o desactiva atajos (keys.json)." },
-    { name: "agents", label: "Agentes", description: "Agrega o desactiva agentes detectados (agents.json)." },
-    { name: "aliases", label: "Alias de comandos", description: "Comandos de la paleta «>» (aliases.json)." },
+    { name: "keys", label: t("Atajos de teclado"), description: t("Reasigna o desactiva atajos (keys.json).") },
+    { name: "agents", label: t("Agentes"), description: t("Agrega o desactiva agentes detectados (agents.json).") },
+    { name: "aliases", label: t("Alias de comandos"), description: t("Comandos de la paleta «>» (aliases.json).") },
   ];
 
   let { settings, onSet, onOpenJson, onFocusRequest = () => {} } = $props();
 
+  const SCHEMA = settingsSchema();
   let query = $state("");
   let themes = $state([]);
   let monoFonts = $state([]);
   let allFonts = $state([]);
 
-  const visible = $derived(SETTINGS_SCHEMA.filter((item) => matchesQuery(item, query)));
+  const visible = $derived(SCHEMA.filter((item) => matchesQuery(item, query)));
   const sections = $derived([...new Set(visible.map((i) => i.section))]);
   const isDefault = (key) => JSON.stringify(settings[key]) === JSON.stringify(DEFAULT_SETTINGS[key]);
 
@@ -53,8 +55,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="settings" onmousedown={onFocusRequest}>
   <header>
-    <span class="title">Ajustes</span>
-    <input class="search" bind:value={query} placeholder="Buscar ajustes" spellcheck="false" />
+    <span class="title">{t("Ajustes")}</span>
+    <input class="search" bind:value={query} placeholder={t("Buscar ajustes")} spellcheck="false" />
     <div class="switch" role="tablist">
       <button class="on" role="tab" aria-selected="true">Visual</button>
       <button role="tab" aria-selected="false" onclick={() => onOpenJson("settings")}>JSON</button>
@@ -63,7 +65,7 @@
   <div class="body">
     <nav>
       {#each sections as section}<button onclick={() => jump(section)}>{section}</button>{/each}
-      {#if !query}<button onclick={() => jump("Archivos")}>Otros archivos</button>{/if}
+      {#if !query}<button onclick={() => jump("Archivos")}>{t("Otros archivos")}</button>{/if}
     </nav>
     <div class="content">
       {#each sections as section}
@@ -90,8 +92,8 @@
                     id="set-{item.key}"
                     wide
                     value={own ?? ""}
-                    options={[{ value: "", label: "Por defecto" }, ...(own && !fonts.includes(own) ? [own] : []), ...fonts]}
-                    searchPlaceholder="Buscar fuente…"
+                    options={[{ value: "", label: t("Por defecto") }, ...(own && !fonts.includes(own) ? [own] : []), ...fonts]}
+                    searchPlaceholder={t("Buscar fuente…")}
                     onChange={(v) => onSet(item.key, v || null)}
                   /></div>
                 {:else if item.type === "theme"}
@@ -99,28 +101,30 @@
                     id="set-{item.key}"
                     wide
                     value={settings.theme ?? ""}
-                    options={[{ value: "", label: "Dark (por defecto)" }, ...(settings.theme && !themes.includes(settings.theme) ? [settings.theme] : []), ...themes]}
-                    searchPlaceholder="Buscar tema…"
+                    options={[{ value: "", label: t("Dark (por defecto)") }, ...(settings.theme && !themes.includes(settings.theme) ? [settings.theme] : []), ...themes]}
+                    searchPlaceholder={t("Buscar tema…")}
                     onChange={(v) => onSet("theme", v || null)}
                   /></div>
+                {:else if item.type === "choice"}
+                  <div class="wide"><Combo id="set-{item.key}" wide value={settings[item.key] ?? ""} options={item.options} onChange={(v) => onSet(item.key, v || null)} /></div>
                 {:else if item.type === "list"}
-                  <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder="Un patrón por línea" value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
+                  <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder={t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}
-                <button class="reset" title="Restablecer valor por defecto" disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="discard" size={14} /></button>
+                <button class="reset" title={t("Restablecer valor por defecto")} disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="discard" size={14} /></button>
               </div>
             </div>
           {/each}
         </section>
       {:else}
-        <p class="empty">Ningún ajuste coincide con «{query}».</p>
+        <p class="empty">{t("Ningún ajuste coincide con «{query}».", { query })}</p>
       {/each}
       {#if !query}
         <section id="settings-Archivos">
-          <h2>Otros archivos</h2>
+          <h2>{t("Otros archivos")}</h2>
           {#each OTHER_FILES as file}
             <div class="row">
               <div class="text"><span class="label">{file.label}</span><p>{file.description}</p></div>
-              <div class="control"><button class="open" onclick={() => onOpenJson(file.name)}>Editar JSON</button></div>
+              <div class="control"><button class="open" onclick={() => onOpenJson(file.name)}>{t("Editar JSON")}</button></div>
             </div>
           {/each}
         </section>

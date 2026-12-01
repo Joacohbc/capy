@@ -11,6 +11,7 @@
   import { cmTheme, languageFor } from "./cm.js";
   import { fileName, parkState, stateCache } from "./session.js";
   import { iconUrl, loadIcons } from "../icons/icons.js";
+  import { t } from "../lib/i18n.js";
 
   const BACKUP_DEBOUNCE_MS = 1000;
   const VIEW_STATE_DEBOUNCE_MS = 2000;
@@ -341,51 +342,51 @@
 <div class="editor" style={zoom === 1 ? undefined : `--editor-font-size: ${Math.round(settings["editor.fontSize"] * zoom * 10) / 10}px`}>
   {#if externalChange}
     <div class="banner">
-      <span>El archivo cambió en disco y tienes cambios sin guardar.</span>
-      <button onclick={reload}>Recargar (pierde tus cambios)</button>
-      {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>Comparar</button>{/if}
-      <button onclick={() => (externalChange = false)}>Mantener los míos</button>
+      <span>{t("El archivo cambió en disco y tienes cambios sin guardar.")}</span>
+      <button onclick={reload}>{t("Recargar (pierde tus cambios)")}</button>
+      {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>{t("Comparar")}</button>{/if}
+      <button onclick={() => (externalChange = false)}>{t("Mantener los míos")}</button>
     </div>
   {/if}
   {#if conflict}
     <div class="banner danger">
-      <span>No se guardó: el archivo cambió en disco desde que lo abriste.</span>
-      <button class="primary" onclick={() => save(true)}>Sobrescribir</button>
-      <button onclick={reload}>Recargar</button>
-      {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>Comparar</button>{/if}
-      <button onclick={() => (conflict = null)}>Cancelar</button>
+      <span>{t("No se guardó: el archivo cambió en disco desde que lo abriste.")}</span>
+      <button class="primary" onclick={() => save(true)}>{t("Sobrescribir")}</button>
+      <button onclick={reload}>{t("Recargar")}</button>
+      {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>{t("Comparar")}</button>{/if}
+      <button onclick={() => (conflict = null)}>{t("Cancelar")}</button>
     </div>
   {/if}
   <div class="host" bind:this={host}></div>
   {#if status === "loading"}
-    <div class="center">Abriendo {fileName(path)}…</div>
+    <div class="center">{t("Abriendo {name}…", { name: fileName(path) })}</div>
   {:else if status === "error"}
     <div class="center">
       {#if error?.kind === "not_found"}
-        <p>No existe {path}.</p>
+        <p>{t("No existe {path}.", { path })}</p>
       {:else if error?.kind === "binary"}
-        <p>{fileName(path)} es un archivo binario.</p>
-        {#if onOpenViewer}<button onclick={onOpenViewer}>Abrir en el visor</button>{/if}
-        <button onclick={() => onOpenExternal(path)}>Abrir con la aplicación del sistema</button>
+        <p>{t("{name} es un archivo binario.", { name: fileName(path) })}</p>
+        {#if onOpenViewer}<button onclick={onOpenViewer}>{t("Abrir en el visor")}</button>{/if}
+        <button onclick={() => onOpenExternal(path)}>{t("Abrir con la aplicación del sistema")}</button>
       {:else if error?.kind === "too_large"}
-        <p>{fileName(path)} pesa {(error.size / 1048576).toFixed(0)} MB: es demasiado grande para el editor.</p>
-        <button onclick={() => onOpenInTerminal(`less -- ${JSON.stringify(path)}`)}>Abrir con less en una terminal</button>
+        <p>{t("{name} pesa {size} MB: es demasiado grande para el editor.", { name: fileName(path), size: (error.size / 1048576).toFixed(0) })}</p>
+        <button onclick={() => onOpenInTerminal(`less -- ${JSON.stringify(path)}`)}>{t("Abrir con less en una terminal")}</button>
       {:else}
-        <p>No se pudo abrir {path}: {error?.message ?? JSON.stringify(error)}</p>
+        <p>{t("No se pudo abrir {path}: {error}", { path, error: error?.message ?? JSON.stringify(error) })}</p>
       {/if}
     </div>
   {/if}
   <footer class="status">
     {#if iconSrc}<img src={iconSrc} alt="" width="14" height="14" />{/if}
     <span class="path" title={path}>{relativePath}{dirty ? " ●" : ""}</span>
-    {#if meta.readOnly}<span class="tag">solo lectura</span>{/if}
-    {#if meta.lossy}<span class="tag warn">no es UTF-8</span>{/if}
-    {#if !meta.highlight}<span class="tag">sin resaltado (&gt; 2 MB)</span>{/if}
+    {#if meta.readOnly}<span class="tag">{t("solo lectura")}</span>{/if}
+    {#if meta.lossy}<span class="tag warn">{t("no es UTF-8")}</span>{/if}
+    {#if !meta.highlight}<span class="tag">{t("sin resaltado (> 2 MB)")}</span>{/if}
     <span class="spacer"></span>
-    {#if cursor.selected}<span>{cursor.selected} sel.</span>{/if}
+    {#if cursor.selected}<span>{t("{n} sel.", { n: cursor.selected })}</span>{/if}
     <span>Ln {cursor.line}, Col {cursor.col}</span>
     {#if language}<span>{language}</span>{/if}
-    {#if onPreview}<button class="preview" title="Abrir la vista previa al lado" onclick={onPreview}>Vista previa</button>{/if}
+    {#if onPreview}<button class="preview" title={t("Abrir la vista previa al lado")} onclick={onPreview}>{t("Vista previa")}</button>{/if}
     {#if settings["editor.vim"]}<span class="tag">VIM</span>{/if}
   </footer>
 </div>

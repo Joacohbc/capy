@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, SETTINGS_SCHEMA, excludeMatcher, matchesQuery, parseSettings, stripComments } from "./settings.js";
+import { DEFAULT_SETTINGS, excludeMatcher, matchesQuery, parseSettings, settingsSchema, stripComments } from "./settings.js";
 
 describe("settings", () => {
   it("parses JSONC and validates ranges and types", () => {
@@ -31,8 +31,8 @@ describe("settings", () => {
   });
 
   it("describes every default setting exactly once and filters by query", () => {
-    expect(SETTINGS_SCHEMA.map((s) => s.key).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
-    const hits = SETTINGS_SCHEMA.filter((s) => matchesQuery(s, "fuente")).map((s) => s.key);
+    expect(settingsSchema().map((s) => s.key).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
+    const hits = settingsSchema().filter((s) => matchesQuery(s, "fuente")).map((s) => s.key);
     expect(hits).toContain("terminal.fontFamily");
     expect(hits).not.toContain("editor.vim");
   });

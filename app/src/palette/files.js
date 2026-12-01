@@ -1,6 +1,7 @@
 // Data for the palette's files mode: fuzzy index hits or path completion.
 import { invoke } from "@tauri-apps/api/core";
 import { iconUrl } from "../icons/icons.js";
+import { t } from "../lib/i18n.js";
 
 export function expandHome(path, home) {
   return path === "~" ? home : path.startsWith("~/") ? home + path.slice(1) : path;
@@ -23,7 +24,7 @@ async function pathItems(raw, home) {
     key: e.path, label: e.is_dir ? `${e.name}/` : e.name, positions: [...Array(prefix.length).keys()], detail: dir,
     iconUrl: iconUrl(e.name, { dir: e.is_dir }), kind: e.is_dir ? "dir" : "file", path: e.path,
   }));
-  if (prefix && !exact && listing) items.unshift({ key: `create:${full}`, label: `Crear ${prefix}`, positions: [], detail: dir, icon: "+", kind: "create", path: full });
+  if (prefix && !exact && listing) items.unshift({ key: `create:${full}`, label: t("Crear {name}", { name: prefix }), positions: [], detail: dir, icon: "+", kind: "create", path: full });
   return items;
 }
 

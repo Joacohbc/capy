@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { relativeTime } from "./model.js";
+  import { t } from "../lib/i18n.js";
 
   let { root, gitTick = 0, onNotice, onConfirm, onChanged } = $props();
 
@@ -31,11 +32,11 @@
   const apply = (s, action) => act(() => invoke("git_stash_action", { root, index: s.index, action }));
 
   function drop(s) {
-    onConfirm({ message: `¿Borrar stash@{${s.index}}?`, detail: s.message, action: "Borrar stash", run: () => apply(s, "drop") });
+    onConfirm({ message: t("¿Borrar stash@{{n}}?", { n: s.index }), detail: s.message, action: t("Borrar stash"), run: () => apply(s, "drop") });
   }
 
   function clear() {
-    onConfirm({ message: `¿Borrar los ${stashes.length} stashes?`, detail: "Esta acción no se puede deshacer.", action: "Borrar todos", run: () => act(() => invoke("git_stash_clear", { root })) });
+    onConfirm({ message: t("¿Borrar los {n} stashes?", { n: stashes.length }), detail: t("Esta acción no se puede deshacer."), action: t("Borrar todos"), run: () => act(() => invoke("git_stash_clear", { root })) });
   }
 
   $effect(() => {
@@ -46,11 +47,11 @@
 
 <div class="stash">
   <div class="form">
-    <input bind:value={message} placeholder="Mensaje del stash (opcional)" spellcheck="false" />
+    <input bind:value={message} placeholder={t("Mensaje del stash (opcional)")} spellcheck="false" />
     <div class="buttons">
-      <button disabled={busy} title="git stash -u" onclick={() => push("all")}>Todo</button>
-      <button disabled={busy} title="git stash (sin archivos nuevos)" onclick={() => push("tracked")}>Solo versionados</button>
-      <button disabled={busy} title="git stash --staged" onclick={() => push("staged")}>Solo staged</button>
+      <button disabled={busy} title="git stash -u" onclick={() => push("all")}>{t("Todo")}</button>
+      <button disabled={busy} title={t("git stash (sin archivos nuevos)")} onclick={() => push("tracked")}>{t("Solo versionados")}</button>
+      <button disabled={busy} title="git stash --staged" onclick={() => push("staged")}>{t("Solo staged")}</button>
     </div>
   </div>
   <div class="list">
@@ -61,17 +62,17 @@
           <span class="meta">stash@{"{"}{s.index}{"}"} · {relativeTime(s.time)}</span>
         </div>
         <span class="tools">
-          <button disabled={busy} title="Aplicar (conservar)" onclick={() => apply(s, "apply")}>Aplicar</button>
-          <button disabled={busy} title="Aplicar y borrar" onclick={() => apply(s, "pop")}>Pop</button>
-          <button class="danger" disabled={busy} title="Borrar" onclick={() => drop(s)}>✕</button>
+          <button disabled={busy} title={t("Aplicar (conservar)")} onclick={() => apply(s, "apply")}>{t("Aplicar")}</button>
+          <button disabled={busy} title={t("Aplicar y borrar")} onclick={() => apply(s, "pop")}>Pop</button>
+          <button class="danger" disabled={busy} title={t("Borrar")} onclick={() => drop(s)}>✕</button>
         </span>
       </div>
     {:else}
-      <p class="empty">No hay stashes.</p>
+      <p class="empty">{t("No hay stashes.")}</p>
     {/each}
   </div>
   {#if stashes.length > 1}
-    <button class="clear danger" disabled={busy} onclick={clear}>Borrar todos los stashes</button>
+    <button class="clear danger" disabled={busy} onclick={clear}>{t("Borrar todos los stashes")}</button>
   {/if}
 </div>
 

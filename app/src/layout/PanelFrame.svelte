@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { iconUrl, loadIcons } from "../icons/icons.js";
   import Icon from "../lib/Icon.svelte";
+  import { t } from "../lib/i18n.js";
 
   let { title, subtitle = "", iconFile = null, iconName = null, agentIcon = null, focused = false, zoom = null, onZoom = () => {}, controls, children, onFocusRequest = () => {} } = $props();
 
@@ -39,10 +40,10 @@
     {#if subtitle}<span class="subtitle" title={subtitle}>{subtitle}</span>{/if}
     <span class="spacer"></span>
     {#if zoom !== null}
-      <span class="zoom" class:changed={zoom !== 1} title="Zoom del panel (Ctrl+rueda del mouse)">
-        <button aria-label="Alejar" onclick={() => onZoom(-1)}><Icon name="unstage" size={12} /></button>
-        <button class="value" title="Restablecer al 100%" onclick={() => onZoom(0)}>{Math.round(zoom * 100)}%</button>
-        <button aria-label="Acercar" onclick={() => onZoom(1)}><Icon name="plus" size={12} /></button>
+      <span class="zoom" class:changed={zoom !== 1} title={t("Zoom del panel (Ctrl+rueda del mouse)")}>
+        <button aria-label={t("Alejar")} onclick={() => onZoom(-1)}><Icon name="unstage" size={12} /></button>
+        <button class="value" title={t("Restablecer al 100%")} onclick={() => onZoom(0)}>{Math.round(zoom * 100)}%</button>
+        <button aria-label={t("Acercar")} onclick={() => onZoom(1)}><Icon name="plus" size={12} /></button>
       </span>
     {/if}
     {@render controls()}
