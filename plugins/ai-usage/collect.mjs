@@ -29,6 +29,9 @@ const MAX_GENERATIONS_PER_DB = 4000;
 const MAX_DEDUP_IDS = 64;
 const MAX_JSONL_DEPTH = 4;
 const QUOTA_TTL_MS = 5 * MINUTE_MS;
+// A failed /usage (CLI busy, network blip) is retried soon, and the last good quota stays on
+// screen meanwhile instead of an error.
+const QUOTA_RETRY_MS = 30_000;
 const TOP_MODELS = 6;
 
 const args = new Set(process.argv.slice(2));
@@ -305,7 +308,7 @@ command -v "$2" && exit 0
 
 function run(file, argv, timeout) {
   return new Promise(resolve => {
-    execFile(file, argv, { timeout, maxBuffer: 1024 * 1024 }, (err, stdout) => resolve({ ok: !err, stdout: String(stdout ?? "") }));
+    execFile(file, argv, { timeout, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout ?? ""), stderr: String(stderr ?? "").trim().split("\n").pop()?.slice(0, 120) ?? "" }));
   });
 }
 
@@ -385,9 +388,20 @@ async function removeEmptySessionEnvDirs() {
   }
 }
 
+function fresh(entry, cli) {
+  if (!entry || entry.configured !== argValue(cli)) return false;
+  const retry = entry.data?.stale || (entry.data?.error && !entry.data.missingCli);
+  return now - entry.at < (retry ? QUOTA_RETRY_MS : QUOTA_TTL_MS);
+}
+
+function keepLastGood(previous, data, good) {
+  if (!data.error || data.missingCli || !previous?.data || !good(previous.data)) return data;
+  return { ...previous.data, stale: true };
+}
+
 async function fetchClaudeQuota(cache) {
   if (args.has("--no-quota")) return { disabled: true };
-  if (!FORCE_REFRESH && cache.quota && cache.quota.configured === argValue("claude") && now - cache.quota.at < QUOTA_TTL_MS) return cache.quota.data;
+  if (!FORCE_REFRESH && fresh(cache.quota, "claude")) return cache.quota.data;
   let data;
   const claude = await resolveBinary("claude", cache);
   if (claude.missing) {
@@ -400,9 +414,10 @@ async function fetchClaudeQuota(cache) {
       const quota = parseClaudeUsageText(body.result);
       data = quota.fiveHour || quota.sevenDay ? quota : { error: body.is_error ? "claude /usage failed" : "no quota in claude /usage" };
     } catch {
-      data = { error: res.ok ? "unexpected claude output" : "claude /usage failed" };
+      data = { error: res.ok ? "unexpected claude output" : `claude /usage failed${res.stderr ? `: ${res.stderr}` : ""}` };
     }
   }
+  data = keepLastGood(cache.quota, data, (d) => d.fiveHour || d.sevenDay);
   cache.quota = { at: now, configured: argValue("claude"), data };
   return data;
 }
@@ -421,7 +436,7 @@ function toAntigravityGroups(command) {
 // `agy -p /usage` is answered locally by the CLI (no model turn, zero tokens).
 async function fetchAntigravityQuota(cache) {
   if (args.has("--no-agy-quota")) return { disabled: true };
-  if (!FORCE_REFRESH && cache.agyQuota && cache.agyQuota.configured === argValue("agy") && now - cache.agyQuota.at < QUOTA_TTL_MS) return cache.agyQuota.data;
+  if (!FORCE_REFRESH && fresh(cache.agyQuota, "agy")) return cache.agyQuota.data;
   let data;
   const agy = await resolveBinary("agy", cache);
   if (agy.missing) {
@@ -433,9 +448,10 @@ async function fetchAntigravityQuota(cache) {
       const groups = toAntigravityGroups(body.command);
       data = groups.length ? { groups } : { error: body.status ?? "no quota data" };
     } catch {
-      data = { error: res.ok ? "unexpected agy output" : "agy /usage failed" };
+      data = { error: res.ok ? "unexpected agy output" : `agy /usage failed${res.stderr ? `: ${res.stderr}` : ""}` };
     }
   }
+  data = keepLastGood(cache.agyQuota, data, (d) => d.groups?.length);
   cache.agyQuota = { at: now, configured: argValue("agy"), data };
   return data;
 }
