@@ -224,6 +224,59 @@ Secciones `Merge`, `Staged` y `Changes` con los colores SCM de VSCode. Diff virt
 - **Git:** las acciones destructivas siempre piden confirmación.
 - **Restauración:** un `session.json` corrupto se ignora, se guarda como `.bak` y se arranca limpio.
 
+### 2.12 Estilo visual (S14)
+
+Referencia: el Herdr actual. Busca un aspecto curvo y minimalista, no el de VS Code. Las decisiones se tomaron el 2026-12-01.
+
+**Principios**
+- La interfaz usa **Inter** (variable, empaquetada en la app). La monoespaciada queda solo para la terminal, el editor, las rutas y los valores numéricos (puertos, %, tamaños), con `font-variant-numeric: tabular-nums`.
+- Los paneles son **tarjetas flotantes** sobre un fondo más oscuro, con un gap de 6px, radio de 8px y sin líneas divisorias.
+- La paleta de la interfaz son **grises neutros (sin tinte) y un solo acento azul suave**. El tema de VS Code importado colorea solo el editor, la terminal y el resaltado de sintaxis; ya no cambia la interfaz.
+- La densidad es **aireada**: filas de 28px y encabezados de sección pequeños y tenues.
+- El panel con foco tiene un **borde claro tenue** de 1px, y los inactivos un borde casi invisible.
+- Las animaciones son **sutiles (120ms)**: solo hover, foco y abrir o cerrar secciones. No hay animaciones en bucle ni costo de CPU en reposo, y se respeta `prefers-reduced-motion`.
+
+**Tokens (`theme.css`, modo oscuro)**
+
+| Token | Valor | Uso |
+|---|---|---|
+| `--bg-app` | `#111113` | Fondo detrás de las tarjetas y la sidebar de spaces |
+| `--bg-card` | `#18181b` | Tarjetas (explorador, terminal, editor, git) |
+| `--bg-raised` | `#202024` | Inputs, menús, paleta, tooltips |
+| `--bg-hover` | `#ffffff0d` | Hover de filas y botones |
+| `--bg-selected` | `#ffffff14` | Fila o space seleccionado, tab activa |
+| `--line` | `#ffffff0f` | Borde de las tarjetas inactivas y separadores internos |
+| `--line-focus` | `#ffffff38` | Borde de la tarjeta con foco |
+| `--fg` | `#e4e4e7` | Texto principal |
+| `--fg-muted` | `#8b8b93` | Texto secundario y encabezados de sección |
+| `--fg-faint` | `#5c5c63` | Metadatos y barra de estado |
+| `--accent` | `#7aa2f7` | Foco de inputs, selección activa, botón del header activo, progreso |
+| `--radius-card` / `--radius-ctl` / `--radius-chip` | `8px` / `6px` / `4px` | Tarjetas / botones, tabs, inputs / chips y tags |
+| `--gap` | `6px` | Separación entre tarjetas y con el borde de la ventana |
+| `--row-h` | `28px` | Filas de listas (spaces, explorador, changes, plugins) |
+| `--font-ui` / `--font-size-ui` | `Inter` / `13px` | Interfaz; encabezados de sección a 11px y 600 |
+| `--ease` | `120ms ease-out` | Transiciones |
+
+`--danger`, `--warning`, `--success` y los colores de git se conservan, pero con la saturación bajada para que no compitan con el acento.
+
+**Componentes**
+- **Tabs:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`) y las inactivas son solo texto `--fg-muted`. Llevan el ícono del programa o agente, cierran con × al hacer hover, y el botón `+` es ghost.
+- **Botones del header** (Editor, Changes, Web…): ghost con ícono y texto. El activo usa `--bg-selected` y el texto en `--fg`.
+- **Controles de ventana propios:** se usa `decorations: false` en Tauri, con minimizar, maximizar y cerrar dibujados a la derecha del header. La zona vacía del header sirve para arrastrar la ventana (`data-tauri-drag-region`), y el doble clic maximiza.
+- **Sidebar de spaces:** fondo `--bg-app`. El space seleccionado es un bloque con `--bg-selected` y radio de 6px. Los encabezados («Spaces», «Agents», «System») van en sans de 11px, `--fg-muted`, con ▸/▾ al final.
+- **Explorador:** el título va en sans 600, con la raíz a la derecha en `--fg-faint`. El buscador es redondeado (`--bg-raised`, `--radius-ctl`) con los toggles Aa, ab y .* dentro.
+- **Barra de estado:** 24px de alto, sobre `--bg-app`, en sans de 11px `--fg-faint`. Muestra máquina · rama · agentes a la izquierda y la pista de comandos a la derecha.
+- **Inputs, menús, paleta y tooltips:** `--bg-raised`, `--radius-ctl`, sombra suave (`0 8px 24px #0006`), y el foco con un anillo `--accent` de 1px.
+- **ui-kit de plugins:** `kit.css` adopta los mismos tokens. Las barras de progreso miden 3px y tienen los extremos redondeados.
+
+**Etapas de implementación** (cada una con capturas comparativas en `bench/results/`, sin regresión en `bench/idle.sh`)
+
+1. **V1 Tokens y fuente:** Inter, la paleta neutra y desacoplar el tema de VS Code de la interfaz.
+2. **V2 Tarjetas:** layout con gap, radios y borde de foco.
+3. **V3 Header:** tabs en píldora, botones con ícono y controles de ventana propios.
+4. **V4 Sidebar, explorador y barra de estado:** densidad, buscador redondeado y barra de estado.
+5. **V5 Resto:** paleta, menús, ajustes, git y el ui-kit de plugins.
+
 ---
 
 ## 3. Pruebas y seams
@@ -272,6 +325,7 @@ Cada slice termina **ejecutable, con tests, bench y captura**. El orden respeta 
 | S11 | Plugin host + API + ui-kit; port de **system, ports y docker monitor** | v1 | Se define la API (sale de la niebla) |
 | S12 | Plugin **ai-usage** | S11 | — |
 | S13 | Plugin **rich-notes** (`.hnote`) | S11 | — |
+| S14 | **Estilo visual** estilo Herdr (§2.12), etapas V1–V5 | S12 | Capturas comparables con Herdr; CPU en reposo sin regresión |
 | Después | LSP · SSH remoto · gemini-chat · web-launcher · UI de ajustes | — | — |
 
 ---
