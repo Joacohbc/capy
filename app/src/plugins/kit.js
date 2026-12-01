@@ -25,11 +25,11 @@ export function render(el, ...children) {
 /** Material Icon Theme icon by name (e.g. "docker", "claude"). */
 export const icon = (name, size = 14) => h("img", { class: "ck-icon", src: `/icons/${name}.svg`, width: size, height: size, alt: "" });
 
-export function meter({ label, value, text = "", tone = null, title = null }) {
+export function meter({ label, value, text = "", tone = null, title = null, icon: iconEl = null }) {
   const pct = Math.max(0, Math.min(1, Number(value) || 0));
   const level = tone ?? (pct >= 0.9 ? "danger" : pct >= 0.75 ? "warn" : "ok");
   return h("div", { class: "ck-meter", title },
-    h("div", { class: "ck-meter-head" }, h("span", { class: "ck-meter-label" }, label), h("span", { class: "ck-meter-text" }, text)),
+    h("div", { class: "ck-meter-head" }, h("span", { class: `ck-meter-label${iconEl ? " with-icon" : ""}` }, iconEl, iconEl ? h("span", { class: "ck-meter-name" }, label) : label), h("span", { class: "ck-meter-text" }, text)),
     h("div", { class: `ck-meter-bar ${level}` }, h("span", { style: { width: `${(pct * 100).toFixed(1)}%` } })),
   );
 }
@@ -110,10 +110,12 @@ export const strong = (text) => h("span", { class: "ck-strong" }, text);
 const GLYPHS = {
   cpu: "M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
   gauge: "M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
+  calendar: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z",
 };
 
-/** Small stroke icon drawn in the theme's text color (cpu, gauge, globe). */
+/** Small stroke icon drawn in the theme's text color (cpu, gauge, clock, calendar, globe). */
 export function glyph(name, size = 16) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");

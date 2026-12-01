@@ -4,7 +4,7 @@ const INTERVAL_MS = 5 * 60_000;
 const WINDOW_LABELS = { five_hour: "5h", "5h": "5h", weekly: "Semanal", week: "Semanal", daily: "Diario" };
 
 export function mount(_section, el, capy) {
-  const { meter, heading, empty, h, fmtUntil, fmtPct, icon, line, muted, strong, railBox, toneFor, render: put } = capy.kit;
+  const { meter, heading, empty, h, fmtUntil, fmtPct, icon, glyph, line, muted, strong, railBox, toneFor, render: put } = capy.kit;
   let data = capy.storage.get("last", null);
   let loading = false;
   let error = "";
@@ -14,15 +14,15 @@ export function mount(_section, el, capy) {
   }
 
   const reset = (at) => (at ? ` · ↻ ${fmtUntil(at)}` : "");
-  const quotaMeter = (label, q) => q && meter({ label, value: q.pct / 100, text: `${fmtPct(q.pct)}${reset(q.resetsAt)}`, title: q.resetsAt ? `Se reinicia ${new Date(q.resetsAt).toLocaleString()}` : null });
+  const quotaMeter = (label, q, mark = null) => q && meter({ label, icon: mark, value: q.pct / 100, text: `${fmtPct(q.pct)}${reset(q.resetsAt)}`, title: q.resetsAt ? `Se reinicia ${new Date(q.resetsAt).toLocaleString()}` : null });
   const note = (text) => h("p", { class: "ck-empty" }, text);
 
   function claudeBlock(c) {
     if (!c?.installed) return null;
     const q = c.quota ?? {};
-    const out = [heading("Claude Code", q.plan ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, q.plan) : null)];
+    const out = [heading(icon("claude", 14), "Claude Code", q.plan ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, q.plan) : null)];
     if (q.fiveHour || q.sevenDay) {
-      out.push(quotaMeter("Sesión 5h", q.fiveHour), quotaMeter("Semanal", q.sevenDay), quotaMeter("Semanal Opus", q.sevenDayOpus), quotaMeter("Semanal Sonnet", q.sevenDaySonnet));
+      out.push(quotaMeter("Sesión 5h", q.fiveHour, glyph("clock", 13)), ...[["Semanal", q.sevenDay], ["Semanal Opus", q.sevenDayOpus], ["Semanal Sonnet", q.sevenDaySonnet]].map(([label, w]) => quotaMeter(label, w, glyph("calendar", 13))));
     } else if (q.error && !q.disabled) {
       out.push(note(q.missingCli ? "No se encontró el CLI claude." : `Cuota no disponible: ${q.error}`));
     }
@@ -32,12 +32,14 @@ export function mount(_section, el, capy) {
 
   function antigravityBlock(a) {
     if (!a?.installed) return null;
-    const out = [heading("Antigravity", a.conversations ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, `${a.conversations} convs`) : null)];
+    const out = [heading(icon("google", 14), "Antigravity", a.conversations ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, `${a.conversations} convs`) : null)];
     const groups = a.quota?.groups ?? [];
-    for (const g of groups) for (const w of g.windows) out.push(quotaMeter(`${g.name} ${WINDOW_LABELS[w.window] ?? w.window ?? ""}`.trim(), w));
+    for (const g of groups) for (const w of g.windows) out.push(quotaMeter(`${g.name} ${WINDOW_LABELS[w.window] ?? w.window ?? ""}`.trim(), w, modelMark(g.name)));
     if (!groups.length && a.quota?.error && !a.quota.disabled) out.push(note(a.quota.missingCli ? "No se encontró el CLI agy." : `Cuota no disponible: ${a.quota.error}`));
     return out;
   }
+
+  const modelMark = (name) => (/claude/i.test(name) ? icon("claude", 13) : /gemini/i.test(name) ? icon("gemini-ai", 13) : glyph("gauge", 13));
 
   const SHORT = { "5h": "5h", Semanal: "wk", Diario: "día" };
   const pctText = (q) => (q ? fmtPct(q.pct) : "—");
