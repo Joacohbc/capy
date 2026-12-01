@@ -17,6 +17,7 @@
   import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "./editing.js";
   import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "./dom.js";
   import { t } from "../lib/i18n.js";
+  import Icon from "../lib/Icon.svelte";
 
   let {
     panelId,
@@ -191,6 +192,14 @@
     if (dirty === value) return;
     dirty = value;
     onDirty(value);
+  }
+
+  /** A vertical wheel over the formatting row scrolls it sideways. */
+  function scrollSideways(e) {
+    const el = e.currentTarget;
+    if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    el.scrollLeft += e.deltaY;
   }
 
   function changed(label = "Editar") {
@@ -1358,20 +1367,22 @@
 
 <ViewerShell path={path || t("sin-titulo.capynote")} relativePath={untitled ? t("Nota sin guardar") : relativePath} {onFocusRequest} {controls} info={saving ? t("guardando…") : untitled ? t("solo en memoria · Ctrl+S para guardar") : dirty ? "●" : ""}>
   {#snippet actions()}
-    <button disabled={!canUndo} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
-    <button disabled={!canRedo} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
-    <button class:on={showAttachments} onclick={toggleAttachments} title={t("Imágenes y textos pegados de la nota, con su número")}>{t("Adjuntos")}</button>
+    <button class="undo" disabled={!canUndo} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
+    <button class="undo" disabled={!canRedo} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
+    <button class="act" class:on={showAttachments} onclick={toggleAttachments} title={t("Imágenes y textos pegados de la nota, con su número")}><Icon name="paperclip" size={13} /><span class="lbl">{t("Adjuntos")}</span></button>
     {#if historyOn}
-      <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} title={t("Checkpoints guardados en la nota")}>{t("Historial")} · {history.total ?? 0}</button>
+      <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} class="act" title={t("Checkpoints guardados en la nota")}><Icon name="history" size={13} /><span class="lbl">{t("Historial")}</span> {history.total ?? 0}</button>
     {/if}
-    <button class:on={showExport} onclick={() => { showHistory = false; showAttachments = false; showExport = !showExport; }} title={t("Markdown con imágenes para un agente")}>{t("Exportar prompt")}</button>
-    <button onclick={save} disabled={saving} title={t("Guardar (Ctrl+S)")}>{t("Guardar")}</button>
+    <button class:on={showExport} onclick={() => { showHistory = false; showAttachments = false; showExport = !showExport; }} class="act" title={t("Markdown con imágenes para un agente")}><Icon name="share" size={13} /><span class="lbl">{t("Exportar prompt")}</span></button>
+    <button class="act" onclick={save} disabled={saving} title={t("Guardar (Ctrl+S)")}><Icon name="save" size={13} /><span class="lbl">{t("Guardar")}</span></button>
   {/snippet}
 
   <div class="note" style="--note-zoom:{zoom}">
     <div class="toolbar" role="toolbar" onfocusin={(e) => e.target.tagName === "BUTTON" && root?.focus()}>
       <input class="title" bind:value={title} oninput={() => changed(t("Título"))} placeholder={t("Título")} spellcheck="false" />
-      <span class="sep"></span>
+      <span class="sep wide-only"></span>
+      <!-- One row that scrolls sideways when the panel is narrow, instead of wrapping into several. -->
+      <div class="fmt" onwheel={scrollSideways}>
       <button class:on={active.type === "paragraph"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("paragraph")} title={t("Texto (Ctrl+Alt+0)")}>P</button>
       {#each [1, 2, 3] as level}
         <button class:on={active.type === "heading" && active.level === level} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("heading", level)} title={t("Título {level} (Ctrl+Alt+{level})", { level })}>H{level}</button>
@@ -1385,9 +1396,9 @@
       <button class:on={active.link} onmousedown={(e) => e.preventDefault()} onclick={openLinkBar} title="Link (Ctrl+K)">Link</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={clearFormatting} title={t("Limpiar formato (Ctrl+\\)")}>{t("Limpiar")}</button>
       <span class="sep"></span>
-      <button class:on={active.type === "bullet"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("bullet", 1, true)} title={t("Viñetas (Ctrl+Shift+8)")}>• {t("Lista")}</button>
-      <button class:on={active.type === "numbered"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("numbered", 1, true)} title={t("Numerada (Ctrl+Shift+7)")}>1. {t("Lista")}</button>
-      <button class:on={active.type === "check"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("check", 1, true)} title={t("Checks (Ctrl+Shift+9)")}>☑ {t("Tarea")}</button>
+      <button class:on={active.type === "bullet"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("bullet", 1, true)} title={t("Viñetas (Ctrl+Shift+8)")}>•<span class="lbl sp">{t("Lista")}</span></button>
+      <button class:on={active.type === "numbered"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("numbered", 1, true)} title={t("Numerada (Ctrl+Shift+7)")}>1.<span class="lbl sp">{t("Lista")}</span></button>
+      <button class:on={active.type === "check"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("check", 1, true)} title={t("Checks (Ctrl+Shift+9)")}>☑<span class="lbl sp">{t("Tarea")}</span></button>
       <button class:on={active.type === "quote"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("quote", 1, true)} title={t("Cita")}>❝</button>
       <button class:on={active.type === "codeblock"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("codeblock", 1, true)} title={t("Bloque de código")}>{"{ }"}</button>
       <span class="sep"></span>
@@ -1395,6 +1406,7 @@
       <button class:on={bigImages} onmousedown={(e) => e.preventDefault()} onclick={toggleBig} title={t("Mostrar las imágenes dentro del texto en vez de «Imagen #N»")}>{t("Ver imágenes")}</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={insertTable} title={t("Insertar tabla")}>{t("Tabla")}</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title={t("Insertar divisor")}>―</button>
+      </div>
     </div>
 
     {#if linkBar}
@@ -1519,7 +1531,25 @@
 
 <style>
   .note { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-card); }
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 2px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .fmt { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+  .fmt::-webkit-scrollbar { height: 3px; }
+  .fmt::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
+  .fmt > * { flex-shrink: 0; }
+  .sp { margin-left: 0.35em; }
+  :global(.viewer header) .act { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  /* Narrow panel: the title takes its own row, the formatting row scrolls, and the header keeps
+     icons only, so nothing wraps (SPEC §2.12). */
+  @container pane (max-width: 620px) {
+    .toolbar { flex-direction: column; align-items: stretch; gap: 4px; }
+    .toolbar .title { flex: none; width: 100%; }
+    .wide-only { display: none; }
+    .fmt { flex: none; }
+    .lbl { display: none; }
+  }
+  @container pane (max-width: 380px) {
+    .undo { display: none; }
+  }
   .toolbar button, .subbar button, .popover button { background: none; border: 1px solid transparent; color: var(--fg-muted); border-radius: var(--radius-ctl); padding: 2px 7px; font: inherit; font-size: 12px; cursor: pointer; min-width: 26px; height: 26px; transition: background var(--ease), color var(--ease); }
   .toolbar button:hover, .subbar button:hover, .popover button:hover { background: var(--bg-hover); color: var(--fg); }
   .toolbar button.on { background: var(--bg-selected); color: var(--fg); }

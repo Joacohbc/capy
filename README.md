@@ -72,7 +72,7 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 
 **Mover paneles arrastrando el header:** soltarlo sobre otro panel lo pone a ese lado (izquierda, derecha, arriba o abajo, según el borde más cercano), y en el centro los intercambia. Soltarlo sobre una pestaña lo lleva a esa pestaña, sobre «+» abre una pestaña nueva con él, y sobre un espacio de la barra lateral lo lleva a la pestaña activa de ese espacio. Mientras se arrastra se resalta el destino. Las terminales conservan su sesión. Una pestaña que queda vacía se cierra, y un espacio sin pestañas recibe una terminal nueva.
 
-**Paneles angostos:** por debajo de unos 340 px de ancho, los botones del header se juntan en un menú «⋯» y se ocultan la carpeta y el zoom (que vuelve a aparecer si no está en 100%). Sigue funcionando `Ctrl+rueda`.
+**Paneles angostos:** por debajo de unos 340 px de ancho, los botones del header se juntan en un menú «⋯» y se ocultan la carpeta y el zoom (que vuelve a aparecer si no está en 100%). Sigue funcionando `Ctrl+rueda`. En los visores y las notas, que tienen botones propios en el header, el «⋯» aparece antes (unos 520 px). En una nota angosta el header muestra solo íconos, el título pasa a su propia fila y la barra de formato queda en una sola fila que se desplaza de costado (también con la rueda).
 
 Los atajos se buscan por **tecla física**, así funcionan igual con teclado US o ES.
 

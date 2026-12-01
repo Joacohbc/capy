@@ -256,6 +256,9 @@
     if (!p) return null;
     if (p.kind === "terminal") return agentOfPanel(p) ? agentIcon(agentOfPanel(p).agent) : "/icons/console.svg";
     if (p.kind === "settings") return "/icons/settings.svg";
+    // Reading iconsReady makes the tab bar ask again once the manifest loads (after a restart the
+    // tabs render before it, and file tabs stayed without an icon).
+    if (!iconsReady) return null;
     if (p.kind === "note" && !p.state.path) return iconUrl("sin-titulo.capynote");
     return p.state.path ? iconUrl(p.state.path.split("/").pop()) : null;
   }
