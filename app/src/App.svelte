@@ -30,6 +30,7 @@
   import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "./lib/settings.js";
   import { fileName, stateCache } from "./editor/session.js";
   import Confirm from "./lib/Confirm.svelte";
+  import WebLauncher from "./lib/WebLauncher.svelte";
   import { fileSource } from "./palette/files.js";
   import { relativeTo } from "./explorer/tree.js";
   import SearchView from "./search/SearchView.svelte";
@@ -88,6 +89,7 @@
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
   let confirmDialog = $state(null);
+  let webLauncher = $state(null);
   // CodeMirror is loaded on first use so startup only pays for the terminal UI.
   let editorModule = null;
   const loadEditor = () => (editorModule ??= import("./editor/EditorPanel.svelte"));
@@ -562,7 +564,9 @@
     notice: (text) => (notice = text),
     confirm: ({ message, detail = "", action = "Aceptar" }) => new Promise((resolve) => askConfirm({ message, detail, action, run: () => resolve(true), cancel: () => resolve(false) })),
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
+    openWebLauncher: (url) => (webLauncher = { url }),
   };
+  const openInCode = (path) => invoke("open_in_vscode", { path }).catch((e) => (notice = String(e)));
   function headerFor(key) {
     if (!headerHandles.has(key)) {
       const patch = (change) => (pluginHeaders = { ...pluginHeaders, [key]: { ...pluginHeaders[key], ...change } });
@@ -750,7 +754,9 @@
       else refreshGit(0);
     });
     commands.register("git.refresh", t("Git: actualizar"), () => refreshGit(0));
-    commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => invoke("open_in_vscode", { path: gitStatus?.root ?? space.cwd }).catch((e) => (notice = String(e))));
+    commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
+    commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
+    commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
     commands.register("git.history", t("Git: historial"), () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
@@ -999,6 +1005,7 @@
         onClose={(id) => closeSpace(id)}
         onMove={(id, index) => setWs(W.moveSpace(latestWs, id, index))}
         onPickIcon={pickSpaceIcon}
+        onOpenInCode={(s) => openInCode(s.cwd)}
         onPalette={() => commands.run("palette.open")}
         onHide={() => commands.run("nav.toggle")}
         onSettings={openSettings}
@@ -1040,6 +1047,8 @@
       onToggleMode={() => commands.run("mode.toggle")}
       filesOpen={ui.left.open}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
+      onOpenWeb={() => commands.run("web.open")}
+      onOpenInCode={() => commands.run("space.openInVSCode")}
     />
     <div class="body">
     {#if explorerVisible}
@@ -1266,6 +1275,9 @@
           onConfirm={() => { const c = confirmDialog; confirmDialog = null; c.run(); }}
           onCancel={() => { const c = confirmDialog; confirmDialog = null; c?.cancel?.(); focusTick++; }}
         />
+      {/if}
+      {#if webLauncher}
+        <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
       {/if}
       {#if notice}
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>

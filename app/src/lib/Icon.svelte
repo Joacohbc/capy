@@ -45,6 +45,7 @@
     split: "M3 4h18v16H3zM12 4v16",
     lines: "M4 6h16M4 12h16M4 18h16",
     code: "M8 7l-5 5 5 5M16 7l5 5-5 5",
+    globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z",
   };
 
   let { name, size = 16, title = undefined } = $props();

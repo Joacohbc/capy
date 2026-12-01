@@ -64,6 +64,8 @@ export function createApi(info, hooks, section) {
       ports: () => invoke("sys_ports", { id: info.id }),
     },
     openUrl: (url) => invoke("open_url", { url }).catch((e) => hooks.notice(String(e))),
+    /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */
+    openWebLauncher: (url = "") => hooks.openWebLauncher?.(url),
     terminal: {
       open: ({ argv, cwd = null, name = info.id }) => {
         if (!has("terminal")) throw new Error(t("el plugin {id} no declaró el permiso «terminal»", { id: info.id }));

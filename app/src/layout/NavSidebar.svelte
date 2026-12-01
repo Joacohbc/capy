@@ -21,6 +21,7 @@
     onClose,
     onMove,
     onPickIcon = () => {},
+    onOpenInCode = () => {},
     onPalette,
     onHide,
     onSettings,
@@ -269,6 +270,7 @@
     <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}>{t("Cambiar carpeta…")}</button>
     <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>{t("Renombrar")}</button>
     <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}>{t("Elegir ícono…")}</button>
+    <button role="menuitem" onclick={() => { onOpenInCode(menu.space); menu = null; }}>{t("Abrir en VS Code")}</button>
     <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>{t("Cerrar espacio")}</button>
   </div>
 {/if}

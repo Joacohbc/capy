@@ -10,6 +10,7 @@ mod platform;
 mod search;
 mod terminal;
 mod update;
+mod web;
 
 use capy_core::config::{config_dir, ConfigStore};
 use capy_core::state::{state_dir, StateStore};
@@ -251,6 +252,8 @@ fn main() {
             git::gh_pr_checkout,
             git::open_url,
             git::open_in_vscode,
+            web::web_browsers,
+            web::web_launch,
             terminal::term_spawn,
             terminal::term_attach,
             terminal::term_detach,

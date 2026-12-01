@@ -4,7 +4,7 @@
   import WindowControls from "./WindowControls.svelte";
   import { t } from "../lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
 </script>
 
 <header class="bar" data-tauri-drag-region>
@@ -40,6 +40,12 @@
       <Icon name="files" size={14} /> {t("Archivos")}
     </button>
   {/if}
+  <button class="tool" title={t("Abrir en navegador: elige navegador, perfil o un puerto HTTP")} onclick={onOpenWeb}>
+    <Icon name="globe" size={14} /> Web
+  </button>
+  <button class="tool" title={t("Abrir el espacio en VS Code")} onclick={onOpenInCode}>
+    <img src="/icons/vscode.svg" alt="" width="14" height="14" /> VS Code
+  </button>
   <button class="tool" class:on={editorMode} title={editorMode ? t("Modo Editor: explorador fijo (Ctrl+Shift+M para modo Normal)") : t("Modo Normal: explorador ocultable (Ctrl+Shift+M para modo Editor)")} onclick={onToggleMode}>
     <Icon name="editor" size={14} /> Editor
   </button>
