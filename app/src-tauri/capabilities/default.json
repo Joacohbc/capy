@@ -8,6 +8,7 @@
     "core:default",
     "core:window:allow-set-title",
     "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-read-image",
     "clipboard-manager:allow-write-text",
     "dialog:allow-open",
     "core:window:allow-minimize",

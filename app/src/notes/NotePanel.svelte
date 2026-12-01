@@ -5,7 +5,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { readImage, readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import ViewerShell from "../viewers/ViewerShell.svelte";
   import { MIME, extensionOf } from "../viewers/kinds.js";
   import {
@@ -849,10 +849,36 @@
     if (last) placeCaret(last, last.childNodes.length && last.lastChild.nodeName === "BR" ? last.childNodes.length - 1 : last.childNodes.length);
   }
 
+  /** WebKitGTK often hides clipboard images from the paste event; read them through the plugin. */
+  async function pasteClipboardImage() {
+    let image;
+    try { image = await readImage(); } catch { return false; }
+    const [{ width, height }, rgba] = await Promise.all([image.size(), image.rgba()]);
+    image.close?.();
+    if (!width || !height) return false;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return false;
+    try { await insertImages([await stageBlob(blob, "clipboard.png")]); } catch (err) { onNotice(String(err)); }
+    return true;
+  }
+
+  let pasteSeen = false;
+
+  function onPasteKey() {
+    pasteSeen = false;
+    setTimeout(() => { if (!pasteSeen) pasteClipboardImage(); }, 150);
+  }
+
   async function onPaste(e) {
+    pasteSeen = true;
     e.preventDefault();
     const data = e.clipboardData;
-    const files = [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    const fromItems = [...(data?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
+    const files = fromItems.length ? fromItems : [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
     if (files.length) {
       const staged = [];
       for (const f of files) {
@@ -863,6 +889,10 @@
     }
     const html = data?.getData("text/html") ?? "";
     const plain = data?.getData("text/plain") ?? "";
+    if (!html && !plain) {
+      if (!(await pasteClipboardImage())) onNotice("El portapapeles no tiene texto ni una imagen que se pueda pegar");
+      return;
+    }
     record("paste");
     if (inCode()) document.execCommand("insertText", false, plain);
     else if (html && !html.includes("<pre")) {
@@ -1013,6 +1043,7 @@
     if (ctrl && !e.altKey && !e.shiftKey && k === "z") return run(undo);
     if (ctrl && !e.altKey && (k === "y" || (e.shiftKey && k === "z"))) return run(redo);
     if (ctrl && !e.altKey && e.shiftKey && k === "v") return run(pastePlain);
+    if (ctrl && !e.altKey && !e.shiftKey && k === "v") onPasteKey();
     if (ctrl && !e.altKey && !e.shiftKey) {
       if (k === "b") return run(() => toggleMark("bold"));
       if (k === "i") return run(() => toggleMark("italic"));
