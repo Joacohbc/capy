@@ -242,5 +242,9 @@ fn spawn_daemon(socket: &PathBuf) -> Result<(), String> {
             Ok(())
         });
     }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("cannot start capyd: {e}"))
+    let mut child = cmd.spawn().map_err(|e| format!("cannot start capyd: {e}"))?;
+    // Reap the daemon if it exits while the UI lives (idle exit, lost race to another daemon);
+    // otherwise every exit leaves a zombie. If the UI exits first, init adopts the daemon.
+    std::thread::Builder::new().name("capyd-reaper".into()).spawn(move || child.wait()).map_err(|e| e.to_string())?;
+    Ok(())
 }
