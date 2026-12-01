@@ -211,3 +211,22 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
   - **PDF**: pdf.js se carga solo al abrir un PDF y dibuja una página a la vez. Se navega con `◀ ▶` o `PageUp/PageDown`, con zoom y ajuste al ancho.
 - En el editor, «Vista previa» (barra inferior) abre el visor al lado. Si el editor rechaza un binario, ofrece abrirlo en el visor o con la aplicación del sistema.
 - Los visores se recargan solos cuando el archivo cambia en disco.
+
+## Notas (`.capynote`)
+
+Una nota es texto con formato, imágenes, tablas e historial en un solo archivo. El formato es el mismo zip que el `.hnote` de Herdr (§2.13 del SPEC).
+
+- **Crear:** «Nueva nota…» en el menú contextual de una carpeta del explorador, o «Nueva nota» en la paleta (en la carpeta del space). No tiene atajo.
+- **Abrir un `.hnote`:** se abre igual. Al guardar se escribe un `.capynote` al lado; el `.hnote` no se modifica.
+- **Formato** (con el foco en la nota):
+  - `Ctrl+B`, `Ctrl+I`, `Ctrl+U` y `Ctrl+E`: negrita, itálica, subrayado y código. `Alt+Shift+5` tacha.
+  - `Ctrl+K` pone un link y `Ctrl+\` limpia el formato.
+  - `Ctrl+Alt+0..6` cambia entre párrafo y títulos.
+  - `Ctrl+Shift+7`, `Ctrl+Shift+8` y `Ctrl+Shift+9`: lista numerada, de viñetas y de checks.
+  - `Tab` y `Shift+Tab` (o `Ctrl+]` y `Ctrl+[`) sangran las listas.
+- **Markdown al escribir:** `# `, `- `, `1. `, `[] `, `> `, ` ``` ` y `---` al inicio de un bloque, y `**x**`, `*x*`, `~~x~~` y `` `x` `` en línea.
+- **Imágenes:** pegarlas, arrastrarlas (desde el sistema o el explorador) o usar el botón «Imagen». Un clic edita el pie y doble clic la abre en el visor. Máximo 20 imágenes de 10 MB.
+- **Pegar:** el HTML y el markdown de varias líneas se convierten en bloques. `Ctrl+Shift+V` pega texto plano.
+- **Guardar** (`Ctrl+S`) y **Deshacer** (`Ctrl+Z`, `Ctrl+Y`). Si se cierra capy sin guardar, la nota se recupera al reabrirlo.
+- **Historial:** se guarda un checkpoint en git a los 700 ms sin escribir, hasta 80, y viaja dentro del archivo. Desde «Historial» se salta a cualquiera, también de sesiones anteriores. Sin `git` instalado, el historial se desactiva.
+- **Exportar prompt:** escribe `prompt.md` con sus imágenes en `/tmp/capy-prompts/`. Puedes copiar la ruta o el markdown, o pegarlo en la terminal de un agente (pide confirmación y no envía Enter).

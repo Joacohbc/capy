@@ -94,7 +94,11 @@
     csv: () => import("./viewers/CsvViewer.svelte"),
     pdf: () => import("./viewers/PdfViewer.svelte"),
   }[kind]());
-  const isFileKind = (kind) => kind === "editor" || VIEWER_KINDS.includes(kind);
+  let noteModule = null;
+  const loadNote = () => (noteModule ??= import("./notes/NotePanel.svelte"));
+  const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
+  /** Editors and notes with changes that closing would lose. */
+  const unsaved = (p) => (p.kind === "editor" || p.kind === "note") && Boolean(dirtyPanels[p.id] || (p.kind === "editor" && stateCache.isDirty(p.id)));
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
@@ -265,6 +269,20 @@
     };
   }
 
+  /** Pastes a note's prompt into an agent terminal (the active tab's first, else any), after asking. */
+  function sendToAgent(markdown) {
+    const candidates = allPanels().filter(({ panel: p }) => agentOfPanel(p));
+    if (!candidates.length) return (notice = "No hay ninguna terminal con un agente");
+    const target = candidates.find(({ tab: t }) => t.id === tab.id) ?? candidates.find(({ space: s }) => s.id === space.id) ?? candidates[0];
+    const agent = agentOfPanel(target.panel).agent;
+    askConfirm({
+      message: `¿Enviar el prompt a ${agent}?`,
+      detail: "Se pega en su terminal sin pulsar Enter; revísalo y envíalo desde ahí.",
+      action: "Pegar en el agente",
+      run: () => invoke("term_input", { id: target.panel.state.sessionId, data: `\x1b[200~${markdown}\x1b[201~` }).catch((e) => (notice = String(e))),
+    });
+  }
+
   function agentOfPanel(p) {
     const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[p.state.sessionId] : null;
     return a && a.agent ? a : null;
@@ -346,6 +364,13 @@
 
   function forgetEditor(p) {
     if (p.kind === "diff") compareTexts.delete(p.id);
+    if (p.kind === "note") {
+      editorRefs[p.id]?.discard();
+      invoke("note_close", { token: p.id }).catch(() => {});
+      const { [p.id]: _, ...rest } = dirtyPanels;
+      dirtyPanels = rest;
+      return;
+    }
     if (p.kind !== "editor") return;
     editorRefs[p.id]?.discard();
     invoke("backup_delete", { key: p.id });
@@ -368,7 +393,7 @@
   function closePanel(panelId, force = false) {
     const p = findPanel(tab.tree, panelId);
     if (!p) return;
-    if (!force && p.kind === "editor" && dirtyPanels[p.id]) {
+    if (!force && unsaved(p) && dirtyPanels[p.id]) {
       confirmDiscard([p], () => closePanel(panelId, true), async () => {
         await editorRefs[p.id]?.saveNow();
         if (!dirtyPanels[p.id]) closePanel(panelId, true);
@@ -383,7 +408,7 @@
   function closeTab(tabId, force = false) {
     const t = space.tabs.find((x) => x.id === tabId);
     if (!t) return;
-    const dirty = panels(t.tree).filter((p) => p.kind === "editor" && (dirtyPanels[p.id] || stateCache.isDirty(p.id)));
+    const dirty = panels(t.tree).filter(unsaved);
     if (!force && dirty.length) {
       confirmDiscard(dirty, () => closeTab(tabId, true));
       return;
@@ -419,7 +444,7 @@
     const target = latestWs.spaces.find((s) => s.id === spaceId);
     if (!target) return;
     const all = target.tabs.flatMap((t) => panels(t.tree));
-    const dirty = all.filter((p) => p.kind === "editor" && (dirtyPanels[p.id] || stateCache.isDirty(p.id)));
+    const dirty = all.filter(unsaved);
     if (!force && dirty.length) return confirmDiscard(dirty, () => closeSpace(spaceId, true));
     const terminals = all.filter((p) => p.kind === "terminal" && p.state.sessionId != null).length;
     if (!force && terminals) {
@@ -650,6 +675,7 @@
       saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
       setTimeout(() => searchView?.focus(), 0);
     });
+    commands.register("note.new", "Nueva nota", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newNote(); });
     commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
     commands.register("theme.select", "Tema: elegir tema de color", pickTheme);
@@ -680,7 +706,7 @@
     commands.register("pane.duplicate", "Panel: duplicar", async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", "Panel: cerrar", () => closePanel(tab.focus));
     commands.register("pane.zoom", "Panel: zoom", () => setTab((t) => ({ ...t, zoom: !t.zoom })));
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && (p.kind === "terminal" || p.kind === "editor")) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", "Panel: agrandar texto (Ctrl+rueda)", () => zoomFocused(1));
     commands.register("pane.textZoomOut", "Panel: achicar texto (Ctrl+rueda)", () => zoomFocused(-1));
     commands.register("pane.textZoomReset", "Panel: texto al 100%", () => zoomFocused(0));
@@ -750,7 +776,7 @@
 
   function labelFor(t) {
     const focused = findPanel(t.tree, t.focus);
-    if (focused?.kind === "editor") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
+    if (focused?.kind === "editor" || focused?.kind === "note") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
     if (focused?.kind === "settings") return "Ajustes";
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
@@ -797,6 +823,7 @@
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
     setWs(initial);
+    invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {
       if (savedUi) {
@@ -1063,6 +1090,24 @@
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               </DiffPanel>
               {/key}
+              {/await}
+            {:else if p.kind === "note"}
+              {#await loadNote() then { default: NotePanel }}
+              <NotePanel
+                bind:this={editorRefs[p.id]}
+                panelId={p.id}
+                path={p.state.path}
+                relativePath={relativeTo(space.cwd, p.state.path)}
+                zoom={p.state.zoom ?? 1}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
+                onNotice={(text) => (notice = text)}
+                onOpenPath={(path) => openFile(path, null, { as: "image", split: true })}
+                onPath={(path) => patchPanelState(p.id, { path })}
+                onSendToAgent={(markdown) => sendToAgent(markdown)}
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
+              </NotePanel>
               {/await}
             {:else if p.kind === "settings"}
               <PanelFrame title="Ajustes" iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>

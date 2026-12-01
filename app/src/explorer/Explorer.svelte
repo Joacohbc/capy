@@ -22,6 +22,8 @@
   let viewHeight = $state(400);
   let menu = $state(null);
   let editing = $state(null);
+  const NEW_NOTE_NAME = "sin-titulo.capynote";
+  const PLACEHOLDER = { folder: "carpeta (a/b)", file: "archivo (a/b.txt)", note: "nota (ideas.capynote)" };
   let confirm = $state(null);
   let host;
 
@@ -110,7 +112,7 @@
       expanded = expand(expanded, parent);
       load(parent).then(syncWatch);
     }
-    editing = { mode: dir ? "folder" : "file", parent, value: "" };
+    editing = { mode: dir === "note" ? "note" : dir ? "folder" : "file", parent, value: dir === "note" ? NEW_NOTE_NAME : "" };
     menu = null;
   }
 
@@ -128,10 +130,13 @@
         if (edit.value !== edit.path.split("/").pop()) selected = await invoke("fs_rename", { path: edit.path, newName: edit.value.trim() });
         await load(parentOf(edit.path));
       } else {
-        const created = await invoke("fs_create", { parent: edit.parent, relative: edit.value.trim(), dir: edit.mode === "folder" });
+        const name = edit.value.trim();
+        const created = edit.mode === "note"
+          ? await invoke("note_create", { path: `${edit.parent}/${/\.(capynote|hnote)$/i.test(name) ? name : `${name}.capynote`}` })
+          : await invoke("fs_create", { parent: edit.parent, relative: name, dir: edit.mode === "folder" });
         selected = created;
         await load(edit.parent);
-        if (edit.mode === "file") onOpen(created);
+        if (edit.mode !== "folder") onOpen(created);
       }
     } catch (e) {
       onNotice(String(e));
@@ -202,6 +207,11 @@
     selected = path;
   }
 
+  /** Starts naming a new note in the space's root folder (palette «Nueva nota»). */
+  export function newNote() {
+    startCreate(null, "note");
+  }
+
   export function newFile() {
     startCreate(rows.find((r) => r.path === selected) ?? null, false);
   }
@@ -230,7 +240,7 @@
   {#if editing && editing.mode !== "rename" && editing.parent === root}
     <div class="row editing" style="padding-left:8px">
       <span class="icon"></span>
-      <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={editing.mode === "folder" ? "carpeta (a/b)" : "archivo (a/b.txt)"} />
+      <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={PLACEHOLDER[editing.mode]} />
     </div>
   {/if}
   <div class="spacer" style="height:{rows.length * ROW_HEIGHT}px">
@@ -246,6 +256,8 @@
         style="top:{index * ROW_HEIGHT}px;padding-left:{10 + row.depth * 14}px"
         onclick={() => activate(row)}
         oncontextmenu={(e) => { e.stopPropagation(); openMenu(e, row); }}
+        draggable={!row.is_dir}
+        ondragstart={(e) => e.dataTransfer?.setData("text/x-capy-path", row.path)}
         title={row.path}
       >
         <span class="chevron" class:open={row.expanded}>{#if row.is_dir}<Icon name="chevronRight" size={12} />{/if}</span>
@@ -258,7 +270,7 @@
       </div>
       {#if editing && editing.mode !== "rename" && editing.parent === row.path && row.expanded}
         <div class="row editing" style="top:{(index + 1) * ROW_HEIGHT}px;padding-left:{24 + row.depth * 14}px;z-index:1">
-          <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={editing.mode === "folder" ? "carpeta (a/b)" : "archivo (a/b.txt)"} />
+          <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={PLACEHOLDER[editing.mode]} />
         </div>
       {/if}
     {/each}
@@ -273,6 +285,7 @@
   <div class="menu" style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1" onmousedown={(e) => e.stopPropagation()}>
     <button onclick={() => startCreate(row, false)}>Nuevo archivo…</button>
     <button onclick={() => startCreate(row, true)}>Nueva carpeta…</button>
+    <button onclick={() => startCreate(row, "note")}>Nueva nota…</button>
     <hr />
     <button onclick={() => { menu = null; onOpenTerminal(targetDir(row)); }}>Abrir terminal aquí</button>
     {#if row}

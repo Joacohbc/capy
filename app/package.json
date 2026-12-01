@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "happy-dom": "15.11.7",
     "material-icon-theme": "5.40.0",
     "svelte": "5.59.2",
     "vite": "8.4.0",

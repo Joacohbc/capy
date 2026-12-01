@@ -1,0 +1,74 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from "vitest";
+import { hydrateDocJson, serializeDocJson, serializeToMarkdown } from "./doc.js";
+import { blocksFromDom, renderBlocks } from "./dom.js";
+
+const TOKEN = "p1";
+const text = (t, marks = {}) => ({ type: "text", text: t, bold: false, italic: false, underline: false, strike: false, code: false, link: null, ...marks });
+
+const docJson = {
+  version: 3,
+  title: "Prueba",
+  blocks: [
+    { id: "b1", type: "heading", level: 2, children: [text("Título")] },
+    { id: "b2", type: "paragraph", children: [text("Hola "), text("mundo", { bold: true, italic: true }), text(" y "), text("link", { link: "https://x.dev" })] },
+    { id: "b3", type: "bullet", indent: 1, children: [text("Ver "), { type: "chip", id: "n1", archivePath: "assets/01-shot.png", assetName: "shot.png", caption: "cap", width: 800, height: 400, sizeBytes: 9 }, text(" ahí")] },
+    { id: "b4", type: "check", checked: true, children: [text("hecho", { strike: true })] },
+    { id: "b5", type: "numbered", children: [text("uno")] },
+    { id: "b6", type: "codeblock", children: [text("let a = 1;\nlet b = 2;")] },
+    { id: "b7", type: "divider", future: "v4" },
+    { id: "b8", type: "table", rows: [[[text("A", { bold: true })], [text("B", { bold: true })]], [[text("1")], [text("x", { code: true })]]] },
+    { id: "b9", type: "quote", children: [text("línea 1\nlínea 2")] },
+  ],
+};
+
+const lookup = new Map([["assets/01-shot.png", { assetName: "shot.png", stagedName: "load-01-shot.png", relPath: "load-01-shot.png", width: 0, height: 0, sizeBytes: 9 }]]);
+
+function roundTrip(doc) {
+  const root = document.createElement("div");
+  renderBlocks(root, doc.blocks, TOKEN);
+  return { title: doc.title, blocks: blocksFromDom(root, { token: TOKEN }) };
+}
+
+describe("notes dom", () => {
+  it("renders and reads back the same doc.json and markdown", () => {
+    const doc = hydrateDocJson(docJson, lookup);
+    const back = roundTrip(doc);
+    expect(serializeDocJson(back)).toBe(serializeDocJson(doc));
+    expect(serializeToMarkdown(back)).toBe(serializeToMarkdown(doc));
+    expect(JSON.parse(serializeDocJson(back)).blocks[6]).toEqual({ future: "v4", id: "b7", type: "divider" });
+  });
+
+  it("keeps the markdown Herdr writes", () => {
+    const md = serializeToMarkdown(roundTrip(hydrateDocJson(docJson, lookup)));
+    expect(md).toContain("## Título");
+    expect(md).toContain("Hola ***mundo*** y [link](https://x.dev)");
+    expect(md).toContain("  - Ver ![cap](assets/01-shot.png) ahí");
+    expect(md).toContain("- [x] ~~hecho~~");
+    expect(md).toContain("| **A** | **B** |\n| --- | --- |\n| 1 | `x` |");
+  });
+
+  it("drops images that belong to another note", () => {
+    const root = document.createElement("div");
+    renderBlocks(root, hydrateDocJson(docJson, lookup).blocks, "other");
+    const blocks = blocksFromDom(root, { token: TOKEN });
+    expect(blocks[2].children.map((r) => r.type)).toEqual(["text"]);
+  });
+
+  it("reads pasted HTML lists, checks and marks", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<h3>Plan</h3><p>Uno <b>dos</b>\n  tres</p><ul><li>a<ul><li>b</li></ul></li><li><input type="checkbox" checked> c</li></ul><ol><li>x</li></ol><div><div>suelto</div></div>`;
+    const blocks = blocksFromDom(root, { foreign: true });
+    expect(blocks.map((b) => [b.type, b.indent ?? 0])).toEqual([["heading", 0], ["paragraph", 0], ["bullet", 0], ["bullet", 1], ["check", 0], ["numbered", 0], ["paragraph", 0]]);
+    expect(blocks[1].children.map((r) => [r.text, r.bold])).toEqual([["Uno ", false], ["dos", true], [" tres", false]]);
+    expect(blocks[4].checked).toBe(true);
+  });
+
+  it("assigns stable ids to new elements", () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<p>nuevo</p>";
+    const [first] = blocksFromDom(root, { assignIds: true });
+    expect(root.firstChild.dataset.id).toBe(first.id);
+    expect(blocksFromDom(root)[0].id).toBe(first.id);
+  });
+});

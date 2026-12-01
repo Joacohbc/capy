@@ -5,6 +5,7 @@ const EXT = {
   pdf: ["pdf"],
   csv: ["csv", "tsv"],
   markdown: ["md", "markdown", "mdx"],
+  note: ["capynote", "hnote"],
 };
 
 export const extensionOf = (path) => {

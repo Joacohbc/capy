@@ -284,7 +284,7 @@ Referencia: el Herdr actual. Busca un aspecto curvo y minimalista, no el de VS C
 
 ### 2.13 Notas `.capynote` (S13)
 
-Port de `rich-notes` de my-herdr (`mods/rich-notes`). Las decisiones se tomaron el 2026-12-01. Es un **panel nativo** de tipo `note`, como los visores; no es un plugin (D21).
+Port de `rich-notes` de my-herdr (`mods/rich-notes`). Las decisiones se tomaron el 2026-12-01; implementado el mismo día. Es un **panel nativo** de tipo `note`, como los visores; no es un plugin (D21).
 
 **Formato `.capynote` (v3, idéntico al `.hnote` de Herdr)**
 
@@ -340,7 +340,7 @@ Es un zip con estas entradas:
 - **Atajos** (solo con el foco en la nota):
   - `Ctrl+S` guarda.
   - `Ctrl+Z` deshace; `Ctrl+Y` o `Ctrl+Shift+Z` rehacen.
-  - `Ctrl+B`, `Ctrl+I`, `Ctrl+U` y `Ctrl+E` aplican negrita, itálica, subrayado y código. `Ctrl+K` pone un link y `Ctrl+\` limpia el formato.
+  - `Ctrl+B`, `Ctrl+I`, `Ctrl+U` y `Ctrl+E` aplican negrita, itálica, subrayado y código; `Alt+Shift+5` tacha, como en Herdr. `Ctrl+K` pone un link y `Ctrl+\` limpia el formato.
   - `Ctrl+Alt+0` vuelve a párrafo y `Ctrl+Alt+1..6` pone un título.
   - `Ctrl+Shift+7`, `Ctrl+Shift+8` y `Ctrl+Shift+9` crean una lista numerada, de viñetas o de checks.
   - `Ctrl+]` y `Ctrl+[` sangran y quitan sangría; `Tab` y `Shift+Tab` hacen lo mismo en listas y en código.

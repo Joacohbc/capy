@@ -2,6 +2,7 @@ mod daemon;
 mod editor;
 mod files;
 mod git;
+mod notes;
 mod plugins;
 mod platform;
 mod search;
@@ -182,6 +183,18 @@ fn main() {
             editor::index_invalidate,
             editor::file_bytes,
             editor::open_path,
+            notes::note_create,
+            notes::note_open,
+            notes::note_draft,
+            notes::note_stage_bytes,
+            notes::note_stage_file,
+            notes::note_save,
+            notes::note_checkpoint,
+            notes::note_history,
+            notes::note_jump,
+            notes::note_close,
+            notes::note_gc,
+            notes::note_export_prompt,
             search::search_start,
             search::search_cancel,
             git::git_status,

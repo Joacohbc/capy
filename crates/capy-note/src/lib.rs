@@ -1,0 +1,32 @@
+//! `.capynote` notes (SPEC §2.13): the archive format and its git history. Shared with the
+//! multimedia editor (D23), so it has no Tauri dependency.
+
+pub mod archive;
+pub mod history;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The staging folder of one note panel (`root/<token>`); tokens are panel ids.
+pub fn stage_dir(root: &Path, token: &str) -> Result<PathBuf, String> {
+    if token.is_empty() || token.len() > 64 || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("token de nota inválido".into());
+    }
+    Ok(root.join(token))
+}
+
+/// Removes staging folders whose panel no longer exists.
+pub fn remove_orphans(root: &Path, live: &[String]) -> usize {
+    let Ok(entries) = fs::read_dir(root) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !live.contains(&name) && entry.path().is_dir() && fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+#[cfg(test)]
+mod tests;

@@ -30,7 +30,7 @@ start
 for action in "$@"; do
   case $action in
     key:*) xdotool key --clearmodifiers "${action#key:}"; sleep 0.35 ;;
-    type:*) xdotool type --delay 15 "${action#type:}"; sleep 0.2 ;;
+    type:*) xdotool type --delay 15 -- "${action#type:}"; sleep 0.2 ;;
     sleep:*) sleep "${action#sleep:}" ;;
     click:*) xdotool mousemove ${action#click:} click 1; sleep 0.4 ;;
     rclick:*) xdotool mousemove ${action#rclick:} click 3; sleep 0.4 ;;
