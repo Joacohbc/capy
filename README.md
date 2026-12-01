@@ -17,6 +17,21 @@ Gestor de terminales para agentes + editor estilo VSCode para Linux. Liviano en 
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas (`shot.sh`) bajo Xvfb |
 | `assets/` | Logo |
 
+## Instalación
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
+```
+
+Baja el último release, verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a correrlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta. Necesita `libwebkit2gtk-4.1` (el script avisa si falta).
+
+Mientras el repositorio sea privado, hace falta `gh` con sesión iniciada o un token:
+
+```bash
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+  https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | GITHUB_TOKEN=$GITHUB_TOKEN sh
+```
+
 ## Desarrollo
 
 Todo se compila y prueba dentro del devcontainer (no se instala nada en el host):
