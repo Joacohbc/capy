@@ -57,7 +57,7 @@
 
   const MIN_WIDTH = 160;
   const MAX_WIDTH = 480;
-  const RAIL_WIDTH = 52;
+  const RAIL_WIDTH = 62;
   const RAIL_BELOW = 110;
   let liveWidth = $state(null);
   let liveRail = $state(null);
@@ -328,7 +328,7 @@
   .rail-space.active { background: var(--bg-selected); }
   .dot.corner { position: absolute; right: 3px; bottom: 3px; box-shadow: 0 0 0 2px var(--bg-app); }
   .rail-sections { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; border-top: 1px solid var(--line); }
-  .rail-block { padding: 6px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .rail-block { padding: 8px 6px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .rail-block:hover { background: var(--bg-hover); }
   .rail-block:empty { display: none; }
   .rail-settings { justify-content: center; }
