@@ -10,9 +10,9 @@
 | | |
 |---|---|
 | **Destino** | Una app de escritorio Linux independiente que reemplaza a Herdr en el uso diario: terminales persistentes con estado de agentes, layout tiling, editor estilo VSCode, git completo y paleta de comandos, con poco consumo de RAM y CPU, y extensible con plugins propios. |
-| **Decisiones tomadas** | Ver §2.1 (D1–D20). |
+| **Decisiones tomadas** | Ver §2.1 (D1–D24). |
 | **Frontera activa** | Slice S0 (scaffold) → S1 (daemon + reconexión). |
-| **Niebla** | Superficie exacta de la API de plugins (se define al portar los monitores), formato de `rich-notes` en capy, gestor de LSP, transporte remoto del daemon. **No se especifica todavía.** |
+| **Niebla** | Superficie exacta de la API de plugins (se define al portar los monitores), detalles del editor multimedia y límites del formato v4 (§2.14), gestor de LSP, transporte remoto del daemon. **No se especifica todavía.** |
 | **Fuera de alcance** | §4. |
 
 ---
@@ -72,6 +72,10 @@ Herdr es cómodo pero cerrado: hay que extenderlo con mods GPUI en un sandbox co
 | D18 | **Búsqueda con las librerías de ripgrep** (`grep-searcher`, `ignore`) y archivos difusos con `nucleo` | Sin depender de `rg` ni `fd` instalados; con streaming y cancelación. |
 | D19 | **Una sola ventana** en la v1 | Simplifica la restauración y el estado. |
 | D20 | Nombre **`capy`**, daemon **`capyd`**, logo de capibara en SVG | Elegido por el usuario. |
+| D21 | **Notas como panel nativo** `note`, no como plugin | La API de plugins solo ofrece secciones de sidebar. Una nota necesita un panel, I/O binario, el portapapeles de imágenes y un teclado de editor; ampliar la API para un solo caso no compensa. |
+| D22 | Extensión **`.capynote`**, el mismo zip v3 que `.hnote` | Tiene nombre propio, pero el contenido es compatible: se abren las notas de Herdr sin convertir nada. |
+| D23 | El formato vive en el crate **`capy-note`** | Lo comparten capy y el editor multimedia, así el v4 se define una sola vez. |
+| D24 | Video y audio en un **formato v4 común** con el editor multimedia | Una sola nota con texto, imágenes y medios; capy la muestra y el editor la edita. |
 
 ### 2.2 Procesos y módulos
 
@@ -278,6 +282,132 @@ Referencia: el Herdr actual. Busca un aspecto curvo y minimalista, no el de VS C
 4. **V4 Sidebar, explorador y barra de estado:** densidad, buscador redondeado y barra de estado.
 5. **V5 Resto:** paleta, menús, ajustes, git y el ui-kit de plugins.
 
+### 2.13 Notas `.capynote` (S13)
+
+Port de `rich-notes` de my-herdr (`mods/rich-notes`). Las decisiones se tomaron el 2026-12-01. Es un **panel nativo** de tipo `note`, como los visores; no es un plugin (D21).
+
+**Formato `.capynote` (v3, idéntico al `.hnote` de Herdr)**
+
+Es un zip con estas entradas:
+
+| Entrada | Contenido | Compresión |
+|---|---|---|
+| `note.md` | El markdown legible, con las imágenes como `assets/NN-nombre.ext` | deflate |
+| `doc.json` | `{ version: 3, title, blocks[] }`, la fuente de verdad al abrir | deflate |
+| `meta.json` | `{ version: 3, title, updatedAt, app: "capy" }`. Herdr ignora `app` | deflate |
+| `history.bundle` | Un `git bundle` con los checkpoints (opcional) | stored |
+| `assets/NN-nombre.ext` | Las imágenes, numeradas según su orden en el documento | stored |
+
+- **Bloques:** `paragraph`, `heading` (`level` de 1 a 6), `bullet`, `numbered` y `check` (con `indent` de 0 a 4; `check` también lleva `checked`), `quote`, `codeblock`, `table` (`rows[r][c]` con runs) y `divider`.
+- **Runs:** `{ type: "text", text, bold, italic, underline, strike, code, link }` o el chip de imagen `{ type: "chip", id, archivePath, assetName, caption, width, height, sizeBytes }`.
+- **Al abrir:** se usa `doc.json`; si no existe, se parsea `note.md`. Los campos desconocidos de cada bloque y de `meta.json` se conservan al guardar, para no romper el formato v4 (§2.14).
+- **Compatibilidad:**
+  - Un `.hnote` se abre igual. «Guardar» propone el mismo nombre con `.capynote` y no modifica el `.hnote` original.
+  - Un `.capynote` renombrado a `.hnote` se abre en Herdr.
+  - Los checkpoints importados de Herdr (`refs/herdr/tip`) se renombran a `refs/capy/tip`.
+- **Límites** (los mismos que Herdr):
+  - 80 bloques y 200 000 caracteres.
+  - 20 imágenes, de hasta 10 MB cada una.
+  - Tablas de hasta 25 × 10.
+  - 50 MB por archivo y 100 MB descomprimido. El zip se rechaza si tiene rutas absolutas o con `..`.
+
+**Arquitectura**
+- **Rust:** crate `capy-note`, que se comparte con el editor multimedia (D23).
+  - Lee y escribe el zip con el crate `zip`, solo deflate.
+  - Escribe de forma atómica: primero `.tmp` y después `rename`.
+  - Valida los límites.
+  - Comandos Tauri: `note_open`, `note_save`, `note_stage_asset` y `note_close`.
+- **Staging:**
+  - Cada panel tiene su carpeta `$XDG_STATE_HOME/capy/notes/<panelId>/`, con `assets/`, `repo/` y el borrador.
+  - La carpeta vive mientras exista el panel; así una nota sin guardar sobrevive a reiniciar la UI (hot exit, D13). Se borra al cerrar el panel.
+  - Al arrancar se limpian las carpetas huérfanas.
+- **Imágenes por IPC:**
+  - Se muestran con `file_bytes` (bytes crudos y blob URL).
+  - Las pegadas entran como cuerpo crudo en `note_stage_asset`.
+  - Nunca pasan como JSON ni base64.
+- **Editor:**
+  - Es `contenteditable` sobre un DOM plano: un elemento por bloque con `data-type`.
+  - Usa dos serializadores puros y testeables: `doc.json ↔ DOM`. `doc.js` se copia de Herdr: es el modelo, el markdown y las dimensiones de las imágenes.
+  - Enter, Backspace, Tab y pegar se manejan a mano; el resto de la escritura es nativa.
+  - Deshacer y rehacer usan un stack propio de snapshots: 200 entradas como máximo, 4 MB y agrupación de 500 ms, igual que `transactions.js`.
+
+**Edición (paridad con Herdr)**
+- **Barra:**
+  - Deshacer y rehacer, y el estado de guardado.
+  - P / H1 / H2 / H3, B / I / U / S / código.
+  - Viñetas / numerada / check, link y limpiar formato.
+  - Imagen, tabla y divisor; Historial y Exportar prompt.
+- **Atajos** (solo con el foco en la nota):
+  - `Ctrl+S` guarda.
+  - `Ctrl+Z` deshace; `Ctrl+Y` o `Ctrl+Shift+Z` rehacen.
+  - `Ctrl+B`, `Ctrl+I`, `Ctrl+U` y `Ctrl+E` aplican negrita, itálica, subrayado y código. `Ctrl+K` pone un link y `Ctrl+\` limpia el formato.
+  - `Ctrl+Alt+0` vuelve a párrafo y `Ctrl+Alt+1..6` pone un título.
+  - `Ctrl+Shift+7`, `Ctrl+Shift+8` y `Ctrl+Shift+9` crean una lista numerada, de viñetas o de checks.
+  - `Ctrl+]` y `Ctrl+[` sangran y quitan sangría; `Tab` y `Shift+Tab` hacen lo mismo en listas y en código.
+- **Markdown al escribir:**
+  - Al inicio de un bloque: `# `…`###### `, `- `, `* `, `1. `, `[] `, `> `, ` ``` ` y `---` cambian el tipo de bloque.
+  - En línea: `**x**`, `*x*`, `~~x~~` y `` `x` `` aplican el formato.
+  - Se cierran solos `(`, `[`, `{` y `"`.
+- **Pegar:**
+  - Una imagen del portapapeles se convierte en chip.
+  - Un texto de varias líneas se parsea como markdown en bloques.
+  - Con `Ctrl+Shift+V` se pega texto plano.
+- **Imágenes:**
+  - Se insertan pegando, arrastrando desde el explorador o el sistema, o con el botón (diálogo de archivos).
+  - Tienen un pie editable.
+  - Un clic las abre en el visor de imagen.
+- **Tablas:** se agregan y quitan filas y columnas desde un menú en la celda.
+- **Nueva nota:** no tiene atajo y se crea donde se pide, igual que «Nuevo archivo».
+  - Desde el menú contextual de una carpeta en el explorador, se crea en esa carpeta.
+  - Desde la paleta, se crea en la carpeta del space activo.
+  - Primero pide el nombre (`sin-titulo.capynote`). El archivo se crea en disco al momento, así que guardar nunca abre un diálogo.
+- **Notas recientes:** no entran en la v1. Si se agregan después, no son retroactivas: empiezan vacías.
+
+**Historial git persistente**
+- Hay un repo git en `repo/` del staging; se usa el CLI de `git`, como en D11.
+- Se hace un checkpoint después de 700 ms sin escribir y en cada acción estructural (bloque, imagen, tabla o pegar).
+- Se guardan 80 commits como máximo; los más viejos se aplastan.
+- Refs: `main` es la posición actual y `refs/capy/tip` es la punta, para poder rehacer.
+- Botón **Historial:** muestra la lista de checkpoints (hora y mensaje) y permite saltar a uno. Desde ahí se puede deshacer y rehacer entre sesiones. El deshacer fino de la sesión sigue siendo el stack en memoria.
+- Al guardar se escribe `history.bundle` con `git bundle create --all`. Al abrir se restaura desde el bundle. Si `git` no está instalado, el historial se desactiva y el bundle se conserva intacto.
+
+**Exportar prompt**
+- Genera `/tmp/capy-prompts/<slug>-<fecha>/prompt.md` y `assets/`, con `umask 077`, las rutas de imagen absolutas y una poda de más de 20 carpetas o más de 24 h.
+- Acciones:
+  - **Copiar ruta**.
+  - **Copiar markdown**.
+  - **Enviar a agente:** pega el markdown en la terminal con agente que tenga el foco, o en la que elija el usuario. Pide confirmación, porque un Enter enviaría el prompt.
+
+**Criterios de aceptación (S13)**
+1. `prueba.hnote` abre con sus 13 viñetas, sus 7 imágenes en su lugar y la misma negrita.
+2. Guardar como `.capynote` y volver a abrir da el mismo `doc.json`: mismos ids, mismo orden y mismos assets. El `note.md` es idéntico byte a byte al que produce Herdr para el mismo documento.
+3. Herdr abre el `.capynote` renombrado.
+4. Cerrar la UI con una nota sin guardar y volver a abrirla recupera el contenido y el historial.
+5. Saltar a un checkpoint de una sesión anterior restaura el texto y las imágenes.
+6. Con la nota de 7 imágenes abierta, la UI sube como máximo 40 MB y no hay regresión en `bench/idle.sh`.
+
+### 2.14 Editor multimedia (proyecto aparte, formato v4 compartido)
+
+Es una app independiente **en Rust**, liviana. Toma lo de la nota y suma medios. Está en la niebla salvo lo que sigue.
+
+- **Qué hace:**
+  - Notas como `.capynote`, más bloques de **video** y **audio**.
+  - **Editor de imágenes estilo Flameshot:** flechas, rectángulos, texto, marcador numerado, pixelar o desenfocar y recortar.
+  - **Video:** cortar (inicio y fin, y tramos) y achicarlo (resolución o calidad).
+  - **Grabar la pantalla rápido:** región, ventana o pantalla, con o sin micrófono; el video se inserta en la nota.
+- **Compresión al importar:**
+  - Video a H.264 o AV1 con CRF y una resolución máxima configurables.
+  - Audio a Opus.
+  - Siempre se muestra el tamaño antes y después. Se puede guardar el original sin comprimir.
+- **Herramientas externas** (el mismo criterio que D11): `ffmpeg` y `ffprobe` por CLI para codificar, cortar y sacar miniaturas. La captura usa `xdg-desktop-portal` ScreenCast + PipeWire, con `x11grab` como respaldo en X11 (Mint/Cinnamon).
+- **Formato v4:**
+  - Es la misma extensión `.capynote`, con `version: 4` en `meta.json` y `doc.json`.
+  - El chip pasa a ser `{ type: "media", kind: "image" | "video" | "audio", …, durationMs?, poster? }`.
+  - Los medios van en `assets/` como *stored*, porque ya vienen comprimidos.
+  - Los límites de tamaño son distintos (por definir).
+- **capy y el v4:** capy abre v4 y edita el texto. El video y el audio se reproducen con `<video>` y `<audio>`, pero no se editan. El editor multimedia abre v3 sin conversión.
+- **Por definir:** el toolkit de GUI (egui, iced, o Tauri reutilizando el editor de notas), el nombre y el repo, y los límites de v4.
+
 ---
 
 ## 3. Pruebas y seams
@@ -325,8 +455,9 @@ Cada slice termina **ejecutable, con tests, bench y captura**. El orden respeta 
 | — | **v1 = S0–S10** | | Los 15 criterios en verde |
 | S11 | Plugin host + API + ui-kit; port de **system, ports y docker monitor** | v1 | Se define la API (sale de la niebla) |
 | S12 | Plugin **ai-usage** | S11 | — |
-| S13 | Plugin **rich-notes** (`.hnote`) | S11 | — |
+| S13 | **Notas `.capynote`** (§2.13): panel `note`, crate `capy-note`, paridad de edición, historial git y exportar prompt | S11 | Criterios 1–6 de §2.13 |
 | S14 | **Estilo visual** estilo Herdr (§2.12), etapas V1–V5 | S12 | Capturas comparables con Herdr; CPU en reposo sin regresión |
+| Aparte | **Editor multimedia** en Rust (§2.14), formato v4 | S13 | Por definir |
 | Después | LSP · SSH remoto · gemini-chat · web-launcher · UI de ajustes | — | — |
 
 ---
