@@ -41,8 +41,10 @@
   const results = $derived.by(() => {
     const { mode, query } = parsed;
     if (mode === "pick") {
+      // Captured now: accepting closes the palette first, which clears the `picker` prop.
+      const onPick = picker.onPick;
       return rank(picker.items, query, (i) => i.label, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, badge: item.badge, active: item.active, run: () => picker.onPick(item),
+        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, badge: item.badge, active: item.active, run: () => onPick(item),
       }));
     }
     if (mode === "commands") {
