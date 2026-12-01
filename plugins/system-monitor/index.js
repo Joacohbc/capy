@@ -1,6 +1,6 @@
 // CPU, RAM and the applications using them, grouped by the program that launched each process.
 // Percentages are of the whole machine (all cores), like the CPU meter.
-const FALLBACK_ICONS = { "Claude Code": "claude", Rust: "rust", Docker: "docker", Java: "java", node: "nodejs", python3: "python", python: "python", Gemini: "gemini-ai", Gradle: "gradle", Erlang: "erlang", Chrome: "chrome", go: "go", WebKit: "console" };
+const FALLBACK_ICONS = { "Claude Code": "claude", Antigravity: "antigravity", Rust: "rust", Docker: "docker", Java: "java", node: "nodejs", python3: "python", python: "python", Gemini: "gemini-ai", Gradle: "gradle", Erlang: "erlang", Chrome: "chrome", go: "go", WebKit: "console" };
 const VISIBLE = 10;
 const INTERVAL_MS = 2000;
 const MIN_RSS = 8 * 1024 * 1024;
