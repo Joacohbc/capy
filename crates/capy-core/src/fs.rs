@@ -145,6 +145,7 @@ pub fn trash(path: &Path) -> Result<(), String> {
 pub struct DirWatcher {
     watcher: Mutex<RecommendedWatcher>,
     watched: Mutex<Vec<PathBuf>>,
+    limit: usize,
 }
 
 impl DirWatcher {
@@ -165,12 +166,17 @@ impl DirWatcher {
                 }
             }
         })?;
-        Ok(Self { watcher: Mutex::new(watcher), watched: Mutex::new(Vec::new()) })
+        Ok(Self { watcher: Mutex::new(watcher), watched: Mutex::new(Vec::new()), limit: MAX_WATCHED_DIRS })
     }
 
-    /// Replaces the watched set; directories beyond `MAX_WATCHED_DIRS` are ignored.
+    /// Same as `new` with a different cap on watched directories.
+    pub fn with_limit(limit: usize, on_change: impl Fn(&Path, &Path) + Send + Sync + 'static) -> notify::Result<Self> {
+        Ok(Self { limit, ..Self::new(on_change)? })
+    }
+
+    /// Replaces the watched set; directories beyond the limit are ignored.
     pub fn set(&self, dirs: &[PathBuf]) {
-        let wanted: Vec<PathBuf> = dirs.iter().take(MAX_WATCHED_DIRS).cloned().collect();
+        let wanted: Vec<PathBuf> = dirs.iter().take(self.limit).cloned().collect();
         let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
         let mut watcher = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
         for old in watched.iter().filter(|d| !wanted.contains(d)) {

@@ -1,7 +1,7 @@
 <script>
   import logo from "../../../assets/capy.svg?url";
 
-  let { spaces, activeSpace, tabs, activeTab, labelFor, onSelectSpace, onSelectTab, onCloseTab, onNewTab } = $props();
+  let { spaces, activeSpace, tabs, activeTab, labelFor, onSelectSpace, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {} } = $props();
 </script>
 
 <header class="bar">
@@ -31,6 +31,13 @@
     {/each}
     <button class="new" aria-label="Nueva pestaña" onclick={onNewTab}>+</button>
   </nav>
+  <span class="fill"></span>
+  {#if gitBranch !== null || gitCount}
+    <button class="git" class:on={gitOpen} title="Cambios de git (Ctrl+Shift+G)" onclick={onToggleGit}>
+      <span>⎇ {gitBranch ?? "HEAD"}</span>
+      {#if gitCount}<span class="badge">{gitCount > 999 ? "999+" : gitCount}</span>{/if}
+    </button>
+  {/if}
 </header>
 
 <style>
@@ -49,4 +56,8 @@
   .close:hover { background: var(--bg-hover); color: var(--fg); }
   .new { background: none; border: 0; width: 30px; font-size: 16px; color: var(--fg-muted); cursor: pointer; }
   .new:hover { color: var(--fg); }
+  .fill { flex: 1; }
+  .git { display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0 10px; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }
+  .git:hover, .git.on { color: var(--fg); background: var(--bg-hover); }
+  .badge { min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-size: 10px; line-height: 16px; text-align: center; }
 </style>

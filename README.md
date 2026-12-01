@@ -135,3 +135,12 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - Botones `Aa` (mayúsculas), `ab` (palabra completa) y `.*` (expresión regular), y campos para incluir/excluir globs separados por coma (`src/**, *.rs`).
 - Los resultados llegan mientras se busca. `Esc` o «Detener» cancelan la búsqueda; si escribes de nuevo, la anterior se cancela sola. Tope: 5000 coincidencias (200 por archivo); archivos de más de 20 MB y binarios se omiten.
 - Clic en una coincidencia abre el archivo en esa línea y columna.
+
+## Git
+
+- `Ctrl+Shift+G` (o el botón `⎇ rama` arriba a la derecha, con la cantidad de cambios) abre el panel de git a la derecha. Usa tu `git` (config, hooks y credenciales incluidos) y se actualiza solo cuando cambian archivos del repo.
+- Secciones **Merge**, **Staged** y **Cambios** con los colores de VS Code. Por archivo: abrir, stage (`+`), unstage (`−`) y descartar (`↶`); los archivos sin versionar van a la papelera.
+- Clic en un archivo abre el diff (lado a lado o en línea). Con `↑`/`↓` navegas los bloques y puedes hacer stage, unstage o revertir un bloque.
+- Commit con botón dividido: **Commit** (si no hay nada en stage, incluye todo), solo staged, commit y push, y amend. `Ctrl+Enter` en el mensaje hace commit. Push y pull desde la barra de la rama.
+- Descartar, borrar sin versionar, revertir un bloque y hacer amend de un commit ya publicado piden confirmación en rojo.
+- En el editor, «Comparar» (cuando el archivo cambió en disco) abre un diff entre el disco y tu versión sin guardar.

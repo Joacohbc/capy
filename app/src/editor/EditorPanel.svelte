@@ -7,8 +7,8 @@
   import { EditorView, keymap } from "@codemirror/view";
   import { indentWithTab } from "@codemirror/commands";
   import { gotoLine } from "@codemirror/search";
-  import { HighlightStyle, LanguageDescription, indentUnit, syntaxHighlighting } from "@codemirror/language";
-  import { highlightSpecs } from "./highlight.js";
+  import { indentUnit } from "@codemirror/language";
+  import { cmTheme, languageFor } from "./cm.js";
   import { fileName, parkState, stateCache } from "./session.js";
   import { iconUrl, loadIcons } from "../icons/icons.js";
 
@@ -67,29 +67,7 @@
   }
 
   function editorTheme() {
-    return [
-      EditorView.theme({
-        "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--fg)", fontSize: "var(--editor-font-size, 14px)" },
-        ".cm-scroller": { fontFamily: "var(--font-editor, var(--font-mono))", lineHeight: "1.5" },
-        ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--fg-muted)", border: "none" },
-        ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--fg) 5%, transparent)" },
-        ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--fg)" },
-        ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--term-cursor)", borderLeftWidth: "2px" },
-        "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--term-selection) !important" },
-        ".cm-selectionMatch": { backgroundColor: "color-mix(in srgb, var(--term-selection) 50%, transparent)" },
-        ".cm-panels": { backgroundColor: "var(--bg-panel)", color: "var(--fg)" },
-        ".cm-panels input, .cm-panels button": { color: "var(--fg)" },
-        ".cm-textfield": { backgroundColor: "var(--bg-input, var(--bg))", border: "1px solid var(--border)" },
-        ".cm-button": { backgroundImage: "none", backgroundColor: "var(--bg-active)", border: "1px solid var(--border)" },
-        ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--warning) 35%, transparent)" },
-        ".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--accent) 50%, transparent)" },
-        ".cm-tooltip": { backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border)" },
-        ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--bg-active)", color: "var(--fg)" },
-        ".cm-foldPlaceholder": { backgroundColor: "var(--bg-active)", border: "none", color: "var(--fg-muted)" },
-        ".cm-matchingBracket": { backgroundColor: "color-mix(in srgb, var(--accent) 30%, transparent)", outline: "none" },
-      }, { dark: !document.documentElement.dataset.light }),
-      meta.highlight ? syntaxHighlighting(HighlightStyle.define(highlightSpecs(tokenColors))) : [],
-    ];
+    return cmTheme(meta.highlight, tokenColors);
   }
 
   function options() {
@@ -103,12 +81,10 @@
 
   async function loadLanguage() {
     if (!meta.highlight) return;
-    const { languages } = await import("@codemirror/language-data");
-    const desc = LanguageDescription.matchFilename(languages, fileName(path));
-    if (!desc || !view) return;
-    language = desc.name;
-    const support = await desc.load();
-    view?.dispatch({ effects: languageConf.reconfigure(support) });
+    const found = await languageFor(path);
+    if (!found || !view) return;
+    language = found.name;
+    view?.dispatch({ effects: languageConf.reconfigure(found.support) });
   }
 
   async function loadVim() {

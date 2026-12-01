@@ -1,0 +1,196 @@
+<script>
+  import { invoke } from "@tauri-apps/api/core";
+  import { iconUrl } from "../icons/icons.js";
+  import { sections, splitPath } from "./model.js";
+
+  let { status, model, iconsReady = false, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
+
+  let busy = $state("");
+  let menuOpen = $state(false);
+
+  const groups = $derived(status ? sections(status.entries) : { merge: [], staged: [], changes: [] });
+  const root = $derived(status?.root ?? "");
+
+  async function act(label, fn) {
+    busy = label;
+    try {
+      const result = await fn();
+      if (typeof result === "string" && result) onNotice(result);
+    } catch (e) {
+      onNotice(String(e));
+    } finally {
+      busy = "";
+      onRefresh();
+    }
+  }
+
+  const files = (action, items) => act(action, () => invoke("git_files", { root, paths: items.map((i) => i.path), action }));
+
+  function discard(items) {
+    const untracked = items.filter((i) => i.entry.untracked);
+    const tracked = items.filter((i) => !i.entry.untracked);
+    const names = items.map((i) => i.path);
+    onConfirm({
+      message: untracked.length && !tracked.length
+        ? (items.length === 1 ? `¿Borrar «${names[0]}»? No está versionado.` : `¿Borrar ${items.length} archivos sin versionar?`)
+        : (items.length === 1 ? `¿Descartar los cambios de «${names[0]}»?` : `¿Descartar los cambios de ${items.length} archivos?`),
+      detail: (items.length > 1 ? names.join("\n") + "\n\n" : "") + (untracked.length ? "Los archivos sin versionar van a la papelera." : "Esta acción no se puede deshacer."),
+      action: untracked.length && !tracked.length ? "Borrar" : "Descartar",
+      run: () => act("discard", async () => {
+        if (tracked.length) await invoke("git_files", { root, paths: tracked.map((i) => i.path), action: "discard" });
+        if (untracked.length) await invoke("git_files", { root, paths: untracked.map((i) => i.path), action: "delete" });
+      }),
+    });
+  }
+
+  async function commit(mode, push = false) {
+    menuOpen = false;
+    if (mode === "amend" && (await invoke("git_head_pushed", { root }).catch(() => false))) {
+      onConfirm({
+        message: "El último commit ya está publicado",
+        detail: "Hacer amend reescribe historia compartida y obliga a un push forzado.",
+        action: "Amend igualmente",
+        run: () => doCommit(mode, push),
+      });
+      return;
+    }
+    doCommit(mode, push);
+  }
+
+  function doCommit(mode, push) {
+    act("commit", async () => {
+      const summary = await invoke("git_commit", { root, message: model.message, mode });
+      model.message = "";
+      if (!push) return `Commit ${summary}`;
+      await invoke("git_push", { root });
+      return `Commit ${summary} publicado`;
+    });
+  }
+
+  async function prefillAmend() {
+    if (model.message.trim()) return;
+    model.message = (await invoke("git_last_message", { root }).catch(() => null)) ?? "";
+  }
+
+  function onMessageKey(e) {
+    if (e.key === "Enter" && e.ctrlKey) {
+      e.preventDefault();
+      commit("smart");
+    }
+  }
+
+  function toggle(name) {
+    model.collapsed = { ...model.collapsed, [name]: !model.collapsed[name] };
+  }
+</script>
+
+{#snippet row(item)}
+  {@const parts = splitPath(item.path)}
+  <div class="row" role="button" tabindex="-1" title={item.entry.orig ? `${item.entry.orig} → ${item.path}` : item.path} onclick={() => onOpenDiff(item)} onkeydown={() => {}}>
+    {#if iconsReady}<img src={iconUrl(parts.name)} alt="" width="16" height="16" />{/if}
+    <span class="name" class:deleted={item.letter === "D"}>{parts.name}</span>
+    <span class="dir">{parts.dir}</span>
+    <span class="tools">
+      {#if item.letter !== "D"}<button title="Abrir archivo" onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${item.path}`); }}>↗</button>{/if}
+      {#if item.staged}
+        <button title="Quitar del stage" onclick={(e) => { e.stopPropagation(); files("unstage", [item]); }}>−</button>
+      {:else}
+        <button title={item.entry.untracked ? "Borrar" : "Descartar cambios"} onclick={(e) => { e.stopPropagation(); discard([item]); }}>↶</button>
+        <button title="Agregar al stage" onclick={(e) => { e.stopPropagation(); files("stage", [item]); }}>+</button>
+      {/if}
+    </span>
+    <span class="letter" style="color:{item.color}">{item.letter}</span>
+  </div>
+{/snippet}
+
+{#snippet section(name, title, items, actions)}
+  {#if items.length}
+    <div class="section">
+      <div class="head" role="button" tabindex="-1" onclick={() => toggle(name)} onkeydown={() => {}}>
+        <span class="chevron">{model.collapsed[name] ? "▸" : "▾"}</span>
+        <span class="title">{title}</span>
+        <span class="tools">{@render actions()}</span>
+        <span class="count">{items.length}</span>
+      </div>
+      {#if !model.collapsed[name]}
+        {#each items as item (item.key)}{@render row(item)}{/each}
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+<div class="git">
+  {#if !status}
+    <p class="empty">La carpeta del espacio no es un repositorio git.</p>
+  {:else}
+    <div class="branch">
+      <span class="name" title={status.upstream ?? "sin upstream"}>⎇ {status.branch ?? "HEAD separado"}</span>
+      <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root }))}>↓{status.behind || ""}</button>
+      <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root }))}>↑{status.ahead || ""}</button>
+      <button title="Actualizar" onclick={onRefresh}>⟳</button>
+    </div>
+    <div class="commit">
+      <textarea bind:value={model.message} onkeydown={onMessageKey} placeholder="Mensaje (Ctrl+Enter para commit)" rows="3" spellcheck="false"></textarea>
+      <div class="split">
+        <button class="main" disabled={!!busy} onclick={() => commit("smart")}>{busy === "commit" ? "Haciendo commit…" : groups.staged.length ? "Commit" : "Commit (todo)"}</button>
+        <button class="more" aria-label="Más opciones de commit" disabled={!!busy} onclick={() => (menuOpen = !menuOpen)}>▾</button>
+        {#if menuOpen}
+          <div class="menu">
+            <button onclick={() => commit("staged")}>Commit solo staged</button>
+            <button onclick={() => commit("smart", true)}>Commit y push</button>
+            <button onclick={async () => { await prefillAmend(); commit("amend"); }}>Amend del último commit</button>
+          </div>
+        {/if}
+      </div>
+    </div>
+    <div class="list">
+      {#snippet mergeActions()}<span></span>{/snippet}
+      {#snippet stagedActions()}
+        <button title="Quitar todo del stage" onclick={(e) => { e.stopPropagation(); files("unstage", groups.staged); }}>−</button>
+      {/snippet}
+      {#snippet changesActions()}
+        <button title="Descartar todo" onclick={(e) => { e.stopPropagation(); discard(groups.changes); }}>↶</button>
+        <button title="Agregar todo al stage" onclick={(e) => { e.stopPropagation(); files("stage", groups.changes); }}>+</button>
+      {/snippet}
+      {@render section("merge", "Merge", groups.merge, mergeActions)}
+      {@render section("staged", "Staged", groups.staged, stagedActions)}
+      {@render section("changes", "Cambios", groups.changes, changesActions)}
+      {#if !status.entries.length}<p class="empty">Sin cambios.</p>{/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .git { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
+  .branch { display: flex; align-items: center; gap: 4px; padding: 0 8px 6px; }
+  .branch .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  button { background: none; border: 0; color: var(--fg-muted); cursor: pointer; border-radius: 3px; font: inherit; }
+  button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .branch button { padding: 1px 6px; font-size: 12px; }
+  .commit { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+  textarea { resize: vertical; min-height: 40px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 4px 6px; font: inherit; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  .split { position: relative; display: flex; }
+  .split .main { flex: 1; background: var(--accent); color: var(--accent-fg); padding: 4px; border-radius: 3px 0 0 3px; }
+  .split .more { background: var(--accent); color: var(--accent-fg); border-left: 1px solid color-mix(in srgb, var(--accent-fg) 30%, transparent); border-radius: 0 3px 3px 0; padding: 0 8px; }
+  .split .main:hover:not(:disabled), .split .more:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, white); color: var(--accent-fg); }
+  .menu { position: absolute; top: 100%; right: 0; left: 0; margin-top: 2px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; padding: 4px; z-index: 3; }
+  .menu button { text-align: left; padding: 4px 8px; color: var(--fg); }
+  .list { flex: 1; min-height: 0; overflow-y: auto; }
+  .head, .row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
+  .head { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--fg-muted); }
+  .head:hover, .row:hover { background: var(--bg-hover); }
+  .chevron { width: 10px; font-size: 10px; }
+  .head .title { flex: 1; }
+  .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-active); font-weight: normal; }
+  .row { padding-left: 22px; }
+  .row .name { flex-shrink: 0; }
+  .row .name.deleted { text-decoration: line-through; }
+  .row .dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-muted); font-size: 11px; }
+  .tools { display: none; gap: 2px; }
+  .head:hover .tools, .row:hover .tools { display: flex; }
+  .tools button { width: 20px; height: 18px; padding: 0; font-size: 13px; line-height: 1; }
+  .letter { width: 12px; text-align: center; font-size: 11px; font-weight: 600; }
+</style>

@@ -23,6 +23,9 @@
   import { fileSource } from "./palette/files.js";
   import { relativeTo } from "./explorer/tree.js";
   import SearchView from "./search/SearchView.svelte";
+  import GitView from "./git/GitView.svelte";
+  import { changeCount } from "./git/model.js";
+  import { compareTexts } from "./git/compare.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -40,13 +43,18 @@
   let saveTimer;
   let mruCycling = false;
   let stopConfigWatch;
+  let stopGitWatch;
   let palette = $state(null);
   let paletteState = $state({ commandMru: [], recentRuns: [] });
   let aliases = $state([]);
   let focusTick = $state(0);
   let themeTick = $state(0);
   let settings = $state(parseSettings(null));
-  let ui = $state({ left: { open: true, width: 260, view: "explorer" } });
+  let ui = $state({ left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
+  let gitStatus = $state.raw(null);
+  let gitTick = $state(0);
+  let gitModel = $state({ message: "", collapsed: {} });
+  let gitTimer = null;
   let searchView = $state();
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
@@ -59,6 +67,8 @@
   // CodeMirror is loaded on first use so startup only pays for the terminal UI.
   let editorModule = null;
   const loadEditor = () => (editorModule ??= import("./editor/EditorPanel.svelte"));
+  let diffModule = null;
+  const loadDiff = () => (diffModule ??= import("./git/DiffPanel.svelte"));
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
@@ -122,7 +132,46 @@
     setWs(W.splitFocused(ws, editor, autoDir(layout.panelRect(tab.focus))));
   }
 
+  function refreshGit(delay = 250) {
+    clearTimeout(gitTimer);
+    gitTimer = setTimeout(async () => {
+      const dir = latestWs && W.activeSpace(latestWs).cwd;
+      if (!dir) return;
+      gitStatus = await invoke("git_status", { dir }).catch(() => null);
+      invoke("git_watch", { root: gitStatus?.root ?? null });
+      gitTick++;
+    }, delay);
+  }
+
+  /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
+  function openDiff(state) {
+    const same = (p) => p.kind === "diff" && p.state.path === state.path && !!p.state.staged === !!state.staged && !!p.state.compare === !!state.compare;
+    const existing = panels(tab.tree).find(same);
+    if (existing) {
+      setTab((t) => ({ ...t, focus: existing.id, zoom: false }));
+      return existing.id;
+    }
+    const diff = makePanel("diff", state);
+    const reusable = !state.compare && panels(tab.tree).find((p) => p.kind === "diff" && !p.state.compare);
+    if (reusable) {
+      setTab((t) => ({ ...t, tree: replacePanel(t.tree, reusable.id, diff), focus: diff.id }));
+      return diff.id;
+    }
+    setWs(W.splitFocused(ws, diff, autoDir(layout.panelRect(tab.focus))));
+    return diff.id;
+  }
+
+  function compareEditor(path, text) {
+    const id = openDiff({ path, compare: true });
+    compareTexts.set(id, text);
+  }
+
+  function askConfirm(request) {
+    confirmDialog = { message: request.message, detail: request.detail ?? "", action: request.action, secondary: null, run: request.run };
+  }
+
   function forgetEditor(p) {
+    if (p.kind === "diff") compareTexts.delete(p.id);
     if (p.kind !== "editor") return;
     editorRefs[p.id]?.discard();
     invoke("backup_delete", { key: p.id });
@@ -281,6 +330,12 @@
       const showing = ui.left.open && ui.left.view === "explorer";
       saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "explorer" } });
     });
+    commands.register("sidebar.right.toggle", "Git: mostrar/ocultar cambios", () => {
+      saveUi({ ...ui, right: { ...ui.right, open: !ui.right.open } });
+      if (!ui.right.open) focusTick++;
+      else refreshGit(0);
+    });
+    commands.register("git.refresh", "Git: actualizar", () => refreshGit(0));
     commands.register("search.open", "Buscar en el espacio", () => {
       saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
       setTimeout(() => searchView?.focus(), 0);
@@ -375,6 +430,7 @@
   function labelFor(t) {
     const focused = findPanel(t.tree, t.focus);
     if (focused?.kind === "editor") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
+    if (focused?.kind === "diff") return `${fileName(focused.state.path)} (diff)`;
     const title = focused && titles[focused.id];
     if (t.title) return t.title;
     if (title) return title;
@@ -385,6 +441,11 @@
   const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => p.kind === "editor").map(({ panel: p }) => p.state.path))].sort().join("\n") : "");
   $effect(() => {
     invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [] });
+  });
+
+  const spaceCwd = $derived(space?.cwd ?? null);
+  $effect(() => {
+    if (spaceCwd) refreshGit(0);
   });
 
   $effect(() => {
@@ -420,6 +481,10 @@
     }
     loadIcons().then(() => (iconsReady = true));
     await Promise.all([loadKeys(), loadAliases(), loadSettings()]);
+    const stopGit = await listen("git-changed", () => refreshGit());
+    const onWindowFocus = () => refreshGit(0);
+    window.addEventListener("focus", onWindowFocus);
+    stopGitWatch = () => { stopGit(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -431,7 +496,7 @@
     mark("ready");
   });
 
-  onDestroy(() => stopConfigWatch?.());
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); clearTimeout(gitTimer); });
 </script>
 
 <svelte:window onkeydowncapture={onKeyDown} onkeyup={onKeyUp} />
@@ -448,6 +513,10 @@
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
+      gitCount={changeCount(gitStatus)}
+      gitBranch={gitStatus?.branch ?? null}
+      gitOpen={ui.right.open}
+      onToggleGit={() => commands.run("sidebar.right.toggle")}
     />
     <div class="body">
     {#if ui.left.open}
@@ -515,7 +584,30 @@
                 onViewState={(v) => patchPanelState(p.id, { view: v, goto: null })}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
+                onCompare={compareEditor}
               />
+              {/await}
+            {:else if p.kind === "diff"}
+              {#await loadDiff() then { default: DiffPanel }}
+              {#key p.state.inline ?? false}
+              <DiffPanel
+                panelId={p.id}
+                root={p.state.root ?? ""}
+                path={p.state.path}
+                orig={p.state.orig ?? null}
+                staged={p.state.staged ?? false}
+                compare={p.state.compare ?? false}
+                inline={p.state.inline ?? false}
+                {gitTick}
+                {themeTick}
+                {tokenColors}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onOpenFile={(path) => openFile(path)}
+                onConfirm={askConfirm}
+                onNotice={(text) => (notice = text)}
+                onInline={(inline) => patchPanelState(p.id, { inline })}
+              />
+              {/key}
               {/await}
             {/if}
           {/snippet}
@@ -567,6 +659,20 @@
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>
       {/if}
     </main>
+    {#if ui.right.open}
+      <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
+        <GitView
+          status={gitStatus}
+          model={gitModel}
+          {iconsReady}
+          onOpenDiff={(item) => openDiff({ root: gitStatus.root, path: item.path, orig: item.entry.orig, staged: item.staged })}
+          onOpenFile={(path) => openFile(path)}
+          onRefresh={() => refreshGit(0)}
+          onNotice={(text) => (notice = text)}
+          onConfirm={askConfirm}
+        />
+      </Sidebar>
+    {/if}
     </div>
   {/if}
 </div>

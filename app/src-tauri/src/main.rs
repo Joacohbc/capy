@@ -1,6 +1,7 @@
 mod daemon;
 mod editor;
 mod files;
+mod git;
 mod platform;
 mod search;
 mod terminal;
@@ -111,6 +112,15 @@ fn main() {
             app.manage(capy_core::backups::Backups::new(state_dir().join("backups")));
             app.manage(std::sync::Arc::new(capy_core::index::FileIndex::default()));
             app.manage(search::Searches::default());
+            let git_handle = app.handle().clone();
+            let repo_watcher = capy_core::fs::DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
+                if capy_core::git::is_relevant_change(path) {
+                    let _ = git_handle.emit("git-changed", ());
+                }
+            })
+            .map_err(|e| eprintln!("capy: git watch disabled: {e}"))
+            .ok();
+            app.manage(git::RepoWatcher { watcher: repo_watcher, root: std::sync::Mutex::new(None) });
             app.manage(config);
             app.manage(daemon::DaemonClient::new());
             Ok(())
@@ -144,6 +154,16 @@ fn main() {
             editor::index_invalidate,
             search::search_start,
             search::search_cancel,
+            git::git_status,
+            git::git_watch,
+            git::git_diff,
+            git::git_hunk,
+            git::git_files,
+            git::git_commit,
+            git::git_head_pushed,
+            git::git_last_message,
+            git::git_push,
+            git::git_pull,
             terminal::term_spawn,
             terminal::term_attach,
             terminal::term_detach,
