@@ -32,6 +32,10 @@ for (const [ext, lang] of Object.entries(LANGUAGE_BY_EXTENSION)) {
   if (id && !fileExtensions[ext]) fileExtensions[ext] = iconFile(id);
 }
 
+// capy's notes (and Herdr's, same format) have no Material icon.
+fileExtensions.capynote = "capynote";
+fileExtensions.hnote = "capynote";
+
 const manifest = {
   file: iconFile(theme.file),
   folder: iconFile(theme.folder),
@@ -52,7 +56,7 @@ const manifest = {
 
 // capy's own icons (brands the theme lacks, e.g. Antigravity) live tracked in public/icons and win
 // on name clashes, so the folder is refreshed around them instead of being wiped.
-const OWN = new Set(["antigravity.svg"]);
+const OWN = new Set(["antigravity.svg", "capynote.svg"]);
 mkdirSync(out, { recursive: true });
 for (const name of readdirSync(out)) if (!OWN.has(name)) rmSync(join(out, name), { recursive: true, force: true });
 cpSync(join(pkg, "icons"), out, { recursive: true, filter: (src) => !OWN.has(basename(src)) });
