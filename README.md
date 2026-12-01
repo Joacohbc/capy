@@ -92,7 +92,7 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 | Atajo | Acción |
 | --- | --- |
 | `Alt+←↓↑→` / `Alt+Shift+←↓↑→` | Enfocar / intercambiar panel |
-| `Alt+Enter` / `Alt+Shift+Enter` | Nueva terminal / duplicar en la carpeta actual |
+| `Alt+N` / `Alt+Shift+Enter` | Nueva terminal / duplicar en la carpeta actual (`Alt+Enter` queda para la terminal: Claude Code lo usa para saltar de línea) |
 | `Alt+Shift+Backspace` | Cerrar panel |
 | `Alt+\` | Maximizar el panel |
 | `Ctrl+rueda` sobre un panel | Agrandar o achicar el texto de esa terminal o editor; también con «− 100% +» en su header (clic en el % vuelve a 100%) |

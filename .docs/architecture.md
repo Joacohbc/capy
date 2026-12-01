@@ -76,7 +76,7 @@ flowchart LR
 | D4 | La v1 es **solo local**; el protocolo ya sirve sobre un túnel SSH | Alcance acotado sin cerrar el modo remoto. |
 | D5 | **Plugins de confianza** (solo propios): módulos ES con manifiesto y permisos aplicados en Rust | Rápido de construir; aislar cada plugin no compensa mientras no haya plugins de terceros. |
 | D6 | **Layout Espacio → Pestaña → árbol de splits → Panel** (como Herdr) | Terminales, editores y visores son paneles iguales que se mezclan. |
-| D7 | **Auto-tiling por el lado más largo** | `Alt+Enter` siempre divide bien. |
+| D7 | **Auto-tiling por el lado más largo** | `Alt+N` (nueva terminal) siempre divide bien. |
 | D8 | **Atajos: Super = sistema, Alt = paneles, Ctrl = pestañas y app**, por tecla física | Respeta Cinnamon (`Alt+1..5`, `Ctrl+Alt+flechas`, `Super+*`) y la shell; igual en teclado US o ES. |
 | D9 | **Editor sin LSP** en la v1 | Un LSP pesa cientos de MB. |
 | D10 | **Agentes: estado + notificaciones**, detectados en el daemon | Sin acoplarse a los hooks de cada CLI. |
