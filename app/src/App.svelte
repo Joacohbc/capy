@@ -6,6 +6,8 @@
   import TerminalPanel from "./terminal/TerminalPanel.svelte";
   import LayoutView from "./layout/LayoutView.svelte";
   import TabBar from "./layout/TabBar.svelte";
+  import StatusBar from "./layout/StatusBar.svelte";
+  import ResizeEdges from "./layout/ResizeEdges.svelte";
   import { CommandRegistry } from "./commands/registry.js";
   import { chordFromEvent, Keymap, parseKeysJson } from "./keymap/keymap.js";
   import { autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "./layout/model.js";
@@ -25,7 +27,7 @@
   import { iconUrl, loadIcons, setLightIcons } from "./icons/icons.js";
   import { iconNames } from "./layout/spaceBadge.js";
   import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
-  import { applySettings, DEFAULT_SETTINGS, parseSettings } from "./lib/settings.js";
+  import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "./lib/settings.js";
   import { fileName, stateCache } from "./editor/session.js";
   import Confirm from "./lib/Confirm.svelte";
   import { fileSource } from "./palette/files.js";
@@ -574,11 +576,11 @@
   }
 
   async function pickFont(key, monospace) {
-    const fonts = await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; });
+    const fonts = withBundledFonts(await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; }));
     palette = {
       initial: "",
       picker: {
-        placeholder: monospace ? "Fuente monoespaciada instalada (las Nerd Font muestran los íconos del prompt)" : "Fuente instalada",
+        placeholder: monospace ? "Fuente monoespaciada (las incluidas en capy van primero)" : "Fuente de la interfaz (las incluidas en capy van primero)",
         items: [{ label: "Por defecto", key: "" }, ...fonts.map((f) => ({ label: f, key: f, active: f === settings[key] }))],
         onPick: (item) => setSetting(key, item.key || null),
       },
@@ -837,6 +839,7 @@
   />
 {/snippet}
 
+<ResizeEdges />
 <div class="window">
   {#if ws}
     {#if ui.nav.open}
@@ -1123,17 +1126,28 @@
       </Sidebar>
     {/if}
     </div>
+    <StatusBar
+      spaceName={space.name}
+      spacePath={space.cwd}
+      branch={gitStatus?.branch ?? null}
+      agents={agentEntries.filter((e) => e.state !== "idle").length}
+      waiting={agentEntries.filter((e) => e.state === "waiting").length}
+      paletteChord={keymap.chordFor("palette.open") ?? ""}
+      onToggleGit={() => commands.run("sidebar.right.toggle")}
+      onPalette={() => commands.run("palette.open")}
+    />
     </div>
   {/if}
 </div>
 
 <style>
-  .window { display: flex; height: 100%; }
+  .window { display: flex; height: 100%; background: var(--bg-app); }
   .column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .body { flex: 1; min-height: 0; display: flex; }
-  main { flex: 1; min-width: 0; position: relative; flex: 1; min-height: 0; }
-  .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
-  .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 6px 10px; border-radius: 4px; background: var(--bg-elevated); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
+  .body { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap); }
+  /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */
+  main { flex: 1; min-width: 0; position: relative; min-height: 0; margin: calc(var(--gap) / -2); }
+  .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
+  .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
   kbd { font-family: var(--font-mono); font-size: 11px; }
   :global(.waiting-dot) { display: inline-block; vertical-align: top; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); margin-left: -2px; }
 </style>

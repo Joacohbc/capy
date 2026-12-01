@@ -229,7 +229,8 @@ Secciones `Merge`, `Staged` y `Changes` con los colores SCM de VSCode. Diff virt
 Referencia: el Herdr actual. Busca un aspecto curvo y minimalista, no el de VS Code. Las decisiones se tomaron el 2026-12-01.
 
 **Principios**
-- La interfaz usa **Inter** (variable, empaquetada en la app). La monoespaciada queda solo para la terminal, el editor, las rutas y los valores numéricos (puertos, %, tamaños), con `font-variant-numeric: tabular-nums`.
+- Fuentes incluidas en la app (woff2, Regular y Bold, licencias OFL en `assets/fonts/`): las 5 variantes de **Monaspace** con el parche Nerd Font (Argon, Krypton, Neon, Radon y Xenon), más **FiraCode Nerd Font Mono** como respaldo de íconos. Si el sistema ya tiene alguna instalada, se usa esa (`local()`). Solo se descargan las que se usan.
+- Por defecto: la interfaz usa **MonaspiceXe** (Xenon), la terminal **MonaspiceRn** (Radon) y el editor **MonaspiceKr** (Krypton). Inter queda como respaldo de la interfaz. Los valores numéricos usan `font-variant-numeric: tabular-nums`.
 - Los paneles son **tarjetas flotantes** sobre un fondo más oscuro, con un gap de 6px, radio de 8px y sin líneas divisorias.
 - La paleta de la interfaz son **grises neutros (sin tinte) y un solo acento azul suave**. El tema de VS Code importado colorea solo el editor, la terminal y el resaltado de sintaxis; ya no cambia la interfaz.
 - La densidad es **aireada**: filas de 28px y encabezados de sección pequeños y tenues.
@@ -254,7 +255,7 @@ Referencia: el Herdr actual. Busca un aspecto curvo y minimalista, no el de VS C
 | `--radius-card` / `--radius-ctl` / `--radius-chip` | `8px` / `6px` / `4px` | Tarjetas / botones, tabs, inputs / chips y tags |
 | `--gap` | `6px` | Separación entre tarjetas y con el borde de la ventana |
 | `--row-h` | `28px` | Filas de listas (spaces, explorador, changes, plugins) |
-| `--font-ui` / `--font-size-ui` | `Inter` / `13px` | Interfaz; encabezados de sección a 11px y 600 |
+| `--font-ui` / `--font-mono` / `--font-editor` | Xenon / Radon / Krypton | Interfaz / terminal / editor; `--font-size-ui` 13px, encabezados de sección a 11px y 600 |
 | `--ease` | `120ms ease-out` | Transiciones |
 
 `--danger`, `--warning`, `--success` y los colores de git se conservan, pero con la saturación bajada para que no compitan con el acento.
@@ -271,7 +272,7 @@ Referencia: el Herdr actual. Busca un aspecto curvo y minimalista, no el de VS C
 
 **Etapas de implementación** (cada una con capturas comparativas en `bench/results/`, sin regresión en `bench/idle.sh`)
 
-1. **V1 Tokens y fuente:** Inter, la paleta neutra y desacoplar el tema de VS Code de la interfaz.
+1. **V1 Tokens y fuentes:** fuentes incluidas, la paleta neutra y desacoplar el tema de VS Code de la interfaz.
 2. **V2 Tarjetas:** layout con gap, radios y borde de foco.
 3. **V3 Header:** tabs en píldora, botones con ícono y controles de ventana propios.
 4. **V4 Sidebar, explorador y barra de estado:** densidad, buscador redondeado y barra de estado.

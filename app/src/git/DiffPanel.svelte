@@ -217,12 +217,12 @@
 
 <style>
   .diff { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 28px; padding: 2px 8px; border-bottom: 1px solid var(--border); background: var(--bg-panel); font-size: 12px; flex-shrink: 0; white-space: nowrap; overflow: hidden; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 30px; padding: 2px 6px 2px 10px; border-bottom: 1px solid var(--line); font-size: 12px; flex-shrink: 0; white-space: nowrap; overflow: hidden; }
   .title { font-weight: 600; }
   .kind { color: var(--fg-muted); font-size: 11px; }
   .spacer { flex: 1; }
   .nav { display: flex; align-items: center; gap: 2px; color: var(--fg-muted); font-size: 11px; }
-  button { display: inline-flex; align-items: center; background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: 3px; padding: 2px 6px; font: inherit; font-size: 11px; }
+  button { display: inline-flex; align-items: center; background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: var(--radius-ctl); padding: 2px 6px; font: inherit; font-size: 11px; }
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
   .message { margin: 0; padding: 8px 12px; color: var(--fg-muted); }

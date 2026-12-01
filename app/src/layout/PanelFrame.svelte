@@ -24,10 +24,10 @@
 
 <style>
   .frame { position: absolute; inset: 0; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; flex-shrink: 0; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 10px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; }
   header.focused { color: var(--fg); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
-  .subtitle { font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 2; direction: rtl; text-align: left; }
+  .subtitle { font-family: var(--font-mono); font-size: 11px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 2; direction: rtl; text-align: left; }
   .spacer { flex: 1; }
   .body { position: relative; flex: 1; min-height: 0; }
 </style>

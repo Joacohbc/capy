@@ -2,6 +2,11 @@
   // One stroke icon set (Lucide-style geometry, 24-unit grid) so every toolbar glyph has the same
   // size and weight regardless of the UI font.
   const PATHS = {
+    winMinimize: "M6 12h12",
+    winMaximize: "M6 6h12v12H6z",
+    winRestore: "M8 9h10v10H8zM6 15V6h9",
+    command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
+    monitor: "M3 4h18v12H3zM8 21h8M12 16v5",
     files: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v5h6",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.35-4.35",
     agents: "M12 8V4H8M4 12a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM9 13v2M15 13v2",

@@ -90,10 +90,10 @@
 <style>
   .prs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
-  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; font: inherit; outline: none; }
+  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 3px 6px; font: inherit; outline: none; }
   input:focus { border-color: var(--accent); }
   .chips { display: flex; gap: 2px; }
-  button { background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: 3px; font: inherit; font-size: 11px; padding: 1px 6px; }
+  button { background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: var(--radius-ctl); font: inherit; font-size: 11px; padding: 1px 6px; }
   button:hover { background: var(--bg-hover); color: var(--fg); }
   .chips button.on { border-color: var(--accent); color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
@@ -110,6 +110,6 @@
   .row:hover .tool { visibility: visible; }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
   .error { color: var(--danger); }
-  .nogh { font-size: 10px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--warning); color: var(--warning); margin-right: 4px; }
+  .nogh { font-size: 10px; padding: 0 5px; border-radius: var(--radius-ctl); border: 1px solid var(--warning); color: var(--warning); margin-right: 4px; }
   code { font-family: var(--font-mono); }
 </style>

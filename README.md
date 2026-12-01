@@ -133,7 +133,6 @@ Acepta comentarios y se recarga al guardar:
 {
   "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
   "ui.fontSize": 13,
-  "ui.fontFamily": "Inter",
   "terminal.fontSize": 14,
   "terminal.fontFamily": "JetBrains Mono",
   "terminal.lineHeight": 1.25,
@@ -146,7 +145,11 @@ Acepta comentarios y se recarga al guardar:
 }
 ```
 
-Las fuentes también se eligen desde la paleta («Fuente: elegir fuente de la terminal / del editor / de la interfaz»), que lista las instaladas. Detrás de la fuente elegida siempre van las Nerd Font comunes (Symbols, FiraCode, JetBrainsMono, MesloLGS, Hack): si tienes alguna instalada, los íconos del prompt se ven aunque la fuente principal no los tenga.
+capy incluye las 5 variantes de [Monaspace](https://monaspace.githubnext.com) con el parche Nerd Font, más FiraCode Nerd Font Mono, así se ve igual en cualquier equipo. Por defecto usa **Xenon** en la interfaz, **Radon** en la terminal y **Krypton** en el editor. Si dejas vacía una fuente, se usa la incluida correspondiente, y las incluidas aparecen primero en los selectores.
+
+Las fuentes también se eligen desde la paleta («Fuente: elegir fuente de la terminal / del editor / de la interfaz»), que lista las instaladas. Detrás de la fuente elegida siempre van FiraCode Nerd Font Mono (incluida) y las Nerd Font comunes (Symbols, JetBrainsMono, MesloLGS, Hack), así los íconos del prompt se ven aunque la fuente principal no los tenga.
+
+El tema de color solo pinta la terminal, el código, git y los diffs. La interfaz (paneles en tarjetas, tabs, sidebar y barra de estado) mantiene siempre la paleta neutra de capy (ver §2.12 del SPEC).
 
 Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene comentarios; si los tiene, se aplica para la sesión y te avisa que lo edites a mano.
 

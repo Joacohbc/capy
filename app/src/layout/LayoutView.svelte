@@ -40,7 +40,8 @@
   function panelStyle(box) {
     // A keyed panel being removed can re-render once against the new tree.
     if (!box) return "display:none";
-    return `left:${pct(box.x)};top:${pct(box.y)};width:${pct(box.w)};height:${pct(box.h)}`;
+    // Each card is inset by half a gap, so neighbours end up one gap apart (SPEC §2.12).
+    return `left:calc(${pct(box.x)} + var(--gap) / 2);top:calc(${pct(box.y)} + var(--gap) / 2);width:calc(${pct(box.w)} - var(--gap));height:calc(${pct(box.h)} - var(--gap))`;
   }
 
   function dividerStyle(d) {
@@ -78,7 +79,7 @@
 
 <div class="layout" bind:this={host}>
   {#each visible as p (p.id)}
-    <div class="slot" class:focused={multiple && p.id === focus} style={panelStyle(boxes.get(p.id))}>
+    <div class="slot" class:focused={p.id === focus} style={panelStyle(boxes.get(p.id))}>
       {@render panel(p)}
     </div>
   {/each}
@@ -89,13 +90,13 @@
 </div>
 
 <style>
-  .layout { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--border); }
-  .slot { position: absolute; padding: 0; overflow: hidden; background: var(--term-bg); border: 0.5px solid var(--border); }
-  .slot.focused::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); pointer-events: none; }
-  .divider { position: absolute; z-index: 2; }
-  .divider.row { width: 6px; margin-left: -3px; cursor: col-resize; }
-  .divider.column { height: 6px; margin-top: -3px; cursor: row-resize; }
-  .divider:hover { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .layout { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  .slot { position: absolute; padding: 0; overflow: hidden; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--radius-card); transition: border-color var(--ease); }
+  .slot.focused { border-color: var(--line-focus); }
+  .divider { position: absolute; z-index: 2; border-radius: 3px; transition: background var(--ease); }
+  .divider.row { width: var(--gap); margin-left: calc(var(--gap) / -2); cursor: col-resize; }
+  .divider.column { height: var(--gap); margin-top: calc(var(--gap) / -2); cursor: row-resize; }
+  .divider:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
   :global(body.dragging-row) { cursor: col-resize; }
   :global(body.dragging-column) { cursor: row-resize; }
   :global(body.dragging-row .slot), :global(body.dragging-column .slot) { pointer-events: none; }

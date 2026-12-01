@@ -135,7 +135,7 @@
 <style>
   .history { flex: 1; min-height: 0; display: flex; flex-direction: column; --lane-0: #4fc1ff; --lane-1: #c586c0; --lane-2: #73c991; --lane-3: #e2c08d; --lane-4: #f48771; --lane-5: #b5cea8; }
   .filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
-  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; font: inherit; outline: none; }
+  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 3px 6px; font: inherit; outline: none; }
   input:focus, select:focus { border-color: var(--accent); }
   .list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .spacer { position: relative; }
@@ -143,7 +143,7 @@
   .row:hover, .row.open { background: var(--bg-hover); }
   .graph { flex-shrink: 0; }
   .graph path { fill: none; stroke-width: 1.6; }
-  .chip { font-size: 10px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--border); color: var(--fg); flex-shrink: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .chip { font-size: 10px; padding: 0 5px; border-radius: var(--radius-ctl); border: 1px solid var(--border); color: var(--fg); flex-shrink: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .chip.head { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); }
   .chip.remote { color: var(--fg-muted); }
   .chip.tag { border-color: var(--warning); color: var(--warning); }

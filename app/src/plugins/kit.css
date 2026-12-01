@@ -1,31 +1,31 @@
 /* Shared look for plugin sections (see kit.js). */
 .ck-icon { display: block; flex-shrink: 0; }
-.ck-meter { padding: 3px 10px 5px; }
+.ck-meter { padding: 3px 14px 5px; }
 .ck-meter-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 3px; }
 .ck-meter-label { font-weight: 600; }
 .ck-meter-text { color: var(--fg); font-variant-numeric: tabular-nums; }
-.ck-meter-bar { height: 3px; border-radius: 2px; background: var(--bg-active); overflow: hidden; }
-.ck-meter-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 300ms; }
+.ck-meter-bar { height: 3px; border-radius: 2px; background: var(--bg-selected); overflow: hidden; }
+.ck-meter-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 300ms ease-out; }
 .ck-meter-bar.warn > span { background: var(--warning); }
 .ck-meter-bar.danger > span { background: var(--danger); }
-.ck-row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.ck-row { display: flex; align-items: center; gap: 8px; height: 26px; margin: 0 6px; padding: 0 8px; border-radius: var(--radius-ctl); font-size: 12px; white-space: nowrap; }
 .ck-row.clickable { cursor: pointer; }
 .ck-row.clickable:hover { background: var(--bg-hover); }
 .ck-row.dim { color: var(--fg-muted); }
 .ck-row-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
-.ck-row-count { font-size: 10px; color: var(--fg-muted); padding: 0 4px; border-radius: 3px; background: var(--bg-active); flex-shrink: 0; }
+.ck-row-count { font-size: 10px; color: var(--fg-muted); padding: 0 5px; border-radius: var(--radius-chip); background: var(--bg-selected); flex-shrink: 0; }
 .ck-row-fill { flex: 1; }
 .ck-row-cell { color: var(--fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .ck-row-cell.strong { color: var(--fg); font-weight: 600; }
 .ck-row-cell.warn { color: var(--warning); }
 .ck-row-cell.danger { color: var(--danger); }
-.ck-row-cell.ok { color: var(--success, #73c991); }
-.ck-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px 6px; }
-.ck-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
-.ck-chip:hover { border-color: var(--accent); }
+.ck-row-cell.ok { color: var(--success); }
+.ck-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 14px 6px; }
+.ck-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--radius-ctl); border: 1px solid var(--line); background: var(--bg-card); color: var(--fg); font-family: var(--font-mono); font-size: 11px; font-weight: 600; cursor: pointer; transition: border-color var(--ease), background var(--ease); }
+.ck-chip:hover { border-color: var(--line-focus); background: var(--bg-hover); }
 .ck-chip.dim { color: var(--fg-muted); font-weight: normal; }
-.ck-empty { margin: 0; padding: 4px 10px 8px; font-size: 11px; color: var(--fg-muted); }
-.ck-heading { display: flex; align-items: center; gap: 6px; padding: 6px 10px 2px; font-size: 11px; font-weight: 700; color: var(--fg); }
+.ck-empty { margin: 0; padding: 4px 14px 8px; font-size: 11px; color: var(--fg-muted); }
+.ck-heading { display: flex; align-items: center; gap: 6px; padding: 8px 14px 2px; font-size: 12px; font-weight: 600; color: var(--fg); }
 .ck-meter-head { white-space: nowrap; }
 .ck-meter-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ck-meter-head { align-items: center; }
@@ -33,11 +33,11 @@
 .ck-meter-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ck-heading > .ck-icon { flex-shrink: 0; }
 .ck-meter-text { flex-shrink: 0; }
-.ck-minis { display: flex; gap: 10px; padding: 2px 10px 6px; }
+.ck-minis { display: flex; gap: 10px; padding: 2px 14px 6px; }
 .ck-mini { flex: 1; min-width: 0; }
 .ck-mini-head { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; margin-bottom: 3px; }
 .ck-mini-text { color: var(--fg); font-variant-numeric: tabular-nums; }
-.ck-line { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.ck-line { display: flex; align-items: center; gap: 6px; padding: 2px 14px 6px; font-size: 11px; white-space: nowrap; overflow: hidden; }
 .ck-line > * { flex-shrink: 0; }
 .ck-muted { color: var(--fg-muted); }
 .ck-strong { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -51,28 +51,28 @@
 .ck-rail-value { color: var(--fg); font-weight: 600; }
 .ck-rail-line.warn .ck-rail-value { color: var(--warning); }
 .ck-rail-line.danger .ck-rail-value { color: var(--danger); }
-.ck-tag { font-size: 9.5px; font-weight: 700; padding: 0 4px; border-radius: 3px; border: 1px solid var(--border); color: var(--fg-muted); flex-shrink: 0; }
+.ck-tag { font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: var(--radius-chip); border: 1px solid var(--line); color: var(--fg-muted); flex-shrink: 0; }
 .ck-tag.accent { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
-.ck-tag.ok { color: var(--success, #73c991); border-color: color-mix(in srgb, var(--success, #73c991) 50%, transparent); }
-.ck-tabs { display: flex; gap: 2px; padding: 2px 8px 4px; }
-.ck-tabs button { background: none; border: 0; padding: 2px 6px; border-radius: 3px; font: inherit; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
+.ck-tag.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 50%, transparent); }
+.ck-tabs { display: flex; gap: 2px; padding: 2px 12px 6px; }
+.ck-tabs button { background: none; border: 0; height: 22px; padding: 0 8px; border-radius: var(--radius-ctl); font: inherit; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
 .ck-tabs button:hover { color: var(--fg); background: var(--bg-hover); }
-.ck-tabs button.on { color: var(--fg); background: var(--bg-active); font-weight: 600; }
-.ck-button { background: none; border: 0; padding: 2px 5px; border-radius: 3px; font: inherit; font-size: 11px; font-weight: 600; color: var(--fg); cursor: pointer; }
+.ck-tabs button.on { color: var(--fg); background: var(--bg-selected); font-weight: 600; }
+.ck-button { background: none; border: 0; height: 24px; padding: 0 8px; border-radius: var(--radius-ctl); font: inherit; font-size: 11px; font-weight: 600; color: var(--fg); cursor: pointer; }
 .ck-button:hover:not(:disabled) { background: var(--bg-hover); }
 .ck-button:disabled { opacity: 0.4; cursor: default; }
 .ck-button.danger { color: var(--danger); }
 .ck-spark { display: block; flex-shrink: 0; }
 .ck-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.3; }
-.ck-card { margin: 2px 6px 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 11px; display: flex; flex-direction: column; gap: 4px; }
+.ck-card { margin: 2px 8px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg-card); font-size: 11px; display: flex; flex-direction: column; gap: 4px; }
 .ck-card-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
 .ck-card-row > .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ck-card-row .ck-meter-bar { flex: 1; }
 .ck-card-actions { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 -4px -2px; }
 .ck-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-muted); flex-shrink: 0; }
-.ck-dot.ok { background: var(--success, #73c991); }
+.ck-dot.ok { background: var(--success); }
 .ck-row .ck-row-label.mono { font-family: var(--font-mono); font-weight: 600; }
-.ck-row.active { background: var(--bg-active); }
+.ck-row.active { background: var(--bg-selected); }
 .ck-line + .ck-line { margin-top: -4px; }
 .ck-strong.warn { color: var(--warning); }
 .ck-strong.danger { color: var(--danger); }

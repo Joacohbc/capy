@@ -144,23 +144,24 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 50; }
-  .palette { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.5); overflow: hidden; }
-  .head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  .mode { font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--bg-active); color: var(--fg-muted); white-space: nowrap; }
-  input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; padding: 4px 8px; color: var(--fg); font: inherit; outline: none; }
-  .chips { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
-  .chip { background: none; border: 1px solid var(--border); border-radius: 10px; padding: 0 8px; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
-  .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .palette { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-pop); overflow: hidden; }
+  .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .mode { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-chip); background: var(--bg-selected); color: var(--fg-muted); white-space: nowrap; }
+  input { flex: 1; min-width: 0; height: 30px; background: none; border: 0; padding: 0 4px; color: var(--fg); font: inherit; font-size: 14px; outline: none; }
+  input::placeholder { color: var(--fg-faint); }
+  .chips { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .chip { background: none; border: 1px solid var(--line); border-radius: 10px; font: inherit; padding: 0 8px; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
+  .chip.on { background: var(--bg-selected); border-color: var(--line-focus); color: var(--fg); }
   .tip { margin-left: auto; font-size: 11px; color: var(--fg-muted); }
-  .list { max-height: min(420px, 60vh); overflow-y: auto; padding: 4px 0; }
-  .item { display: flex; align-items: center; gap: 8px; padding: 3px 10px; cursor: pointer; min-width: 0; }
-  .item.selected { background: var(--bg-active); box-shadow: inset 2px 0 0 var(--accent); }
+  .list { max-height: min(420px, 60vh); overflow-y: auto; padding: 4px; }
+  .item { display: flex; align-items: center; gap: 10px; min-height: var(--row-h); padding: 0 10px; border-radius: var(--radius-ctl); cursor: pointer; min-width: 0; }
+  .item.selected { background: var(--bg-selected); }
   .icon { width: 16px; flex-shrink: 0; text-align: center; color: var(--fg-muted); }
   .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
-  .hit { color: var(--accent-text, #4daafc); font-weight: 600; }
-  .detail { color: var(--fg-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-  .badge { font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--bg-active); color: var(--fg-muted); }
-  .hint { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); white-space: nowrap; }
+  .hit { color: var(--accent); font-weight: 600; }
+  .detail { color: var(--fg-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .badge { font-size: 10px; padding: 0 5px; border-radius: var(--radius-chip); background: var(--bg-selected); color: var(--fg-muted); }
+  .hint { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--fg-faint); white-space: nowrap; }
   kbd { font-family: var(--font-mono); font-size: 11px; }
   .empty { padding: 10px; color: var(--fg-muted); text-align: center; }
 </style>

@@ -17,9 +17,9 @@
 
 <style>
   .controls { display: flex; align-items: center; gap: 1px; flex-shrink: 0; }
-  button { display: inline-flex; align-items: center; gap: 4px; height: 22px; min-width: 22px; justify-content: center; padding: 0 4px; background: none; border: 0; border-radius: 3px; color: var(--fg-muted); font: inherit; font-size: 11px; cursor: pointer; }
+  button { display: inline-flex; align-items: center; gap: 4px; height: 22px; min-width: 22px; justify-content: center; padding: 0 4px; background: none; border: 0; border-radius: var(--radius-chip); color: var(--fg-faint); font: inherit; font-size: 11px; cursor: pointer; transition: background var(--ease), color var(--ease); }
   button:hover { background: var(--bg-hover); color: var(--fg); }
   button.on { color: var(--accent); }
   .text { padding: 0 6px; }
-  .sep { width: 1px; height: 14px; background: var(--border); margin: 0 3px; }
+  .sep { width: 1px; height: 14px; background: var(--line); margin: 0 3px; }
 </style>

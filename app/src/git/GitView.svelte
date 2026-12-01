@@ -167,27 +167,27 @@
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
   .branch { display: flex; align-items: center; gap: 4px; padding: 0 8px 6px; }
   .branch .name { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-  button { background: none; border: 0; color: var(--fg-muted); cursor: pointer; border-radius: 3px; font: inherit; }
+  button { background: none; border: 0; color: var(--fg-muted); cursor: pointer; border-radius: var(--radius-ctl); font: inherit; }
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button:disabled { opacity: 0.5; cursor: default; }
   .branch button { display: flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: 11px; }
   .commit { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
-  textarea { resize: vertical; min-height: 40px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 4px 6px; font: inherit; outline: none; }
+  textarea { resize: vertical; min-height: 40px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 4px 6px; font: inherit; outline: none; }
   textarea:focus { border-color: var(--accent); }
   .split { position: relative; display: flex; }
-  .split .main { flex: 1; background: var(--accent); color: var(--accent-fg); padding: 4px; border-radius: 3px 0 0 3px; }
+  .split .main { flex: 1; background: var(--accent); color: var(--accent-fg); padding: 4px; border-radius: var(--radius-ctl) 0 0 3px; }
   .split .more { background: var(--accent); color: var(--accent-fg); border-left: 1px solid color-mix(in srgb, var(--accent-fg) 30%, transparent); border-radius: 0 3px 3px 0; padding: 0 6px; display: grid; place-items: center; }
   .split .main:hover:not(:disabled), .split .more:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, white); color: var(--accent-fg); }
-  .menu { position: absolute; top: 100%; right: 0; left: 0; margin-top: 2px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; padding: 4px; z-index: 3; }
+  .menu { position: absolute; top: 100%; right: 0; left: 0; margin-top: 2px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-ctl); display: flex; flex-direction: column; padding: 4px; z-index: 3; }
   .menu button { text-align: left; padding: 4px 8px; color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
-  .head, .row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
-  .head { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--fg-muted); }
+  .head, .row { display: flex; align-items: center; gap: 6px; height: 26px; margin: 0 6px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
+  .head { font-size: 11px; font-weight: 600; color: var(--fg-muted); }
   .head:hover, .row:hover { background: var(--bg-hover); }
   .chevron { width: 12px; height: 12px; transition: transform 80ms; }
   .chevron.open { transform: rotate(90deg); }
   .head .title { flex: 1; }
-  .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-active); font-weight: normal; }
+  .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-selected); font-weight: normal; }
   .row { padding-left: 22px; }
   .row .name { flex-shrink: 0; }
   .row .name.deleted { text-decoration: line-through; }

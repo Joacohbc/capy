@@ -2,7 +2,12 @@
 
 // Powerline/devicon glyphs live in the Private Use Area; listing the common Nerd Font families
 // after the main font lets the browser fall back per glyph so prompts render their icons.
-export const NERD_FALLBACK = '"Symbols Nerd Font Mono", "Symbols Nerd Font", "FiraCode Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono"';
+/** Fonts shipped inside capy (assets/fonts); pickers list them even when they are not installed. */
+export const BUNDLED_FONTS = ["MonaspiceAr Nerd Font Mono", "MonaspiceKr Nerd Font Mono", "MonaspiceNe Nerd Font Mono", "MonaspiceRn Nerd Font Mono", "MonaspiceXe Nerd Font Mono", "FiraCode Nerd Font Mono"];
+
+export const withBundledFonts = (installed) => [...BUNDLED_FONTS, ...installed.filter((f) => !BUNDLED_FONTS.includes(f))];
+
+export const NERD_FALLBACK = '"FiraCode Nerd Font Mono", "Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono"';
 
 /** Glob-lite matcher for explorer.exclude: exact names, "*.ext", "prefix*" and "*part*". */
 export function excludeMatcher(patterns) {
@@ -87,7 +92,7 @@ export function applySettings(settings, root = document.documentElement) {
   set("--term-line-height", String(settings["terminal.lineHeight"]));
   set("--editor-font-size", `${settings["editor.fontSize"]}px`);
   const family = (name, fallback) => (name ? `"${name.replace(/"/g, "")}", ${fallback}` : null);
-  set("--font-ui", family(settings["ui.fontFamily"], `"Inter Variable", system-ui, sans-serif`));
+  set("--font-ui", family(settings["ui.fontFamily"], `"MonaspiceXe Nerd Font Mono", "Inter Variable", system-ui, sans-serif`));
   set("--font-mono", family(settings["terminal.fontFamily"], `${NERD_FALLBACK}, monospace`));
   set("--font-editor", family(settings["editor.fontFamily"], `${NERD_FALLBACK}, monospace`));
 }
@@ -98,12 +103,12 @@ export function applySettings(settings, root = document.documentElement) {
  */
 export const SETTINGS_SCHEMA = [
   { section: "Apariencia", key: "theme", label: "Tema de color", type: "theme", description: "Temas de VS Code instalados o JSON en ~/.config/capy/themes. Colorea la terminal, el código y git; la interfaz mantiene la paleta neutra de capy." },
-  { section: "Apariencia", key: "ui.fontFamily", label: "Fuente de la interfaz", type: "font", mono: false, description: "Vacío usa Inter, incluida en capy." },
+  { section: "Apariencia", key: "ui.fontFamily", label: "Fuente de la interfaz", type: "font", mono: false, description: "Vacío usa MonaspiceXe (Monaspace Xenon), incluida en capy." },
   { section: "Apariencia", key: "ui.fontSize", label: "Tamaño de la interfaz", type: "number", min: 9, max: 24, step: 1, unit: "px" },
-  { section: "Terminal", key: "terminal.fontFamily", label: "Fuente", type: "font", mono: true, description: "Las Nerd Font instaladas se usan siempre como respaldo para los íconos del prompt." },
+  { section: "Terminal", key: "terminal.fontFamily", label: "Fuente", type: "font", mono: true, description: "Vacío usa MonaspiceRn (Monaspace Radon), incluida en capy. FiraCode Nerd Font Mono queda siempre como respaldo para los íconos del prompt." },
   { section: "Terminal", key: "terminal.fontSize", label: "Tamaño de fuente", type: "number", min: 8, max: 32, step: 1, unit: "px" },
   { section: "Terminal", key: "terminal.lineHeight", label: "Alto de línea", type: "number", min: 1, max: 2, step: 0.05 },
-  { section: "Editor", key: "editor.fontFamily", label: "Fuente", type: "font", mono: true },
+  { section: "Editor", key: "editor.fontFamily", label: "Fuente", type: "font", mono: true, description: "Vacío usa MonaspiceKr (Monaspace Krypton), incluida en capy." },
   { section: "Editor", key: "editor.fontSize", label: "Tamaño de fuente", type: "number", min: 8, max: 32, step: 1, unit: "px" },
   { section: "Editor", key: "editor.tabSize", label: "Ancho de tabulación", type: "number", min: 1, max: 8, step: 1 },
   { section: "Editor", key: "editor.wordWrap", label: "Ajuste de línea", type: "boolean" },

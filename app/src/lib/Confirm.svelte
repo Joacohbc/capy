@@ -26,13 +26,14 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.35); }
-  .dialog { position: absolute; left: 50%; top: 28%; transform: translateX(-50%); width: min(440px, calc(100% - 32px)); background: var(--bg-elevated); border: 1px solid var(--danger); border-radius: 6px; padding: 14px 16px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.5); }
+  .backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.45); }
+  .dialog { position: absolute; left: 50%; top: 28%; transform: translateX(-50%); width: min(440px, calc(100% - 32px)); background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; box-shadow: var(--shadow-pop); }
   .message { margin: 0 0 6px; font-weight: 600; }
   .detail { margin: 0 0 10px; color: var(--fg-muted); white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
-  button { border-radius: 4px; padding: 4px 12px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-active); }
-  .secondary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-  .danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  button { height: 30px; border-radius: var(--radius-ctl); padding: 0 14px; cursor: pointer; border: 1px solid var(--line); background: var(--bg-selected); color: var(--fg); font: inherit; transition: background var(--ease), filter var(--ease); }
+  button:hover { background: var(--bg-hover); filter: brightness(1.1); }
+  .secondary { background: var(--accent); border-color: transparent; color: var(--accent-fg); }
+  .danger { background: color-mix(in srgb, var(--danger) 85%, black); border-color: transparent; color: #fff; font-weight: 600; }
   kbd { font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
 </style>

@@ -41,9 +41,9 @@
 
 <style>
   .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .tabs { display: flex; gap: 2px; padding: 0 8px 6px; }
-  .tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 11px; padding: 2px 0 3px; white-space: nowrap; }
+  .tabs { display: flex; gap: 2px; margin: 0 10px 8px; padding: 2px; border-radius: var(--radius-ctl); background: var(--bg-app); }
+  .tabs button { flex: 1; height: 24px; background: none; border: 0; border-radius: var(--radius-chip); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 11px; padding: 0; white-space: nowrap; transition: background var(--ease), color var(--ease); }
   .tabs button:hover { color: var(--fg); }
-  .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
-  .nogh { font-size: 9px; padding: 0 3px; border-radius: 3px; border: 1px solid var(--warning); color: var(--warning); margin-left: 2px; }
+  .tabs button.on { color: var(--fg); background: var(--bg-selected); }
+  .nogh { font-size: 9px; padding: 0 3px; border-radius: var(--radius-ctl); border: 1px solid var(--warning); color: var(--warning); margin-left: 2px; }
 </style>

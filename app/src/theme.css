@@ -1,6 +1,21 @@
+/* Bundled fonts (SPEC §2.12): Monaspace with the Nerd Font patch, plus FiraCode as a fallback. local() wins when installed. */
+@font-face { font-family: "FiraCode Nerd Font Mono"; src: local("FiraCode Nerd Font Mono"), local("FiraCodeNerdFontMono-Regular"), url("../../assets/fonts/FiraCodeNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "FiraCode Nerd Font Mono"; src: local("FiraCode Nerd Font Mono Bold"), local("FiraCodeNerdFontMono-Bold"), url("../../assets/fonts/FiraCodeNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceAr Nerd Font Mono"; src: local("MonaspiceAr Nerd Font Mono"), local("MonaspiceArNerdFontMono-Regular"), url("../../assets/fonts/MonaspiceArNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceAr Nerd Font Mono"; src: local("MonaspiceAr Nerd Font Mono Bold"), local("MonaspiceArNerdFontMono-Bold"), url("../../assets/fonts/MonaspiceArNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceKr Nerd Font Mono"; src: local("MonaspiceKr Nerd Font Mono"), local("MonaspiceKrNerdFontMono-Regular"), url("../../assets/fonts/MonaspiceKrNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceKr Nerd Font Mono"; src: local("MonaspiceKr Nerd Font Mono Bold"), local("MonaspiceKrNerdFontMono-Bold"), url("../../assets/fonts/MonaspiceKrNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceNe Nerd Font Mono"; src: local("MonaspiceNe Nerd Font Mono"), local("MonaspiceNeNerdFontMono-Regular"), url("../../assets/fonts/MonaspiceNeNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceNe Nerd Font Mono"; src: local("MonaspiceNe Nerd Font Mono Bold"), local("MonaspiceNeNerdFontMono-Bold"), url("../../assets/fonts/MonaspiceNeNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceRn Nerd Font Mono"; src: local("MonaspiceRn Nerd Font Mono"), local("MonaspiceRnNerdFontMono-Regular"), url("../../assets/fonts/MonaspiceRnNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceRn Nerd Font Mono"; src: local("MonaspiceRn Nerd Font Mono Bold"), local("MonaspiceRnNerdFontMono-Bold"), url("../../assets/fonts/MonaspiceRnNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceXe Nerd Font Mono"; src: local("MonaspiceXe Nerd Font Mono"), local("MonaspiceXeNerdFontMono-Regular"), url("../../assets/fonts/MonaspiceXeNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "MonaspiceXe Nerd Font Mono"; src: local("MonaspiceXe Nerd Font Mono Bold"), local("MonaspiceXeNerdFontMono-Bold"), url("../../assets/fonts/MonaspiceXeNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+
 :root {
-  --font-ui: "Inter Variable", "Inter", system-ui, sans-serif;
-  --font-mono: "DejaVu Sans Mono", "Symbols Nerd Font Mono", "Symbols Nerd Font", "FiraCode Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono", "Noto Sans Mono", monospace;
+  --font-ui: "MonaspiceXe Nerd Font Mono", "Inter Variable", system-ui, sans-serif;
+  --font-mono: "MonaspiceRn Nerd Font Mono", "FiraCode Nerd Font Mono", "Symbols Nerd Font Mono", "Symbols Nerd Font", "DejaVu Sans Mono", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono", "Noto Sans Mono", monospace;
+  --font-editor: "MonaspiceKr Nerd Font Mono", "FiraCode Nerd Font Mono", "Symbols Nerd Font Mono", monospace;
   --font-size-ui: 13px;
 
   /* Herdr-like chrome (SPEC §2.12). The VS Code theme never touches these. */

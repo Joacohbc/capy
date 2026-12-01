@@ -97,8 +97,8 @@
   .md :global(h2) { font-size: 1.45em; margin-top: 1.4em; }
   .md :global(a) { color: var(--accent-text, var(--accent)); text-decoration: none; }
   .md :global(a:hover) { text-decoration: underline; }
-  .md :global(code) { font-family: var(--font-mono); font-size: 0.9em; padding: 0.1em 0.35em; border-radius: 4px; background: color-mix(in srgb, var(--fg) 9%, transparent); }
-  .md :global(pre) { padding: 12px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); overflow: auto; }
+  .md :global(code) { font-family: var(--font-mono); font-size: 0.9em; padding: 0.1em 0.35em; border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--fg) 9%, transparent); }
+  .md :global(pre) { padding: 12px; border-radius: var(--radius-card); background: color-mix(in srgb, var(--fg) 6%, var(--bg)); overflow: auto; }
   .md :global(pre code) { padding: 0; background: none; }
   .md :global(blockquote) { margin: 0; padding: 0 1em; border-left: 3px solid var(--border); color: var(--fg-muted); }
   .md :global(table) { border-collapse: collapse; }

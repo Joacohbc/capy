@@ -9,7 +9,7 @@
   import Icon from "../lib/Icon.svelte";
   import { excludeMatcher } from "../lib/settings.js";
 
-  const ROW_HEIGHT = 22;
+  const ROW_HEIGHT = 26;
   const OVERSCAN = 10;
 
   let { root, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, showHidden = true, exclude = [] } = $props();
@@ -243,7 +243,7 @@
         role="treeitem"
         aria-selected={row.path === selected}
         aria-expanded={row.is_dir ? row.expanded : undefined}
-        style="top:{index * ROW_HEIGHT}px;padding-left:{8 + row.depth * 14}px"
+        style="top:{index * ROW_HEIGHT}px;padding-left:{10 + row.depth * 14}px"
         onclick={() => activate(row)}
         oncontextmenu={(e) => { e.stopPropagation(); openMenu(e, row); }}
         title={row.path}
@@ -257,7 +257,7 @@
         {/if}
       </div>
       {#if editing && editing.mode !== "rename" && editing.parent === row.path && row.expanded}
-        <div class="row editing" style="top:{(index + 1) * ROW_HEIGHT}px;padding-left:{22 + row.depth * 14}px;z-index:1">
+        <div class="row editing" style="top:{(index + 1) * ROW_HEIGHT}px;padding-left:{24 + row.depth * 14}px;z-index:1">
           <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={editing.mode === "folder" ? "carpeta (a/b)" : "archivo (a/b.txt)"} />
         </div>
       {/if}
@@ -292,23 +292,23 @@
 <style>
   .explorer { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
   .spacer { position: relative; }
-  .row { position: absolute; left: 0; right: 0; height: 22px; display: flex; align-items: center; gap: 4px; padding-right: 8px; cursor: pointer; white-space: nowrap; }
-  .row.editing { position: relative; background: var(--bg-panel); }
+  .row { position: absolute; left: 6px; right: 6px; height: 26px; display: flex; align-items: center; gap: 6px; padding-right: 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
+  .row.editing { position: relative; background: var(--bg-card); }
   .spacer .row.editing { position: absolute; }
   .row:hover { background: var(--bg-hover); }
-  .row.selected { background: var(--bg-active); }
-  .explorer:focus .row.selected { box-shadow: inset 0 0 0 1px var(--accent); }
-  .chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--fg-muted); transition: transform 80ms; }
+  .row.selected { background: var(--bg-selected); }
+  .explorer:focus .row.selected { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+  .chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--fg-faint); transition: transform var(--ease); }
   .chevron.open { transform: rotate(90deg); }
   .icon { width: 16px; height: 16px; flex-shrink: 0; }
   .name { overflow: hidden; text-overflow: ellipsis; }
   .name.link { font-style: italic; }
-  .edit { flex: 1; min-width: 0; height: 20px; background: var(--bg-input, var(--bg)); border: 1px solid var(--accent); color: var(--fg); font: inherit; padding: 0 4px; outline: none; }
+  .edit { flex: 1; min-width: 0; height: 22px; background: var(--bg-raised); border: 1px solid var(--accent); border-radius: var(--radius-chip); color: var(--fg); font: inherit; padding: 0 6px; outline: none; }
   .empty { padding: 12px; color: var(--fg-muted); }
-  .menu { position: fixed; z-index: 60; min-width: 200px; padding: 4px 0; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 5px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45); display: flex; flex-direction: column; }
-  .menu button { display: flex; justify-content: space-between; gap: 16px; text-align: left; background: none; border: 0; padding: 4px 14px; cursor: pointer; }
-  .menu button:hover { background: var(--accent); color: var(--accent-fg); }
+  .menu { position: fixed; z-index: 60; min-width: 210px; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; }
+  .menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 28px; text-align: left; background: none; border: 0; border-radius: var(--radius-chip); padding: 0 10px; color: var(--fg); font: inherit; cursor: pointer; }
+  .menu button:hover { background: var(--bg-hover); }
   .menu .danger { color: var(--danger); }
-  .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
   kbd { font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
 </style>

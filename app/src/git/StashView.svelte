@@ -78,11 +78,11 @@
 <style>
   .stash { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .form { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
-  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; font: inherit; outline: none; }
+  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 3px 6px; font: inherit; outline: none; }
   input:focus { border-color: var(--accent); }
   .buttons { display: flex; gap: 4px; }
-  .buttons button { flex: 1; background: var(--bg-active); color: var(--fg); padding: 3px 4px; font-size: 11px; }
-  button { background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: 3px; font: inherit; font-size: 11px; padding: 1px 6px; }
+  .buttons button { flex: 1; background: var(--bg-selected); color: var(--fg); padding: 3px 4px; font-size: 11px; }
+  button { background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: var(--radius-ctl); font: inherit; font-size: 11px; padding: 1px 6px; }
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
   button:disabled { opacity: 0.5; cursor: default; }

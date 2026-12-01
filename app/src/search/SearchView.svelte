@@ -2,9 +2,10 @@
   import { onDestroy, onMount } from "svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
   import { iconUrl } from "../icons/icons.js";
+  import Icon from "../lib/Icon.svelte";
   import { flattenResults, segments } from "./results.js";
 
-  const ROW_HEIGHT = 22;
+  const ROW_HEIGHT = 26;
   const DEBOUNCE_MS = 250;
 
   let { root, model, iconsReady = false, onOpen } = $props();
@@ -93,6 +94,7 @@
 <div class="search">
   <div class="form">
     <div class="field">
+      <span class="lead"><Icon name="search" size={13} /></span>
       <input bind:this={input} bind:value={model.query} oninput={schedule} onkeydown={onKeyDown} placeholder="Buscar" spellcheck="false" />
       <button class:on={model.caseSensitive} title="Distinguir mayúsculas" onclick={() => toggle("caseSensitive")}>Aa</button>
       <button class:on={model.wholeWord} title="Palabra completa" onclick={() => toggle("wholeWord")}><u>ab</u></button>
@@ -135,25 +137,27 @@
 
 <style>
   .search { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .form { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
-  .field { display: flex; align-items: center; background: var(--bg-input, var(--bg)); border: 1px solid var(--border); border-radius: 3px; }
+  .form { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 8px; }
+  .field { display: flex; align-items: center; height: 30px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); transition: border-color var(--ease); }
+  .lead { display: grid; place-items: center; padding: 0 2px 0 8px; color: var(--fg-faint); }
   .field:focus-within { border-color: var(--accent); }
   .field input { flex: 1; min-width: 0; border: 0; background: none; }
-  input { background: var(--bg-input, var(--bg)); border: 1px solid var(--border); border-radius: 3px; color: var(--fg); font: inherit; padding: 3px 6px; outline: none; }
+  input { height: 28px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg); font: inherit; padding: 0 8px; outline: none; }
+  input::placeholder { color: var(--fg-faint); }
   input.glob:focus { border-color: var(--accent); }
-  .field button { background: none; border: 1px solid transparent; border-radius: 3px; width: 24px; height: 20px; margin-right: 2px; padding: 0; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
-  .field button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--fg); }
+  .field button { background: none; border: 1px solid transparent; border-radius: var(--radius-chip); width: 24px; height: 22px; margin-right: 3px; font-family: var(--font-mono); padding: 0; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
+  .field button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--fg); }
   .summary { font-size: 11px; color: var(--fg-muted); min-height: 16px; }
   .error { color: var(--danger); }
   .link { background: none; border: 0; color: var(--accent-text, var(--accent)); cursor: pointer; padding: 0; font-size: 11px; }
   .results { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .spacer { position: relative; }
-  .row { position: absolute; left: 0; right: 0; height: 22px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: none; border: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  .row { position: absolute; left: 6px; right: 6px; height: 26px; border-radius: var(--radius-ctl); color: inherit; font: inherit; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: none; border: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
   .row:hover { background: var(--bg-hover); }
   .chevron { width: 10px; font-size: 10px; color: var(--fg-muted); }
   .name { flex-shrink: 0; }
-  .dir { color: var(--fg-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-  .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-active); }
+  .dir { color: var(--fg-faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-selected); font-variant-numeric: tabular-nums; }
   .match { padding-left: 32px; }
   .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 12px; }
   .hit { background: color-mix(in srgb, var(--warning) 35%, transparent); border-radius: 2px; color: var(--fg); }
