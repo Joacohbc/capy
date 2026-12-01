@@ -69,3 +69,6 @@
 .ck-dot.ok { background: var(--success, #73c991); }
 .ck-row .ck-row-label.mono { font-family: var(--font-mono); font-weight: 600; }
 .ck-row.active { background: var(--bg-active); }
+.ck-line + .ck-line { margin-top: -4px; }
+.ck-strong.warn { color: var(--warning); }
+.ck-strong.danger { color: var(--danger); }

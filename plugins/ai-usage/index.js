@@ -62,13 +62,12 @@ export function mount(_section, el, capy) {
       if (a && Object.keys(a).length) blocks.push(railBox({ icon: icon("google", 16), title: "Antigravity", lines: Object.entries(a).slice(0, 2).map(([k, q]) => entry(k, q)) }));
       return blocks.length ? blocks : railBox({ icon: icon("claude", 16), lines: ["—"] });
     }
-    const parts = [];
-    if (c) parts.push(icon("claude", 13), muted("5h"), strong(pctText(c.fiveHour)), muted("· wk"), strong(pctText(c.sevenDay)));
-    if (a && Object.keys(a).length) {
-      if (parts.length) parts.push(muted(" "));
-      parts.push(icon("google", 13), ...Object.entries(a).flatMap(([k, q], i) => [muted(`${i ? "· " : ""}${k}`), strong(pctText(q))]));
-    }
-    return parts.length ? line(...parts) : empty(error || "Sin datos de uso.");
+    // One line per provider so neither gets clipped in a narrow sidebar.
+    const value = (q) => { const el = strong(pctText(q)); const tone = q ? toneFor(q.pct / 100) : null; if (tone) el.classList.add(tone); return el; };
+    const lines = [];
+    if (c) lines.push(line(icon("claude", 13), muted("5h"), value(c.fiveHour), muted("· wk"), value(c.sevenDay)));
+    if (a && Object.keys(a).length) lines.push(line(icon("google", 13), ...Object.entries(a).flatMap(([k, q], i) => [muted(`${i ? "· " : ""}${k}`), value(q)])));
+    return lines.length ? lines : empty(error || "Sin datos de uso.");
   }
 
   function render() {
