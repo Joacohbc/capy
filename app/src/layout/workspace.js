@@ -161,7 +161,10 @@ export function closePanel(ws, panelId) {
   const tree = remove(tab.tree, panelId);
   if (!tree) return { ws: closeTab(ws, tab.id), tabClosed: true };
   const focus = tab.focus === panelId || !findPanel(tree, tab.focus) ? panels(tree)[0].id : tab.focus;
-  return { ws: mapActiveTab(ws, (t) => ({ ...t, tree, focus, zoom: false })), tabClosed: false };
+  const { [panelId]: _, ...rest } = tab.floats ?? {};
+  // A tab with only floating panels left has nothing to float over: dock them all back.
+  const floats = panels(tree).every((p) => rest[p.id]) ? {} : rest;
+  return { ws: mapActiveTab(ws, (t) => ({ ...t, tree, focus, zoom: false, floats })), tabClosed: false };
 }
 
 /** Moves a panel into another tab of the same space (split along `dir` next to that tab's focus). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoDir, findPanel, neighbor, panel, panels, rects, remove, replacePanel, resize, sanitize, split, swap } from "./model.js";
+import { autoDir, clampBox, docked, findPanel, neighbor, panel, panels, rects, remove, replacePanel, resize, sanitize, split, swap } from "./model.js";
 
 function threeWay() {
   // [ A | [ B / C ] ]
@@ -94,5 +94,16 @@ describe("replacePanel", () => {
     const next = replacePanel(tree, b.id, editor);
     expect(next.b.a).toBe(editor);
     expect(findPanel(next, b.id)).toBeNull();
+  });
+});
+
+describe("floating panels", () => {
+  it("lays out the tree without floating panels and clamps boxes inside the area", () => {
+    const a = panel("terminal");
+    const b = panel("terminal");
+    const tree = split(a, a.id, b, "row");
+    expect(panels(docked(tree, { [b.id]: { x: 0, y: 0, w: 1, h: 1 } }))).toEqual([a]);
+    expect(docked(tree, {})).toBe(tree);
+    expect(clampBox({ x: 0.9, y: -0.2, w: 0.5, h: 0.01 })).toEqual({ x: 0.5, y: 0, w: 0.5, h: 0.12 });
   });
 });

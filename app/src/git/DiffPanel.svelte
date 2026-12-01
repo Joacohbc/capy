@@ -216,7 +216,7 @@
 </div>
 
 <style>
-  .diff { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .diff { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); container: pane / inline-size; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 30px; padding: 2px 6px 2px 10px; border-bottom: 1px solid var(--line); font-size: 12px; flex-shrink: 0; white-space: nowrap; overflow: hidden; }
   .title { font-weight: 600; }
   .kind { color: var(--fg-muted); font-size: 11px; }

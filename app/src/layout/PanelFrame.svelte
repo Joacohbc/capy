@@ -51,7 +51,10 @@
 </div>
 
 <style>
-  .frame { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .frame { position: absolute; inset: 0; display: flex; flex-direction: column; container: pane / inline-size; }
+  @container pane (max-width: 340px) {
+    .zoom:not(.changed), .subtitle { display: none; }
+  }
   header { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 10px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; }
   header.focused { color: var(--fg); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }

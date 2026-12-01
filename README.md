@@ -68,6 +68,10 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 | `Ctrl+Shift+M` | Alternar modo Editor (explorador fijo) / Normal (explorador ocultable) |
 | `Ctrl+Alt+Shift+K` | Passthrough: todas las teclas van a la terminal |
 
+**Panel flotante:** el botón «Dejar flotante» del header saca el panel del layout y lo pone encima, como una ventana: se mueve arrastrando el header y se redimensiona desde la esquina inferior derecha. El mismo botón lo devuelve a su lugar. La posición se guarda con la pestaña. Si se cierran todos los paneles fijos, los flotantes vuelven al layout.
+
+**Paneles angostos:** por debajo de unos 340 px de ancho, los botones del header se juntan en un menú «⋯» y se ocultan la carpeta y el zoom (que vuelve a aparecer si no está en 100%). Sigue funcionando `Ctrl+rueda`.
+
 Los atajos se buscan por **tecla física**, así funcionan igual con teclado US o ES.
 
 ### `~/.config/capy/keys.json`

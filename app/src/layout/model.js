@@ -160,3 +160,20 @@ export function sanitize(node) {
   }
   return null;
 }
+
+/** Default box for a panel that starts floating: centred, a bit over half the area. */
+export const FLOAT_BOX = Object.freeze({ x: 0.2, y: 0.15, w: 0.6, h: 0.65 });
+
+/** Keeps a floating box inside the layout area and above a minimum size (fractions 0..1). */
+export function clampBox(box, min = 0.12) {
+  const w = Math.min(1, Math.max(min, box.w));
+  const h = Math.min(1, Math.max(min, box.h));
+  return { x: Math.min(1 - w, Math.max(0, box.x)), y: Math.min(1 - h, Math.max(0, box.y)), w, h };
+}
+
+/** The tree without floating panels: what the tiled layout lays out. */
+export function docked(node, floats = {}) {
+  let out = node;
+  for (const id of Object.keys(floats)) out = out && remove(out, id);
+  return out;
+}

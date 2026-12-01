@@ -10,7 +10,7 @@
   import ResizeEdges from "./layout/ResizeEdges.svelte";
   import { CommandRegistry } from "./commands/registry.js";
   import { chordFromEvent, Keymap, parseKeysJson } from "./keymap/keymap.js";
-  import { autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "./layout/model.js";
+  import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "./layout/model.js";
   import * as W from "./layout/workspace.js";
   import { benchConfig, mark } from "./lib/bench.js";
   import Palette from "./palette/Palette.svelte";
@@ -355,6 +355,18 @@
   }
 
   /** Splits next to a panel with a new terminal in that panel's folder. */
+  /** Floats a panel over the layout, or docks it back where it was in the tree. */
+  function toggleFloat(p) {
+    setTab((t) => {
+      const floats = { ...(t.floats ?? {}) };
+      if (floats[p.id]) delete floats[p.id];
+      else floats[p.id] = { ...FLOAT_BOX };
+      const docked = panels(t.tree).filter((x) => !floats[x.id]);
+      if (!docked.length) return t;
+      return { ...t, floats, focus: p.id, zoom: false };
+    });
+  }
+
   function splitBeside(p, dir) {
     const cwd = p.kind === "terminal" ? (p.state.cwd ?? space.cwd) : p.state.path ? p.state.path.slice(0, p.state.path.lastIndexOf("/")) || space.cwd : space.cwd;
     const focused = W.updateTab(latestWs, (t) => ({ ...t, focus: p.id, zoom: false }));
@@ -882,6 +894,8 @@
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
     zoomed={tab.zoom && tab.focus === p.id}
+    floating={!!tab.floats?.[p.id]}
+    onFloat={() => toggleFloat(p)}
     onZoom={() => setTab((t) => ({ ...t, focus: p.id, zoom: !(t.zoom && t.focus === p.id) }))}
     onSplitRight={() => splitBeside(p, "row")}
     onSplitDown={() => splitBeside(p, "column")}
@@ -990,7 +1004,7 @@
     {/if}
     <main>
       {#key tab.id}
-        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} onRatio={(tree) => setTab((t) => ({ ...t, tree }))}>
+        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))}>
           {#snippet panel(p)}
             {#if p.kind === "terminal"}
               {@const a = agentOfPanel(p)}

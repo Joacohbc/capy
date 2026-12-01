@@ -68,6 +68,19 @@ describe("panels", () => {
     expect(result.tabClosed).toBe(true);
   });
 
+  it("forgets a closed floating panel and docks the rest when only floats remain", () => {
+    let ws = base();
+    const a = terminalPanel("/a");
+    const b = terminalPanel("/b");
+    ws = splitFocused(splitFocused(ws, a, "row"), b, "row");
+    const first = panels(activeTab(ws).tree)[0].id;
+    ws = { ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => ({ ...t, floats: { [a.id]: { x: 0, y: 0, w: 0.5, h: 0.5 }, [b.id]: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } } })) })) };
+    let result = closePanel(ws, b.id);
+    expect(Object.keys(activeTab(result.ws).floats)).toEqual([a.id]);
+    result = closePanel(result.ws, first);
+    expect(activeTab(result.ws).floats).toEqual({});
+  });
+
   it("moves a panel to another tab", () => {
     let ws = base();
     const p = terminalPanel("/x");

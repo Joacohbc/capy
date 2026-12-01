@@ -23,7 +23,7 @@
 </div>
 
 <style>
-  .viewer { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .viewer { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); container: pane / inline-size; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 30px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line); font-size: 12px; flex-shrink: 0; }
   .path { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .info { color: var(--fg-faint); font-size: 11px; white-space: nowrap; }
