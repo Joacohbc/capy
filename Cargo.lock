@@ -364,6 +364,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
+ "x11rb",
 ]
 
 [[package]]

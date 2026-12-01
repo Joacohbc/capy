@@ -2,6 +2,7 @@ mod app_icon;
 mod daemon;
 mod editor;
 mod files;
+mod focus;
 mod git;
 mod notes;
 mod plugins;
@@ -100,7 +101,29 @@ fn config_dir_path(store: State<ConfigStore>) -> String {
 /// Keeps the file watcher alive for the whole app lifetime.
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
+const USAGE: &str = "usage: capy [--focus]
+
+  (no flags)        open a new capy window
+  --focus, --resume raise the capy window that is already open; open one if there is none
+  --version         print the version
+  --help            show this help";
+
 fn main() {
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--focus" | "--resume" => {
+                if focus::focus_running() {
+                    return;
+                }
+            }
+            "--version" | "-V" => return println!("capy {}", env!("CARGO_PKG_VERSION")),
+            "--help" | "-h" => return println!("{USAGE}"),
+            other => {
+                eprintln!("capy: unknown option {other}\n\n{USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
     update::remember_exe();
     platform::configure_webkit();
     tauri::Builder::default()
@@ -111,6 +134,7 @@ fn main() {
             plugins::serve(&ctx.app_handle().state::<plugins::Plugins>(), &request)
         })
         .setup(|app| {
+            focus::listen(app.handle().clone());
             app.manage(StateStore::new(state_dir()));
             let config = ConfigStore::new(config_dir());
             let handle = app.handle().clone();

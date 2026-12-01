@@ -414,6 +414,7 @@ Es una app independiente **en Rust**, liviana. Toma lo de la nota y suma medios.
 
 ### 2.15 Releases y auto-actualización
 
+- **`capy --focus` / `--resume`:** la primera ventana escucha en `ui.sock` (junto a `capyd.sock`). `--focus` se conecta, pide traer la ventana al frente y sale; si nadie responde, abre una ventana normal (un socket huérfano se reemplaza). En X11 el foco se pide al gestor de ventanas con `_NET_ACTIVE_WINDOW` (como `wmctrl`), porque Cinnamon/GNOME/KDE ignoran el pedido de foco de una app en segundo plano; en Wayland queda el pedido normal.
 - **Ícono de la app** (`ui.appIcon`): Onsen (por defecto), Asoma o Yuzu; SVG en `assets/app-icons/`, PNG 32/128/256/512 en `app/src-tauri/icons/app/` (generados con `rsvg-convert`). `app_icon_apply` cambia el ícono de la ventana y reescribe `~/.local/share/icons/hicolor/*/apps/capy.*` solo si `install.sh` los puso ahí, refrescando la caché de íconos. El logo dentro de la interfaz sigue siendo la cabeza sola, que se lee mejor a 18 px.
 
 - **Releases:** solo al empujar un tag `vX.Y.Z` (`release.yml`): build + tests y release con `capy`, `capyd`, íconos y `sha256`. Los push a `main` y los PR solo corren CI.
