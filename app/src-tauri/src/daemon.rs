@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use capy_proto::{read_msg, write_msg, ClientMsg, DaemonMsg, RequestId, SessionId, PROTOCOL_VERSION};
+use capy_proto::{read_msg, write_msg, AgentSpec, ClientMsg, DaemonMsg, RequestId, SessionId, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
 
@@ -29,6 +29,10 @@ pub struct DaemonClient {
     listeners: Mutex<HashMap<SessionId, Channel<Value>>>,
     next_req: AtomicU64,
     reconnecting: Mutex<bool>,
+    /// Receives agent changes for every session, attached or not (agents sidebar).
+    agent_listener: Mutex<Option<Channel<Value>>>,
+    /// Last agent list from agents.json, re-sent after reconnecting to a fresh daemon.
+    agents: Mutex<Option<Vec<AgentSpec>>>,
 }
 
 impl DaemonClient {
@@ -40,6 +44,8 @@ impl DaemonClient {
             listeners: Mutex::new(HashMap::new()),
             next_req: AtomicU64::new(1),
             reconnecting: Mutex::new(false),
+            agent_listener: Mutex::new(None),
+            agents: Mutex::new(None),
         })
     }
 
@@ -53,8 +59,14 @@ impl DaemonClient {
         write_msg(&mut out, &ClientMsg::Hello { version: PROTOCOL_VERSION, client: "capy".into() }).map_err(|e| e.to_string())?;
         match read_msg::<_, DaemonMsg>(&mut input).map_err(|e| e.to_string())? {
             DaemonMsg::Welcome { .. } => {}
+            DaemonMsg::Error { message, .. } if message.starts_with("protocol mismatch") => {
+                return Err(format!("{message}. Un capyd de otra versión sigue corriendo: cierra sus terminales y ejecuta `pkill capyd`."))
+            }
             DaemonMsg::Error { message, .. } => return Err(format!("daemon rejected connection: {message}")),
             other => return Err(format!("unexpected handshake reply: {other:?}")),
+        }
+        if let Some(agents) = lock(&self.agents).clone() {
+            write_msg(&mut out, &ClientMsg::SetAgents { agents }).map_err(|e| e.to_string())?;
         }
         *lock(&self.out) = Some(out);
         let me = self.clone();
@@ -81,6 +93,13 @@ impl DaemonClient {
             DaemonMsg::Exited { id, code } => (*id, json!({ "kind": "exited", "code": code })),
             DaemonMsg::Title { id, title } => (*id, json!({ "kind": "title", "title": title })),
             DaemonMsg::Bell { id } => (*id, json!({ "kind": "bell" })),
+            DaemonMsg::Agent { id, agent, state } => {
+                let event = json!({ "kind": "agent", "id": id, "agent": agent, "state": state });
+                if let Some(channel) = lock(&self.agent_listener).as_ref() {
+                    let _ = channel.send(event.clone());
+                }
+                (*id, event)
+            }
             _ => {
                 if let Some(req) = request_id(&msg) {
                     if let Some(tx) = lock(&self.pending).remove(&req) {
@@ -127,6 +146,15 @@ impl DaemonClient {
                 }
             }
         });
+    }
+
+    pub fn listen_agents(&self, channel: Channel<Value>) {
+        *lock(&self.agent_listener) = Some(channel);
+    }
+
+    pub fn set_agents(self: &Arc<Self>, agents: Vec<AgentSpec>) -> Result<(), String> {
+        *lock(&self.agents) = Some(agents.clone());
+        self.send(ClientMsg::SetAgents { agents })
     }
 
     pub fn listen(&self, id: SessionId, channel: Channel<Value>) {

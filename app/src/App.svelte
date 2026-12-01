@@ -1,6 +1,6 @@
 <script>
   import { onDestroy, onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { Channel, invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import TerminalPanel from "./terminal/TerminalPanel.svelte";
@@ -26,6 +26,8 @@
   import GitPanel from "./git/GitPanel.svelte";
   import { changeCount } from "./git/model.js";
   import { compareTexts } from "./git/compare.js";
+  import AgentsView from "./agents/AgentsView.svelte";
+  import { mostUrgent, normalizeState, parseAgents, shouldNotify } from "./agents/agents.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -55,6 +57,8 @@
   let gitTick = $state(0);
   let gitModel = $state({ tab: "changes", message: "", collapsed: {}, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
   let gitTimer = null;
+  let agentStates = $state({});
+  let lastNotified = {};
   let searchView = $state();
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
@@ -164,6 +168,56 @@
   function compareEditor(path, text) {
     const id = openDiff({ path, compare: true });
     compareTexts.set(id, text);
+  }
+
+  /** Where a daemon session lives in the workspace, if any panel shows it. */
+  function locateSession(sessionId) {
+    return allPanels().find(({ panel: p }) => p.kind === "terminal" && p.state.sessionId === sessionId) ?? null;
+  }
+
+  function agentOfPanel(p) {
+    const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[p.state.sessionId] : null;
+    return a && a.agent ? a : null;
+  }
+
+  function onAgentEvent(event) {
+    const next = normalizeState(event.state);
+    const prev = agentStates[event.id]?.state ?? "idle";
+    agentStates = { ...agentStates, [event.id]: { agent: event.agent, state: next } };
+    const where = latestWs && locateSession(event.id);
+    const activeTab = latestWs && W.activeTab(latestWs);
+    const visible = !!where && where.tab.id === activeTab?.id && (!activeTab.zoom || activeTab.focus === where.panel.id);
+    const now = Date.now();
+    if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[event.id] ?? 0, now })) return;
+    lastNotified[event.id] = now;
+    const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
+    invoke("notify_desktop", { title: `${event.agent} te espera`, body: place });
+  }
+
+  async function loadAgents() {
+    try {
+      const text = await invoke("config_read", { name: "agents" });
+      if (text) await invoke("agents_set", { agents: parseAgents(JSON.parse(text)) });
+    } catch (e) {
+      notice = `agents.json inválido: ${e}`;
+    }
+  }
+
+  const agentEntries = $derived.by(() => {
+    if (!ws) return [];
+    const out = [];
+    for (const { space: s, tab: t, panel: p } of allPanels()) {
+      const a = agentOfPanel(p);
+      if (a) out.push({ sessionId: p.state.sessionId, panelId: p.id, tabId: t.id, spaceId: s.id, agent: a.agent, state: a.state, space: s.name, label: labelFor(t), cwd: p.state.cwd ?? "" });
+    }
+    return out;
+  });
+
+  function selectAgent(entry) {
+    let next = { ...ws, activeSpace: entry.spaceId };
+    next = W.selectTab(next, entry.tabId);
+    setWs(W.updateTab(next, (t) => ({ ...t, focus: entry.panelId, zoom: false })));
+    focusTick++;
   }
 
   function askConfirm(request) {
@@ -340,6 +394,16 @@
     commands.register("git.history", "Git: historial", () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
+    commands.register("agents.open", "Agentes: mostrar lista", () => {
+      const showing = ui.left.open && ui.left.view === "agents";
+      saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "agents" } });
+    });
+    commands.register("agents.nextWaiting", "Agentes: ir al siguiente que espera", () => {
+      const waiting = agentEntries.filter((e) => e.state === "waiting");
+      if (!waiting.length) return;
+      const i = waiting.findIndex((e) => e.panelId === tab.focus);
+      selectAgent(waiting[(i + 1) % waiting.length]);
+    });
     commands.register("search.open", "Buscar en el espacio", () => {
       saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
       setTimeout(() => searchView?.focus(), 0);
@@ -485,6 +549,15 @@
     }
     loadIcons().then(() => (iconsReady = true));
     await Promise.all([loadKeys(), loadAliases(), loadSettings()]);
+    const agentEvents = new Channel();
+    agentEvents.onmessage = onAgentEvent;
+    invoke("agents_listen", { events: agentEvents });
+    loadAgents();
+    invoke("term_list").then((sessions) => {
+      const states = {};
+      for (const s of sessions) if (s.agent) states[s.id] = { agent: s.agent, state: normalizeState(s.agent_state) };
+      agentStates = { ...states, ...agentStates };
+    }).catch(() => {});
     const stopGit = await listen("git-changed", () => refreshGit());
     const onWindowFocus = () => refreshGit(0);
     window.addEventListener("focus", onWindowFocus);
@@ -493,6 +566,7 @@
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
       if (event.payload === "settings") loadSettings();
+      if (event.payload === "agents") loadAgents();
     });
     const live = new Set(allPanels().map(({ panel: p }) => p.id));
     for (const key of await invoke("backup_keys").catch(() => [])) if (!live.has(key)) invoke("backup_delete", { key });
@@ -513,6 +587,7 @@
       tabs={space.tabs}
       activeTab={tab.id}
       {labelFor}
+      agentOf={(t) => mostUrgent(panels(t.tree).map((p) => agentOfPanel(p)?.state))}
       onSelectSpace={(id) => setWs({ ...ws, activeSpace: id })}
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
@@ -524,16 +599,19 @@
     />
     <div class="body">
     {#if ui.left.open}
-      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? "Buscar" : space.name} subtitle={space.cwd} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? "Buscar" : ui.left.view === "agents" ? "Agentes" : space.name} subtitle={space.cwd} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
           <button title="Explorador (Ctrl+Shift+E)" class:on={ui.left.view === "explorer"} onclick={() => saveUi({ ...ui, left: { ...ui.left, view: "explorer" } })}>☰</button>
           <button title="Buscar (Ctrl+Shift+F)" class:on={ui.left.view === "search"} onclick={() => commands.run("search.open")}>⌕</button>
+          <button title="Agentes (Ctrl+Shift+A)" class:on={ui.left.view === "agents"} onclick={() => saveUi({ ...ui, left: { ...ui.left, view: "agents" } })}>◉{#if agentEntries.some((e) => e.state === "waiting")}<span class="waiting-dot"></span>{/if}</button>
           {#if ui.left.view === "explorer"}
             <button title="Nuevo archivo" onclick={() => explorer?.newFile()}>＋</button>
             <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}>⊟</button>
           {/if}
         {/snippet}
-        {#if ui.left.view === "search"}
+        {#if ui.left.view === "agents"}
+          <AgentsView entries={agentEntries} onSelect={selectAgent} />
+        {:else if ui.left.view === "search"}
           <SearchView bind:this={searchView} root={space.cwd} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
         {#key space.id}
@@ -565,6 +643,7 @@
                 {focusTick}
                 {themeTick}
                 passthrough={passthrough}
+                agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
@@ -692,4 +771,5 @@
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
   .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 6px 10px; border-radius: 4px; background: var(--bg-elevated); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
   kbd { font-family: var(--font-mono); font-size: 11px; }
+  :global(.waiting-dot) { display: inline-block; vertical-align: top; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); margin-left: -2px; }
 </style>

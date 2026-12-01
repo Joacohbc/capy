@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 
-use capy_proto::{is_decode_error, read_msg, write_msg, ClientMsg, DaemonMsg, RequestId, SelectKind, SessionId, PROTOCOL_VERSION};
+use capy_proto::{is_decode_error, read_msg, write_msg, AgentSpec, ClientMsg, DaemonMsg, RequestId, SelectKind, SessionId, PROTOCOL_VERSION};
 use capy_term::SelectionKind;
 
+use crate::agents;
 use crate::session::{lock, Session};
 
 pub type ClientId = u64;
@@ -38,6 +39,7 @@ pub struct Hub {
     next_client: AtomicU64,
     scrollback: usize,
     last_activity: Mutex<Instant>,
+    agents: Mutex<Vec<AgentSpec>>,
 }
 
 impl Hub {
@@ -53,6 +55,7 @@ impl Hub {
             next_client: AtomicU64::new(1),
             scrollback,
             last_activity: Mutex::new(Instant::now()),
+            agents: Mutex::new(agents::default_agents()),
         })
     }
 
@@ -62,6 +65,22 @@ impl Hub {
             if let Some(tx) = map.get(id) {
                 let _ = tx.send(msg.clone());
             }
+        }
+    }
+
+    /// Agent changes go to every client: the sidebar lists sessions the UI is not attached to.
+    pub fn broadcast(&self, msg: DaemonMsg) {
+        for tx in lock(&self.clients).values() {
+            let _ = tx.send(msg.clone());
+        }
+    }
+
+    /// Runs agent detection over the live sessions; called once per `agents::TICK`.
+    pub fn tick_agents(&self) {
+        let specs = lock(&self.agents).clone();
+        let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        for session in sessions {
+            session.agent_tick(&specs, self);
         }
     }
 
@@ -189,6 +208,7 @@ impl Hub {
                 let path = self.session(id).map_err(|e| (Some(req), e))?.cwd();
                 let _ = tx.send(DaemonMsg::Cwd { req, path });
             }
+            ClientMsg::SetAgents { agents } => *lock(&self.agents) = agents,
             ClientMsg::Kill { id } => {
                 if let Some(session) = lock(&self.sessions).remove(&id) {
                     session.kill();

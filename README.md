@@ -148,3 +148,20 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - **Historial:** grafo de ramas con referencias, búsqueda literal en los mensajes (sin distinguir mayúsculas) y filtro por rama. Carga de a 300 commits al hacer scroll (máx. 3000). Clic en un commit muestra sus archivos; clic en un archivo abre su diff.
 - **PRs:** lista los pull requests con `gh` (abiertos, mergeados, cerrados o todos, con la búsqueda de GitHub). Clic abre el PR en el navegador; «Checkout» hace `gh pr checkout`. Sin `gh` instalado, la pestaña muestra `no gh`.
 - «Git: abrir en VS Code» (paleta o botón `VS`) abre el repositorio con `code`.
+
+## Agentes
+
+- `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode` y `aider` (también si corren con `node`).
+- Estados: **trabajando** (imprimió algo en los últimos 3 s), **esperando** (campana, notificación OSC 9/777, un prompt conocido como «Do you want to proceed?», o se quedó en silencio), **terminó** (el agente salió; vuelve a inactivo cuando escribes).
+- `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
+- Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
+- `~/.config/capy/agents.json` agrega o cambia agentes:
+
+```json
+{ "agents": [
+  { "name": "goose", "matches": ["goose"], "prompts": ["Approve?"] },
+  { "name": "aider", "disabled": true }
+] }
+```
+
+> Esta versión cambia el protocolo con `capyd` (v3). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.

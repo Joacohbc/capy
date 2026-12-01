@@ -1,5 +1,6 @@
 //! `capyd`: owns PTYs and terminal state so terminals outlive the capy UI.
 
+mod agents;
 mod server;
 mod session;
 
@@ -83,6 +84,17 @@ fn main() {
             }
         }
     });
+
+    std::thread::Builder::new()
+        .name("capyd-agents".into())
+        .spawn({
+            let hub = hub.clone();
+            move || loop {
+                std::thread::sleep(agents::TICK);
+                hub.tick_agents();
+            }
+        })
+        .expect("agent detector thread");
 
     for stream in listener.incoming().flatten() {
         if !same_user(&stream) {

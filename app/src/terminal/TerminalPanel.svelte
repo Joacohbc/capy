@@ -27,6 +27,7 @@
     focusTick = 0,
     themeTick = 0,
     passthrough = false,
+    agent = null,
     onSession = () => {},
     onTitle = () => {},
     onClosed = () => {},
@@ -58,8 +59,15 @@
   let lastMouseCell = null;
   let wheelAccumulator = 0;
 
-  const events = new Channel();
-  events.onmessage = (event) => {
+  // Tauri closes a channel's JS callback once its Rust side is dropped (e.g. a failed attach), so
+  // every invoke that registers for events gets a fresh channel.
+  function eventChannel() {
+    const channel = new Channel();
+    channel.onmessage = onEvent;
+    return channel;
+  }
+
+  function onEvent(event) {
     switch (event.kind) {
       case "dirty": return schedulePull();
       case "title": return onTitle(event.title);
@@ -68,7 +76,7 @@
       case "reconnected": status = "running"; forceFull = true; return schedulePull();
       case "gone": status = "gone"; return;
     }
-  };
+  }
 
   const send = (data) => id !== null && data && invoke("term_input", { id, data });
 
@@ -108,7 +116,7 @@
     const { cols, rows } = gridSize();
     if (sessionId !== null) {
       try {
-        const info = await invoke("term_attach", { id: sessionId, events });
+        const info = await invoke("term_attach", { id: sessionId, events: eventChannel() });
         id = info.id;
         status = info.alive ? "running" : "exited";
         exitCode = info.exit_code;
@@ -123,7 +131,7 @@
     }
     try {
       const spawnArgv = run && !keepOpen ? ["bash", "-lc", run] : argv;
-      const info = await invoke("term_spawn", { cwd, argv: spawnArgv, cols, rows, events });
+      const info = await invoke("term_spawn", { cwd, argv: spawnArgv, cols, rows, events: eventChannel() });
       id = info.id;
       status = "running";
       if (run && keepOpen) send(run + "\r");
@@ -394,6 +402,12 @@
     onblur={() => onFocusChange(false)}
   ></textarea>
 
+  {#if agent && agent.state !== "idle"}
+    <div class="agent {agent.state}" class:shifted={passthrough && focused}>
+      <span class="dot"></span>{agent.agent} · {{ working: "trabajando", waiting: "esperando", done: "terminó" }[agent.state]}
+    </div>
+  {/if}
+
   {#if passthrough && focused}
     <div class="badge">PASSTHROUGH</div>
   {/if}
@@ -427,6 +441,14 @@
   .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
   canvas { display: block; }
   .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; caret-color: transparent; pointer-events: none; }
+  .agent { position: absolute; right: 8px; top: 6px; display: flex; align-items: center; gap: 5px; font-size: 10px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--bg-elevated) 85%, transparent); border: 1px solid var(--border); color: var(--fg-muted); pointer-events: none; z-index: 2; }
+  .agent.shifted { top: 26px; }
+  .agent .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .agent.working .dot { animation: agent-pulse 1.2s ease-in-out infinite; }
+  .agent.waiting { color: var(--warning); border-color: var(--warning); }
+  .agent.waiting .dot { background: var(--warning); }
+  .agent.done .dot { background: var(--success, #73c991); }
+  @keyframes agent-pulse { 50% { opacity: 0.3; } }
   .badge { position: absolute; right: 8px; top: 6px; font-size: 10px; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 3px; background: var(--warning); color: #000; pointer-events: none; }
   .pill { position: absolute; right: 12px; bottom: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
   .banner { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: var(--bg-elevated); border-top: 1px solid var(--border); color: var(--fg-muted); }

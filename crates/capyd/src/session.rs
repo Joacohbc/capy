@@ -3,9 +3,11 @@ use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use capy_proto::{DaemonMsg, SessionId, SessionInfo, SpawnSpec};
+use capy_proto::{AgentSpec, DaemonMsg, SessionId, SessionInfo, SpawnSpec};
+
+use crate::agents::{self, Tracker};
 use capy_term::{SelectionKind, Size, TermEvent, Terminal};
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
@@ -28,6 +30,7 @@ pub struct Session {
     dirty: AtomicBool,
     notified: AtomicBool,
     subscribers: Mutex<HashSet<ClientId>>,
+    tracker: Mutex<Tracker>,
 }
 
 impl Session {
@@ -71,6 +74,8 @@ impl Session {
             exit_code: None,
             alive: true,
             started_unix: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            agent: None,
+            agent_state: Default::default(),
         };
         let session = Arc::new(Session {
             id,
@@ -83,6 +88,7 @@ impl Session {
             dirty: AtomicBool::new(true),
             notified: AtomicBool::new(false),
             subscribers: Mutex::new(HashSet::new()),
+            tracker: Mutex::new(Tracker::default()),
         });
 
         let worker = session.clone();
@@ -106,6 +112,13 @@ impl Session {
                 term.take_events()
             };
             self.dirty.store(true, Ordering::Release);
+            {
+                let mut tracker = lock(&self.tracker);
+                tracker.on_output(Instant::now());
+                if agents::has_notification(&buf[..n]) {
+                    tracker.on_signal();
+                }
+            }
             self.handle_events(events, &hub);
             self.notify(&hub);
         }));
@@ -121,6 +134,9 @@ impl Session {
             info.exit_code = code;
         }
         self.dirty.store(true, Ordering::Release);
+        if lock(&self.tracker).on_exit() {
+            self.publish_agent(&hub);
+        }
         hub.send_to(&self.subscribers(), DaemonMsg::Exited { id: self.id, code });
     }
 
@@ -134,9 +150,46 @@ impl Session {
                     lock(&self.info).title = title.clone();
                     hub.send_to(&self.subscribers(), DaemonMsg::Title { id: self.id, title });
                 }
-                TermEvent::Bell => hub.send_to(&self.subscribers(), DaemonMsg::Bell { id: self.id }),
+                TermEvent::Bell => {
+                    lock(&self.tracker).on_signal();
+                    hub.send_to(&self.subscribers(), DaemonMsg::Bell { id: self.id })
+                }
             }
         }
+    }
+
+    /// Re-evaluates which agent runs in the foreground and its state; announces changes.
+    pub fn agent_tick(&self, specs: &[AgentSpec], hub: &Hub) {
+        if !lock(&self.info).alive {
+            return;
+        }
+        let pgid = lock(&self.master).process_group_leader();
+        let foreground = pgid.filter(|p| Some(*p as u32) != self.pid).and_then(agents::foreground_names);
+        let spec = foreground.as_deref().and_then(|names| agents::identify(names, specs));
+        let prompt_visible = spec.is_some_and(|s| {
+            if s.prompts.is_empty() {
+                return false;
+            }
+            let screen = lock(&self.term).screen_text();
+            s.prompts.iter().any(|p| screen.contains(p.as_str()))
+        });
+        let changed = lock(&self.tracker).tick(Instant::now(), spec.map(|s| s.name.as_str()), prompt_visible);
+        if changed {
+            self.publish_agent(hub);
+        }
+    }
+
+    fn publish_agent(&self, hub: &Hub) {
+        let (agent, state) = {
+            let tracker = lock(&self.tracker);
+            (tracker.agent.clone(), tracker.state)
+        };
+        {
+            let mut info = lock(&self.info);
+            info.agent = agent.clone();
+            info.agent_state = state;
+        }
+        hub.broadcast(DaemonMsg::Agent { id: self.id, agent, state });
     }
 
     pub fn info(&self) -> SessionInfo {
@@ -172,6 +225,7 @@ impl Session {
     }
 
     pub fn input(&self, bytes: &[u8]) -> std::io::Result<()> {
+        lock(&self.tracker).on_input(Instant::now());
         {
             let mut term = lock(&self.term);
             term.scroll_to_bottom();

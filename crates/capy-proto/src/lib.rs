@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Bumped on any incompatible change; the UI refuses to talk to a daemon with another value.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 pub type SessionId = u64;
@@ -32,6 +32,29 @@ pub enum SelectKind {
     Line,
 }
 
+/// Coding agent the daemon recognizes in a session's foreground process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSpec {
+    pub name: String,
+    /// Process names (`comm` or argv basenames) that identify the agent.
+    pub matches: Vec<String>,
+    /// Screen substrings meaning the agent waits for the user (permission prompts, etc.).
+    pub prompts: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentState {
+    /// No agent in the foreground.
+    #[default]
+    Idle,
+    /// The agent printed output in the last seconds.
+    Working,
+    /// The agent rang the bell, sent a notification, shows a prompt or went quiet.
+    Waiting,
+    /// The agent exited and the user has not typed since.
+    Done,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientMsg {
     Hello { version: u32, client: String },
@@ -50,6 +73,8 @@ pub enum ClientMsg {
     Kill { id: SessionId },
     /// Current working directory of the session's shell.
     Cwd { req: RequestId, id: SessionId },
+    /// Replaces the agents the daemon detects (defaults until a client sends this).
+    SetAgents { agents: Vec<AgentSpec> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +88,8 @@ pub struct SessionInfo {
     pub exit_code: Option<i32>,
     pub alive: bool,
     pub started_unix: u64,
+    pub agent: Option<String>,
+    pub agent_state: AgentState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +106,7 @@ pub enum DaemonMsg {
     Exited { id: SessionId, code: Option<i32> },
     Title { id: SessionId, title: Option<String> },
     Bell { id: SessionId },
+    Agent { id: SessionId, agent: Option<String>, state: AgentState },
 }
 
 pub fn write_msg<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {

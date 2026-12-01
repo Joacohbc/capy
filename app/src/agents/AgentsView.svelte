@@ -1,0 +1,39 @@
+<script>
+  let { entries, onSelect } = $props();
+
+  const LABELS = { working: "trabajando", waiting: "esperando", done: "terminó", idle: "inactivo" };
+  const ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
+  const sorted = $derived([...entries].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.label.localeCompare(b.label)));
+</script>
+
+<div class="agents">
+  {#each sorted as e (e.sessionId)}
+    <div class="row" role="button" tabindex="-1" title={e.cwd} onclick={() => onSelect(e)} onkeydown={() => {}}>
+      <span class="dot {e.state}"></span>
+      <div class="text">
+        <span class="name">{e.agent} <span class="state {e.state}">{LABELS[e.state] ?? e.state}</span></span>
+        <span class="meta">{e.space} › {e.label}</span>
+      </div>
+    </div>
+  {:else}
+    <p class="empty">Ningún agente detectado. Inicia <code>claude</code>, <code>codex</code>, <code>gemini</code>… en una terminal; agrega otros en <code>agents.json</code>.</p>
+  {/each}
+</div>
+
+<style>
+  .agents { flex: 1; min-height: 0; overflow-y: auto; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; cursor: pointer; }
+  .row:hover { background: var(--bg-hover); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--fg-muted); }
+  .dot.working { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .dot.waiting { background: var(--warning); }
+  .dot.done { background: var(--success, #73c991); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .name { font-weight: 600; }
+  .state { font-weight: normal; font-size: 11px; color: var(--fg-muted); }
+  .state.waiting { color: var(--warning); }
+  .meta { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
+  code { font-family: var(--font-mono); }
+</style>

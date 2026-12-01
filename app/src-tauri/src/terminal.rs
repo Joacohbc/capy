@@ -112,3 +112,22 @@ pub fn term_cwd(id: SessionId, daemon: Daemon) -> Result<Option<String>, String>
         other => Err(format!("unexpected reply: {other:?}")),
     }
 }
+
+#[tauri::command]
+pub fn agents_listen(events: Channel<Value>, daemon: Daemon) {
+    daemon.listen_agents(events);
+}
+
+#[tauri::command]
+pub fn agents_set(agents: Vec<capy_proto::AgentSpec>, daemon: Daemon) -> Result<(), String> {
+    daemon.set_agents(agents)
+}
+
+/// Desktop notification through the session bus; failures are ignored (no notification daemon).
+#[tauri::command]
+pub async fn notify_desktop(title: String, body: String) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = notify_rust::Notification::new().appname("capy").summary(&title).body(&body).icon("utilities-terminal").show();
+    })
+    .await;
+}

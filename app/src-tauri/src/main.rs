@@ -188,6 +188,9 @@ fn main() {
             terminal::term_select,
             terminal::term_selection_text,
             terminal::term_list,
+            terminal::agents_listen,
+            terminal::agents_set,
+            terminal::notify_desktop,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run capy");

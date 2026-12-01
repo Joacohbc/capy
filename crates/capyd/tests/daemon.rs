@@ -213,3 +213,46 @@ fn cwd_follows_the_shell() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn agents_are_detected_in_the_foreground_and_marked_done() {
+    let daemon = start_daemon(60);
+    let dir = std::env::temp_dir().join(format!("capyd-agent-{}", rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("fakeagent");
+    std::fs::write(&fake, "#!/bin/sh\nprintf 'thinking'\nsleep 2\nprintf '\\a'\nsleep 30\n").unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let mut c = Client::connect(&daemon.socket);
+    c.send(ClientMsg::SetAgents { agents: vec![capy_proto::AgentSpec { name: "fake".into(), matches: vec!["fakeagent".into()], prompts: vec![] }] });
+    let spec = SpawnSpec { cwd: None, argv: vec!["sh".into()], env: vec![], cols: 40, rows: 10 };
+    c.send(ClientMsg::Spawn { req: 1, spec });
+    let id = c.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    c.send(ClientMsg::Input { id, bytes: format!("{}\r", fake.display()).into_bytes() });
+    let mut seen = Vec::new();
+    let start = Instant::now();
+    while !seen.contains(&capy_proto::AgentState::Waiting) {
+        assert!(start.elapsed() < Duration::from_secs(8), "agent states seen: {seen:?}");
+        if let DaemonMsg::Agent { id: a, agent, state } = c.recv() {
+            assert_eq!(a, id);
+            assert_eq!(agent.as_deref(), Some("fake"));
+            seen.push(state);
+        }
+    }
+    c.send(ClientMsg::Input { id, bytes: vec![3] });
+    let state = c.recv_until(|m| match m {
+        DaemonMsg::Agent { state, .. } if state == capy_proto::AgentState::Done => Some(state),
+        _ => None,
+    });
+    assert_eq!(state, capy_proto::AgentState::Done);
+    c.send(ClientMsg::List { req: 5 });
+    let sessions = c.recv_until(|m| match m {
+        DaemonMsg::Sessions { req: 5, sessions } => Some(sessions),
+        _ => None,
+    });
+    assert_eq!(sessions[0].agent_state, capy_proto::AgentState::Done);
+    let _ = std::fs::remove_dir_all(dir);
+}

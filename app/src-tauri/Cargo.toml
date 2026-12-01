@@ -16,3 +16,4 @@ libc.workspace = true
 capy-proto = { path = "../../crates/capy-proto" }
 capy-core = { path = "../../crates/capy-core" }
 notify = "9"
+notify-rust = "4"

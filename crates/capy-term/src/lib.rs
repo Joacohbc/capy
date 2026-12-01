@@ -89,6 +89,19 @@ impl Terminal {
         self.parser.advance(&mut self.term, bytes);
     }
 
+    /// Text of the visible screen (ignoring scrollback position), one line per row.
+    pub fn screen_text(&self) -> String {
+        let grid = self.term.grid();
+        let mut out = String::new();
+        for line in 0..self.term.screen_lines() {
+            let row = &grid[Line(line as i32)];
+            let text: String = (0..self.term.columns()).map(|c| row[Column(c)].c).collect();
+            out.push_str(text.trim_end());
+            out.push('\n');
+        }
+        out
+    }
+
     pub fn take_events(&mut self) -> Vec<TermEvent> {
         std::mem::take(&mut *self.listener.events.lock().unwrap_or_else(|e| e.into_inner()))
     }
