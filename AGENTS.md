@@ -74,7 +74,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 
 - Put UI logic in `capyd` or make the daemon restart itself on a UI update.
 - Pass binary data (images, frames, note assets) as base64 or JSON over IPC.
-- Render raw HTML from user files (Markdown viewer escapes it) or let plugin URLs escape their folder.
+- Render raw HTML from user files beyond the Markdown viewer's `sanitizeHtml` allowlist, or let plugin URLs escape their folder.
 - Hardcode colors or user-facing strings.
 - Commit personal data, author machine paths, or references to private repositories: the repo is public.
 - Commit generated files: `app/public/icons/*` (except `antigravity.svg`, `capynote.svg`), `app/dist`, `bench/results/`, `devcontainer.config.json`, `.dc_*/`, `TODO.capynote`.
