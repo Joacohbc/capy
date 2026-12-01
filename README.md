@@ -1,4 +1,10 @@
-<p align="center"><img src="assets/capy.svg" width="96" alt="capy"></p>
+<p align="center">
+  <img src="assets/app-icons/onsen.svg" width="96" alt="capy (Onsen)">
+  &nbsp;
+  <img src="assets/app-icons/peek.svg" width="96" alt="capy (Asoma)">
+  &nbsp;
+  <img src="assets/app-icons/yuzu.svg" width="96" alt="capy (Yuzu)">
+</p>
 
 # capy
 
