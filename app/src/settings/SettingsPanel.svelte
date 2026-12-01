@@ -120,29 +120,30 @@
 
 <style>
   .settings { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); user-select: none; }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
   .title { font-weight: 600; font-size: 14px; }
-  .search { flex: 1; max-width: 420px; }
+  .search { flex: 1 1 160px; max-width: 420px; min-width: 0; }
   input, select, textarea { background: var(--bg-input, var(--bg-panel)); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font: inherit; outline: none; }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   .switch { display: flex; margin-left: auto; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
   .switch button { background: none; border: 0; color: var(--fg-muted); padding: 4px 12px; font: inherit; cursor: pointer; }
   .switch button.on { background: var(--bg-active); color: var(--fg); }
-  .body { flex: 1; min-height: 0; display: flex; }
+  .body { flex: 1; min-height: 0; display: flex; container-type: inline-size; }
+  @container (max-width: 640px) { nav { display: none; } .content { padding: 8px 12px 40px; } }
   nav { width: 170px; flex-shrink: 0; padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border); }
   nav button { background: none; border: 0; color: var(--fg-muted); text-align: left; padding: 5px 10px; border-radius: 4px; font: inherit; cursor: pointer; }
   nav button:hover { background: var(--bg-hover); color: var(--fg); }
   .content { flex: 1; min-width: 0; overflow-y: auto; padding: 8px 24px 40px; user-select: text; }
   h2 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--fg); }
-  .row { display: flex; align-items: center; gap: 24px; padding: 10px 12px; border-radius: 6px; border-left: 2px solid transparent; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 10px 12px; border-radius: 6px; border-left: 2px solid transparent; }
   .row:hover { background: var(--bg-hover); }
   .row.modified { border-left-color: var(--accent); }
-  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .text { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .text label, .text .label { font-weight: 500; }
   code { font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); }
   p { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
-  .control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .wide { width: 260px; }
+  .control { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; margin-left: auto; }
+  .wide { width: 260px; max-width: 100%; min-width: 0; }
   select { appearance: none; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%), linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%); background-position: right 13px center, right 8px center; background-size: 5px 5px; background-repeat: no-repeat; }
   select option { background: var(--bg-elevated); color: var(--fg); }
   input[type="number"] { appearance: textfield; }

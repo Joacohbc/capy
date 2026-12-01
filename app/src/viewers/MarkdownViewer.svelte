@@ -8,7 +8,7 @@
 
   const MAX_IMAGES = 50;
 
-  let { path, relativePath, onOpenText, onOpenPath, onNotice, onFocusRequest } = $props();
+  let { path, relativePath, controls = null, onOpenText, onOpenPath, onNotice, onFocusRequest } = $props();
 
   let html = $state("");
   let error = $state("");
@@ -79,9 +79,8 @@
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} info="vista previa">
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info="vista previa">
   {#snippet actions()}
-    <button onclick={() => onOpenText(path)}>Editar</button>
   {/snippet}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scroll" onclick={onClick}>

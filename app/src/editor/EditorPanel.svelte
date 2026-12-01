@@ -32,6 +32,7 @@
     onOpenInTerminal = () => {},
     onCompare = null,
     onPreview = null,
+    wrap = null,
     onOpenViewer = null,
     onOpenExternal = () => {},
   } = $props();
@@ -78,9 +79,15 @@
     return [
       EditorState.tabSize.of(tabSize),
       indentUnit.of(" ".repeat(tabSize)),
-      settings["editor.wordWrap"] ? EditorView.lineWrapping : [],
+      (wrap ?? settings["editor.wordWrap"]) ? EditorView.lineWrapping : [],
     ];
   }
+
+  const wrapRequest = $derived(wrap);
+  $effect(() => {
+    void wrapRequest;
+    untrack(() => view?.dispatch({ effects: optionsConf.reconfigure(options()) }));
+  });
 
   async function loadLanguage() {
     if (!meta.highlight) return;

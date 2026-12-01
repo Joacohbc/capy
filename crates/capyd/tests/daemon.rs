@@ -215,7 +215,7 @@ fn cwd_follows_the_shell() {
 }
 
 #[test]
-fn agents_are_detected_in_the_foreground_and_marked_done() {
+fn agents_are_detected_in_the_foreground_and_forgotten_when_they_leave() {
     let daemon = start_daemon(60);
     let dir = std::env::temp_dir().join(format!("capyd-agent-{}", rand_suffix()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -243,16 +243,16 @@ fn agents_are_detected_in_the_foreground_and_marked_done() {
         }
     }
     c.send(ClientMsg::Input { id, bytes: vec![3] });
-    let state = c.recv_until(|m| match m {
-        DaemonMsg::Agent { state, .. } if state == capy_proto::AgentState::Done => Some(state),
+    let agent = c.recv_until(|m| match m {
+        DaemonMsg::Agent { agent, .. } if agent.is_none() => Some(agent),
         _ => None,
     });
-    assert_eq!(state, capy_proto::AgentState::Done);
+    assert_eq!(agent, None);
     c.send(ClientMsg::List { req: 5 });
     let sessions = c.recv_until(|m| match m {
         DaemonMsg::Sessions { req: 5, sessions } => Some(sessions),
         _ => None,
     });
-    assert_eq!(sessions[0].agent_state, capy_proto::AgentState::Done);
+    assert_eq!((sessions[0].agent.clone(), sessions[0].agent_state), (None, capy_proto::AgentState::Idle));
     let _ = std::fs::remove_dir_all(dir);
 }

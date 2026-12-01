@@ -8,7 +8,7 @@
   const ROW = 24;
   const GUTTER = 52;
 
-  let { path, relativePath, onOpenText, onFocusRequest } = $props();
+  let { path, relativePath, controls = null, onOpenText, onFocusRequest } = $props();
 
   let table = $state.raw(null);
   let error = $state("");
@@ -42,9 +42,8 @@
   onDestroy(() => stopWatch?.());
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} info={table ? `${body.length} filas × ${table.columns} columnas${table.truncated ? ` (se muestran como máx. ${MAX_ROWS} × ${MAX_COLS})` : ""}` : ""}>
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={table ? `${body.length} filas × ${table.columns} columnas${table.truncated ? ` (se muestran como máx. ${MAX_ROWS} × ${MAX_COLS})` : ""}` : ""}>
   {#snippet actions()}
-    <button onclick={() => onOpenText(path)}>Editar como texto</button>
   {/snippet}
   {#if error}
     <p class="error">{error}</p>

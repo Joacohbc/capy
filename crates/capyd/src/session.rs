@@ -46,6 +46,14 @@ impl Session {
             }
             None => CommandBuilder::new_default_prog(),
         };
+        // capy may be launched from inside an agent session; its markers must not leak into the
+        // shells, or agents started there believe they are sub-sessions (e.g. Claude Code turns off
+        // transcript saving).
+        for (key, _) in std::env::vars_os() {
+            if key.to_str().is_some_and(is_inherited_agent_marker) {
+                cmd.env_remove(&key);
+            }
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "capy");
@@ -290,6 +298,26 @@ impl Session {
     pub fn kill(&self) {
         if lock(&self.info).alive {
             let _ = lock(&self.killer).kill();
+        }
+    }
+}
+
+/// Environment variables that identify a parent agent session rather than the user's shell.
+pub fn is_inherited_agent_marker(key: &str) -> bool {
+    key == "CLAUDECODE" || key == "AI_AGENT" || key.starts_with("CLAUDE_CODE_") || matches!(key, "CLAUDE_PID" | "CLAUDE_JOB_DIR" | "CLAUDE_EFFORT")
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::is_inherited_agent_marker;
+
+    #[test]
+    fn strips_parent_agent_markers_only() {
+        for key in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "AI_AGENT"] {
+            assert!(is_inherited_agent_marker(key), "{key}");
+        }
+        for key in ["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "PATH", "HOME"] {
+            assert!(!is_inherited_agent_marker(key), "{key}");
         }
     }
 }

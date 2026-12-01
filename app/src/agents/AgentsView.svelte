@@ -1,5 +1,5 @@
 <script>
-  let { entries, onSelect } = $props();
+  let { entries, iconFor = () => null, onSelect } = $props();
 
   const LABELS = { working: "trabajando", waiting: "esperando", done: "terminó", idle: "inactivo" };
   const ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
@@ -9,7 +9,10 @@
 <div class="agents">
   {#each sorted as e (e.sessionId)}
     <div class="row" role="button" tabindex="-1" title={e.cwd} onclick={() => onSelect(e)} onkeydown={() => {}}>
-      <span class="dot {e.state}"></span>
+      <span class="icon">
+        {#if iconFor(e.agent)}<img src={iconFor(e.agent)} alt="" width="18" height="18" />{/if}
+        <span class="dot {e.state}"></span>
+      </span>
       <div class="text">
         <span class="name">{e.agent} <span class="state {e.state}">{LABELS[e.state] ?? e.state}</span></span>
         <span class="meta">{e.space} › {e.label}</span>
@@ -24,7 +27,9 @@
   .agents { flex: 1; min-height: 0; overflow-y: auto; }
   .row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; cursor: pointer; }
   .row:hover { background: var(--bg-hover); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--fg-muted); }
+  .icon { position: relative; width: 18px; height: 18px; flex-shrink: 0; }
+  .icon img { display: block; }
+  .dot { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); box-shadow: 0 0 0 2px var(--bg-panel); }
   .dot.working { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
   .dot.waiting { background: var(--warning); }
   .dot.done { background: var(--success, #73c991); }

@@ -16,6 +16,8 @@
   import Sidebar from "./layout/Sidebar.svelte";
   import NavSidebar from "./layout/NavSidebar.svelte";
   import Icon from "./lib/Icon.svelte";
+  import PanelFrame from "./layout/PanelFrame.svelte";
+  import PanelControls from "./layout/PanelControls.svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Explorer from "./explorer/Explorer.svelte";
   import { loadIcons, setLightIcons } from "./icons/icons.js";
@@ -30,8 +32,8 @@
   import { changeCount } from "./git/model.js";
   import { compareTexts } from "./git/compare.js";
   import AgentsView from "./agents/AgentsView.svelte";
-  import { binaryViewer, viewerFor } from "./viewers/kinds.js";
-  import { mostUrgent, normalizeState, parseAgents, shouldNotify } from "./agents/agents.js";
+  import { binaryViewer, extensionOf, viewerFor } from "./viewers/kinds.js";
+  import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "./agents/agents.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -211,13 +213,17 @@
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[event.id] ?? 0, now })) return;
     lastNotified[event.id] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
-    invoke("notify_desktop", { title: `${event.agent} te espera`, body: place });
+    invoke("notify_desktop", { title: next === "done" ? `${event.agent} terminó` : `${event.agent} te espera`, body: place });
   }
+
+  let agentConfig = $state.raw(DEFAULT_AGENTS);
+  const agentIcon = (name) => agentIconUrl(agentConfig, name);
 
   async function loadAgents() {
     try {
       const text = await invoke("config_read", { name: "agents" });
-      if (text) await invoke("agents_set", { agents: parseAgents(JSON.parse(text)) });
+      agentConfig = text ? parseAgents(JSON.parse(text)) : DEFAULT_AGENTS;
+      if (text) await invoke("agents_set", { agents: toSpecs(agentConfig) });
     } catch (e) {
       notice = `agents.json inválido: ${e}`;
     }
@@ -252,6 +258,23 @@
     if (p.kind === "editor") stateCache.drop(p.id);
     setTab((t) => ({ ...t, tree: replacePanel(t.tree, panelId, next), focus: next.id }));
   }
+
+  /** Splits next to a panel with a new terminal in that panel's folder. */
+  function splitBeside(p, dir) {
+    const cwd = p.kind === "terminal" ? (p.state.cwd ?? space.cwd) : p.state.path ? p.state.path.slice(0, p.state.path.lastIndexOf("/")) || space.cwd : space.cwd;
+    const focused = W.updateTab(latestWs, (t) => ({ ...t, focus: p.id, zoom: false }));
+    setWs(W.splitFocused(focused, W.terminalPanel(cwd), dir));
+  }
+
+  async function previewInPlace(p) {
+    if (dirtyPanels[p.id]) await editorRefs[p.id]?.saveNow();
+    if (dirtyPanels[p.id]) return;
+    reopenAs(p.id, viewerFor(p.state.path));
+  }
+
+  const hasRaw = (p) => VIEWER_KINDS.includes(p.kind) && p.kind !== "pdf" && (p.kind !== "image" || extensionOf(p.state.path) === "svg");
+  const homeShort = (path) => (path && home !== "/" && path.startsWith(home) ? "~" + path.slice(home.length) : path ?? "");
+  const dirOf = (path) => relativeTo(space.cwd, path.slice(0, path.lastIndexOf("/")) || "/");
 
   function forgetEditor(p) {
     if (p.kind === "diff") compareTexts.delete(p.id);
@@ -717,6 +740,19 @@
 
 <svelte:window onkeydowncapture={onKeyDown} onkeyup={onKeyUp} />
 
+{#snippet paneControls(p)}
+  <PanelControls
+    preview={p.kind === "editor" && viewerFor(p.state.path) ? () => previewInPlace(p) : null}
+    raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
+    wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
+    zoomed={tab.zoom && tab.focus === p.id}
+    onZoom={() => setTab((t) => ({ ...t, focus: p.id, zoom: !(t.zoom && t.focus === p.id) }))}
+    onSplitRight={() => splitBeside(p, "row")}
+    onSplitDown={() => splitBeside(p, "column")}
+    onClose={() => closePanel(p.id)}
+  />
+{/snippet}
+
 <div class="window">
   {#if ws}
     {#if ui.nav.open}
@@ -741,7 +777,7 @@
         spacesHeight={ui.nav.spacesHeight ?? null}
         onSpacesResize={(spacesHeight) => saveUi({ ...ui, nav: { ...ui.nav, spacesHeight } })}
       >
-        {#snippet agents()}<AgentsView entries={agentEntries} onSelect={selectAgent} />{/snippet}
+        {#snippet agents()}<AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} />{/snippet}
       </NavSidebar>
     {/if}
     <div class="column">
@@ -749,7 +785,12 @@
       tabs={space.tabs}
       activeTab={tab.id}
       {labelFor}
-      agentOf={(t) => mostUrgent(panels(t.tree).map((p) => agentOfPanel(p)?.state))}
+      agentOf={(t) => {
+        const found = panels(t.tree).map((p) => agentOfPanel(p)).filter(Boolean);
+        const state = mostUrgent(found.map((a) => a.state));
+        const top = found.find((a) => a.state === state);
+        return top ? { state, name: top.agent, icon: agentIcon(top.agent) } : null;
+      }}
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
@@ -798,22 +839,42 @@
         <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} onRatio={(tree) => setTab((t) => ({ ...t, tree }))}>
           {#snippet panel(p)}
             {#if p.kind === "terminal"}
+              {@const a = agentOfPanel(p)}
+              <PanelFrame
+                title={a ? a.agent : (titles[p.id] ?? "").replace(/^[^@\s]+@[^:\s]+:\s*/, "") || "terminal"}
+                subtitle={homeShort(p.state.cwd ?? space.cwd)}
+                iconName={a ? null : "terminal"}
+                agentIcon={a ? agentIcon(a.agent) : null}
+                focused={p.id === tab.focus}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
               <TerminalPanel
                 sessionId={p.state.sessionId ?? null}
                 cwd={p.state.cwd ?? space.cwd}
                 run={p.state.run ?? null}
                 keepOpen={p.state.keepOpen ?? true}
+                closeOnExit={!p.state.run && !p.state.ran}
                 focused={p.id === tab.focus}
                 {focusTick}
                 {themeTick}
                 passthrough={passthrough}
                 agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null })}
+                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, ran: p.state.ran || !!p.state.run })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
                 onClosed={() => closePanel(p.id)}
               />
+              </PanelFrame>
             {:else if p.kind === "editor"}
+              <PanelFrame
+                title="{fileName(p.state.path)}{dirtyPanels[p.id] ? ' ●' : ''}"
+                subtitle={dirOf(p.state.path)}
+                iconFile={fileName(p.state.path)}
+                focused={p.id === tab.focus}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
               {#await loadEditor() then { default: EditorPanel }}
               <EditorPanel
                 bind:this={editorRefs[p.id]}
@@ -833,10 +894,12 @@
                 onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
                 onCompare={compareEditor}
                 onPreview={viewerFor(p.state.path) ? () => openFile(p.state.path, null, { split: true }) : null}
+                wrap={p.state.wrap ?? null}
                 onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
                 onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
               />
               {/await}
+              </PanelFrame>
             {:else if VIEWER_KINDS.includes(p.kind)}
               {#await loadViewer(p.kind) then { default: Viewer }}
               <Viewer
@@ -847,7 +910,9 @@
                 onOpenPath={(path) => openFile(path)}
                 onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
                 onNotice={(text) => (notice = text)}
-              />
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
+              </Viewer>
               {/await}
             {:else if p.kind === "diff"}
               {#await loadDiff() then { default: DiffPanel }}
@@ -870,10 +935,14 @@
                 onConfirm={askConfirm}
                 onNotice={(text) => (notice = text)}
                 onInline={(inline) => patchPanelState(p.id, { inline })}
-              />
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
+              </DiffPanel>
               {/key}
               {/await}
             {:else if p.kind === "settings"}
+              <PanelFrame title="Ajustes" iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
               {#await loadSettingsPanel() then { default: SettingsPanel }}
               <SettingsPanel
                 {settings}
@@ -882,6 +951,7 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
               />
               {/await}
+              </PanelFrame>
             {/if}
           {/snippet}
         </LayoutView>

@@ -23,6 +23,7 @@
     argv = null,
     run = null,
     keepOpen = true,
+    closeOnExit = false,
     focused = true,
     focusTick = 0,
     themeTick = 0,
@@ -71,7 +72,12 @@
     switch (event.kind) {
       case "dirty": return schedulePull();
       case "title": return onTitle(event.title);
-      case "exited": status = "exited"; exitCode = event.code; return schedulePull();
+      case "exited":
+        status = "exited";
+        exitCode = event.code;
+        // A shell the user left with `exit` closes like in any terminal; failures stay visible.
+        if (closeOnExit && event.code === 0) return close();
+        return schedulePull();
       case "disconnected": status = "disconnected"; return;
       case "reconnected": status = "running"; forceFull = true; return schedulePull();
       case "gone": status = "gone"; return;

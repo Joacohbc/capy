@@ -19,7 +19,10 @@
         onmousedown={(e) => { if (e.button === 1) { e.preventDefault(); onCloseTab(t.id); } else if (e.button === 0) onSelectTab(t.id); }}
       >
         {#if i < 9}<span class="index">{i + 1}</span>{/if}
-        {#if agentOf(t)}<span class="agent {agentOf(t)}" title="Agente {agentOf(t)}"></span>{/if}
+        {#if agentOf(t)}
+          {@const a = agentOf(t)}
+          <span class="agent {a.state}" title="{a.name}: {a.state}"><img src={a.icon} alt="" width="14" height="14" /><span class="state"></span></span>
+        {/if}
         <span class="label">{labelFor(t)}</span>
         <button class="close" aria-label="Cerrar pestaña" onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(t.id)}><Icon name="close" size={12} /></button>
       </div>
@@ -48,9 +51,12 @@
   .tab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; max-width: 220px; min-width: 0; border-right: 1px solid var(--border); color: var(--fg-muted); cursor: default; }
   .tab.active { background: var(--bg); color: var(--fg); box-shadow: inset 0 2px 0 var(--accent); }
   .index { font-size: 10px; color: var(--fg-muted); }
-  .agent { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--accent); }
-  .agent.waiting { background: var(--warning); }
-  .agent.done { background: var(--success, #73c991); }
+  .agent { position: relative; display: grid; place-items: center; flex-shrink: 0; }
+  .agent img { display: block; }
+  .agent .state { position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg-panel); }
+  .agent.waiting .state { background: var(--warning); }
+  .agent.done .state { background: var(--success, #73c991); }
+  .agent.idle .state { display: none; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .close { display: grid; place-items: center; flex-shrink: 0; background: none; border: 0; width: 18px; height: 18px; border-radius: 3px; padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }
   .tab:hover .close, .tab.active .close { visibility: visible; }

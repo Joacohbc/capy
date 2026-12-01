@@ -1,20 +1,35 @@
 // Agent configuration (agents.json) and the notification policy for agent state changes.
 
 export const DEFAULT_AGENTS = [
-  { name: "claude", matches: ["claude"], prompts: ["Do you want to proceed?", "Do you want to make this edit"] },
-  { name: "codex", matches: ["codex"], prompts: [] },
-  { name: "agy", matches: ["agy", "antigravity"], prompts: [] },
-  { name: "gemini", matches: ["gemini"], prompts: [] },
-  { name: "opencode", matches: ["opencode"], prompts: [] },
-  { name: "aider", matches: ["aider"], prompts: [] },
+  { name: "claude", matches: ["claude"], prompts: ["Do you want to proceed?", "Do you want to make this edit"], icon: "claude" },
+  { name: "codex", matches: ["codex"], prompts: [], icon: "robot" },
+  { name: "agy", matches: ["agy", "antigravity"], prompts: [], icon: "google" },
+  { name: "gemini", matches: ["gemini"], prompts: [], icon: "gemini-ai" },
+  { name: "opencode", matches: ["opencode"], prompts: [], icon: "opencode" },
+  { name: "copilot", matches: ["copilot"], prompts: [], icon: "copilot" },
+  { name: "cursor", matches: ["cursor-agent"], prompts: [], icon: "cursor" },
+  { name: "cline", matches: ["cline"], prompts: [], icon: "cline" },
+  { name: "aider", matches: ["aider"], prompts: [], icon: "robot" },
 ];
+
+const ICON_NAME = /^[a-z0-9][a-z0-9_-]*$/;
+export const FALLBACK_AGENT_ICON = "robot";
+
+/** Icon URL for an agent: its `icon` (a Material Icon Theme name) or the generic robot. */
+export function agentIconUrl(agents, name) {
+  const icon = agents.find((a) => a.name === name)?.icon;
+  return `/icons/${icon && ICON_NAME.test(icon) ? icon : FALLBACK_AGENT_ICON}.svg`;
+}
+
+/** The daemon only needs detection data; UI-only fields stay out of the protocol. */
+export const toSpecs = (agents) => agents.map(({ name, matches, prompts }) => ({ name, matches, prompts }));
 
 export const NOTIFY_INTERVAL_MS = 30_000;
 
 const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
 
 /**
- * `agents.json` extends the defaults: `{ "agents": [{ "name", "matches"?, "prompts"? }] }` (or the
+ * `agents.json` extends the defaults: `{ "agents": [{ "name", "matches"?, "prompts"?, "icon"? }] }` (or the
  * bare array). An entry with a default's name replaces it; `"disabled": true` removes it.
  */
 export function parseAgents(json) {
@@ -24,16 +39,17 @@ export function parseAgents(json) {
     if (typeof entry?.name !== "string" || !entry.name) continue;
     if (entry.disabled) { byName.delete(entry.name); continue; }
     const matches = strings(entry.matches);
-    byName.set(entry.name, { name: entry.name, matches: matches.length ? matches : [entry.name], prompts: strings(entry.prompts) });
+    const icon = typeof entry.icon === "string" && ICON_NAME.test(entry.icon) ? entry.icon : byName.get(entry.name)?.icon;
+    byName.set(entry.name, { name: entry.name, matches: matches.length ? matches : [entry.name], prompts: strings(entry.prompts), icon });
   }
   return [...byName.values()];
 }
 
 export const normalizeState = (state) => String(state ?? "Idle").toLowerCase();
 
-/** Notify when an agent starts waiting while its panel is hidden or the window is unfocused. */
+/** Notify when an agent starts waiting or finishes its turn while out of sight. */
 export function shouldNotify({ prev, next, visible, focused, lastAt = 0, now }) {
-  if (next !== "waiting" || prev === "waiting") return false;
+  if ((next !== "waiting" && next !== "done") || prev === next) return false;
   if (visible && focused) return false;
   return now - lastAt >= NOTIFY_INTERVAL_MS;
 }

@@ -4,7 +4,7 @@
   import { listen } from "@tauri-apps/api/event";
   import ViewerShell from "./ViewerShell.svelte";
 
-  let { path, relativePath, onOpenExternal, onFocusRequest } = $props();
+  let { path, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
 
   let canvas;
   let stage;
@@ -92,7 +92,7 @@
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} info={pages ? `página ${page} de ${pages}` : ""}>
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={pages ? `página ${page} de ${pages}` : ""}>
   {#snippet actions()}
     <button disabled={page <= 1} onclick={() => go(-1)}>◀</button>
     <button disabled={page >= pages} onclick={() => go(1)}>▶</button>

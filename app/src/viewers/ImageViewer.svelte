@@ -5,7 +5,7 @@
   import ViewerShell from "./ViewerShell.svelte";
   import { extensionOf, MIME } from "./kinds.js";
 
-  let { path, relativePath, onOpenText, onOpenExternal, onFocusRequest } = $props();
+  let { path, relativePath, controls = null, onOpenText, onOpenExternal, onFocusRequest } = $props();
 
   let url = $state(null);
   let error = $state("");
@@ -46,11 +46,10 @@
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} info={size ? `${size.w} × ${size.h} px · ${(bytes / 1024).toFixed(0)} KB${fit ? "" : ` · ${Math.round(zoom * 100)}%`}` : ""}>
+<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={size ? `${size.w} × ${size.h} px · ${(bytes / 1024).toFixed(0)} KB${fit ? "" : ` · ${Math.round(zoom * 100)}%`}` : ""}>
   {#snippet actions()}
     <button class:on={fit} onclick={() => (fit = true)}>Ajustar</button>
     <button class:on={!fit && zoom === 1} onclick={() => { fit = false; zoom = 1; }}>100%</button>
-    {#if extensionOf(path) === "svg"}<button onclick={() => onOpenText(path)}>Ver código</button>{/if}
     <button onclick={() => onOpenExternal(path)}>Abrir con…</button>
   {/snippet}
   <div class="stage" class:fit onwheel={onWheel}>

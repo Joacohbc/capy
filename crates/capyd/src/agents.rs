@@ -51,6 +51,12 @@ pub fn foreground_names(pgid: i32) -> Option<Vec<String>> {
     Some(process_names(&comm, &cmdline))
 }
 
+/// Agent state for one terminal, following the agent's turn:
+/// - `Working`: the agent is printing (beyond the echo of the user's keystrokes).
+/// - `Waiting`: it asks for something (bell, OSC 9/777 or one of its prompts on screen).
+/// - `Done`: it went quiet after working on something the user gave it; stays until the user types.
+/// - `Idle`: running but nothing to report (just started, or the user already looked).
+/// When the agent leaves the foreground or the terminal exits, the agent is forgotten.
 #[derive(Debug, Clone)]
 pub struct Tracker {
     pub agent: Option<String>,
@@ -59,11 +65,13 @@ pub struct Tracker {
     last_input: Option<Instant>,
     /// Bell or OSC 9/777 since the user last typed.
     signal: bool,
+    /// The user typed to the agent since its last finished turn, so going quiet means "done".
+    tasked: bool,
 }
 
 impl Default for Tracker {
     fn default() -> Self {
-        Self { agent: None, state: AgentState::Idle, last_output: None, last_input: None, signal: false }
+        Self { agent: None, state: AgentState::Idle, last_output: None, last_input: None, signal: false, tasked: false }
     }
 }
 
@@ -78,9 +86,11 @@ impl Tracker {
     pub fn on_input(&mut self, now: Instant) {
         self.last_input = Some(now);
         self.signal = false;
-        if self.state == AgentState::Done {
-            self.agent = None;
-            self.state = AgentState::Idle;
+        if self.agent.is_some() {
+            self.tasked = true;
+            if matches!(self.state, AgentState::Done | AgentState::Waiting) {
+                self.state = AgentState::Idle;
+            }
         }
     }
 
@@ -92,34 +102,42 @@ impl Tracker {
     /// shows one of its prompts. Returns true when agent or state changed.
     pub fn tick(&mut self, now: Instant, detected: Option<&str>, prompt_visible: bool) -> bool {
         let before = (self.agent.clone(), self.state);
-        match detected {
-            Some(name) => {
-                if self.agent.as_deref() != Some(name) {
-                    self.signal = false;
-                }
-                self.agent = Some(name.to_string());
-                let active = self.last_output.is_some_and(|t| now.duration_since(t) < ACTIVE_WINDOW);
-                self.state = if self.signal || prompt_visible {
-                    AgentState::Waiting
-                } else if active {
-                    AgentState::Working
-                } else {
-                    AgentState::Waiting
-                };
-            }
-            None if self.agent.is_some() && self.state != AgentState::Done => self.state = AgentState::Done,
-            None => {}
+        let Some(name) = detected else {
+            self.forget();
+            return before != (self.agent.clone(), self.state);
+        };
+        if self.agent.as_deref() != Some(name) {
+            self.forget();
+            self.agent = Some(name.to_string());
         }
+        let active = self.last_output.is_some_and(|t| now.duration_since(t) < ACTIVE_WINDOW);
+        self.state = if self.signal || prompt_visible {
+            AgentState::Waiting
+        } else if active {
+            AgentState::Working
+        } else if self.state == AgentState::Working && self.tasked {
+            self.tasked = false;
+            AgentState::Done
+        } else if self.state == AgentState::Working {
+            AgentState::Idle
+        } else {
+            self.state
+        };
         before != (self.agent.clone(), self.state)
     }
 
-    /// The session's process exited: a running agent counts as done.
+    /// The session's process exited: whatever agent ran there is gone.
     pub fn on_exit(&mut self) -> bool {
-        if self.agent.is_some() && self.state != AgentState::Done {
-            self.state = AgentState::Done;
-            return true;
-        }
-        false
+        let had = self.agent.is_some();
+        self.forget();
+        had
+    }
+
+    fn forget(&mut self) {
+        self.agent = None;
+        self.state = AgentState::Idle;
+        self.signal = false;
+        self.tasked = false;
     }
 }
 
@@ -144,50 +162,51 @@ mod tests {
     }
 
     #[test]
-    fn working_waiting_done_idle() {
+    fn follows_the_agent_turn() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut t = Tracker::default();
         assert!(!t.tick(at(0), None, false));
         assert_eq!(t.state, AgentState::Idle);
 
-        t.on_input(at(0));
         t.on_output(at(100));
-        assert!(t.tick(at(1000), Some("claude"), false));
-        assert_eq!(t.state, AgentState::Waiting, "keystroke echo is not work");
+        assert!(t.tick(at(500), Some("claude"), false));
+        assert_eq!(t.state, AgentState::Working, "startup banner");
+        t.tick(at(4000), Some("claude"), false);
+        assert_eq!(t.state, AgentState::Idle, "quiet after startup is not a finished task");
 
-        t.on_output(at(1500));
-        t.tick(at(2000), Some("claude"), false);
-        assert_eq!(t.state, AgentState::Working);
-
-        t.tick(at(5000), Some("claude"), false);
-        assert_eq!(t.state, AgentState::Waiting, "quiet agents wait for the user");
-
-        t.on_output(at(5500));
-        t.on_signal();
+        t.on_input(at(5000));
+        t.on_output(at(5100));
+        t.tick(at(5200), Some("claude"), false);
+        assert_eq!(t.state, AgentState::Idle, "keystroke echo is not work");
+        t.on_output(at(5600));
         t.tick(at(6000), Some("claude"), false);
-        assert_eq!(t.state, AgentState::Waiting, "bell wins over recent output");
+        assert_eq!(t.state, AgentState::Working);
+        assert!(t.tick(at(9000), Some("claude"), false));
+        assert_eq!(t.state, AgentState::Done, "quiet after a task means the turn finished");
+        assert!(!t.tick(at(12000), Some("claude"), false), "done is stable while quiet");
 
-        t.on_input(at(6100));
-        t.on_output(at(7000));
-        t.tick(at(7100), Some("claude"), true);
+        t.on_input(at(13000));
+        assert_eq!(t.state, AgentState::Idle, "typing acknowledges done");
+        t.on_output(at(13500));
+        t.on_signal();
+        t.tick(at(13600), Some("claude"), false);
+        assert_eq!(t.state, AgentState::Waiting, "bell wins over recent output");
+        t.on_input(at(14000));
+        t.tick(at(14100), Some("claude"), true);
         assert_eq!(t.state, AgentState::Waiting, "a visible prompt means waiting");
 
-        assert!(t.tick(at(8000), None, false));
-        assert_eq!((t.agent.as_deref(), t.state), (Some("claude"), AgentState::Done));
-        assert!(!t.tick(at(9000), None, false), "done is stable");
-
-        t.on_input(at(9500));
-        assert_eq!((t.agent.as_deref(), t.state), (None, AgentState::Idle));
+        assert!(t.tick(at(15000), None, false));
+        assert_eq!((t.agent.as_deref(), t.state), (None, AgentState::Idle), "agent left the foreground");
     }
 
     #[test]
-    fn exit_marks_running_agents_done_and_osc_notifications_are_found() {
+    fn exit_forgets_the_agent_and_osc_notifications_are_found() {
         let mut t = Tracker::default();
         assert!(!t.on_exit());
         t.tick(Instant::now(), Some("codex"), false);
         assert!(t.on_exit());
-        assert_eq!(t.state, AgentState::Done);
+        assert_eq!((t.agent.as_deref(), t.state), (None, AgentState::Idle));
         assert!(has_notification(b"abc\x1b]9;done\x07"));
         assert!(has_notification(b"\x1b]777;notify;t;b\x07"));
         assert!(!has_notification(b"\x1b]0;title\x07"));

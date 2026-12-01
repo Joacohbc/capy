@@ -28,6 +28,7 @@
     onConfirm,
     onNotice = () => {},
     onInline = () => {},
+    controls = null,
   } = $props();
 
   let host;
@@ -202,6 +203,7 @@
     {/if}
     <button title={inline ? "Lado a lado" : "En línea"} onclick={() => { onInline(!inline); }}><Icon name={inline ? "split" : "lines"} size={14} /></button>
     <button title="Abrir archivo" onclick={() => onOpenFile(compare ? path : `${root}/${path}`)}><Icon name="external" size={14} /></button>
+    {#if controls}{@render controls()}{/if}
   </header>
   {#if error}
     <p class="message">{error}</p>
