@@ -30,7 +30,19 @@ Código en `app/src-tauri/src/update.rs`.
 
 ## 4. Instalación
 
-`install.sh` baja el último release (o `CAPY_VERSION`), verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` (o `CAPY_BIN_DIR`), crea la entrada de menú y los íconos en `~/.local/share/icons/hicolor/`. Avisa si falta `libwebkit2gtk-4.1`. Volver a correrlo actualiza; un `capyd` en marcha sigue con la versión vieja hasta reiniciarse.
+`install.sh` baja el último release (o `CAPY_VERSION`), verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` (o `CAPY_BIN_DIR`), crea la entrada de menú, los íconos en `~/.local/share/icons/hicolor/` y copia `uninstall.sh` a `~/.local/share/capy/`. Volver a correrlo actualiza; un `capyd` en marcha sigue con la versión vieja hasta reiniciarse.
+
+**Dependencias** (D28). El script nunca corre `sudo`: imprime el comando de apt, dnf o pacman según `/etc/os-release`. `--check` solo informa y sale con error si falta algo necesario.
+
+| Grupo | Cómo se revisa | Si falta |
+| --- | --- | --- |
+| Necesarias | `tar`, `sha256sum`, `curl` o `gh`; las librerías con `ldd` sobre el `capy` descargado (sin `ldd`: `ldconfig -p` contra `CORE_LIBS`) | Corta **antes** de reemplazar nada. `CAPY_SKIP_DEPS=1` instala igual |
+| Recomendadas (`RECOMMENDED`) | `command -v`: `git`, `curl` (el updater lo usa aunque se haya instalado con `gh`), `xdg-open`, `fc-list` | Avisa al final |
+| Opcionales (`OPTIONAL`) | `command -v`: los `exec:<programa>` de los plugins incluidos, `gh`, `code` | Avisa al final |
+
+`app/src/plugins/plugins.test.js` falla si un plugin incluido declara un `exec:<programa>` que no está en `OPTIONAL`.
+
+**Desinstalar.** `uninstall.sh [--stop] [--purge] [--dry-run]` borra `capy`, `capyd`, `capy.desktop`, los `capy.png`/`capy.svg` de `hicolor` y `~/.local/share/capy/`. Antes de borrar comprueba que `capyd --protocol-version` responda (no borra un `capyd` ajeno). Si `capy` o `capyd` están corriendo, corta salvo `--stop`. `--purge` también borra `~/.config/capy`, `~/.local/state/capy` (avisa cuántos backups de buffers sin guardar descarta), la carpeta de sockets y los perfiles temporales `capy-web-clean-*`. CI empaqueta `uninstall.sh` en el tar y verifica la sintaxis de ambos scripts con `sh -n`.
 
 ## 5. Una sola ventana enfocable
 

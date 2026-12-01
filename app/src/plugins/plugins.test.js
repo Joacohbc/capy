@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
 import { shellQuote } from "@/plugins/host.js";
@@ -34,5 +36,20 @@ describe("docker parsing", () => {
     expect(perMachine[0].cpu).toBe(12.5 / 4);
     expect(parsePorts("0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp, 5432/tcp")).toEqual(["18080→8080"]);
     expect(parseLabels("a=1,b=x=y")).toEqual({ a: "1", b: "x=y" });
+  });
+});
+
+describe("install.sh", () => {
+  const ROOT = join(import.meta.dirname, "../../..");
+  const optional = readFileSync(join(ROOT, "install.sh"), "utf8").match(/^OPTIONAL="([^"]*)"/m)[1];
+  const listed = optional.split("\n").map((line) => line.split("|")[0]);
+
+  it("lists every program a built-in plugin may exec as an optional dependency", () => {
+    const programs = readdirSync(join(ROOT, "plugins")).flatMap((id) => {
+      const manifest = JSON.parse(readFileSync(join(ROOT, "plugins", id, "plugin.json"), "utf8"));
+      return (manifest.permissions ?? []).filter((p) => p.startsWith("exec:")).map((p) => p.slice(5));
+    });
+    expect(programs.length).toBeGreaterThan(0);
+    expect(listed).toEqual(expect.arrayContaining(programs));
   });
 });

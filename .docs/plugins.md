@@ -29,7 +29,7 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 
 | Permiso | Habilita | Dónde se verifica |
 | --- | --- | --- |
-| `exec:<programa>` | `capy.exec(argv)` cuando el basename de `argv[0]` es `<programa>` | Rust, `plugin_exec` |
+| `exec:<programa>` | `capy.exec(argv)` cuando el basename de `argv[0]` es `<programa>`. En un plugin incluido, `<programa>` va también en `OPTIONAL` de `install.sh` | Rust, `plugin_exec` |
 | `system` | `capy.system.snapshot()`, `capy.system.ports()` e íconos de programas | Rust, `sys_snapshot` / `sys_ports` |
 | `terminal` | `capy.terminal.open({ argv, cwd, name })` | JS, `host.js` |
 

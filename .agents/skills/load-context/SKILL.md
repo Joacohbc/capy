@@ -26,7 +26,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Visual style, tokens, fonts, icons (`app/src/theme.css`, `app/src/lib/Icon.svelte`, `app/scripts/icons.mjs`, `assets/`) | `.docs/design.md`, `.docs/third-party.md` §1–§2 | D14, D15, D26 | — |
 | UI text and languages (`app/src/lib/i18n.js`, `locales/en.js`) | `.docs/i18n.md` | D25 | — |
 | Themes (`crates/capy-core/src/theme.rs`, `app/src/lib/vscode-theme.js`, `app/src/editor/highlight.js`) | `.docs/design.md` §1, `.docs/third-party.md` §4 | D15, D26 | — |
-| Self-update, focus, app icon, installer (`app/src-tauri/src/{update,focus,app_icon}.rs`, `install.sh`, `.github/`) | `.docs/releases.md` | D27 | `run-local` |
+| Self-update, focus, app icon, installer (`app/src-tauri/src/{update,focus,app_icon}.rs`, `install.sh`, `uninstall.sh`, `.github/`) | `.docs/releases.md` | D27, D28 | `run-local` |
 | Web launcher (`app/src-tauri/src/web.rs`, `app/src/lib/WebLauncher.svelte`) | `.docs/context.md` | — | `add-tauri-command` |
 | Bench and performance (`bench/`, `app/src/lib/bench.js`) | `.docs/testing.md` §3, `.docs/product.md` §4 | D17 | `run-local` |
 | Dependencies and copied code (`app/package.json`, `Cargo.toml`, `assets/fonts/`) | `.docs/third-party.md` | — | — |

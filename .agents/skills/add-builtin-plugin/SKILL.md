@@ -12,6 +12,7 @@ description: Create or change a built-in capy plugin under plugins/ (sidebar sec
 1. **Folder** `plugins/<id>/` where `<id>` matches `[a-z0-9-]{1,64}` and equals the manifest `id` (otherwise it is ignored).
 2. **`plugin.json`:** `id`, `name`, `version`, `main` (`index.js`), `order` (lower = higher in the sidebar; existing ones use 10–40), `permissions`, `contributes.sidebar[{ id, title }]`.
    - Declare the minimum: `exec:<program>` per external binary, `system` for `/proc` samples and app icons, `terminal` to open terminals. Rust rejects undeclared `exec` and `system` calls.
+   - Every new `exec:<program>` goes into `OPTIONAL` in `install.sh` with what it is for, so the installer warns when it is missing (`app/src/plugins/plugins.test.js` checks it).
 3. **`index.js`:** `export function mount(section, el, capy)` returning a cleanup function.
    - Build DOM with `capy.kit` (`h`, `render`, `row`, `meter`, `chip`, `tabs`, `sparkline`…); styles come from `kit.css` tokens.
    - Polling only with `capy.every(ms, fn)` (paused while hidden, cleared on unmount). Never raw `setInterval`.

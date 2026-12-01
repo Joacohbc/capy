@@ -2,10 +2,15 @@
 # Installs (or updates) capy from the GitHub releases:
 #
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --check
 #
+# --check only reports dependencies. A missing system library stops the install before anything
+# is replaced (CAPY_SKIP_DEPS=1 installs anyway); recommended and optional programs only warn.
+# The script never runs sudo: it prints the command that installs what is missing.
 # A private fork can authenticate with a logged-in `gh` or GITHUB_TOKEN.
 #
-# Environment: CAPY_VERSION (e.g. v0.2.0; default latest), CAPY_BIN_DIR (default ~/.local/bin).
+# Environment: CAPY_VERSION (e.g. v0.2.0; default latest), CAPY_BIN_DIR (default ~/.local/bin),
+# CAPY_SKIP_DEPS=1. Remove capy with uninstall.sh (copied to ~/.local/share/capy/).
 set -eu
 
 REPO="Joacohbc/capy"
@@ -13,14 +18,131 @@ BIN_DIR="${CAPY_BIN_DIR:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 VERSION="${CAPY_VERSION:-latest}"
 
+# Libraries capy cannot start without; the WebKitGTK package pulls in all of them.
+CORE_LIBS="libwebkit2gtk-4.1.so.0 libjavascriptcoregtk-4.1.so.0 libgtk-3.so.0 libsoup-3.0.so.0"
+
+# program|package|what stops working without it
+RECOMMENDED="git|git|git client and note history
+curl|curl|automatic updates
+xdg-open|xdg-utils|opening links and files
+fc-list|fontconfig|font list in Settings"
+
+# program|what uses it. Every exec:<program> permission of a built-in plugin is listed here
+# (app/src/plugins/plugins.test.js checks it).
+OPTIONAL="docker|Docker plugin
+node|AI Usage plugin
+gh|checking out pull requests
+code|Open in VS Code"
+
 say() { printf 'capy: %s\n' "$*"; }
 die() { printf 'capy: error: %s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
+CHECK_ONLY=0
+case "${1:-}" in
+  --check) CHECK_ONLY=1 ;;
+  "") ;;
+  *) die "unknown option $1 (use --check)" ;;
+esac
+
+# apt, dnf, pacman or empty, from /etc/os-release.
+package_manager() {
+  ids=$( (. /etc/os-release 2>/dev/null && echo "${ID:-} ${ID_LIKE:-}") || true)
+  case " $ids " in
+    *" debian "* | *" ubuntu "*) echo apt ;;
+    *" fedora "* | *" rhel "*) echo dnf ;;
+    *" arch "*) echo pacman ;;
+  esac
+}
+
+install_hint() {
+  case "$(package_manager)" in
+    apt) echo "sudo apt install $*" ;;
+    dnf) echo "sudo dnf install $*" ;;
+    pacman) echo "sudo pacman -S $*" ;;
+    *) echo "install with your package manager: $*" ;;
+  esac
+}
+
+webkit_package() {
+  case "$(package_manager)" in
+    apt) echo libwebkit2gtk-4.1-0 ;;
+    dnf) echo webkit2gtk4.1 ;;
+    pacman) echo webkit2gtk-4.1 ;;
+    *) echo "WebKitGTK 4.1" ;;
+  esac
+}
+
+ld_cache() {
+  for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+    "$ldconfig" -p 2>/dev/null && return
+  done
+}
+
+# Prints the libraries a binary cannot load (ldd); without a binary or ldd, checks CORE_LIBS.
+missing_libs() {
+  if [ -n "${1:-}" ] && has ldd; then
+    ldd "$1" 2>/dev/null | awk '/not found/ { print $1 }'
+    return
+  fi
+  cache=$(ld_cache)
+  [ -n "$cache" ] || return 0
+  for lib in $CORE_LIBS; do
+    printf '%s\n' "$cache" | grep -q "$lib" || echo "$lib"
+  done
+}
+
+report_libs() {
+  say "missing system libraries: $(echo $1)"
+  say "  $(install_hint "$(webkit_package)")"
+}
+
+# Prints "program (purpose)" for each missing program of a list; with packages, a hint too.
+missing_programs() {
+  printf '%s\n' "$1" | while IFS='|' read -r program second third; do
+    has "$program" && continue
+    if [ -n "$third" ]; then echo "$program|$second|$third"; else echo "$program||$second"; fi
+  done
+}
+
+report_programs() {
+  label=$1 missing=$2
+  [ -n "$missing" ] || return 0
+  say "$label:"
+  printf '%s\n' "$missing" | while IFS='|' read -r program package purpose; do
+    say "  $program — $purpose"
+  done
+  packages=$(printf '%s\n' "$missing" | cut -d'|' -f2 | grep -v '^$' | tr '\n' ' ')
+  [ -z "$packages" ] || say "  $(install_hint $packages)"
+}
+
+report_optional() {
+  report_programs "recommended programs not found" "$(missing_programs "$RECOMMENDED")"
+  report_programs "optional programs not found" "$(missing_programs "$OPTIONAL")"
+}
+
+download_tools_missing() {
+  for tool in tar sha256sum; do has "$tool" || echo "$tool"; done
+  has curl || has gh || echo "curl"
+}
+
 [ "$(uname -s)" = Linux ] || die "only Linux is supported"
 [ "$(uname -m)" = x86_64 ] || die "only x86_64 builds are published (this is $(uname -m))"
-has tar || die "tar is required"
-has sha256sum || die "sha256sum is required"
+
+if [ "$CHECK_ONLY" = 1 ]; then
+  tools=$(download_tools_missing)
+  installed=""; [ -x "$BIN_DIR/capy" ] && installed="$BIN_DIR/capy"
+  libs=$(missing_libs "$installed")
+  [ -z "$tools" ] || say "missing programs to install: $(echo $tools)"
+  [ -z "$libs" ] || report_libs "$libs"
+  report_optional
+  [ -z "$tools$libs" ] || exit 1
+  say "all required dependencies are present"
+  exit 0
+fi
+
+tools=$(download_tools_missing)
+[ -z "$tools" ] || die "missing programs to install: $(echo $tools) — $(install_hint $tools)"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
@@ -57,6 +179,14 @@ archive=$(ls "$TMP"/capy-*-linux-x86_64.tar.gz 2>/dev/null | head -n1)
 tar -xzf "$archive" -C "$TMP"
 src="${archive%.tar.gz}"
 
+# Checked on the downloaded binary before touching the installed one.
+libs=$(missing_libs "$src/capy")
+if [ -n "$libs" ]; then
+  report_libs "$libs"
+  [ "${CAPY_SKIP_DEPS:-}" = 1 ] || die "capy cannot start without them; nothing was installed (CAPY_SKIP_DEPS=1 installs anyway)"
+  say "CAPY_SKIP_DEPS=1: installing anyway"
+fi
+
 # Replace by rename: a running capy or capyd keeps its old file and picks the new one on restart.
 mkdir -p "$BIN_DIR"
 for bin in capy capyd; do
@@ -92,11 +222,15 @@ Categories=Development;System;TerminalEmulator;
 DESKTOP
 has update-desktop-database && update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
 
+# Releases before uninstall.sh was packaged simply lack it.
+if [ -f "$src/uninstall.sh" ]; then
+  mkdir -p "$DATA_DIR/capy"
+  install -m 755 "$src/uninstall.sh" "$DATA_DIR/capy/uninstall.sh"
+fi
+
 say "installed $(basename "$src") in $BIN_DIR"
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "add $BIN_DIR to your PATH" ;; esac
-if ! ldconfig -p 2>/dev/null | grep -q libwebkit2gtk-4.1; then
-  say "missing libwebkit2gtk-4.1: sudo apt install libwebkit2gtk-4.1-0"
-fi
+report_optional
 if pgrep -x capyd >/dev/null 2>&1; then
   say "capyd is running the previous version; it updates when it restarts (terminals close then)"
 fi

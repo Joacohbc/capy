@@ -33,7 +33,23 @@ Gestor de terminales para agentes + editor estilo VSCode para Linux. Liviano en 
 curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 ```
 
-Baja el último release, verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a correrlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta. Necesita `libwebkit2gtk-4.1` (el script avisa si falta).
+Baja el último release, verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a correrlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta.
+
+**Dependencias:** el script las revisa y nunca usa `sudo`; si falta algo, muestra el comando para instalarlo (apt, dnf o pacman). `… | sh -s -- --check` solo hace la revisión.
+
+| Tipo | Qué | Si falta |
+| --- | --- | --- |
+| Necesarias | `libwebkit2gtk-4.1` y las librerías que trae (GTK 3, libsoup 3); `tar`, `sha256sum` y `curl` (o `gh`) | No instala nada. `CAPY_SKIP_DEPS=1` instala igual |
+| Recomendadas | `git` (cliente git, historial de notas), `curl` (actualizaciones), `xdg-open` (links y archivos), `fc-list` (fuentes en Ajustes) | Avisa |
+| Opcionales | `docker` (plugin Docker), `node` (plugin AI Usage), `gh` (checkout de PRs), `code` («Abrir en VS Code») | Avisa |
+
+**Desinstalar:**
+
+```bash
+sh ~/.local/share/capy/uninstall.sh            # o: curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/uninstall.sh | sh
+```
+
+Borra `capy`, `capyd`, la entrada de menú y los íconos, y conserva `~/.config/capy` y `~/.local/state/capy`. Si capy está abierto, se detiene y pide `--stop`, porque cerrar `capyd` cierra todas las terminales y agentes. `--purge` también borra ajustes y estado (incluidos los backups de archivos sin guardar). `--dry-run` muestra lo que borraría.
 
 **Línea de comandos y atajos del sistema:**
 
