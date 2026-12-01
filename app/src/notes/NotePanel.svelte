@@ -1367,8 +1367,8 @@
 
 <ViewerShell path={path || t("sin-titulo.capynote")} relativePath={untitled ? t("Nota sin guardar") : relativePath} {onFocusRequest} {controls} info={saving ? t("guardando…") : untitled ? t("solo en memoria · Ctrl+S para guardar") : dirty ? "●" : ""}>
   {#snippet actions()}
-    <button class="undo" disabled={!canUndo} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
-    <button class="undo" disabled={!canRedo} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
+    <button class="minor" disabled={!canUndo} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
+    <button class="minor" disabled={!canRedo} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
     <button class="act" class:on={showAttachments} onclick={toggleAttachments} title={t("Imágenes y textos pegados de la nota, con su número")}><Icon name="paperclip" size={13} /><span class="lbl">{t("Adjuntos")}</span></button>
     {#if historyOn}
       <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} class="act" title={t("Checkpoints guardados en la nota")}><Icon name="history" size={13} /><span class="lbl">{t("Historial")}</span> {history.total ?? 0}</button>
@@ -1545,10 +1545,7 @@
     .toolbar .title { flex: none; width: 100%; }
     .wide-only { display: none; }
     .fmt { flex: none; }
-    .lbl { display: none; }
-  }
-  @container pane (max-width: 380px) {
-    .undo { display: none; }
+    .toolbar .lbl { display: none; }
   }
   .toolbar button, .subbar button, .popover button { background: none; border: 1px solid transparent; color: var(--fg-muted); border-radius: var(--radius-ctl); padding: 2px 7px; font: inherit; font-size: 12px; cursor: pointer; min-width: 26px; height: 26px; transition: background var(--ease), color var(--ease); }
   .toolbar button:hover, .subbar button:hover, .popover button:hover { background: var(--bg-hover); color: var(--fg); }
