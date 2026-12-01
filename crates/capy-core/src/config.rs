@@ -50,7 +50,12 @@ impl ConfigStore {
         }
         let mut doc: serde_json::Value = serde_json::from_str(&existing).map_err(|e| e.to_string())?;
         let obj = doc.as_object_mut().ok_or_else(|| format!("{name}.json no es un objeto"))?;
-        obj.insert(key.to_owned(), value);
+        // null means "back to the default": drop the key so the file only holds real overrides.
+        if value.is_null() {
+            obj.remove(key);
+        } else {
+            obj.insert(key.to_owned(), value);
+        }
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
         crate::state::write_atomic(&self.dir.join(format!("{name}.json")), text.as_bytes()).map_err(|e| e.to_string())
@@ -109,6 +114,18 @@ mod tests {
         assert_eq!(store.read("settings").unwrap(), None);
         assert!(store.read("../etc/passwd").is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn set_key_with_null_removes_the_key() {
+        let dir = std::env::temp_dir().join(format!("capy-config-null-{}", std::process::id()));
+        let store = ConfigStore::new(dir.clone());
+        store.set_key("settings", "a", serde_json::json!(1)).unwrap();
+        store.set_key("settings", "b", serde_json::json!(2)).unwrap();
+        store.set_key("settings", "a", serde_json::Value::Null).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&store.read("settings").unwrap().unwrap()).unwrap();
+        assert_eq!(doc, serde_json::json!({ "b": 2 }));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

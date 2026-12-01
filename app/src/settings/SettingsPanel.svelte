@@ -1,0 +1,164 @@
+<script>
+  import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import Icon from "../lib/Icon.svelte";
+  import { DEFAULT_SETTINGS, SETTINGS_SCHEMA, matchesQuery } from "../lib/settings.js";
+
+  const OTHER_FILES = [
+    { name: "keys", label: "Atajos de teclado", description: "Reasigna o desactiva atajos (keys.json)." },
+    { name: "agents", label: "Agentes", description: "Agrega o desactiva agentes detectados (agents.json)." },
+    { name: "aliases", label: "Alias de comandos", description: "Comandos de la paleta «>» (aliases.json)." },
+  ];
+
+  let { settings, onSet, onOpenJson, onFocusRequest = () => {} } = $props();
+
+  let query = $state("");
+  let themes = $state([]);
+  let monoFonts = $state([]);
+  let allFonts = $state([]);
+
+  const visible = $derived(SETTINGS_SCHEMA.filter((item) => matchesQuery(item, query)));
+  const sections = $derived([...new Set(visible.map((i) => i.section))]);
+  const isDefault = (key) => JSON.stringify(settings[key]) === JSON.stringify(DEFAULT_SETTINGS[key]);
+
+  function setNumber(item, raw) {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return;
+    onSet(item.key, Math.min(item.max, Math.max(item.min, value)));
+  }
+
+  function setList(item, text) {
+    const list = text.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (JSON.stringify(list) !== JSON.stringify(settings[item.key])) onSet(item.key, list);
+  }
+
+  function jump(section) {
+    document.getElementById(`settings-${section}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  onMount(async () => {
+    const [t, mono, all] = await Promise.all([
+      invoke("theme_list").catch(() => []),
+      invoke("font_list", { monospace: true }).catch(() => []),
+      invoke("font_list", { monospace: false }).catch(() => []),
+    ]);
+    themes = t;
+    monoFonts = mono;
+    allFonts = all;
+  });
+</script>
+
+<datalist id="settings-fonts-mono">{#each monoFonts as f}<option value={f}></option>{/each}</datalist>
+<datalist id="settings-fonts-all">{#each allFonts as f}<option value={f}></option>{/each}</datalist>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="settings" onmousedown={onFocusRequest}>
+  <header>
+    <span class="title">Ajustes</span>
+    <input class="search" bind:value={query} placeholder="Buscar ajustes" spellcheck="false" />
+    <div class="switch" role="tablist">
+      <button class="on" role="tab" aria-selected="true">Visual</button>
+      <button role="tab" aria-selected="false" onclick={() => onOpenJson("settings")}>JSON</button>
+    </div>
+  </header>
+  <div class="body">
+    <nav>
+      {#each sections as section}<button onclick={() => jump(section)}>{section}</button>{/each}
+      {#if !query}<button onclick={() => jump("Archivos")}>Otros archivos</button>{/if}
+    </nav>
+    <div class="content">
+      {#each sections as section}
+        <section id="settings-{section}">
+          <h2>{section}</h2>
+          {#each visible.filter((i) => i.section === section) as item (item.key)}
+            <div class="row" class:modified={!isDefault(item.key)}>
+              <div class="text">
+                <label for="set-{item.key}">{item.label}</label>
+                <code>{item.key}</code>
+                {#if item.description}<p>{item.description}</p>{/if}
+              </div>
+              <div class="control">
+                {#if item.type === "boolean"}
+                  <button id="set-{item.key}" class="toggle" class:on={settings[item.key]} role="switch" aria-checked={settings[item.key]} aria-label={item.label} onclick={() => onSet(item.key, !settings[item.key])}><span></span></button>
+                {:else if item.type === "number"}
+                  <input id="set-{item.key}" type="range" min={item.min} max={item.max} step={item.step} value={settings[item.key]} onchange={(e) => setNumber(item, e.currentTarget.value)} />
+                  <input class="num" type="number" min={item.min} max={item.max} step={item.step} value={settings[item.key]} onchange={(e) => setNumber(item, e.currentTarget.value)} />
+                  {#if item.unit}<span class="unit">{item.unit}</span>{/if}
+                {:else if item.type === "font"}
+                  <input id="set-{item.key}" class="wide" list={item.mono ? "settings-fonts-mono" : "settings-fonts-all"} value={settings[item.key] ?? ""} placeholder="Por defecto" spellcheck="false" onchange={(e) => onSet(item.key, e.currentTarget.value.trim() || null)} />
+                {:else if item.type === "theme"}
+                  <select id="set-{item.key}" class="wide" value={settings.theme ?? ""} onchange={(e) => onSet("theme", e.currentTarget.value || null)}>
+                    <option value="">Dark (por defecto)</option>
+                    {#if settings.theme && !themes.includes(settings.theme)}<option value={settings.theme}>{settings.theme}</option>{/if}
+                    {#each themes as t}<option value={t}>{t}</option>{/each}
+                  </select>
+                {:else if item.type === "list"}
+                  <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder="Un patrón por línea" value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
+                {/if}
+                <button class="reset" title="Restablecer valor por defecto" disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="discard" size={14} /></button>
+              </div>
+            </div>
+          {/each}
+        </section>
+      {:else}
+        <p class="empty">Ningún ajuste coincide con «{query}».</p>
+      {/each}
+      {#if !query}
+        <section id="settings-Archivos">
+          <h2>Otros archivos</h2>
+          {#each OTHER_FILES as file}
+            <div class="row">
+              <div class="text"><span class="label">{file.label}</span><p>{file.description}</p></div>
+              <div class="control"><button class="open" onclick={() => onOpenJson(file.name)}>Editar JSON</button></div>
+            </div>
+          {/each}
+        </section>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .settings { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); user-select: none; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .title { font-weight: 600; font-size: 14px; }
+  .search { flex: 1; max-width: 420px; }
+  input, select, textarea { background: var(--bg-input, var(--bg-panel)); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font: inherit; outline: none; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  .switch { display: flex; margin-left: auto; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+  .switch button { background: none; border: 0; color: var(--fg-muted); padding: 4px 12px; font: inherit; cursor: pointer; }
+  .switch button.on { background: var(--bg-active); color: var(--fg); }
+  .body { flex: 1; min-height: 0; display: flex; }
+  nav { width: 170px; flex-shrink: 0; padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border); }
+  nav button { background: none; border: 0; color: var(--fg-muted); text-align: left; padding: 5px 10px; border-radius: 4px; font: inherit; cursor: pointer; }
+  nav button:hover { background: var(--bg-hover); color: var(--fg); }
+  .content { flex: 1; min-width: 0; overflow-y: auto; padding: 8px 24px 40px; user-select: text; }
+  h2 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--fg); }
+  .row { display: flex; align-items: center; gap: 24px; padding: 10px 12px; border-radius: 6px; border-left: 2px solid transparent; }
+  .row:hover { background: var(--bg-hover); }
+  .row.modified { border-left-color: var(--accent); }
+  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .text label, .text .label { font-weight: 500; }
+  code { font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); }
+  p { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
+  .control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .wide { width: 260px; }
+  select { appearance: none; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%), linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%); background-position: right 13px center, right 8px center; background-size: 5px 5px; background-repeat: no-repeat; }
+  select option { background: var(--bg-elevated); color: var(--fg); }
+  input[type="number"] { appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button { display: none; }
+  textarea { resize: vertical; font-family: var(--font-mono); font-size: 12px; }
+  input[type="range"] { width: 140px; accent-color: var(--accent); padding: 0; border: 0; background: none; }
+  .num { width: 64px; }
+  .unit { color: var(--fg-muted); font-size: 12px; width: 16px; }
+  .toggle { width: 34px; height: 18px; border-radius: 9px; border: 0; background: var(--bg-active); position: relative; cursor: pointer; padding: 0; }
+  .toggle span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg-muted); transition: left 100ms; }
+  .toggle.on { background: var(--accent); }
+  .toggle.on span { left: 18px; background: var(--accent-fg); }
+  .reset { display: grid; place-items: center; width: 24px; height: 24px; background: none; border: 0; border-radius: 4px; color: var(--fg-muted); cursor: pointer; }
+  .reset:hover:not(:disabled) { background: var(--bg-active); color: var(--fg); }
+  .reset:disabled { visibility: hidden; }
+  .open { background: var(--bg-active); border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; font: inherit; cursor: pointer; }
+  .open:hover { border-color: var(--accent); }
+  .empty { padding: 16px 0; }
+</style>

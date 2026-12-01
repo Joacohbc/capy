@@ -90,3 +90,29 @@ export function applySettings(settings, root = document.documentElement) {
   set("--font-mono", family(settings["terminal.fontFamily"], `${NERD_FALLBACK}, monospace`));
   set("--font-editor", family(settings["editor.fontFamily"], `${NERD_FALLBACK}, monospace`));
 }
+
+/**
+ * Describes every setting for the visual settings panel; settings.json stays the source of truth.
+ * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings).
+ */
+export const SETTINGS_SCHEMA = [
+  { section: "Apariencia", key: "theme", label: "Tema de color", type: "theme", description: "Temas de VS Code instalados o JSON en ~/.config/capy/themes." },
+  { section: "Apariencia", key: "ui.fontFamily", label: "Fuente de la interfaz", type: "font", mono: false },
+  { section: "Apariencia", key: "ui.fontSize", label: "Tamaño de la interfaz", type: "number", min: 9, max: 24, step: 1, unit: "px" },
+  { section: "Terminal", key: "terminal.fontFamily", label: "Fuente", type: "font", mono: true, description: "Las Nerd Font instaladas se usan siempre como respaldo para los íconos del prompt." },
+  { section: "Terminal", key: "terminal.fontSize", label: "Tamaño de fuente", type: "number", min: 8, max: 32, step: 1, unit: "px" },
+  { section: "Terminal", key: "terminal.lineHeight", label: "Alto de línea", type: "number", min: 1, max: 2, step: 0.05 },
+  { section: "Editor", key: "editor.fontFamily", label: "Fuente", type: "font", mono: true },
+  { section: "Editor", key: "editor.fontSize", label: "Tamaño de fuente", type: "number", min: 8, max: 32, step: 1, unit: "px" },
+  { section: "Editor", key: "editor.tabSize", label: "Ancho de tabulación", type: "number", min: 1, max: 8, step: 1 },
+  { section: "Editor", key: "editor.wordWrap", label: "Ajuste de línea", type: "boolean" },
+  { section: "Editor", key: "editor.vim", label: "Modo vim", type: "boolean" },
+  { section: "Explorador", key: "explorer.showHidden", label: "Mostrar archivos ocultos", type: "boolean", description: "Archivos y carpetas que empiezan con «.»." },
+  { section: "Explorador", key: "explorer.exclude", label: "Excluir", type: "list", description: "Nombres o patrones: node_modules, *.pyc, build*." },
+];
+
+export function matchesQuery(item, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [item.section, item.key, item.label, item.description ?? ""].some((t) => t.toLowerCase().includes(q));
+}

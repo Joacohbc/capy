@@ -20,7 +20,7 @@
   import Explorer from "./explorer/Explorer.svelte";
   import { loadIcons, setLightIcons } from "./icons/icons.js";
   import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
-  import { applySettings, parseSettings } from "./lib/settings.js";
+  import { applySettings, DEFAULT_SETTINGS, parseSettings } from "./lib/settings.js";
   import { fileName, stateCache } from "./editor/session.js";
   import Confirm from "./lib/Confirm.svelte";
   import { fileSource } from "./palette/files.js";
@@ -439,17 +439,34 @@
     try {
       await invoke("config_set_key", { name: "settings", key, value });
     } catch (e) {
-      settings = { ...settings, [key]: value };
+      settings = { ...settings, [key]: value ?? DEFAULT_SETTINGS[key] };
       applySettings(settings);
       notice = `${e}. Cambio aplicado solo en esta sesión.`;
     }
   }
 
-  async function openSettingsFile() {
+  const loadSettingsPanel = () => import("./settings/SettingsPanel.svelte");
+
+  /** Opens the visual settings in its own tab, reusing it if it is already open. */
+  function openSettings() {
+    for (const t of space.tabs) {
+      const found = panels(t.tree).find((p) => p.kind === "settings");
+      if (found) return setWs(W.updateTab(W.selectTab(latestWs, t.id), (x) => ({ ...x, focus: found.id })));
+    }
+    const p = makePanel("settings", {});
+    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: p, focus: p.id, title: "Ajustes" }));
+  }
+
+  /** Opens a config file as JSON; from the settings panel it takes that panel's place. */
+  async function openConfigJson(name, fromPanelId = null) {
     const dir = await invoke("config_dir_path");
-    const existing = await invoke("config_read", { name: "settings" }).catch(() => null);
-    if (existing == null) await invoke("config_set_key", { name: "settings", key: "theme", value: settings.theme }).catch((e) => (notice = String(e)));
-    openFile(`${dir}/settings.json`, null, { as: "editor" });
+    const existing = await invoke("config_read", { name }).catch(() => null);
+    // Writing a no-op removal creates the file as "{}" so the editor has something to open.
+    if (existing == null) await invoke("config_set_key", { name, key: "$schema", value: null }).catch((e) => (notice = String(e)));
+    const path = `${dir}/${name}.json`;
+    if (!fromPanelId) return openFile(path, null, { as: "editor" });
+    const next = makePanel("editor", { path });
+    setTab((t) => ({ ...t, tree: replacePanel(t.tree, fromPanelId, next), focus: next.id, title: t.title === "Ajustes" ? null : t.title }));
   }
 
   async function pickFont(key, monospace) {
@@ -490,7 +507,8 @@
     });
     commands.register("mode.toggle", "Modo: alternar Editor / Normal", () => saveUi({ ...ui, mode: ui.mode === "editor" ? "normal" : "editor", left: { ...ui.left, view: "explorer" } }));
     commands.register("nav.toggle", "Barra lateral: mostrar/ocultar espacios", () => saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } }));
-    commands.register("config.openSettings", "Config: abrir settings.json", openSettingsFile);
+    commands.register("config.openSettings", "Ajustes: abrir", openSettings);
+    commands.register("config.openSettingsJson", "Ajustes: abrir settings.json", () => openConfigJson("settings"));
     commands.register("sidebar.right.toggle", "Git: mostrar/ocultar cambios", () => {
       saveUi({ ...ui, right: { ...ui.right, open: !ui.right.open } });
       if (!ui.right.open) focusTick++;
@@ -612,6 +630,7 @@
     const focused = findPanel(t.tree, t.focus);
     if (focused?.kind === "editor") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
+    if (focused?.kind === "settings") return "Ajustes";
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
     const title = focused && titles[focused.id];
     if (t.title) return t.title;
@@ -716,9 +735,11 @@
         onMove={(id, index) => setWs(W.moveSpace(latestWs, id, index))}
         onPalette={() => commands.run("palette.open")}
         onHide={() => commands.run("nav.toggle")}
-        onSettings={openSettingsFile}
+        onSettings={openSettings}
         onToggleAgents={() => saveUi({ ...ui, nav: { ...ui.nav, agents: !ui.nav.agents } })}
         onResize={(width) => saveUi({ ...ui, nav: { ...ui.nav, width } })}
+        spacesHeight={ui.nav.spacesHeight ?? null}
+        onSpacesResize={(spacesHeight) => saveUi({ ...ui, nav: { ...ui.nav, spacesHeight } })}
       >
         {#snippet agents()}<AgentsView entries={agentEntries} onSelect={selectAgent} />{/snippet}
       </NavSidebar>
@@ -851,6 +872,15 @@
                 onInline={(inline) => patchPanelState(p.id, { inline })}
               />
               {/key}
+              {/await}
+            {:else if p.kind === "settings"}
+              {#await loadSettingsPanel() then { default: SettingsPanel }}
+              <SettingsPanel
+                {settings}
+                onSet={setSetting}
+                onOpenJson={(name) => openConfigJson(name, p.id)}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+              />
               {/await}
             {/if}
           {/snippet}

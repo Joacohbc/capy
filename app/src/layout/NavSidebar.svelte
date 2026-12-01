@@ -20,12 +20,35 @@
     onSettings,
     onToggleAgents,
     onResize = () => {},
+    spacesHeight = null,
+    onSpacesResize = () => {},
     agents,
   } = $props();
 
   const MIN_WIDTH = 160;
   const MAX_WIDTH = 480;
   let liveWidth = $state(null);
+
+  let liveSpaces = $state(null);
+  let spacesHost;
+
+  function startSectionDrag(e) {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = spacesHost.getBoundingClientRect().height;
+    const limit = spacesHost.parentElement.getBoundingClientRect().height - 140;
+    const move = (ev) => (liveSpaces = Math.min(limit, Math.max(60, startHeight + ev.clientY - startY)));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("dragging-column");
+      if (liveSpaces !== null) onSpacesResize(Math.round(liveSpaces));
+      liveSpaces = null;
+    };
+    document.body.classList.add("dragging-column");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
 
   function startDrag(e) {
     e.preventDefault();
@@ -80,7 +103,7 @@
     <button title="Ocultar barra (Ctrl+Shift+B)" onclick={onHide}><Icon name="panel" size={15} /></button>
   </header>
 
-  <section class="spaces">
+  <section class="spaces" bind:this={spacesHost} style={(liveSpaces ?? spacesHeight) != null ? `height:${liveSpaces ?? spacesHeight}px; max-height:none` : ""}>
     <div class="section-head">
       <span>Espacios</span>
       <button title="Nuevo espacio desde carpeta (Ctrl+Shift+N)" onclick={onCreate}><Icon name="plus" size={14} /></button>
@@ -121,6 +144,8 @@
     {/each}
   </section>
 
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="divider" title="Arrastra para cambiar la altura; doble clic restablece" onmousedown={startSectionDrag} ondblclick={() => onSpacesResize(null)}></div>
   <section class="agents" class:collapsed={!agentsOpen}>
     <button class="section-head toggle" onclick={onToggleAgents}>
       <span class="chevron" class:open={agentsOpen}><Icon name="chevronRight" size={12} /></span>
@@ -156,7 +181,9 @@
   .section-head { display: flex; align-items: center; gap: 4px; justify-content: space-between; height: 26px; padding: 0 8px 0 12px; font-size: 11px; color: var(--fg-muted); }
   .section-head.toggle { justify-content: flex-start; width: 100%; padding-left: 8px; font-weight: 600; color: var(--fg); }
   .section-head.toggle:hover { background: var(--bg-hover); }
-  .spaces { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--border); overflow-y: auto; max-height: 45%; flex-shrink: 0; }
+  .spaces { display: flex; flex-direction: column; padding-bottom: 6px; overflow-y: auto; max-height: 45%; flex-shrink: 0; }
+  .divider { height: 5px; margin: -2px 0; flex-shrink: 0; cursor: row-resize; position: relative; z-index: 2; background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+  .divider:hover { background: color-mix(in srgb, var(--accent) 50%, transparent); }
   .space { display: flex; align-items: center; gap: 8px; margin: 1px 6px; padding: 4px 6px; border-radius: 5px; text-align: left; }
   .space:hover { background: var(--bg-hover); }
   .space.active { background: var(--bg-active); }
