@@ -7,8 +7,10 @@
     spaces,
     activeSpace,
     agentsOf = () => [],
-    agentCount = 0,
-    agentsOpen = true,
+    sections = [],
+    sectionState = {},
+    onSectionChange = () => {},
+    body,
     onSelect,
     onCreate,
     onChangeFolder,
@@ -18,12 +20,36 @@
     onPalette,
     onHide,
     onSettings,
-    onToggleAgents,
     onResize = () => {},
     spacesHeight = null,
     onSpacesResize = () => {},
-    agents,
   } = $props();
+
+  let liveHeights = $state({});
+
+  function startBodyResize(e, key) {
+    e.preventDefault();
+    const bodyEl = e.currentTarget.previousElementSibling;
+    if (!bodyEl) return;
+    const startY = e.clientY;
+    const startHeight = bodyEl.getBoundingClientRect().height;
+    const move = (ev) => (liveHeights = { ...liveHeights, [key]: Math.min(900, Math.max(30, startHeight + ev.clientY - startY)) });
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("dragging-column");
+      const height = liveHeights[key];
+      const { [key]: _, ...rest } = liveHeights;
+      liveHeights = rest;
+      if (height != null) onSectionChange(key, { height: Math.round(height) });
+    };
+    document.body.classList.add("dragging-column");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
+  const isOpen = (key) => sectionState[key]?.open ?? true;
+  const heightOf = (key) => liveHeights[key] ?? sectionState[key]?.height ?? null;
 
   const MIN_WIDTH = 160;
   const MAX_WIDTH = 480;
@@ -146,13 +172,36 @@
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="divider" title="Arrastra para cambiar la altura; doble clic restablece" onmousedown={startSectionDrag} ondblclick={() => onSpacesResize(null)}></div>
-  <section class="agents" class:collapsed={!agentsOpen}>
-    <button class="section-head toggle" onclick={onToggleAgents}>
-      <span class="chevron" class:open={agentsOpen}><Icon name="chevronRight" size={12} /></span>
-      <span>Agentes ({agentCount})</span>
-    </button>
-    {#if agentsOpen}{@render agents()}{/if}
-  </section>
+  <div class="sections">
+    {#each sections as section (section.key)}
+      {@const open = isOpen(section.key)}
+      <section class="block">
+        <div class="block-head">
+          <button class="toggle" onclick={() => onSectionChange(section.key, { open: !open })}>
+            <span class="chevron" class:open><Icon name="chevronRight" size={12} /></span>
+            <span class="block-title">{section.title}</span>
+            {#if section.badge}<span class="block-badge">{section.badge}</span>{/if}
+          </button>
+          {#if open && section.actions?.length}
+            <span class="block-actions">
+              {#each section.actions as action}
+                <button class:on={action.active} title={action.title ?? action.label} onclick={() => action.run?.()}>
+                  {#if action.icon}<Icon name={action.icon} size={13} />{/if}{action.label ?? ""}
+                </button>
+              {/each}
+            </span>
+          {/if}
+        </div>
+        <div class="block-body" class:hidden={!open} style={heightOf(section.key) != null ? `height:${heightOf(section.key)}px` : ""}>
+          {@render body(section, open)}
+        </div>
+        {#if open}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="divider" title="Arrastra para cambiar la altura; doble clic la ajusta al contenido" onmousedown={(e) => startBodyResize(e, section.key)} ondblclick={() => onSectionChange(section.key, { height: null })}></div>
+        {/if}
+      </section>
+    {/each}
+  </div>
 
   <footer>
     <button class="settings" onclick={onSettings}><Icon name="settings" size={15} /> Ajustes</button>
@@ -197,8 +246,20 @@
   .dot.waiting { background: var(--warning); }
   .dot.done { background: var(--success, #73c991); }
   .rename { margin: 1px 6px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--accent); border-radius: 4px; padding: 5px 6px; font: inherit; outline: none; }
-  .agents { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .agents.collapsed { flex: 0 0 auto; }
+  .sections { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .block { display: flex; flex-direction: column; }
+  .block-head { display: flex; align-items: center; gap: 2px; height: 26px; padding-right: 6px; }
+  .toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 4px 0 8px; font-size: 12px; font-weight: 600; text-align: left; }
+  .toggle:hover { background: var(--bg-hover); }
+  .block-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .block-badge { color: var(--fg-muted); font-weight: normal; font-size: 11px; white-space: nowrap; }
+  .block-actions { display: flex; gap: 1px; flex-shrink: 0; }
+  .block-actions button { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 600; color: var(--fg-muted); }
+  .block-actions button:hover { background: var(--bg-hover); color: var(--fg); }
+  .block-actions button.on { background: var(--bg-active); color: var(--fg); }
+  .block-body { overflow-y: auto; overflow-x: hidden; max-height: 60vh; }
+  .block-body[style*="height"] { max-height: none; }
+  .block-body.hidden { display: none; }
   .chevron { display: grid; place-items: center; width: 14px; transition: transform 80ms; }
   .chevron.open { transform: rotate(90deg); }
   footer { border-top: 1px solid var(--border); padding: 4px 6px; flex-shrink: 0; margin-top: auto; }

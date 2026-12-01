@@ -1,0 +1,16 @@
+{
+  "id": "ai-usage",
+  "name": "AI Usage",
+  "version": "1.0.0",
+  "main": "index.js",
+  "order": 40,
+  "permissions": ["exec:node"],
+  "contributes": {
+    "sidebar": [
+      {
+        "id": "usage",
+        "title": "AI Usage"
+      }
+    ]
+  }
+}

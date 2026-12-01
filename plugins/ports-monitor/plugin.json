@@ -1,0 +1,16 @@
+{
+  "id": "ports-monitor",
+  "name": "Ports",
+  "version": "1.0.0",
+  "main": "index.js",
+  "order": 20,
+  "permissions": ["system"],
+  "contributes": {
+    "sidebar": [
+      {
+        "id": "ports",
+        "title": "Ports"
+      }
+    ]
+  }
+}

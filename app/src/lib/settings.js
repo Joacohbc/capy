@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   "editor.tabSize": 4,
   "explorer.showHidden": true,
   "explorer.exclude": [],
+  "plugins.disabled": [],
 };
 
 const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8] };
@@ -108,6 +109,7 @@ export const SETTINGS_SCHEMA = [
   { section: "Editor", key: "editor.wordWrap", label: "Ajuste de línea", type: "boolean" },
   { section: "Editor", key: "editor.vim", label: "Modo vim", type: "boolean" },
   { section: "Explorador", key: "explorer.showHidden", label: "Mostrar archivos ocultos", type: "boolean", description: "Archivos y carpetas que empiezan con «.»." },
+  { section: "Plugins", key: "plugins.disabled", label: "Plugins desactivados", type: "list", description: "Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage. Se aplica al reiniciar." },
   { section: "Explorador", key: "explorer.exclude", label: "Excluir", type: "list", description: "Nombres o patrones: node_modules, *.pyc, build*." },
 ];
 

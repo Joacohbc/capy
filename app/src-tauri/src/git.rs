@@ -185,8 +185,9 @@ fn launch(program: &str, arg: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err("solo se abren enlaces https".into());
+    let local = ["http://localhost:", "http://127.0.0.1:", "http://[::1]:"].iter().any(|p| url.starts_with(p));
+    if !url.starts_with("https://") && !local {
+        return Err("solo se abren enlaces https o http locales".into());
     }
     launch("xdg-open", &url)
 }

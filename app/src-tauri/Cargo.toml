@@ -18,3 +18,4 @@ capy-proto = { path = "../../crates/capy-proto" }
 capy-core = { path = "../../crates/capy-core" }
 notify = "9"
 notify-rust = "4"
+include_dir = "0.7"

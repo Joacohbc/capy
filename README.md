@@ -106,6 +106,21 @@ Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el
 
 El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
 
+### Módulos laterales (plugins)
+
+Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos. Cada sección se pliega, se le cambia la altura arrastrando su borde inferior y solo trabaja mientras está visible:
+
+- **System**: CPU, RAM, swap y las aplicaciones que más consumen, agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden).
+- **Ports**: puertos TCP en escucha; los que responden HTTP se abren en el navegador con un clic.
+- **Docker**: contenedores agrupados por proyecto de compose con CPU y memoria; clic en un contenedor sigue sus logs en una terminal. Requiere `docker`.
+- **AI Usage**: cuota de Claude Code (`claude -p /usage`) y Antigravity (`agy -p /usage`), sin gastar tokens, cada 5 minutos. Requiere Node.js.
+
+Un plugin es una carpeta con `plugin.json` e `index.js` (módulo ES que exporta `mount(sección, elemento, capy)`). Los propios van en `~/.config/capy/plugins/<id>/` y reemplazan a uno incluido con el mismo id. `exec` solo corre programas declarados como `"exec:<programa>"` en `permissions`, sin pasar por una shell. Para desactivar uno: `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
+
+### Abrir en una pestaña nueva
+
+Clic abre archivos y diffs en la pestaña actual; `Ctrl+clic` (o `Ctrl+Enter` en la paleta) los abre en una pestaña nueva, desde el explorador, la búsqueda, git o la paleta.
+
 ### `~/.config/capy/settings.json`
 
 Acepta comentarios y se recarga al guardar:

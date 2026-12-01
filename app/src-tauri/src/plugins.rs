@@ -1,0 +1,314 @@
+//! Plugin host (SPEC §2.10): trusted ES-module plugins with a manifest whose permissions are
+//! enforced here. Built-in plugins ship inside the binary and are written to the state dir so
+//! they can carry helper scripts; user plugins in ~/.config/capy/plugins override them by id.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use include_dir::{include_dir, Dir};
+use serde::{Deserialize, Serialize};
+use tauri::http::{Response, StatusCode};
+use tauri::State;
+
+static BUILTIN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../plugins");
+
+const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SidebarSection {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Contributes {
+    #[serde(default)]
+    pub sidebar: Vec<SidebarSection>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Manifest {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default = "default_main")]
+    pub main: String,
+    /// Position among sidebar sections; lower comes first.
+    #[serde(default = "default_order")]
+    pub order: i32,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub contributes: Contributes,
+}
+
+fn default_order() -> i32 {
+    100
+}
+
+fn default_main() -> String {
+    "index.js".into()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginInfo {
+    #[serde(flatten)]
+    pub manifest: Manifest,
+    pub dir: String,
+    pub builtin: bool,
+}
+
+pub struct Plugins {
+    builtin_dir: PathBuf,
+    user_dir: PathBuf,
+    sampler: Arc<Mutex<capy_core::sysinfo::Sampler>>,
+}
+
+impl Plugins {
+    pub fn new(builtin_dir: PathBuf, user_dir: PathBuf) -> Self {
+        if let Err(e) = install_builtins(&builtin_dir) {
+            eprintln!("capy: cannot install built-in plugins: {e}");
+        }
+        Self { builtin_dir, user_dir, sampler: Arc::new(Mutex::new(Default::default())) }
+    }
+
+    fn all(&self) -> BTreeMap<String, PluginInfo> {
+        let mut out = BTreeMap::new();
+        for (dir, builtin) in [(&self.builtin_dir, true), (&self.user_dir, false)] {
+            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(text) = std::fs::read_to_string(path.join("plugin.json")) else { continue };
+                let manifest: Manifest = match serde_json::from_str(&text) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        eprintln!("capy: {}: invalid plugin.json: {e}", path.display());
+                        continue;
+                    }
+                };
+                if !valid_id(&manifest.id) || entry.file_name().to_str() != Some(manifest.id.as_str()) {
+                    eprintln!("capy: {}: plugin id must match its folder", path.display());
+                    continue;
+                }
+                out.insert(manifest.id.clone(), PluginInfo { manifest, dir: path.to_string_lossy().into_owned(), builtin });
+            }
+        }
+        out
+    }
+
+    fn get(&self, id: &str) -> Result<PluginInfo, String> {
+        self.all().remove(id).ok_or_else(|| format!("plugin desconocido: {id}"))
+    }
+
+    fn require(&self, id: &str, permission: &str) -> Result<PluginInfo, String> {
+        let info = self.get(id)?;
+        if info.manifest.permissions.iter().any(|p| p == permission) {
+            Ok(info)
+        } else {
+            Err(format!("el plugin {id} no declaró el permiso «{permission}»"))
+        }
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Writes the embedded plugins to disk, touching only files whose content changed.
+fn install_builtins(dest: &Path) -> std::io::Result<()> {
+    fn walk(dir: &Dir<'_>, dest: &Path) -> std::io::Result<()> {
+        for file in dir.files() {
+            let path = dest.join(file.path());
+            if std::fs::read(&path).ok().as_deref() != Some(file.contents()) {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                capy_core::state::write_atomic(&path, file.contents())?;
+            }
+        }
+        for sub in dir.dirs() {
+            walk(sub, dest)?;
+        }
+        Ok(())
+    }
+    walk(&BUILTIN, dest)
+}
+
+/// A path inside the plugin folder; `..`, absolute paths and other escapes are refused.
+fn inside(root: &Path, relative: &str) -> Option<PathBuf> {
+    let rel = Path::new(relative.trim_start_matches('/'));
+    if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    Some(root.join(rel))
+}
+
+fn mime(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("js" | "mjs") => "text/javascript",
+        Some("css") => "text/css",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `capy-plugin://<id>/<path>` → the file from that plugin's folder.
+pub fn serve(plugins: &Plugins, request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let uri = request.uri();
+    let id = uri.host().unwrap_or_default();
+    let reply = |status: StatusCode, mime: &str, body: Vec<u8>| {
+        Response::builder()
+            .status(status)
+            .header("Content-Type", mime)
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Cache-Control", "no-store")
+            .body(body)
+            .unwrap_or_default()
+    };
+    let Ok(info) = plugins.get(id) else { return reply(StatusCode::NOT_FOUND, "text/plain", b"unknown plugin".to_vec()) };
+    let Some(path) = inside(Path::new(&info.dir), uri.path()) else { return reply(StatusCode::FORBIDDEN, "text/plain", Vec::new()) };
+    match std::fs::read(&path) {
+        Ok(bytes) => reply(StatusCode::OK, mime(&path), bytes),
+        Err(_) => reply(StatusCode::NOT_FOUND, "text/plain", Vec::new()),
+    }
+}
+
+/// Finds a program on PATH plus the places user-level installers put binaries, since a desktop
+/// launch often has a shorter PATH than the login shell.
+fn resolve_program(name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Some(PathBuf::from(name));
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend([home.join(".local/bin"), home.join(".cargo/bin"), home.join(".bun/bin"), home.join(".volta/bin"), PathBuf::from("/usr/local/bin")]);
+    for managed in [home.join(".nvm/versions/node"), home.join(".local/share/fnm/node-versions")] {
+        if let Ok(entries) = std::fs::read_dir(&managed) {
+            let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            versions.sort();
+            for v in versions.into_iter().rev() {
+                dirs.push(v.join("bin"));
+                dirs.push(v.join("installation/bin"));
+            }
+        }
+    }
+    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+#[derive(Serialize)]
+pub struct ExecResult {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn run(argv: &[String], cwd: Option<&str>) -> Result<ExecResult, String> {
+    let program = resolve_program(&argv[0]).ok_or_else(|| format!("no se encontró «{}»", argv[0]))?;
+    let mut cmd = Command::new(&program);
+    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    if let Some(dir) = program.parent() {
+        // Scripts like `node` shebangs resolve their interpreter from PATH.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let joined = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path))).unwrap_or(path);
+        cmd.env("PATH", joined);
+    }
+    capy_core::env::scrub_agent_markers(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
+    let mut out = child.stdout.take().ok_or("sin stdout")?;
+    let mut err = child.stderr.take().ok_or("sin stderr")?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut out).take(MAX_OUTPUT as u64).read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut err).take(64 * 1024).read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break Some(status);
+        }
+        if start.elapsed() > EXEC_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
+    let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).into_owned();
+    match status {
+        Some(s) => Ok(ExecResult { code: s.code(), stdout, stderr }),
+        None => Err(format!("{} tardó más de {} s", argv[0], EXEC_TIMEOUT.as_secs())),
+    }
+}
+
+#[tauri::command]
+pub fn plugins_list(plugins: State<Plugins>) -> Vec<PluginInfo> {
+    plugins.all().into_values().collect()
+}
+
+/// Runs `argv` (never through a shell) if the plugin declared `exec:<program>`.
+#[tauri::command]
+pub async fn plugin_exec(id: String, argv: Vec<String>, cwd: Option<String>, plugins: State<'_, Plugins>) -> Result<ExecResult, String> {
+    let program = argv.first().ok_or("argv vacío")?;
+    let base = program.rsplit('/').next().unwrap_or(program);
+    plugins.require(&id, &format!("exec:{base}"))?;
+    tauri::async_runtime::spawn_blocking(move || run(&argv, cwd.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+// Both walk /proc (and ports probe localhost), so they run off the async runtime threads.
+#[tauri::command]
+pub async fn sys_snapshot(id: String, plugins: State<'_, Plugins>) -> Result<capy_core::sysinfo::Snapshot, String> {
+    plugins.require(&id, "system")?;
+    let sampler = plugins.sampler.clone();
+    tauri::async_runtime::spawn_blocking(move || sampler.lock().unwrap_or_else(|e| e.into_inner()).sample()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sys_ports(id: String, plugins: State<'_, Plugins>) -> Result<Vec<capy_core::sysinfo::Port>, String> {
+    plugins.require(&id, "system")?;
+    let sampler = plugins.sampler.clone();
+    tauri::async_runtime::spawn_blocking(move || sampler.lock().unwrap_or_else(|e| e.into_inner()).ports()).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_paths_cannot_escape_their_folder() {
+        let root = Path::new("/p/x");
+        assert_eq!(inside(root, "/index.js"), Some(PathBuf::from("/p/x/index.js")));
+        assert_eq!(inside(root, "lib/a.js"), Some(PathBuf::from("/p/x/lib/a.js")));
+        assert_eq!(inside(root, "/../y/index.js"), None);
+        assert_eq!(inside(root, "a/../../b"), None);
+        assert!(valid_id("system-monitor") && !valid_id("../x") && !valid_id("A"));
+    }
+
+    #[test]
+    fn builtin_manifests_parse_and_match_their_folders() {
+        for dir in BUILTIN.dirs() {
+            let id = dir.path().to_string_lossy();
+            let file = dir.get_file(dir.path().join("plugin.json")).unwrap_or_else(|| panic!("{id}: missing plugin.json"));
+            let manifest: Manifest = serde_json::from_slice(file.contents()).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!(manifest.id, id);
+            assert!(dir.get_file(dir.path().join(&manifest.main)).is_some(), "{id}: main missing");
+        }
+    }
+}

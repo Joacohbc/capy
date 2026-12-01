@@ -1,0 +1,389 @@
+//! System and port snapshots from `/proc` for the sidebar monitors.
+//!
+//! Processes are grouped by the application that launched them: each process walks up its
+//! parents until the one just below a launcher (init, a session manager, a shell, capy itself),
+//! so a browser's renderers or an agent's helpers count toward one row.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+use serde::Serialize;
+
+pub const MAX_GROUPS: usize = 40;
+pub const MAX_PORTS: usize = 64;
+const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+const MAX_PROBE_CACHE: usize = 256;
+
+/// Parents that start other programs on the user's behalf; their children are separate apps.
+const LAUNCHERS: &[&str] = &[
+    "systemd", "init", "login", "sshd", "sudo", "su", "setsid", "nohup", "env", "dbus-daemon", "dbus-broker",
+    "bash", "zsh", "sh", "dash", "fish", "nu", "tmux", "tmux: server", "zellij", "screen",
+    "capyd", "herdr", "herdr-app", "hc", "gnome-shell", "gnome-session-b", "plasmashell", "kwin_x11",
+    "kwin_wayland", "cinnamon", "cinnamon-sessio", "cinnamon-launch", "mutter", "xfce4-session", "xfce4-panel",
+    "lightdm", "gdm-session-wor", "sddm-helper", "Xorg", "xdg-desktop-por", "kdeinit5", "krunner", "code",
+    "gnome-terminal-", "kitty", "alacritty", "wezterm-gui", "konsole", "xterm", "tilix", "x-terminal-emul",
+];
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProcStat {
+    pub pid: u32,
+    pub ppid: u32,
+    pub comm: String,
+    /// utime + stime, in clock ticks.
+    pub ticks: u64,
+    pub rss_pages: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ProcGroup {
+    pub name: String,
+    pub count: usize,
+    /// Percent of one core, summed over the group (can exceed 100).
+    pub cpu: f32,
+    pub rss: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Snapshot {
+    pub cores: usize,
+    /// Whole-machine CPU use, 0–100.
+    pub cpu: f32,
+    pub mem_total: u64,
+    pub mem_used: u64,
+    pub swap_total: u64,
+    pub swap_used: u64,
+    pub groups: Vec<ProcGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Port {
+    pub port: u16,
+    pub pid: Option<u32>,
+    pub name: String,
+    pub http: bool,
+}
+
+/// Keeps the previous tick counters so each sample reports CPU since the last one.
+#[derive(Default)]
+pub struct Sampler {
+    last_total: u64,
+    last_idle: u64,
+    last_ticks: HashMap<u32, u64>,
+    probes: HashMap<(u16, Option<u32>), bool>,
+}
+
+impl Sampler {
+    pub fn sample(&mut self) -> Snapshot {
+        let page = page_size();
+        let (total, idle, cores) = std::fs::read_to_string("/proc/stat").map(|t| parse_cpu(&t)).unwrap_or((0, 0, 1));
+        let (mem_total, mem_used, swap_total, swap_used) = std::fs::read_to_string("/proc/meminfo").map(|t| parse_meminfo(&t)).unwrap_or_default();
+        let procs = read_procs();
+        let dt = total.saturating_sub(self.last_total);
+        let cpu = if self.last_total == 0 || dt == 0 { 0.0 } else { 100.0 * (1.0 - idle.saturating_sub(self.last_idle) as f32 / dt as f32) };
+        let per_core_dt = if dt == 0 { 0.0 } else { dt as f32 / cores.max(1) as f32 };
+        let mut deltas = HashMap::with_capacity(procs.len());
+        for p in &procs {
+            let prev = self.last_ticks.get(&p.pid).copied();
+            let delta = prev.map_or(0, |prev| p.ticks.saturating_sub(prev));
+            deltas.insert(p.pid, if per_core_dt > 0.0 && self.last_total != 0 { 100.0 * delta as f32 / per_core_dt } else { 0.0 });
+        }
+        self.last_ticks = procs.iter().map(|p| (p.pid, p.ticks)).collect();
+        self.last_total = total;
+        self.last_idle = idle;
+        Snapshot { cores, cpu: cpu.clamp(0.0, 100.0), mem_total, mem_used, swap_total, swap_used, groups: group_processes(&procs, &deltas, page) }
+    }
+
+    /// Listening TCP ports with their owning process; HTTP-ness is probed once per (port, pid).
+    pub fn ports(&mut self) -> Vec<Port> {
+        let mut listening: Vec<(u16, u64)> = Vec::new();
+        for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                listening.extend(parse_listening(&text));
+            }
+        }
+        listening.sort();
+        listening.dedup_by_key(|(port, _)| *port);
+        listening.truncate(MAX_PORTS);
+        let owners = socket_owners(&listening.iter().map(|(_, inode)| *inode).collect::<Vec<_>>());
+        let procs: HashMap<u32, ProcStat> = read_procs().into_iter().map(|p| (p.pid, p)).collect();
+        let mut out = Vec::new();
+        for (port, inode) in listening {
+            let pid = owners.get(&inode).copied();
+            let name = pid.and_then(|pid| procs.get(&pid)).map(|p| app_label(&group_root(p.pid, &procs))).unwrap_or_default();
+            let key = (port, pid);
+            let http = match self.probes.get(&key) {
+                Some(known) => *known,
+                None => {
+                    let found = probe_http(port);
+                    if self.probes.len() >= MAX_PROBE_CACHE {
+                        self.probes.clear();
+                    }
+                    self.probes.insert(key, found);
+                    found
+                }
+            };
+            out.push(Port { port, pid, name, http });
+        }
+        out
+    }
+}
+
+fn page_size() -> u64 {
+    // SAFETY: sysconf has no preconditions.
+    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if size > 0 { size as u64 } else { 4096 }
+}
+
+/// `/proc/stat` → (total ticks, idle ticks, core count).
+pub fn parse_cpu(text: &str) -> (u64, u64, usize) {
+    let mut total = 0;
+    let mut idle = 0;
+    let mut cores = 0;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("cpu ") {
+            let values: Vec<u64> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            total = values.iter().take(8).sum();
+            idle = values.get(3).copied().unwrap_or(0) + values.get(4).copied().unwrap_or(0);
+        } else if line.starts_with("cpu") {
+            cores += 1;
+        }
+    }
+    (total, idle, cores.max(1))
+}
+
+/// `/proc/meminfo` → (total, used, swap total, swap used) in bytes; used excludes caches.
+pub fn parse_meminfo(text: &str) -> (u64, u64, u64, u64) {
+    let mut values = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(key), Some(value)) = (parts.next(), parts.next()) {
+            if let Ok(kb) = value.parse::<u64>() {
+                values.insert(key.trim_end_matches(':').to_string(), kb * 1024);
+            }
+        }
+    }
+    let get = |k: &str| values.get(k).copied().unwrap_or(0);
+    let total = get("MemTotal");
+    let available = values.get("MemAvailable").copied().unwrap_or_else(|| get("MemFree") + get("Buffers") + get("Cached"));
+    let swap_total = get("SwapTotal");
+    (total, total.saturating_sub(available), swap_total, swap_total.saturating_sub(get("SwapFree")))
+}
+
+/// `/proc/<pid>/stat` → stat; the comm may contain spaces and parentheses.
+pub fn parse_stat(pid: u32, text: &str, rss_pages: u64) -> Option<ProcStat> {
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    let comm = text[open + 1..close].to_string();
+    let fields: Vec<&str> = text[close + 1..].split_whitespace().collect();
+    // After the comm: state(0) ppid(1) ... utime(11) stime(12).
+    let ppid = fields.get(1)?.parse().ok()?;
+    let utime: u64 = fields.get(11)?.parse().ok()?;
+    let stime: u64 = fields.get(12)?.parse().ok()?;
+    Some(ProcStat { pid, ppid, comm, ticks: utime + stime, rss_pages })
+}
+
+fn read_procs() -> Vec<ProcStat> {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        let rss = std::fs::read_to_string(format!("/proc/{pid}/statm"))
+            .ok()
+            .and_then(|t| t.split_whitespace().nth(1).and_then(|v| v.parse().ok()))
+            .unwrap_or(0);
+        if let Some(mut p) = parse_stat(pid, &stat, rss) {
+            if p.comm == "node" || p.comm.starts_with("python") || p.comm == "java" {
+                p.comm = script_name(pid).unwrap_or(p.comm);
+            }
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Interpreter-launched programs are known by their script (`node .../claude` → claude).
+fn script_name(pid: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    cmdline
+        .split(|b| *b == 0)
+        .skip(1)
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .find(|a| !a.starts_with('-') && !a.is_empty())
+        .map(|a| {
+            let base = a.rsplit('/').next().unwrap_or(&a).to_string();
+            base.trim_end_matches(".js").trim_end_matches(".mjs").trim_end_matches(".py").to_string()
+        })
+}
+
+fn is_launcher(comm: &str) -> bool {
+    LAUNCHERS.contains(&comm)
+}
+
+/// The process just below the nearest launcher in `pid`'s ancestry.
+fn group_root(pid: u32, procs: &HashMap<u32, ProcStat>) -> String {
+    let mut current = match procs.get(&pid) {
+        Some(p) => p,
+        None => return String::new(),
+    };
+    for _ in 0..64 {
+        let Some(parent) = procs.get(&current.ppid) else { break };
+        if parent.pid <= 1 || is_launcher(&parent.comm) {
+            break;
+        }
+        current = parent;
+    }
+    current.comm.clone()
+}
+
+/// Friendly names for common process roots; everything else keeps its process name.
+pub fn app_label(root: &str) -> String {
+    let lower = root.to_lowercase();
+    let label = match lower.as_str() {
+        r if r.starts_with("vivaldi") => "Vivaldi",
+        r if r.starts_with("chrome") || r.starts_with("google-chrome") => "Chrome",
+        r if r.starts_with("chromium") => "Chromium",
+        r if r.starts_with("firefox") || r == "isolated web co" || r == "web content" => "Firefox",
+        r if r.starts_with("brave") => "Brave",
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "gemini" => "Gemini",
+        "agy" | "antigravity" => "Antigravity",
+        "opencode" => "OpenCode",
+        "cargo" | "rustc" | "rust-analyzer" | "clippy-driver" => "Rust",
+        r if r.starts_with("dockerd") || r.starts_with("containerd") || r == "docker-proxy" || r == "runc" => "Docker",
+        r if r.starts_with("webkit") => "WebKit",
+        "beam.smp" => "Erlang",
+        "gradle" | "gradlew" => "Gradle",
+        _ => return root.to_string(),
+    };
+    label.to_string()
+}
+
+pub fn group_processes(procs: &[ProcStat], cpu: &HashMap<u32, f32>, page: u64) -> Vec<ProcGroup> {
+    let by_pid: HashMap<u32, ProcStat> = procs.iter().map(|p| (p.pid, p.clone())).collect();
+    let mut groups: HashMap<String, ProcGroup> = HashMap::new();
+    for p in procs {
+        if p.pid <= 2 || p.ppid == 2 || is_launcher(&p.comm) {
+            continue;
+        }
+        let name = app_label(&group_root(p.pid, &by_pid));
+        let g = groups.entry(name.clone()).or_insert(ProcGroup { name, count: 0, cpu: 0.0, rss: 0 });
+        g.count += 1;
+        g.cpu += cpu.get(&p.pid).copied().unwrap_or(0.0);
+        g.rss += p.rss_pages * page;
+    }
+    let mut list: Vec<ProcGroup> = groups.into_values().collect();
+    list.sort_by(|a, b| b.rss.cmp(&a.rss));
+    let mut top: Vec<ProcGroup> = list.iter().take(MAX_GROUPS / 2).cloned().collect();
+    let mut by_cpu = list;
+    by_cpu.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+    for g in by_cpu.into_iter().take(MAX_GROUPS / 2) {
+        if !top.iter().any(|t| t.name == g.name) {
+            top.push(g);
+        }
+    }
+    top
+}
+
+/// `/proc/net/tcp{,6}` → (port, socket inode) for sockets in LISTEN state.
+pub fn parse_listening(text: &str) -> Vec<(u16, u64)> {
+    text.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.get(3) != Some(&"0A") {
+                return None;
+            }
+            let port = u16::from_str_radix(f.get(1)?.rsplit(':').next()?, 16).ok()?;
+            let inode = f.get(9)?.parse().ok()?;
+            Some((port, inode))
+        })
+        .collect()
+}
+
+/// Maps socket inodes to the pid holding them (only processes we may inspect).
+fn socket_owners(inodes: &[u64]) -> HashMap<u64, u32> {
+    let mut wanted: std::collections::HashSet<u64> = inodes.iter().copied().collect();
+    let mut owners = HashMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else { return owners };
+    for entry in entries.flatten() {
+        if wanted.is_empty() {
+            break;
+        }
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
+        for fd in fds.flatten() {
+            let Ok(target) = std::fs::read_link(fd.path()) else { continue };
+            let target = target.to_string_lossy();
+            let Some(inode) = target.strip_prefix("socket:[").and_then(|t| t.strip_suffix(']')).and_then(|t| t.parse::<u64>().ok()) else { continue };
+            if wanted.remove(&inode) {
+                owners.insert(inode, pid);
+            }
+        }
+    }
+    owners
+}
+
+/// True when the port answers an HTTP request on localhost.
+fn probe_http(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) else { return false };
+    let _ = stream.set_read_timeout(Some(PROBE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(PROBE_TIMEOUT));
+    if stream.write_all(b"HEAD / HTTP/1.0\r\nHost: localhost\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut head = [0u8; 5];
+    stream.read_exact(&mut head).is_ok() && &head == b"HTTP/"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_cpu_and_memory() {
+        let stat = "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 50 0 25 400 25 0 0 0 0 0\ncpu1 50 0 25 400 25 0 0 0 0 0\nintr 1\n";
+        assert_eq!(parse_cpu(stat), (1000, 850, 2));
+        let mem = "MemTotal:       16000 kB\nMemFree:  1000 kB\nMemAvailable:   6000 kB\nSwapTotal: 2000 kB\nSwapFree: 1500 kB\n";
+        assert_eq!(parse_meminfo(mem), (16000 * 1024, 10000 * 1024, 2000 * 1024, 500 * 1024));
+    }
+
+    #[test]
+    fn parses_stat_with_odd_comm() {
+        let text = "42 (tmux: server (x)) S 7 42 42 0 -1 4194560 1 0 0 0 30 12 0 0 20 0 1 0 5 100 200";
+        let p = parse_stat(42, text, 9).unwrap();
+        assert_eq!((p.comm.as_str(), p.ppid, p.ticks, p.rss_pages), ("tmux: server (x)", 7, 42, 9));
+    }
+
+    #[test]
+    fn groups_children_under_the_app_below_a_launcher() {
+        let procs = vec![
+            ProcStat { pid: 1, ppid: 0, comm: "systemd".into(), ticks: 0, rss_pages: 1 },
+            ProcStat { pid: 10, ppid: 1, comm: "cinnamon".into(), ticks: 0, rss_pages: 1 },
+            ProcStat { pid: 11, ppid: 10, comm: "vivaldi-bin".into(), ticks: 0, rss_pages: 100 },
+            ProcStat { pid: 12, ppid: 11, comm: "vivaldi-bin".into(), ticks: 0, rss_pages: 50 },
+            ProcStat { pid: 20, ppid: 1, comm: "capyd".into(), ticks: 0, rss_pages: 1 },
+            ProcStat { pid: 21, ppid: 20, comm: "zsh".into(), ticks: 0, rss_pages: 1 },
+            ProcStat { pid: 22, ppid: 21, comm: "claude".into(), ticks: 0, rss_pages: 70 },
+            ProcStat { pid: 23, ppid: 22, comm: "rg".into(), ticks: 0, rss_pages: 5 },
+        ];
+        let cpu = HashMap::from([(22, 30.0), (23, 10.0)]);
+        let groups = group_processes(&procs, &cpu, 1);
+        let vivaldi = groups.iter().find(|g| g.name == "Vivaldi").unwrap();
+        assert_eq!((vivaldi.count, vivaldi.rss), (2, 150));
+        let claude = groups.iter().find(|g| g.name == "Claude Code").unwrap();
+        assert_eq!((claude.count, claude.cpu, claude.rss), (2, 40.0, 75));
+        assert!(groups.iter().all(|g| g.name != "zsh" && g.name != "systemd"));
+        assert_eq!(groups[0].name, "Vivaldi", "sorted by memory");
+    }
+
+    #[test]
+    fn finds_listening_sockets() {
+        let text = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1\n   1: 0100007F:1F91 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 999 1\n";
+        assert_eq!(parse_listening(text), vec![(8080, 12345)]);
+    }
+}

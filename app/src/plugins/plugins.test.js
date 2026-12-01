@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { fmtBytes, fmtUntil } from "./kit.js";
+import { shellQuote } from "./host.js";
+import { groupContainers, parseLabels, parseLines, parseSize } from "../../../plugins/docker-monitor/parse.js";
+
+describe("plugin kit", () => {
+  it("formats bytes and countdowns", () => {
+    expect([fmtBytes(0), fmtBytes(512), fmtBytes(1536), fmtBytes(7.8 * 1024 ** 3)]).toEqual(["0", "512B", "1.5K", "7.8G"]);
+    const now = 0;
+    expect([fmtUntil(35_000, now), fmtUntil(4 * 3600_000 + 20 * 60_000, now), fmtUntil(2 * 86400_000 + 17 * 3600_000, now)]).toEqual(["35s", "4h 20m", "2d 17h"]);
+  });
+
+  it("quotes argv so a shell runs it literally", () => {
+    expect(shellQuote(["docker", "logs", "a b", "it's;rm -rf /"])).toBe("'docker' 'logs' 'a b' 'it'\\''s;rm -rf /'");
+  });
+});
+
+describe("docker parsing", () => {
+  it("groups containers by compose project with stats", () => {
+    const ps = parseLines([
+      JSON.stringify({ Names: "capy-db", State: "running", Labels: "com.docker.compose.project=capy,x=y", Image: "postgres" }),
+      JSON.stringify({ Names: "capy-old", State: "exited", Labels: "com.docker.compose.project=capy" }),
+      JSON.stringify({ Names: "solo", State: "running", Labels: "" }),
+      "not json",
+    ].join("\n"));
+    const stats = [{ Name: "capy-db", CPUPerc: "12.5%", MemUsage: "100MiB / 15GiB" }, { Name: "solo", CPUPerc: "1%", MemUsage: "1.5GiB / 15GiB" }];
+    const groups = groupContainers(ps, stats);
+    expect(groups.map((g) => [g.project, g.running, g.containers.length])).toEqual([["capy", 1, 2], ["sin proyecto", 1, 1]]);
+    expect(groups[0].cpu).toBe(12.5);
+    expect(groups[0].mem).toBe(100 * 1024 ** 2);
+    expect(groups[0].containers[0].name).toBe("capy-db");
+    expect(parseSize("2.2GB")).toBe(2.2e9);
+    expect(parseLabels("a=1,b=x=y")).toEqual({ a: "1", b: "x=y" });
+  });
+});

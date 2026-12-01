@@ -1,0 +1,16 @@
+{
+  "id": "system-monitor",
+  "name": "System",
+  "version": "1.0.0",
+  "main": "index.js",
+  "order": 10,
+  "permissions": ["system"],
+  "contributes": {
+    "sidebar": [
+      {
+        "id": "system",
+        "title": "System"
+      }
+    ]
+  }
+}

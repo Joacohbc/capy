@@ -2,6 +2,7 @@ mod daemon;
 mod editor;
 mod files;
 mod git;
+mod plugins;
 mod platform;
 mod search;
 mod terminal;
@@ -101,6 +102,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("capy-plugin", |ctx, request| {
+            use tauri::Manager;
+            plugins::serve(&ctx.app_handle().state::<plugins::Plugins>(), &request)
+        })
         .setup(|app| {
             app.manage(StateStore::new(state_dir()));
             let config = ConfigStore::new(config_dir());
@@ -140,6 +145,7 @@ fn main() {
             app.manage(git::RepoWatcher { watcher: repo_watcher, root: std::sync::Mutex::new(None) });
             app.manage(config);
             app.manage(daemon::DaemonClient::new());
+            app.manage(plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins")));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -151,6 +157,10 @@ fn main() {
             config_read,
             config_dir_path,
             font_list,
+            plugins::plugins_list,
+            plugins::plugin_exec,
+            plugins::sys_snapshot,
+            plugins::sys_ports,
             terminal::term_cwd,
             files::fs_list,
             files::fs_create,

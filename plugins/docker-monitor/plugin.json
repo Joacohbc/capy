@@ -1,0 +1,19 @@
+{
+  "id": "docker-monitor",
+  "name": "Docker",
+  "version": "1.0.0",
+  "main": "index.js",
+  "order": 30,
+  "permissions": [
+    "exec:docker",
+    "terminal"
+  ],
+  "contributes": {
+    "sidebar": [
+      {
+        "id": "docker",
+        "title": "Docker"
+      }
+    ]
+  }
+}

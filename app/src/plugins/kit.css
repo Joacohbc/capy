@@ -1,0 +1,28 @@
+/* Shared look for plugin sections (see kit.js). */
+.ck-icon { display: block; flex-shrink: 0; }
+.ck-meter { padding: 3px 10px 5px; }
+.ck-meter-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 3px; }
+.ck-meter-label { font-weight: 600; }
+.ck-meter-text { color: var(--fg); font-variant-numeric: tabular-nums; }
+.ck-meter-bar { height: 3px; border-radius: 2px; background: var(--bg-active); overflow: hidden; }
+.ck-meter-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 300ms; }
+.ck-meter-bar.warn > span { background: var(--warning); }
+.ck-meter-bar.danger > span { background: var(--danger); }
+.ck-row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.ck-row.clickable { cursor: pointer; }
+.ck-row.clickable:hover { background: var(--bg-hover); }
+.ck-row.dim { color: var(--fg-muted); }
+.ck-row-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
+.ck-row-count { font-size: 10px; color: var(--fg-muted); padding: 0 4px; border-radius: 3px; background: var(--bg-active); flex-shrink: 0; }
+.ck-row-fill { flex: 1; }
+.ck-row-cell { color: var(--fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.ck-row-cell.strong { color: var(--fg); font-weight: 600; }
+.ck-row-cell.warn { color: var(--warning); }
+.ck-row-cell.danger { color: var(--danger); }
+.ck-row-cell.ok { color: var(--success, #73c991); }
+.ck-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px 6px; }
+.ck-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.ck-chip:hover { border-color: var(--accent); }
+.ck-chip.dim { color: var(--fg-muted); font-weight: normal; }
+.ck-empty { margin: 0; padding: 4px 10px 8px; font-size: 11px; color: var(--fg-muted); }
+.ck-heading { display: flex; align-items: center; gap: 6px; padding: 6px 10px 2px; font-size: 11px; font-weight: 700; color: var(--fg); }

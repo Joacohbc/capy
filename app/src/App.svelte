@@ -15,6 +15,8 @@
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "./palette/sources.js";
   import Sidebar from "./layout/Sidebar.svelte";
   import NavSidebar from "./layout/NavSidebar.svelte";
+  import PluginSection from "./plugins/PluginSection.svelte";
+  import { loadPlugins, pluginSections } from "./plugins/host.js";
   import Icon from "./lib/Icon.svelte";
   import PanelFrame from "./layout/PanelFrame.svelte";
   import PanelControls from "./layout/PanelControls.svelte";
@@ -58,7 +60,7 @@
   let focusTick = $state(0);
   let themeTick = $state(0);
   let settings = $state(parseSettings(null));
-  let ui = $state({ mode: "normal", nav: { open: true, width: 240, agents: true }, left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
+  let ui = $state({ mode: "normal", nav: { open: true, width: 240, sections: {} }, left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
   // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
   const explorerVisible = $derived(ui.mode === "editor" || ui.left.open);
   let gitStatus = $state.raw(null);
@@ -138,8 +140,27 @@
    * Opens a file in its viewer (by extension) or the editor. A position or `as: "editor"` forces
    * the editor; `split` keeps the current panel (side-by-side preview).
    */
-  function openFile(path, position = null, { as = null, split = false } = {}) {
+  // Ctrl+click (or Ctrl+Enter) anywhere asks the next open to use a new tab; plain click reuses
+  // the current one. Recorded at capture time so no component has to forward the event.
+  let openIntent = { ctrl: false, at: 0 };
+  const NEW_TAB_INTENT_MS = 1500;
+  function recordIntent(e) {
+    if (e.type === "keydown" && e.key !== "Enter") return;
+    openIntent = { ctrl: e.ctrlKey || e.metaKey, at: performance.now() };
+  }
+  function takeNewTabIntent() {
+    const wants = openIntent.ctrl && performance.now() - openIntent.at < NEW_TAB_INTENT_MS;
+    openIntent = { ctrl: false, at: 0 };
+    return wants;
+  }
+  function openInNewTab(panel) {
+    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: panel, focus: panel.id }));
+    focusTick++;
+  }
+
+  function openFile(path, position = null, { as = null, split = false, newTab = takeNewTabIntent() } = {}) {
     const kind = as ?? (position ? "editor" : viewerFor(path) ?? "editor");
+    if (newTab) return openInNewTab(makePanel(kind, kind === "editor" ? { path, goto: position } : { path }));
     const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === kind && p.state.path === path);
     if (inSpace) {
       const next = W.selectTab(ws, inSpace.tab.id);
@@ -171,6 +192,11 @@
 
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
   function openDiff(state) {
+    if (takeNewTabIntent()) {
+      const panel = makePanel("diff", state);
+      openInNewTab(panel);
+      return panel.id;
+    }
     const same = (p) => p.kind === "diff" && p.state.path === state.path && !!p.state.staged === !!state.staged && !!p.state.compare === !!state.compare && (p.state.commit ?? null) === (state.commit ?? null);
     const existing = panels(tab.tree).find(same);
     if (existing) {
@@ -376,9 +402,32 @@
     commands.run(id);
   }
 
+  let loadedPlugins = $state.raw([]);
+  let pluginHeaders = $state({});
+  const headerHandles = new Map();
+  const pluginHooks = {
+    notice: (text) => (notice = text),
+    openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
+  };
+  function headerFor(key) {
+    if (!headerHandles.has(key)) {
+      const patch = (change) => (pluginHeaders = { ...pluginHeaders, [key]: { ...pluginHeaders[key], ...change } });
+      headerHandles.set(key, { setBadge: (badge) => patch({ badge }), setActions: (actions) => patch({ actions }) });
+    }
+    return headerHandles.get(key);
+  }
+  const navSections = $derived([
+    { key: "agents", title: "Agentes", badge: `(${agentEntries.length})` },
+    ...pluginSections(loadedPlugins).map((s) => ({ ...s, badge: pluginHeaders[s.key]?.badge ?? "", actions: pluginHeaders[s.key]?.actions ?? [] })),
+  ]);
+  function patchNavSection(key, patch) {
+    const sections = ui.nav.sections ?? {};
+    saveUi({ ...ui, nav: { ...ui.nav, sections: { ...sections, [key]: { ...sections[key], ...patch } } } });
+  }
+
   function runInTerminal(entry) {
     if (entry.kind !== "alias") savePaletteState({ ...paletteState, recentRuns: touch(paletteState.recentRuns, entry.command, MAX_RECENT_RUNS) });
-    const p = W.terminalPanel(space.cwd);
+    const p = W.terminalPanel(entry.cwd ?? space.cwd);
     p.state.run = entry.command;
     p.state.keepOpen = entry.keepOpen;
     if (entry.place === "tab") {
@@ -543,8 +592,9 @@
     commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("agents.open", "Agentes: mostrar lista", () => {
-      const showing = ui.nav.open && ui.nav.agents;
-      saveUi({ ...ui, nav: { ...ui.nav, open: true, agents: !showing } });
+      const showing = ui.nav.open && (ui.nav.sections?.agents?.open ?? true);
+      const sections = ui.nav.sections ?? {};
+      saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
     commands.register("agents.nextWaiting", "Agentes: ir al siguiente que espera", () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
@@ -710,6 +760,7 @@
     }
     loadIcons().then(() => (iconsReady = true));
     await Promise.all([loadKeys(), loadAliases(), loadSettings()]);
+    loadPlugins({ disabled: settings["plugins.disabled"], onError: (text) => (notice = text) }).then((loaded) => (loadedPlugins = loaded));
     const agentEvents = new Channel();
     agentEvents.onmessage = onAgentEvent;
     invoke("agents_listen", { events: agentEvents });
@@ -738,7 +789,7 @@
   onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); clearTimeout(gitTimer); });
 </script>
 
-<svelte:window onkeydowncapture={onKeyDown} onkeyup={onKeyUp} />
+<svelte:window onkeydowncapture={(e) => { recordIntent(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={recordIntent} onclickcapture={recordIntent} />
 
 {#snippet paneControls(p)}
   <PanelControls
@@ -761,8 +812,9 @@
         spaces={ws.spaces}
         activeSpace={space.id}
         agentsOf={(id) => agentEntries.filter((e) => e.spaceId === id && e.state !== "idle").map((e) => e.state)}
-        agentCount={agentEntries.length}
-        agentsOpen={ui.nav.agents}
+        sections={navSections}
+        sectionState={ui.nav.sections ?? {}}
+        onSectionChange={patchNavSection}
         onSelect={(id) => setWs({ ...latestWs, activeSpace: id })}
         onCreate={createSpace}
         onChangeFolder={changeSpaceFolder}
@@ -772,12 +824,17 @@
         onPalette={() => commands.run("palette.open")}
         onHide={() => commands.run("nav.toggle")}
         onSettings={openSettings}
-        onToggleAgents={() => saveUi({ ...ui, nav: { ...ui.nav, agents: !ui.nav.agents } })}
         onResize={(width) => saveUi({ ...ui, nav: { ...ui.nav, width } })}
         spacesHeight={ui.nav.spacesHeight ?? null}
         onSpacesResize={(spacesHeight) => saveUi({ ...ui, nav: { ...ui.nav, spacesHeight } })}
       >
-        {#snippet agents()}<AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} />{/snippet}
+        {#snippet body(section, open)}
+          {#if section.key === "agents"}
+            <AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} />
+          {:else}
+            <PluginSection {section} visible={open && ui.nav.open} hooks={pluginHooks} header={headerFor(section.key)} />
+          {/if}
+        {/snippet}
       </NavSidebar>
     {/if}
     <div class="column">
