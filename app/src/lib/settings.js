@@ -87,7 +87,7 @@ export function applySettings(settings, root = document.documentElement) {
   set("--term-line-height", String(settings["terminal.lineHeight"]));
   set("--editor-font-size", `${settings["editor.fontSize"]}px`);
   const family = (name, fallback) => (name ? `"${name.replace(/"/g, "")}", ${fallback}` : null);
-  set("--font-ui", family(settings["ui.fontFamily"], "system-ui, sans-serif"));
+  set("--font-ui", family(settings["ui.fontFamily"], `"Inter Variable", system-ui, sans-serif`));
   set("--font-mono", family(settings["terminal.fontFamily"], `${NERD_FALLBACK}, monospace`));
   set("--font-editor", family(settings["editor.fontFamily"], `${NERD_FALLBACK}, monospace`));
 }
@@ -97,8 +97,8 @@ export function applySettings(settings, root = document.documentElement) {
  * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings).
  */
 export const SETTINGS_SCHEMA = [
-  { section: "Apariencia", key: "theme", label: "Tema de color", type: "theme", description: "Temas de VS Code instalados o JSON en ~/.config/capy/themes." },
-  { section: "Apariencia", key: "ui.fontFamily", label: "Fuente de la interfaz", type: "font", mono: false },
+  { section: "Apariencia", key: "theme", label: "Tema de color", type: "theme", description: "Temas de VS Code instalados o JSON en ~/.config/capy/themes. Colorea la terminal, el código y git; la interfaz mantiene la paleta neutra de capy." },
+  { section: "Apariencia", key: "ui.fontFamily", label: "Fuente de la interfaz", type: "font", mono: false, description: "Vacío usa Inter, incluida en capy." },
   { section: "Apariencia", key: "ui.fontSize", label: "Tamaño de la interfaz", type: "number", min: 9, max: 24, step: 1, unit: "px" },
   { section: "Terminal", key: "terminal.fontFamily", label: "Fuente", type: "font", mono: true, description: "Las Nerd Font instaladas se usan siempre como respaldo para los íconos del prompt." },
   { section: "Terminal", key: "terminal.fontSize", label: "Tamaño de fuente", type: "number", min: 8, max: 32, step: 1, unit: "px" },

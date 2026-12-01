@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App.svelte";
+import "@fontsource-variable/inter/wght.css";
 import "./theme.css";
 import "./plugins/kit.css";
 

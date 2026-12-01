@@ -29,6 +29,9 @@ importers:
       '@codemirror/view':
         specifier: 6.44.2
         version: 6.44.2
+      '@fontsource-variable/inter':
+        specifier: 5.2.5
+        version: 5.2.5
       '@lezer/highlight':
         specifier: 1.2.5
         version: 1.2.5
@@ -167,6 +170,9 @@ packages:
 
   '@codemirror/view@6.44.2':
     resolution: {integrity: sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg==}
+
+  '@fontsource-variable/inter@5.2.5':
+    resolution: {integrity: sha512-TrWffUAFOnT8zroE9YmGybagoOgM/HjRqMQ8k9R0vVgXlnUh/vnpbGPAS/Caz1KIlOPnPGh6fvJbb7DHbFCncA==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1079,6 +1085,8 @@ snapshots:
       crelt: 1.0.7
       style-mod: 4.1.5
       w3c-keyname: 2.2.8
+
+  '@fontsource-variable/inter@5.2.5': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

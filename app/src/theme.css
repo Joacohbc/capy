@@ -1,26 +1,46 @@
 :root {
-  --font-ui: system-ui, "Noto Sans", sans-serif;
+  --font-ui: "Inter Variable", "Inter", system-ui, sans-serif;
   --font-mono: "DejaVu Sans Mono", "Symbols Nerd Font Mono", "Symbols Nerd Font", "FiraCode Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono", "Noto Sans Mono", monospace;
   --font-size-ui: 13px;
 
-  --bg: #1e1e1e;
-  --bg-panel: #252526;
-  --bg-elevated: #2d2d30;
-  --bg-hover: #2a2d2e;
-  --bg-active: #37373d;
-  --border: #3c3c3c;
-  --fg: #cccccc;
-  --fg-muted: #858585;
-  --accent: #0078d4;
-  --accent-fg: #ffffff;
-  --danger: #f14c4c;
-  --warning: #cca700;
-  --success: #23d18b;
+  /* Herdr-like chrome (SPEC §2.12). The VS Code theme never touches these. */
+  --bg-app: #111113;
+  --bg-card: #18181b;
+  --bg-raised: #202024;
+  --bg-hover: #ffffff0d;
+  --bg-selected: #ffffff14;
+  --line: #ffffff0f;
+  --line-focus: #ffffff38;
+  --fg: #e4e4e7;
+  --fg-muted: #8b8b93;
+  --fg-faint: #5c5c63;
+  --accent: #7aa2f7;
+  --accent-fg: #0b0d12;
+  --danger: #ef6b73;
+  --warning: #e8b964;
+  --success: #7fc787;
+  --radius-card: 8px;
+  --radius-ctl: 6px;
+  --radius-chip: 4px;
+  --gap: 6px;
+  --row-h: 28px;
+  --ease: 120ms ease-out;
+  --shadow-pop: 0 8px 24px #0006;
+
+  /* Legacy names still used by components; they alias the tokens above. */
+  --bg: var(--bg-card);
+  --bg-panel: var(--bg-card);
+  --bg-elevated: var(--bg-raised);
+  --bg-input: var(--bg-raised);
+  --bg-active: var(--bg-selected);
+  --fg-active: var(--fg);
+  --border: #ffffff17;
+  --accent-text: var(--accent);
 
   --term-font-size: 14px;
   --term-line-height: 1.25;
   --term-fg: #cccccc;
-  --term-bg: #1e1e1e;
+  --term-bg: var(--bg-card);
   --term-cursor: #aeafad;
   --term-selection: #264f78;
   --term-ansi-0: #000000;
@@ -41,8 +61,33 @@
   --term-ansi-15: #e5e5e5;
 }
 
+/* Light themes swap the neutral chrome; terminal and syntax colors still come from the theme. */
+:root[data-light="1"] {
+  --bg-app: #e9e9ec;
+  --bg-card: #fafafa;
+  --bg-raised: #ffffff;
+  --bg-hover: #0000000a;
+  --bg-selected: #00000012;
+  --line: #00000012;
+  --line-focus: #00000038;
+  --border: #0000001a;
+  --fg: #27272a;
+  --fg-muted: #6b6b73;
+  --fg-faint: #9a9aa2;
+  --accent: #3b6fd8;
+  --accent-fg: #ffffff;
+  --danger: #d14b55;
+  --warning: #b7862a;
+  --success: #3f9a4f;
+  --shadow-pop: 0 8px 24px #0002;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --ease: 0s linear; }
+}
+
 html, body, #app { margin: 0; height: 100%; }
-body { background: var(--bg); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; }
+body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; }
 
@@ -53,7 +98,7 @@ select {
   background-color: var(--bg-input, var(--bg));
   color: var(--fg);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--radius-ctl);
   padding: 3px 26px 3px 6px;
   font: inherit;
   outline: none;
