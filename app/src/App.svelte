@@ -802,6 +802,8 @@
       onShowNav={() => commands.run("nav.toggle")}
       editorMode={ui.mode === "editor"}
       onToggleMode={() => commands.run("mode.toggle")}
+      filesOpen={ui.left.open}
+      onToggleFiles={() => commands.run("sidebar.left.toggle")}
     />
     <div class="body">
     {#if explorerVisible}
@@ -812,6 +814,10 @@
             <button title={settings["explorer.showHidden"] ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos"} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title="Nuevo archivo" onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
             <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
+          {/if}
+          {#if ui.mode !== "editor"}
+            <span class="sep"></span>
+            <button title="Cerrar (Ctrl+Shift+E)" onclick={() => saveUi({ ...ui, left: { ...ui.left, open: false } })}><Icon name="close" /></button>
           {/if}
         {/snippet}
         {#if ui.left.view === "search"}
@@ -1004,6 +1010,9 @@
     </main>
     {#if ui.right.open}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
+        {#snippet actions()}
+          <button title="Cerrar (Ctrl+Shift+G)" onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
+        {/snippet}
         <GitPanel
           status={gitStatus}
           model={gitModel}

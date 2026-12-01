@@ -2,7 +2,7 @@
   import Icon from "../lib/Icon.svelte";
   import logo from "../../../assets/capy.svg?url";
 
-  let { tabs, activeTab, labelFor, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {} } = $props();
+  let { tabs, activeTab, labelFor, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {} } = $props();
 </script>
 
 <header class="bar">
@@ -30,6 +30,11 @@
     <button class="new" aria-label="Nueva pestaña" onclick={onNewTab}><Icon name="plus" size={16} /></button>
   </nav>
   <span class="fill"></span>
+  {#if !editorMode}
+    <button class="tool" class:on={filesOpen} title="Mostrar u ocultar archivos (Ctrl+Shift+E)" onclick={onToggleFiles}>
+      <Icon name="files" size={14} /> Archivos
+    </button>
+  {/if}
   <button class="tool" class:on={editorMode} title={editorMode ? "Modo Editor: explorador fijo (Ctrl+Shift+M para modo Normal)" : "Modo Normal: explorador ocultable (Ctrl+Shift+M para modo Editor)"} onclick={onToggleMode}>
     <Icon name="editor" size={14} /> Editor
   </button>
