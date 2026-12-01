@@ -1073,6 +1073,29 @@
     changed("Pegar");
   }
 
+  const codeOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest("pre, code") ?? null;
+
+  /** Copying from the note puts the selection on the clipboard as the "Copiar markdown" export. */
+  function onCopy(e) {
+    const sel = selection();
+    if (!sel || sel.isCollapsed || !e.clipboardData) return;
+    const code = codeOf(sel.anchorNode);
+    if (code && code === codeOf(sel.focusNode)) return;
+    const holder = document.createElement("div");
+    holder.append(sel.getRangeAt(0).cloneContents());
+    const doc = { title: title.trim() || fileStem || "Untitled Note", blocks: blocksFromDom(holder, { token }) };
+    const markdown = serializeToMarkdown(doc).trimEnd();
+    if (!markdown) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", markdown);
+    e.clipboardData.setData("text/html", holder.innerHTML);
+    if (!listImageChips(doc.blocks).length) return;
+    exportDoc(doc)
+      .then((out) => writeText(out.markdown.trimEnd()))
+      .then(() => onNotice(t("Markdown copiado")))
+      .catch((err) => onNotice(t("exportar: {error}", { error: err })));
+  }
+
   async function pastePlain() {
     const text = await readText().catch(() => "");
     if (!text) return;
@@ -1313,14 +1336,17 @@
     }
   }
 
+  function exportDoc(doc) {
+    const ordered = computeOrderedAssets(doc.blocks);
+    const assets = listImageChips(doc.blocks).map((c) => ({ stagedName: c.image.stagedName, exportName: ordered.get(c.id) }));
+    const markdown = serializeToMarkdown(doc, { imagePathPrefix: "{{ASSETS}}/" });
+    return invoke("note_export_prompt", { token, slug: slugifyTitle(doc.title), markdown, assets });
+  }
+
   async function exportPrompt(action) {
     showExport = false;
     try {
-      const doc = currentDoc();
-      const ordered = computeOrderedAssets(doc.blocks);
-      const assets = listImageChips(doc.blocks).map((c) => ({ stagedName: c.image.stagedName, exportName: ordered.get(c.id) }));
-      const markdown = serializeToMarkdown(doc, { imagePathPrefix: "{{ASSETS}}/" });
-      const out = await invoke("note_export_prompt", { token, slug: slugifyTitle(doc.title), markdown, assets });
+      const out = await exportDoc(currentDoc());
       if (action === "path") { await writeText(out.mdPath); onNotice(t("Ruta copiada: {path}", { path: out.mdPath })); }
       else if (action === "markdown") { await writeText(out.markdown); onNotice(t("Markdown copiado")); }
       else onSendToAgent?.(out.markdown);
@@ -1498,6 +1524,7 @@
         oninput={onInput}
         onkeydown={onKeyDown}
         onpaste={onPaste}
+        oncopy={onCopy}
         onmousedown={onMouseDown}
         onmouseover={onMouseOver}
         onmouseout={onMouseOut}
