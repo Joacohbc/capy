@@ -4,10 +4,10 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { readText } from "@tauri-apps/plugin-clipboard-manager";
-  import Combo from "./Combo.svelte";
-  import Icon from "./Icon.svelte";
-  import { t } from "./i18n.js";
-  import { normalizeWebUrl, CLIPBOARD_URL } from "./webUrl.js";
+  import Combo from "@/lib/Combo.svelte";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
+  import { normalizeWebUrl, CLIPBOARD_URL } from "@/lib/webUrl.js";
 
   let { url: initialUrl = "", onClose } = $props();
 

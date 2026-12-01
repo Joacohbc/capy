@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fuzzyMatch, highlight, rank } from "./fuzzy.js";
-import { detectMode, orderCommands, parseAliases, runEntries, switchEntries, touch } from "./sources.js";
-import { addSpace, addTab, emptyWorkspace, newTab } from "../layout/workspace.js";
+import { fuzzyMatch, highlight, rank } from "@/palette/fuzzy.js";
+import { detectMode, orderCommands, parseAliases, runEntries, switchEntries, touch } from "@/palette/sources.js";
+import { addSpace, addTab, emptyWorkspace, newTab } from "@/layout/workspace.js";
 
 describe("fuzzy", () => {
   it("matches subsequences and prefers word starts", () => {

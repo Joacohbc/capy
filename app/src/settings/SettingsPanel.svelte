@@ -1,10 +1,10 @@
 <script>
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import Icon from "../lib/Icon.svelte";
-  import Combo from "../lib/Combo.svelte";
-  import { DEFAULT_SETTINGS, matchesQuery, settingsSchema, withBundledFonts } from "../lib/settings.js";
-  import { t } from "../lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import Combo from "@/lib/Combo.svelte";
+  import { DEFAULT_SETTINGS, matchesQuery, settingsSchema, withBundledFonts } from "@/lib/settings.js";
+  import { t } from "@/lib/i18n.js";
 
   const OTHER_FILES = [
     { name: "keys", label: t("Atajos de teclado"), description: t("Reasigna o desactiva atajos (keys.json).") },

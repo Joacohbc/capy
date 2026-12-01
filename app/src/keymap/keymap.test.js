@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chordFromEvent, chordLabel, Keymap, normalizeChord, parseKeysJson } from "./keymap.js";
+import { chordFromEvent, chordLabel, Keymap, normalizeChord, parseKeysJson } from "@/keymap/keymap.js";
 
 const ev = (code, mods = {}) => ({ code, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
 

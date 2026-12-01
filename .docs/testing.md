@@ -26,6 +26,7 @@ Todo se compila y prueba **dentro del devcontainer**; nada se instala en el host
 | Búsqueda e índice | `crates/capy-core/src/search.rs`, `index.rs` | Árboles temporales con `.gitignore`, topes, cancelación |
 | Notas | `crates/capy-note/src/tests.rs`, `app/src/notes/notes.test.js` | Ida y vuelta del zip, límites, bundles de Herdr, markdown idéntico al de Herdr |
 | i18n | `app/src/lib/i18n.test.js` | Cada `t("…")` tiene traducción y los placeholders coinciden |
+| Imports | `app/src/imports.test.js` | Ningún import relativo en `app/src` (solo alias `@/`, `@assets/`, `@plugins/`) |
 | Plugins | `app/src-tauri/src/plugins.rs` (tests), `app/src/plugins/plugins.test.js` | Rutas que no escapan de la carpeta; manifiestos incluidos válidos; parsers |
 
 **Reglas**

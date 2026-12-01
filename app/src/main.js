@@ -1,10 +1,10 @@
 import { mount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
-import { parseSettings } from "./lib/settings.js";
-import { resolveLang, setLang } from "./lib/i18n.js";
+import { parseSettings } from "@/lib/settings.js";
+import { resolveLang, setLang } from "@/lib/i18n.js";
 import "@fontsource-variable/inter/wght.css";
-import "./theme.css";
-import "./plugins/kit.css";
+import "@/theme.css";
+import "@/plugins/kit.css";
 
 // Bundled fonts only download when used; requesting them now makes document.fonts.ready wait,
 // so terminal canvases measure cells with the real font instead of the fallback.
@@ -25,7 +25,7 @@ async function start() {
     setting = parseSettings(await invoke("config_read", { name: "settings" }))["ui.language"];
   } catch {}
   setLang(resolveLang(setting));
-  const { default: App } = await import("./App.svelte");
+  const { default: App } = await import("@/App.svelte");
   mount(App, { target: document.getElementById("app") });
 }
 

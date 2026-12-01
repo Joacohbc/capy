@@ -1,5 +1,5 @@
 <script>
-  import { hue, initial, spaceIconUrl } from "./spaceBadge.js";
+  import { hue, initial, spaceIconUrl } from "@/layout/spaceBadge.js";
 
   let { space, size = 20 } = $props();
   const url = $derived(spaceIconUrl(space));

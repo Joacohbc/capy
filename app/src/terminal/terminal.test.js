@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { decodeFrame, runWidth, MODE_APP_CURSOR, MODE_SGR_MOUSE } from "./frame.js";
-import { encodeKey, encodePaste } from "./keys.js";
-import { encodeMouse, WHEEL_UP } from "./mouse.js";
+import { decodeFrame, runWidth, MODE_APP_CURSOR, MODE_SGR_MOUSE } from "@/terminal/frame.js";
+import { encodeKey, encodePaste } from "@/terminal/keys.js";
+import { encodeMouse, WHEEL_UP } from "@/terminal/mouse.js";
 
 const key = (key, mods = {}) => ({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...mods });
 

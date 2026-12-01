@@ -1,7 +1,7 @@
 // Data for the palette's files mode: fuzzy index hits or path completion.
 import { invoke } from "@tauri-apps/api/core";
-import { iconUrl } from "../icons/icons.js";
-import { t } from "../lib/i18n.js";
+import { iconUrl } from "@/icons/icons.js";
+import { t } from "@/lib/i18n.js";
 
 export function expandHome(path, home) {
   return path === "~" ? home : path.startsWith("~/") ? home + path.slice(1) : path;

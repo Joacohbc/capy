@@ -1,4 +1,4 @@
-import { MODE_SGR_MOUSE } from "./frame.js";
+import { MODE_SGR_MOUSE } from "@/terminal/frame.js";
 
 export const BUTTON_LEFT = 0;
 export const BUTTON_MIDDLE = 1;

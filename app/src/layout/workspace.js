@@ -1,5 +1,5 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
-import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split, swap } from "./model.js";
+import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split, swap } from "@/layout/model.js";
 
 export const WORKSPACE_VERSION = 1;
 export const MAX_CLOSED_TABS = 10;

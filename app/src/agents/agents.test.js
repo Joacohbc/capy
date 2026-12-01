@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, toSpecs, normalizeState, parseAgents, shouldNotify } from "./agents.js";
+import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, toSpecs, normalizeState, parseAgents, shouldNotify } from "@/agents/agents.js";
 
 describe("agents config", () => {
   it("extends, overrides and disables defaults", () => {

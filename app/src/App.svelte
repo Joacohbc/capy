@@ -3,44 +3,44 @@
   import { Channel, invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import TerminalPanel from "./terminal/TerminalPanel.svelte";
-  import LayoutView from "./layout/LayoutView.svelte";
-  import TabBar from "./layout/TabBar.svelte";
-  import StatusBar from "./layout/StatusBar.svelte";
-  import ResizeEdges from "./layout/ResizeEdges.svelte";
-  import { CommandRegistry } from "./commands/registry.js";
-  import { chordFromEvent, Keymap, parseKeysJson } from "./keymap/keymap.js";
-  import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "./layout/model.js";
-  import * as W from "./layout/workspace.js";
-  import { benchConfig, mark } from "./lib/bench.js";
-  import Palette from "./palette/Palette.svelte";
-  import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "./palette/sources.js";
-  import Sidebar from "./layout/Sidebar.svelte";
-  import NavSidebar from "./layout/NavSidebar.svelte";
-  import PluginSection from "./plugins/PluginSection.svelte";
-  import { loadPlugins, pluginSections } from "./plugins/host.js";
-  import Icon from "./lib/Icon.svelte";
-  import PanelFrame from "./layout/PanelFrame.svelte";
-  import PanelControls from "./layout/PanelControls.svelte";
+  import TerminalPanel from "@/terminal/TerminalPanel.svelte";
+  import LayoutView from "@/layout/LayoutView.svelte";
+  import TabBar from "@/layout/TabBar.svelte";
+  import StatusBar from "@/layout/StatusBar.svelte";
+  import ResizeEdges from "@/layout/ResizeEdges.svelte";
+  import { CommandRegistry } from "@/commands/registry.js";
+  import { chordFromEvent, Keymap, parseKeysJson } from "@/keymap/keymap.js";
+  import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
+  import * as W from "@/layout/workspace.js";
+  import { benchConfig, mark } from "@/lib/bench.js";
+  import Palette from "@/palette/Palette.svelte";
+  import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
+  import Sidebar from "@/layout/Sidebar.svelte";
+  import NavSidebar from "@/layout/NavSidebar.svelte";
+  import PluginSection from "@/plugins/PluginSection.svelte";
+  import { loadPlugins, pluginSections } from "@/plugins/host.js";
+  import Icon from "@/lib/Icon.svelte";
+  import PanelFrame from "@/layout/PanelFrame.svelte";
+  import PanelControls from "@/layout/PanelControls.svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import Explorer from "./explorer/Explorer.svelte";
-  import { iconUrl, loadIcons, setLightIcons } from "./icons/icons.js";
-  import { iconNames } from "./layout/spaceBadge.js";
-  import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
-  import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "./lib/settings.js";
-  import { fileName, stateCache } from "./editor/session.js";
-  import Confirm from "./lib/Confirm.svelte";
-  import WebLauncher from "./lib/WebLauncher.svelte";
-  import { fileSource } from "./palette/files.js";
-  import { relativeTo } from "./explorer/tree.js";
-  import SearchView from "./search/SearchView.svelte";
-  import GitPanel from "./git/GitPanel.svelte";
-  import { changeCount, fileDecorations } from "./git/model.js";
-  import { compareTexts } from "./git/compare.js";
-  import AgentsView from "./agents/AgentsView.svelte";
-  import { binaryViewer, extensionOf, viewerFor } from "./viewers/kinds.js";
-  import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "./agents/agents.js";
-  import { getLang, resolveLang, t } from "./lib/i18n.js";
+  import Explorer from "@/explorer/Explorer.svelte";
+  import { iconUrl, loadIcons, setLightIcons } from "@/icons/icons.js";
+  import { iconNames } from "@/layout/spaceBadge.js";
+  import { applyThemeVars, themeToCss } from "@/lib/vscode-theme.js";
+  import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "@/lib/settings.js";
+  import { fileName, stateCache } from "@/editor/session.js";
+  import Confirm from "@/lib/Confirm.svelte";
+  import WebLauncher from "@/lib/WebLauncher.svelte";
+  import { fileSource } from "@/palette/files.js";
+  import { relativeTo } from "@/explorer/tree.js";
+  import SearchView from "@/search/SearchView.svelte";
+  import GitPanel from "@/git/GitPanel.svelte";
+  import { changeCount, fileDecorations } from "@/git/model.js";
+  import { compareTexts } from "@/git/compare.js";
+  import AgentsView from "@/agents/AgentsView.svelte";
+  import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
+  import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
+  import { getLang, resolveLang, t } from "@/lib/i18n.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -92,19 +92,19 @@
   let webLauncher = $state(null);
   // CodeMirror is loaded on first use so startup only pays for the terminal UI.
   let editorModule = null;
-  const loadEditor = () => (editorModule ??= import("./editor/EditorPanel.svelte"));
+  const loadEditor = () => (editorModule ??= import("@/editor/EditorPanel.svelte"));
   let diffModule = null;
-  const loadDiff = () => (diffModule ??= import("./git/DiffPanel.svelte"));
+  const loadDiff = () => (diffModule ??= import("@/git/DiffPanel.svelte"));
   const VIEWER_KINDS = ["markdown", "image", "csv", "pdf"];
   const viewerModules = {};
   const loadViewer = (kind) => (viewerModules[kind] ??= {
-    markdown: () => import("./viewers/MarkdownViewer.svelte"),
-    image: () => import("./viewers/ImageViewer.svelte"),
-    csv: () => import("./viewers/CsvViewer.svelte"),
-    pdf: () => import("./viewers/PdfViewer.svelte"),
+    markdown: () => import("@/viewers/MarkdownViewer.svelte"),
+    image: () => import("@/viewers/ImageViewer.svelte"),
+    csv: () => import("@/viewers/CsvViewer.svelte"),
+    pdf: () => import("@/viewers/PdfViewer.svelte"),
   }[kind]());
   let noteModule = null;
-  const loadNote = () => (noteModule ??= import("./notes/NotePanel.svelte"));
+  const loadNote = () => (noteModule ??= import("@/notes/NotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
   const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
@@ -682,7 +682,7 @@
     }
   }
 
-  const loadSettingsPanel = () => import("./settings/SettingsPanel.svelte");
+  const loadSettingsPanel = () => import("@/settings/SettingsPanel.svelte");
 
   /** Opens the visual settings in its own tab, reusing it if it is already open. */
   function openSettings() {

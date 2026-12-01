@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveIcon } from "./resolve.js";
+import { resolveIcon } from "@/icons/resolve.js";
 
 const manifest = {
   file: "file", folder: "folder", folderExpanded: "folder-open", rootFolder: "folder-root", rootFolderExpanded: "folder-root-open",

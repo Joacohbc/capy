@@ -19,7 +19,7 @@ description: Create or change a built-in capy plugin under plugins/ (sidebar sec
    - Text with `capy.t(spanish, english)`; external commands with `capy.exec(argv)` (no shell); terminals with `capy.terminal.open({ argv })`.
    - Bounded caches; `capy.storage` values ≤ 64 KB.
    - Heavy aggregation in a separate process the plugin `exec`s (pattern: `ai-usage/collect.mjs`), never in the UI heap.
-4. **Pure parsing** in its own module (pattern: `docker-monitor/parse.js`) imported by `index.js` with a relative path (plugins are served from `capy-plugin://<id>/`).
+4. **Pure parsing** in its own module (pattern: `docker-monitor/parse.js`) imported by `index.js` with a relative path (plugins are served from `capy-plugin://<id>/`, so they do not use the app's `@/` alias).
 5. **Build order:** `pnpm build` then `cargo build --release` — the folder is embedded with `include_dir!`. Restore any plugin file a test modified before building.
 
 ## Verification

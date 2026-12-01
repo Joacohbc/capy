@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, flatten, MAX_EXPANDED, parentOf, prune, relativeTo } from "./tree.js";
+import { collapse, expand, flatten, MAX_EXPANDED, parentOf, prune, relativeTo } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });

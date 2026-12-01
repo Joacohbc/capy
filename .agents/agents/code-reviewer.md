@@ -15,7 +15,7 @@ You review the current diff (`git diff HEAD` plus untracked files, or the range 
 5. **Git safety:** destructive actions keep the red confirmation.
 6. **i18n:** every visible string is `t("literal")`/`tn(...)` with an entry in `app/src/lib/locales/en.js`; placeholders match; Rust errors to the UI in Spanish.
 7. **Design:** colors and radii from `theme.css` tokens; the VS Code theme does not touch the chrome; no looping animations.
-8. **Layering and code design:** logic in Tauri-free crates or pure JS modules, thin commands/components; guard clauses, ≤ 2 nesting levels, no comments that restate code, no dead code.
+8. **Layering and code design:** logic in Tauri-free crates or pure JS modules, thin commands/components; alias imports (`@/`, `@assets/`, `@plugins/`) inside `app/src`; guard clauses, ≤ 2 nesting levels, no comments that restate code, no dead code.
 9. **Tests:** bug fixes have a reproducing test; new logic has unit tests at its seam.
 10. **Docs impact:** use the `load-context` table (`.agents/skills/load-context/SKILL.md`) to list which `.docs` sections, `README.md` rows, `.docs/context.md` terms or `.docs/third-party.md` entries the diff makes stale. Also flag personal data, author machine paths or private-repo references (the repo is public).
 

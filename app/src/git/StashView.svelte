@@ -1,8 +1,8 @@
 <script>
   import { untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { relativeTime } from "./model.js";
-  import { t } from "../lib/i18n.js";
+  import { relativeTime } from "@/git/model.js";
+  import { t } from "@/lib/i18n.js";
 
   let { root, gitTick = 0, onNotice, onConfirm, onChanged } = $props();
 

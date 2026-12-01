@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutGraph } from "./graph.js";
+import { layoutGraph } from "@/git/graph.js";
 
 const c = (hash, ...parents) => ({ hash, parents });
 

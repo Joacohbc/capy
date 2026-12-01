@@ -2,8 +2,8 @@
 // lazy language lookup by file name.
 import { EditorView } from "@codemirror/view";
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
-import { highlightSpecs } from "./highlight.js";
-import { fileName } from "./session.js";
+import { highlightSpecs } from "@/editor/highlight.js";
+import { fileName } from "@/editor/session.js";
 
 export function cmTheme(highlight, tokenColors) {
   return [

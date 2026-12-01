@@ -1,8 +1,8 @@
 <script>
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { relativeTime } from "./model.js";
-  import { t } from "../lib/i18n.js";
+  import { relativeTime } from "@/git/model.js";
+  import { t } from "@/lib/i18n.js";
 
   const STATES = [["open", t("Abiertos")], ["merged", t("Mergeados")], ["closed", t("Cerrados")], ["all", t("Todos")]];
 

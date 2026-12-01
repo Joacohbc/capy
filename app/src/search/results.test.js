@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flattenResults, segments } from "./results.js";
+import { flattenResults, segments } from "@/search/results.js";
 
 describe("search results", () => {
   const files = [

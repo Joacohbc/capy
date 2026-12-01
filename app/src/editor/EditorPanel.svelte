@@ -8,10 +8,10 @@
   import { indentWithTab } from "@codemirror/commands";
   import { gotoLine } from "@codemirror/search";
   import { indentUnit } from "@codemirror/language";
-  import { cmTheme, languageFor } from "./cm.js";
-  import { fileName, parkState, stateCache } from "./session.js";
-  import { iconUrl, loadIcons } from "../icons/icons.js";
-  import { t } from "../lib/i18n.js";
+  import { cmTheme, languageFor } from "@/editor/cm.js";
+  import { fileName, parkState, stateCache } from "@/editor/session.js";
+  import { iconUrl, loadIcons } from "@/icons/icons.js";
+  import { t } from "@/lib/i18n.js";
 
   const BACKUP_DEBOUNCE_MS = 1000;
   const VIEW_STATE_DEBOUNCE_MS = 2000;

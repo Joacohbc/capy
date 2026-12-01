@@ -1,8 +1,8 @@
 <script>
-  import logo from "../../../assets/capy.svg?url";
-  import Icon from "../lib/Icon.svelte";
-  import SpaceBadge from "./SpaceBadge.svelte";
-  import { t } from "../lib/i18n.js";
+  import logo from "@assets/capy.svg?url";
+  import Icon from "@/lib/Icon.svelte";
+  import SpaceBadge from "@/layout/SpaceBadge.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let {
     width,

@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@assets/*": ["../assets/*"],
+      "@plugins/*": ["../plugins/*"]
+    },
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "es2022",
+    "checkJs": false
+  },
+  "include": ["src/**/*.js", "src/**/*.svelte"]
+}

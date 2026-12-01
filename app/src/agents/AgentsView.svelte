@@ -1,6 +1,6 @@
 <script>
-  import Icon from "../lib/Icon.svelte";
-  import { t } from "../lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { entries, iconFor = () => null, onSelect, rail = false } = $props();
 

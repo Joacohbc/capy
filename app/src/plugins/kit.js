@@ -105,7 +105,7 @@ export function fmtUntil(epochMs, now = Date.now()) {
   return `${s}s`;
 }
 
-import capyLogo from "../../../assets/capy.svg?url";
+import capyLogo from "@assets/capy.svg?url";
 
 const level = (pct) => (pct >= 0.9 ? "danger" : pct >= 0.75 ? "warn" : "ok");
 

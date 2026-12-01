@@ -1,4 +1,4 @@
-import { MODE_APP_CURSOR } from "./frame.js";
+import { MODE_APP_CURSOR } from "@/terminal/frame.js";
 
 const CURSOR = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
 const TILDE = { Insert: 2, Delete: 3, PageUp: 5, PageDown: 6, F5: 15, F6: 17, F7: 18, F8: 19, F9: 20, F10: 21, F11: 23, F12: 24 };

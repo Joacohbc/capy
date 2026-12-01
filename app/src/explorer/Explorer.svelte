@@ -3,12 +3,12 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-  import { iconUrl } from "../icons/icons.js";
-  import { collapse, expand, flatten, parentOf, prune, relativeTo } from "./tree.js";
-  import Confirm from "../lib/Confirm.svelte";
-  import Icon from "../lib/Icon.svelte";
-  import { excludeMatcher } from "../lib/settings.js";
-  import { t } from "../lib/i18n.js";
+  import { iconUrl } from "@/icons/icons.js";
+  import { collapse, expand, flatten, parentOf, prune, relativeTo } from "@/explorer/tree.js";
+  import Confirm from "@/lib/Confirm.svelte";
+  import Icon from "@/lib/Icon.svelte";
+  import { excludeMatcher } from "@/lib/settings.js";
+  import { t } from "@/lib/i18n.js";
 
   const ROW_HEIGHT = 26;
   const OVERSCAN = 10;

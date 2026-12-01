@@ -7,13 +7,13 @@
   import { onMount, untrack } from "svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
   import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
-  import { TerminalRenderer } from "./renderer.js";
-  import { decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE } from "./frame.js";
-  import { encodeKey, encodePaste } from "./keys.js";
-  import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "./mouse.js";
-  import { terminalPalette } from "../lib/theme.js";
-  import { benchConfig, mark, percentile } from "../lib/bench.js";
-  import { t } from "../lib/i18n.js";
+  import { TerminalRenderer } from "@/terminal/renderer.js";
+  import { decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE } from "@/terminal/frame.js";
+  import { encodeKey, encodePaste } from "@/terminal/keys.js";
+  import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
+  import { terminalPalette } from "@/lib/theme.js";
+  import { benchConfig, mark, percentile } from "@/lib/bench.js";
+  import { t } from "@/lib/i18n.js";
 
   const MIN_PULL_INTERVAL_MS = 8;
   const RESIZE_DEBOUNCE_MS = 30;

@@ -2,7 +2,7 @@ import {
   COLOR_ANSI, COLOR_DEFAULT_BG, COLOR_DEFAULT_FG, COLOR_DIM,
   MODE_CURSOR_VISIBLE, STYLE_BOLD, STYLE_ITALIC, STYLE_SELECTED, STYLE_STRIKE, STYLE_UNDERLINE,
   runWidth,
-} from "./frame.js";
+} from "@/terminal/frame.js";
 
 const hex = (rgb) => "#" + rgb.toString(16).padStart(6, "0");
 

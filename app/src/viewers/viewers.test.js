@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { binaryViewer, viewerFor } from "./kinds.js";
-import { columnWidths, detectDelimiter, parseDelimited } from "./csv.js";
-import { renderMarkdown, resolveRelative } from "./markdown.js";
+import { binaryViewer, viewerFor } from "@/viewers/kinds.js";
+import { columnWidths, detectDelimiter, parseDelimited } from "@/viewers/csv.js";
+import { renderMarkdown, resolveRelative } from "@/viewers/markdown.js";
 
 describe("viewerFor", () => {
   it("maps extensions to viewers", () => {

@@ -1,9 +1,9 @@
 <script>
-  import Icon from "../lib/Icon.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { iconUrl } from "../icons/icons.js";
-  import { sections, splitPath } from "./model.js";
-  import { t } from "../lib/i18n.js";
+  import { iconUrl } from "@/icons/icons.js";
+  import { sections, splitPath } from "@/git/model.js";
+  import { t } from "@/lib/i18n.js";
 
   let { status, model, iconsReady = false, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 

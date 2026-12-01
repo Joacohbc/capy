@@ -1,8 +1,8 @@
 <script>
   // Panel buttons. When the panel is narrow (container query on the panel chrome) they fold into
   // one "⋯" menu that stays visible, so the header never clips or wraps them.
-  import Icon from "../lib/Icon.svelte";
-  import { t } from "../lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { preview = null, raw = null, wrap = null, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
 

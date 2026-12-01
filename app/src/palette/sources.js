@@ -1,6 +1,6 @@
 // Pure data for the palette modes. Each item: { id, label, detail?, hint?, icon?, run }.
 
-import { t } from "../lib/i18n.js";
+import { t } from "@/lib/i18n.js";
 
 export const MAX_COMMAND_MRU = 50;
 export const MAX_ALIASES = 100;

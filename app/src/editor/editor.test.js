@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tags as t } from "@lezer/highlight";
-import { highlightSpecs, lookup, scopeTable } from "./highlight.js";
-import { HIBERNATE_AFTER_MS, StateCache } from "./states.js";
+import { highlightSpecs, lookup, scopeTable } from "@/editor/highlight.js";
+import { HIBERNATE_AFTER_MS, StateCache } from "@/editor/states.js";
 
 describe("highlight from tokenColors", () => {
   const tokenColors = [

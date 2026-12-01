@@ -1,5 +1,5 @@
 // Process-wide editor services shared by every EditorPanel.
-import { HIBERNATE_AFTER_MS, StateCache } from "./states.js";
+import { HIBERNATE_AFTER_MS, StateCache } from "@/editor/states.js";
 
 export const stateCache = new StateCache();
 

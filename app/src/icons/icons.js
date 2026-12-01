@@ -1,5 +1,5 @@
 // Loads the icon manifest once and hands out SVG URLs; SVGs load lazily via <img>.
-import { resolveIcon } from "./resolve.js";
+import { resolveIcon } from "@/icons/resolve.js";
 
 let manifest = null;
 let loading = null;

@@ -2,7 +2,7 @@
 // the UI it renders; other languages map that text in locales/<lang>.js. The language is fixed
 // at startup (main.js) and a change reloads the window, so module-level labels stay correct.
 
-import en from "./locales/en.js";
+import en from "@/lib/locales/en.js";
 
 const DICTS = { en };
 export const LANGUAGES = ["es", "en"];

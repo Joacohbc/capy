@@ -1,7 +1,7 @@
 <script>
   // Mounts a plugin's sidebar section while visible; unmounting stops its timers (no work while hidden).
   import { onDestroy, untrack } from "svelte";
-  import { createApi } from "./host.js";
+  import { createApi } from "@/plugins/host.js";
 
   let { section, visible = true, mode = "full", hooks, header } = $props();
 

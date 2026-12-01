@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import en from "./locales/en.js";
-import { getLang, resolveLang, setLang, t, tn } from "./i18n.js";
+import en from "@/lib/locales/en.js";
+import { getLang, resolveLang, setLang, t, tn } from "@/lib/i18n.js";
 
 const SRC = join(import.meta.dirname, "..");
 

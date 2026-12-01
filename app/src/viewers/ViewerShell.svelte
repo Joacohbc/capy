@@ -1,7 +1,7 @@
 <script>
   // Common chrome for viewers: header with file name, extra info and actions.
   import { onMount } from "svelte";
-  import { iconUrl, loadIcons } from "../icons/icons.js";
+  import { iconUrl, loadIcons } from "@/icons/icons.js";
 
   let { path, relativePath = path, info = "", actions = null, controls = null, children, onFocusRequest = () => {} } = $props();
 

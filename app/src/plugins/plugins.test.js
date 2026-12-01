@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fmtBytes, fmtUntil } from "./kit.js";
-import { shellQuote } from "./host.js";
-import { groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "../../../plugins/docker-monitor/parse.js";
+import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
+import { shellQuote } from "@/plugins/host.js";
+import { groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
 
 describe("plugin kit", () => {
   it("formats bytes and countdowns", () => {

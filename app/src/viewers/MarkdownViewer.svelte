@@ -2,10 +2,10 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import ViewerShell from "./ViewerShell.svelte";
-  import { renderMarkdown, resolveRelative } from "./markdown.js";
-  import { extensionOf, MIME } from "./kinds.js";
-  import { t } from "../lib/i18n.js";
+  import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import { renderMarkdown, resolveRelative } from "@/viewers/markdown.js";
+  import { extensionOf, MIME } from "@/viewers/kinds.js";
+  import { t } from "@/lib/i18n.js";
 
   const MAX_IMAGES = 50;
 

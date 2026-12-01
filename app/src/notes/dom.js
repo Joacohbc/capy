@@ -1,7 +1,7 @@
 // doc.json v3 ↔ the editor's DOM (.docs/notes.md). The editor is a contenteditable whose children are
 // one element per block; `blocksFromDom` also reads foreign HTML (pastes), flattening lists.
 
-import { CHIP_CHAR, MAX_BLOCKS, MAX_TABLE_COLS, MAX_TABLE_ROWS, isChip, makeBlockId, makeImageChip, normalizeRuns, fitImageDimensions } from "./doc.js";
+import { CHIP_CHAR, MAX_BLOCKS, MAX_TABLE_COLS, MAX_TABLE_ROWS, isChip, makeBlockId, makeImageChip, normalizeRuns, fitImageDimensions } from "@/notes/doc.js";
 
 export const LIST_TYPES = ["bullet", "numbered", "check"];
 const MARK_TAGS = [["link", "a"], ["code", "code"], ["strike", "s"], ["underline", "u"], ["italic", "em"], ["bold", "strong"]];

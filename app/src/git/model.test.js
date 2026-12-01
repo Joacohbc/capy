@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, fileDecorations, hunkAt, sections, splitPath } from "./model.js";
+import { changeCount, fileDecorations, hunkAt, sections, splitPath } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -26,7 +26,7 @@ describe("git sections", () => {
   });
 });
 
-import { refChips, relativeTime } from "./model.js";
+import { refChips, relativeTime } from "@/git/model.js";
 
 describe("history helpers", () => {
   it("formats relative times", () => {

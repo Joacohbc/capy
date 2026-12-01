@@ -2,8 +2,8 @@
   import { onDestroy, onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import ViewerShell from "./ViewerShell.svelte";
-  import { t } from "../lib/i18n.js";
+  import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { path, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
 

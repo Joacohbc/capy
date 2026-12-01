@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { hydrateDocJson, serializeDocJson, serializeToMarkdown } from "./doc.js";
-import { blocksFromDom, renderBlocks } from "./dom.js";
+import { hydrateDocJson, serializeDocJson, serializeToMarkdown } from "@/notes/doc.js";
+import { blocksFromDom, renderBlocks } from "@/notes/dom.js";
 
 const TOKEN = "p1";
 const text = (t, marks = {}) => ({ type: "text", text: t, bold: false, italic: false, underline: false, strike: false, code: false, link: null, ...marks });

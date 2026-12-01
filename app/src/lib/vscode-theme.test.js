@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIGHT_BASE, themeToCss } from "./vscode-theme.js";
+import { LIGHT_BASE, themeToCss } from "@/lib/vscode-theme.js";
 
 describe("themeToCss", () => {
   it("maps terminal ANSI and git colors but leaves the chrome to capy", () => {

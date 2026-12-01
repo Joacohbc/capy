@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLIPBOARD_URL, normalizeWebUrl } from "./webUrl.js";
+import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
 
 describe("normalizeWebUrl", () => {
   it("adds http to local hosts and host:port, https to the rest", () => {

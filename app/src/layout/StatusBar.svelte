@@ -1,6 +1,6 @@
 <script>
-  import Icon from "../lib/Icon.svelte";
-  import { t, tn } from "../lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t, tn } from "@/lib/i18n.js";
 
   const pretty = (chord) => chord.split("+").map((k) => (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))).join("+");
 

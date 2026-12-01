@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoDir, clampBox, docked, findPanel, neighbor, panel, panels, rects, remove, replacePanel, resize, sanitize, split, swap } from "./model.js";
+import { autoDir, clampBox, docked, findPanel, neighbor, panel, panels, rects, remove, replacePanel, resize, sanitize, split, swap } from "@/layout/model.js";
 
 function threeWay() {
   // [ A | [ B / C ] ]

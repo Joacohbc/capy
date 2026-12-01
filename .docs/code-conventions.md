@@ -26,6 +26,12 @@ Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vist
 ## 3. Frontend
 
 - **Svelte 5** con runes (`$state`, `$derived`, `$props`).
+- **Imports:** dentro de `app/src` todo import usa un alias absoluto, nunca rutas relativas `./` o `../`, y siempre con la extensión del archivo:
+  - `@/` → `app/src/` (`import { t } from "@/lib/i18n.js"`).
+  - `@assets/` → `assets/` (`import logo from "@assets/capy.svg?url"`).
+  - `@plugins/` → `plugins/` (solo los tests de parsers de plugins).
+
+  Los alias se definen en `app/vite.config.js` (Vitest los hereda) y en `app/jsconfig.json` (para el editor). `app/src/imports.test.js` falla si aparece un import relativo. Los plugins en `plugins/` no usan alias: se cargan por `capy-plugin://` e importan sus propios módulos con `./`.
 - Textos visibles: siempre `t("…")` con literal ([i18n.md](i18n.md)).
 - Estilos: solo tokens de `theme.css` ([design.md](design.md)).
 - Timers: se limpian al desmontar y no corren con la ventana oculta.

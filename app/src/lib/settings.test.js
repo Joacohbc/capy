@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, excludeMatcher, matchesQuery, parseSettings, settingsSchema, stripComments } from "./settings.js";
+import { DEFAULT_SETTINGS, excludeMatcher, matchesQuery, parseSettings, settingsSchema, stripComments } from "@/lib/settings.js";
 
 describe("settings", () => {
   it("parses JSONC and validates ranges and types", () => {

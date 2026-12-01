@@ -1,10 +1,10 @@
 <script>
   import { onDestroy, onMount } from "svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
-  import { iconUrl } from "../icons/icons.js";
-  import Icon from "../lib/Icon.svelte";
-  import { flattenResults, segments } from "./results.js";
-  import { t } from "../lib/i18n.js";
+  import { iconUrl } from "@/icons/icons.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { flattenResults, segments } from "@/search/results.js";
+  import { t } from "@/lib/i18n.js";
 
   const ROW_HEIGHT = 26;
   const DEBOUNCE_MS = 250;

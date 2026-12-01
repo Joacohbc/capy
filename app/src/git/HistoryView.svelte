@@ -1,11 +1,11 @@
 <script>
   import { onDestroy, untrack } from "svelte";
-  import Combo from "../lib/Combo.svelte";
+  import Combo from "@/lib/Combo.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { iconUrl } from "../icons/icons.js";
-  import { layoutGraph } from "./graph.js";
-  import { refChips, relativeTime, splitPath } from "./model.js";
-  import { t } from "../lib/i18n.js";
+  import { iconUrl } from "@/icons/icons.js";
+  import { layoutGraph } from "@/git/graph.js";
+  import { refChips, relativeTime, splitPath } from "@/git/model.js";
+  import { t } from "@/lib/i18n.js";
 
   const ROW = 24;
   const LANE = 12;

@@ -1,11 +1,11 @@
 <script>
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import GitView from "./GitView.svelte";
-  import StashView from "./StashView.svelte";
-  import HistoryView from "./HistoryView.svelte";
-  import PrView from "./PrView.svelte";
-  import { t } from "../lib/i18n.js";
+  import GitView from "@/git/GitView.svelte";
+  import StashView from "@/git/StashView.svelte";
+  import HistoryView from "@/git/HistoryView.svelte";
+  import PrView from "@/git/PrView.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { status, model, gitTick = 0, iconsReady = false, onOpenDiff, onOpenCommitFile, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 

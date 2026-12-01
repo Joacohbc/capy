@@ -1,8 +1,8 @@
 <script>
-  import Icon from "../lib/Icon.svelte";
-  import logo from "../../../assets/capy.svg?url";
-  import WindowControls from "./WindowControls.svelte";
-  import { t } from "../lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import logo from "@assets/capy.svg?url";
+  import WindowControls from "@/layout/WindowControls.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
 </script>

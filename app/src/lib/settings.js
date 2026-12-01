@@ -1,6 +1,6 @@
 // settings.json → validated settings and the CSS variables they control.
 
-import { t } from "./i18n.js";
+import { t } from "@/lib/i18n.js";
 
 // Powerline/devicon glyphs live in the Private Use Area; listing the common Nerd Font families
 // after the main font lets the browser fall back per glyph so prompts render their icons.

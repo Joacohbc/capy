@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandHome, splitPath } from "./files.js";
+import { expandHome, splitPath } from "@/palette/files.js";
 
 describe("path helpers", () => {
   it("expands ~ and splits folder and prefix", () => {

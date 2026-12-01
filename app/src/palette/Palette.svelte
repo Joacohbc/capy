@@ -1,10 +1,10 @@
 <script>
   import { onMount, tick } from "svelte";
-  import { highlight, rank } from "./fuzzy.js";
-  import { detectMode, orderCommands, runEntries, switchEntries } from "./sources.js";
-  import { chordLabel } from "../keymap/keymap.js";
-  import SpaceBadge from "../layout/SpaceBadge.svelte";
-  import { t } from "../lib/i18n.js";
+  import { highlight, rank } from "@/palette/fuzzy.js";
+  import { detectMode, orderCommands, runEntries, switchEntries } from "@/palette/sources.js";
+  import { chordLabel } from "@/keymap/keymap.js";
+  import SpaceBadge from "@/layout/SpaceBadge.svelte";
+  import { t } from "@/lib/i18n.js";
 
   const MAX_VISIBLE = 200;
   const MODES = { commands: t("Comandos"), switch: t("Cambiar"), run: t("Ejecutar"), files: t("Archivos"), pick: t("Elegir") };

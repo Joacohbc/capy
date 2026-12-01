@@ -1,6 +1,6 @@
 // Groups `git status` entries into VS Code's SCM sections.
 
-import { t } from "../lib/i18n.js";
+import { t } from "@/lib/i18n.js";
 
 const COLORS = {
   M: "var(--git-modified, #e2c08d)",

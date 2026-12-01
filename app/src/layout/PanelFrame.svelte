@@ -1,9 +1,9 @@
 <script>
   // Common panel chrome: name on the left, the panel's own controls on the right.
   import { onMount } from "svelte";
-  import { iconUrl, loadIcons } from "../icons/icons.js";
-  import Icon from "../lib/Icon.svelte";
-  import { t } from "../lib/i18n.js";
+  import { iconUrl, loadIcons } from "@/icons/icons.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { title, subtitle = "", iconFile = null, iconName = null, agentIcon = null, focused = false, zoom = null, onZoom = () => {}, controls, children, onFocusRequest = () => {} } = $props();
 

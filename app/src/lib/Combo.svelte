@@ -2,8 +2,8 @@
   // Dropdown that always opens with a search field; replaces native <select> (GTK popups ignore the theme
   // and cannot be filtered). Options: strings or { value, label, hint }.
   import { tick } from "svelte";
-  import Icon from "./Icon.svelte";
-  import { t } from "./i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
 
   let { value = "", options = [], placeholder = t("Elegir…"), searchPlaceholder = t("Buscar…"), id = undefined, wide = false, onChange = () => {} } = $props();
 

@@ -7,17 +7,17 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { readImage, readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-  import ViewerShell from "../viewers/ViewerShell.svelte";
-  import { MIME, extensionOf } from "../viewers/kinds.js";
+  import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import { MIME, extensionOf } from "@/viewers/kinds.js";
   import {
     ALLOWED_IMAGE_EXTS, ALLOWED_MEDIA_EXTS, AUDIO_EXTS, MAX_BLOCKS, MEDIA_DOC_JSON_VERSION, VIDEO_EXTS, hasMedia, mediaOf, MAX_IMAGES, computeOrderedAssets, createTableBlock, fitImageDimensions, hydrateDocJson,
     listImageChips, makeBlockId, makeImageChip, parseMarkdownToBlocks, readImageDimensionsFromBytes, sanitizeAssetName, serializeDocJson,
     serializeToMarkdown, slugifyTitle,
-  } from "./doc.js";
-  import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "./editing.js";
-  import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "./dom.js";
-  import { t } from "../lib/i18n.js";
-  import Icon from "../lib/Icon.svelte";
+  } from "@/notes/doc.js";
+  import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "@/notes/editing.js";
+  import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "@/notes/dom.js";
+  import { t } from "@/lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
 
   let {
     panelId,

@@ -1,7 +1,7 @@
 <script>
   // Red confirmation for destructive actions; Esc or clicking outside cancels.
   import { onMount } from "svelte";
-  import { t } from "./i18n.js";
+  import { t } from "@/lib/i18n.js";
 
   let { message, detail = "", action = t("Confirmar"), secondary = null, onConfirm, onCancel } = $props();
   let button;

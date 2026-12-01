@@ -2,8 +2,8 @@
   // Own minimize/maximize/close: the window runs undecorated so the header can host the tabs (.docs/design.md).
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import Icon from "../lib/Icon.svelte";
-  import { t } from "../lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
 
   const win = getCurrentWindow();
   let maximized = $state(false);

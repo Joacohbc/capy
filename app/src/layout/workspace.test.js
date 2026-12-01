@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { findPanel, panels } from "./model.js";
+import { findPanel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addTab, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
   gotoTab, movePanel, movePanelToTab, moveSpace, removeSpace, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
-} from "./workspace.js";
+} from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
 

@@ -1,15 +1,15 @@
 <script>
-  import Icon from "../lib/Icon.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { EditorSelection, EditorState } from "@codemirror/state";
   import { EditorView } from "@codemirror/view";
   import { basicSetup } from "codemirror";
-  import { cmTheme, languageFor } from "../editor/cm.js";
-  import { iconUrl, loadIcons } from "../icons/icons.js";
-  import { hunkAt, splitPath } from "./model.js";
-  import { compareTexts } from "./compare.js";
-  import { t } from "../lib/i18n.js";
+  import { cmTheme, languageFor } from "@/editor/cm.js";
+  import { iconUrl, loadIcons } from "@/icons/icons.js";
+  import { hunkAt, splitPath } from "@/git/model.js";
+  import { compareTexts } from "@/git/compare.js";
+  import { t } from "@/lib/i18n.js";
 
   let {
     panelId,
