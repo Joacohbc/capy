@@ -64,6 +64,24 @@ describe("notes dom", () => {
     expect(blocks[4].checked).toBe(true);
   });
 
+  it("keeps video and audio chips and bumps the format to v4 only for them", () => {
+    const media = new Map([
+      ["assets/01-clip.mp4", { assetName: "clip.mp4", stagedName: "load-01-clip.mp4", relPath: "load-01-clip.mp4", width: 0, height: 0, sizeBytes: 99 }],
+      ["assets/02-voz.opus", { assetName: "voz.opus", stagedName: "load-02-voz.opus", relPath: "load-02-voz.opus", width: 0, height: 0, sizeBytes: 9 }],
+    ]);
+    const raw = { version: 4, title: "M", blocks: [{ id: "m1", type: "paragraph", children: [
+      { type: "chip", id: "v1", archivePath: "assets/01-clip.mp4", assetName: "clip.mp4", caption: "demo", sizeBytes: 99, media: "video" },
+      text(" y "),
+      { type: "chip", id: "a1", archivePath: "assets/02-voz.opus", assetName: "voz.opus", sizeBytes: 9 },
+    ] }] };
+    const back = roundTrip(hydrateDocJson(raw, media));
+    const json = JSON.parse(serializeDocJson(back));
+    expect(json.version).toBe(4);
+    expect(json.blocks[0].children.map((c) => c.media)).toEqual(["video", undefined, "audio"]);
+    expect(serializeToMarkdown(back)).toContain("[Video: demo](assets/01-clip.mp4) y [Audio: voz.opus](assets/02-voz.opus)");
+    expect(JSON.parse(serializeDocJson(roundTrip(hydrateDocJson(docJson, lookup)))).version).toBe(3);
+  });
+
   it("assigns stable ids to new elements", () => {
     const root = document.createElement("div");
     root.innerHTML = "<p>nuevo</p>";

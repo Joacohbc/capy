@@ -226,7 +226,8 @@ Una nota es texto con formato, imágenes, tablas e historial en un solo archivo.
   - `Tab` y `Shift+Tab` (o `Ctrl+]` y `Ctrl+[`) sangran las listas.
 - **Markdown al escribir:** `# `, `- `, `1. `, `[] `, `> `, ` ``` ` y `---` al inicio de un bloque, y `**x**`, `*x*`, `~~x~~` y `` `x` `` en línea.
 - **Imágenes:** pegarlas, arrastrarlas (desde el sistema o el explorador) o usar el botón «Imagen». En el texto se ven como «Imagen #N»; al pasar el mouse se muestra la vista previa. «Ver imágenes» las muestra a tamaño completo. Un clic edita el pie y doble clic la abre en el visor. Máximo 20 imágenes de 10 MB.
-- **Adjuntos:** lista las imágenes y textos pegados con su número, miniatura y tamaño. Un clic lleva al adjunto.
+- **Video y audio:** se insertan igual que las imágenes (botón «Imagen», pegar o arrastrar) y se ven como «▶ Video #N» o «♪ Audio #N». Al pasar el mouse el video se reproduce mudo; con doble clic o «Reproducir» se abre un reproductor. Límites: video 50 MB, audio 20 MB. Una nota con video o audio pasa al formato v4 y Herdr ya no la abre.
+- **Adjuntos:** lista las imágenes, videos, audios y textos pegados con su número, miniatura y tamaño. Un clic lleva al adjunto.
 - **Pegar:** el HTML y el markdown de varias líneas se convierten en bloques. `Ctrl+Shift+V` pega texto plano. Un texto plano de 8 líneas o más (o más de 1200 caracteres) queda plegado como «Texto pegado #N · X líneas»; un clic lo despliega. En el markdown y el prompt sale como bloque de código.
 - **Guardar** (`Ctrl+S`) y **Deshacer** (`Ctrl+Z`, `Ctrl+Y`). Si se cierra capy sin guardar, la nota se recupera al reabrirlo.
 - **Historial:** se guarda un checkpoint en git a los 700 ms sin escribir, hasta 80, y viaja dentro del archivo. Desde «Historial» se salta a cualquiera, también de sesiones anteriores. Sin `git` instalado, el historial se desactiva.

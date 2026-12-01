@@ -9,7 +9,24 @@ export const MAX_TEXT_CHARS = 200_000;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
 export const ALLOWED_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"]);
+// capy addition: video and audio chips (format v4, SPEC §2.14). Notes without them stay v3 for Herdr.
+export const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
+export const AUDIO_EXTS = new Set(["mp3", "ogg", "oga", "opus", "wav", "m4a", "flac", "aac"]);
+export const ALLOWED_MEDIA_EXTS = new Set([...ALLOWED_IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
 export const DOC_JSON_VERSION = 3;
+export const MEDIA_DOC_JSON_VERSION = 4;
+
+/** "image", "video" or "audio" by file extension. */
+export function mediaOf(name) {
+  const ext = String(name ?? "").split(".").pop().toLowerCase();
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  return "image";
+}
+
+const MEDIA_WORD = { image: "Image", video: "Video", audio: "Audio" };
+
+export const hasMedia = (blocks) => listImageChips(blocks).some((c) => (c.image.media ?? "image") !== "image");
 export const CHIP_CHAR = "\uFFFC";
 
 export const EMPTY_MARKS = Object.freeze({
@@ -75,6 +92,7 @@ export function makeImageChip(meta, caption = "") {
       width: meta.width || 640,
       height: meta.height || 400,
       sizeBytes: meta.sizeBytes || 0,
+      media: meta.media || mediaOf(meta.assetName || meta.stagedName),
     },
   };
 }
@@ -151,7 +169,8 @@ export function runsPlainText(runs) {
 
 export function chipLabel(node, ordinal) {
   const cap = node?.image?.caption;
-  return cap ? `[Image #${ordinal}: ${cap}]` : `[Image #${ordinal}]`;
+  const word = MEDIA_WORD[node?.image?.media] ?? "Image";
+  return cap ? `[${word} #${ordinal}: ${cap}]` : `[${word} #${ordinal}]`;
 }
 
 export function runsClipboardText(runs, ordinals) {
@@ -450,7 +469,7 @@ export function sanitizeAssetName(name, fallbackExt = "png") {
   const raw = String(name ?? "").split(/[\\/]/).pop() || "";
   const dot = raw.lastIndexOf(".");
   const rawExt = dot > 0 ? raw.slice(dot + 1).toLowerCase() : fallbackExt;
-  const ext = ALLOWED_IMAGE_EXTS.has(rawExt) ? rawExt : fallbackExt;
+  const ext = ALLOWED_MEDIA_EXTS.has(rawExt) ? rawExt : fallbackExt;
   const baseRaw = dot > 0 ? raw.slice(0, dot) : raw;
   const base = baseRaw
     .replace(/^\d{2}-/, "")
@@ -506,7 +525,8 @@ export function serializeRunsToMarkdown(runs, { assetMap = null, imagePathPrefix
       const exportName = assetMap?.get(r.id);
       if (!exportName) continue;
       const alt = escapeMdAlt(r.image.caption || r.image.assetName || "image");
-      out += `![${alt}](${imagePathPrefix}${exportName})`;
+      const media = r.image.media ?? "image";
+      out += media === "image" ? `![${alt}](${imagePathPrefix}${exportName})` : `[${MEDIA_WORD[media]}: ${alt}](${imagePathPrefix}${exportName})`;
       continue;
     }
     let chunk = r.text;
@@ -683,6 +703,7 @@ function serializeNodes(list, assetMap) {
       width: n.image.width || 640,
       height: n.image.height || 400,
       sizeBytes: n.image.sizeBytes || 0,
+      ...(n.image.media && n.image.media !== "image" ? { media: n.image.media } : {}),
     };
   });
 }
@@ -704,7 +725,8 @@ export function serializeDocJson(doc) {
       children: serializeNodes(b.children, assetMap),
     };
   });
-  return JSON.stringify({ version: DOC_JSON_VERSION, title: doc?.title || "Untitled Note", blocks }, null, 2);
+  const version = hasMedia(doc?.blocks ?? []) ? MEDIA_DOC_JSON_VERSION : DOC_JSON_VERSION;
+  return JSON.stringify({ version, title: doc?.title || "Untitled Note", blocks }, null, 2);
 }
 
 function hydrateNodes(rawList, assetLookup, budget) {
@@ -719,7 +741,7 @@ function hydrateNodes(rawList, assetLookup, budget) {
     const meta = assetLookup?.get(raw.archivePath) ?? assetLookup?.get(raw.assetName);
     if (!meta) continue;
     budget.images += 1;
-    const chip = makeImageChip({ ...meta, width: meta.width || raw.width, height: meta.height || raw.height, sizeBytes: meta.sizeBytes || raw.sizeBytes }, raw.caption);
+    const chip = makeImageChip({ ...meta, media: raw.media || mediaOf(raw.archivePath || meta.assetName), width: meta.width || raw.width, height: meta.height || raw.height, sizeBytes: meta.sizeBytes || raw.sizeBytes }, raw.caption);
     if (raw.id) chip.id = String(raw.id);
     chip.image.assetName = raw.assetName || meta.assetName;
     out.push(chip);

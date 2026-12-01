@@ -12,7 +12,7 @@
 | **Destino** | Una app de escritorio Linux independiente que reemplaza a Herdr en el uso diario: terminales persistentes con estado de agentes, layout tiling, editor estilo VSCode, git completo y paleta de comandos, con poco consumo de RAM y CPU, y extensible con plugins propios. |
 | **Decisiones tomadas** | Ver §2.1 (D1–D24). |
 | **Frontera activa** | Slice S0 (scaffold) → S1 (daemon + reconexión). |
-| **Niebla** | Superficie exacta de la API de plugins (se define al portar los monitores), detalles del editor multimedia y límites del formato v4 (§2.14), gestor de LSP, transporte remoto del daemon. **No se especifica todavía.** |
+| **Niebla** | Superficie exacta de la API de plugins (se define al portar los monitores), detalles del editor multimedia (§2.14), gestor de LSP, transporte remoto del daemon. **No se especifica todavía.** |
 | **Fuera de alcance** | §4. |
 
 ---
@@ -305,11 +305,11 @@ Es un zip con estas entradas:
   - Un `.hnote` se abre igual. «Guardar» propone el mismo nombre con `.capynote` y no modifica el `.hnote` original.
   - Un `.capynote` renombrado a `.hnote` se abre en Herdr.
   - Los checkpoints importados de Herdr (`refs/herdr/tip`) se renombran a `refs/capy/tip`.
-- **Límites** (los mismos que Herdr):
+- **Límites** (los de Herdr, más los de video y audio del v4):
   - 80 bloques y 200 000 caracteres.
-  - 20 imágenes, de hasta 10 MB cada una.
+  - 20 adjuntos: imágenes de hasta 10 MB, audio de hasta 20 MB y video de hasta 50 MB.
   - Tablas de hasta 25 × 10.
-  - 50 MB por archivo y 100 MB descomprimido. El zip se rechaza si tiene rutas absolutas o con `..`.
+  - 250 MB por archivo y 300 MB descomprimido. El zip se rechaza si tiene rutas absolutas o con `..`.
 
 **Arquitectura**
 - **Rust:** crate `capy-note`, que se comparte con el editor multimedia (D23).
@@ -398,13 +398,14 @@ Es una app independiente **en Rust**, liviana. Toma lo de la nota y suma medios.
   - Audio a Opus.
   - Siempre se muestra el tamaño antes y después. Se puede guardar el original sin comprimir.
 - **Herramientas externas** (el mismo criterio que D11): `ffmpeg` y `ffprobe` por CLI para codificar, cortar y sacar miniaturas. La captura usa `xdg-desktop-portal` ScreenCast + PipeWire, con `x11grab` como respaldo en X11 (Mint/Cinnamon).
-- **Formato v4:**
+- **Formato v4** (implementado en capy):
   - Es la misma extensión `.capynote`, con `version: 4` en `meta.json` y `doc.json`.
-  - El chip pasa a ser `{ type: "media", kind: "image" | "video" | "audio", …, durationMs?, poster? }`.
+  - El chip sigue siendo `{ type: "chip", … }` y suma `media: "video" | "audio"`. Las imágenes no llevan `media`, así una nota solo con imágenes sigue siendo v3 y Herdr la abre. El editor multimedia podrá sumar `durationMs` y `poster`.
+  - Formatos: video `mp4`, `webm`, `mov`, `m4v`, `ogv`; audio `mp3`, `ogg`, `oga`, `opus`, `wav`, `m4a`, `flac`, `aac`.
   - Los medios van en `assets/` como *stored*, porque ya vienen comprimidos.
-  - Los límites de tamaño son distintos (por definir).
-- **capy y el v4:** capy abre v4 y edita el texto. El video y el audio se reproducen con `<video>` y `<audio>`, pero no se editan. El editor multimedia abre v3 sin conversión.
-- **Por definir:** el toolkit de GUI (egui, iced, o Tauri reutilizando el editor de notas), el nombre y el repo, y los límites de v4.
+  - En `note.md` y en el prompt se escriben como link: `[Video: pie](assets/01-clip.mp4)`.
+- **capy y el v4:** capy abre v4 y edita el texto. Los chips dicen «▶ Video #N» y «♪ Audio #N». Al pasar el mouse el video se reproduce mudo, y con doble clic o «Reproducir» se abre un reproductor dentro de la nota. No se editan ni se comprimen. Reproducir depende de los plugins de GStreamer del sistema. El editor multimedia abre v3 sin conversión.
+- **Por definir:** el toolkit de GUI (egui, iced, o Tauri reutilizando el editor de notas), el nombre y el repo.
 
 ---
 

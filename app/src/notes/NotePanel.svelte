@@ -10,7 +10,7 @@
   import ViewerShell from "../viewers/ViewerShell.svelte";
   import { MIME, extensionOf } from "../viewers/kinds.js";
   import {
-    ALLOWED_IMAGE_EXTS, MAX_BLOCKS, MAX_IMAGES, computeOrderedAssets, createTableBlock, fitImageDimensions, hydrateDocJson,
+    ALLOWED_IMAGE_EXTS, ALLOWED_MEDIA_EXTS, AUDIO_EXTS, MAX_BLOCKS, MEDIA_DOC_JSON_VERSION, VIDEO_EXTS, hasMedia, mediaOf, MAX_IMAGES, computeOrderedAssets, createTableBlock, fitImageDimensions, hydrateDocJson,
     listImageChips, makeBlockId, makeImageChip, parseMarkdownToBlocks, readImageDimensionsFromBytes, sanitizeAssetName, serializeDocJson,
     serializeToMarkdown, slugifyTitle,
   } from "./doc.js";
@@ -104,7 +104,8 @@
       seen.add(exportName);
       assets.push({ stagedName: chip.image.stagedName, exportName });
     }
-    return { markdown: serializeToMarkdown(doc, { imagePathPrefix: "assets/" }), docJson: serializeDocJson(doc), meta, title: doc.title, assets };
+    const version = hasMedia(doc.blocks) ? Math.max(Number(meta.version) || 0, MEDIA_DOC_JSON_VERSION) : meta.version;
+    return { markdown: serializeToMarkdown(doc, { imagePathPrefix: "assets/" }), docJson: serializeDocJson(doc), meta: version ? { ...meta, version } : meta, title: doc.title, assets };
   }
 
   function show(blocks) {
@@ -266,14 +267,16 @@
     if (!imageUrls.has(staged)) {
       imageUrls.set(staged, invoke("file_bytes", { path: `${stageDir}/assets/${staged}` }).then((buffer) => {
         const bytes = new Uint8Array(buffer);
-        return { url: URL.createObjectURL(new Blob([bytes], { type: MIME[extensionOf(staged)] ?? "application/octet-stream" })), dims: readImageDimensionsFromBytes(bytes.subarray(0, 65536), extensionOf(staged)) };
+        const ext = extensionOf(staged);
+        const dims = mediaOf(staged) === "image" ? readImageDimensionsFromBytes(bytes.subarray(0, 65536), ext) : { width: 0, height: 0 };
+        return { url: URL.createObjectURL(new Blob([bytes], { type: MIME[ext] ?? "application/octet-stream" })), dims };
       }));
     }
     return imageUrls.get(staged);
   }
 
   function loadImages() {
-    for (const chip of root.querySelectorAll(".nchip")) {
+    for (const chip of root.querySelectorAll(".nchip:not([data-media])")) {
       urlFor(chip.dataset.staged).then(({ url, dims }) => {
         chip.style.setProperty("--img", `url("${url}")`);
         if (!Number(chip.dataset.w)) {
@@ -290,7 +293,7 @@
   async function insertImages(staged) {
     const count = root.querySelectorAll(".nchip").length;
     if (count + staged.length > MAX_IMAGES) {
-      onNotice(`Una nota admite hasta ${MAX_IMAGES} imágenes`);
+      onNotice(`Una nota admite hasta ${MAX_IMAGES} adjuntos`);
       staged = staged.slice(0, Math.max(0, MAX_IMAGES - count));
     }
     if (!staged.length) return;
@@ -298,19 +301,19 @@
     const frag = document.createDocumentFragment();
     for (const s of staged) {
       const { dims } = await urlFor(s.stagedName);
-      const chip = makeImageChip({ assetName: s.assetName, stagedName: s.stagedName, relPath: s.stagedName, width: dims.width, height: dims.height, sizeBytes: s.sizeBytes });
+      const chip = makeImageChip({ assetName: s.assetName, stagedName: s.stagedName, relPath: s.stagedName, width: dims.width, height: dims.height, sizeBytes: s.sizeBytes, media: mediaOf(s.assetName) });
       frag.append(chipElement(document, chip, token));
     }
     insertFragment(frag);
     loadImages();
-    changed("Imagen");
+    changed(staged.every((s) => mediaOf(s.assetName) === "image") ? "Imagen" : "Adjunto");
   }
 
   async function stagePaths(paths) {
     const staged = [];
     for (const p of paths) {
       const ext = extensionOf(p);
-      if (!ALLOWED_IMAGE_EXTS.has(ext)) { onNotice(`${p.split("/").pop()}: formato no soportado`); continue; }
+      if (!ALLOWED_MEDIA_EXTS.has(ext)) { onNotice(`${p.split("/").pop()}: formato no soportado`); continue; }
       const assetName = sanitizeAssetName(p.split("/").pop(), ext);
       try {
         const res = await invoke("note_stage_file", { token, path: p, name: assetName });
@@ -323,15 +326,31 @@
   }
 
   async function stageBlob(blob, name) {
-    const ext = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace("svg+xml", "svg");
+    const fromName = extensionOf(name ?? "");
+    const fromType = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace("svg+xml", "svg").replace("quicktime", "mov").replace("mpeg", "mp3").replace("x-m4a", "m4a");
+    const ext = ALLOWED_MEDIA_EXTS.has(fromName) ? fromName : fromType;
     const assetName = sanitizeAssetName(name || `clipboard.${ext}`, ext);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const res = await invoke("note_stage_bytes", bytes, { headers: { token, name: assetName } });
     return { ...res, assetName };
   }
 
+  /** The native dialog steals focus; WebKit then restores an older caret, so keep ours. */
   async function pickImages() {
-    const picked = await openDialog({ multiple: true, title: "Insertar imágenes", filters: [{ name: "Imágenes", extensions: [...ALLOWED_IMAGE_EXTS] }] }).catch(() => null);
+    const saved = selection()?.getRangeAt(0).cloneRange();
+    const picked = await openDialog({ multiple: true, title: "Insertar imágenes, video o audio", filters: [
+      { name: "Imágenes, video y audio", extensions: [...ALLOWED_MEDIA_EXTS] },
+      { name: "Imágenes", extensions: [...ALLOWED_IMAGE_EXTS] },
+      { name: "Video", extensions: [...VIDEO_EXTS] },
+      { name: "Audio", extensions: [...AUDIO_EXTS] },
+    ] }).catch(() => null);
+    root.focus();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    if (saved) {
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(saved);
+    }
     if (picked) await stagePaths(Array.isArray(picked) ? picked : [picked]);
   }
 
@@ -854,9 +873,25 @@
     changed("Quitar imagen");
   }
 
-  const openChip = (img) => onOpenPath(`${stageDir}/assets/${img.dataset.staged}`);
+  let player = $state(null);
 
-  const chipInfo = (el, i) => ({ el, n: i + 1, name: el.dataset.asset || el.dataset.staged, caption: el.dataset.caption || "", size: Number(el.dataset.size) || 0, staged: el.dataset.staged });
+  /** Images open in capy's viewer; video and audio play in an overlay inside the note. */
+  async function openChip(img) {
+    const media = img.dataset.media;
+    if (!media) return onOpenPath(`${stageDir}/assets/${img.dataset.staged}`);
+    const { url } = await urlFor(img.dataset.staged).catch(() => ({ url: null }));
+    if (!url) return onNotice("No se pudo leer el adjunto");
+    const all = [...root.querySelectorAll(".nchip")];
+    player = { media, url, n: all.indexOf(img) + 1, name: img.dataset.caption || img.dataset.asset || img.dataset.staged };
+  }
+
+  function closePlayer() {
+    player = null;
+    root?.focus();
+  }
+
+  const chipInfo = (el, i) => ({ el, n: i + 1, media: el.dataset.media || "image", name: el.dataset.asset || el.dataset.staged, caption: el.dataset.caption || "", size: Number(el.dataset.size) || 0, staged: el.dataset.staged });
+  const MEDIA_LABEL = { image: "Imagen", video: "Video", audio: "Audio" };
   const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
   async function showPreview(el) {
@@ -865,7 +900,7 @@
     const rect = el.getBoundingClientRect();
     const { url } = await urlFor(info.staged).catch(() => ({ url: null }));
     if (!url || !el.matches(":hover")) return;
-    const width = 420;
+    const width = info.media === "audio" ? 300 : 420;
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
     const below = window.innerHeight - rect.bottom > 320;
     preview = { ...info, url, left, top: below ? rect.bottom + 6 : null, bottom: below ? null : window.innerHeight - rect.top + 6 };
@@ -917,7 +952,16 @@
     const r = getSelection().getRangeAt(0);
     const lastNode = frag.lastChild;
     r.insertNode(frag);
-    if (lastNode) placeCaret(lastNode.parentNode, [...lastNode.parentNode.childNodes].indexOf(lastNode) + 1);
+    if (!lastNode) return;
+    if (isChipNode(lastNode)) {
+      // WebKit cannot rest the caret right after a non-editable atom; a zero-width slot can (runsOf drops it).
+      const next = lastNode.nextSibling;
+      const slot = next?.nodeType === 3 ? next : lastNode.parentNode.insertBefore(document.createTextNode("\u200b"), next);
+      if (!slot.data.startsWith("\u200b")) slot.insertData(0, "\u200b");
+      placeCaret(slot, 1);
+      return;
+    }
+    placeCaret(lastNode.parentNode, [...lastNode.parentNode.childNodes].indexOf(lastNode) + 1);
   }
 
   function insertBlocks(blocks) {
@@ -984,8 +1028,9 @@
     pasteSeen = true;
     e.preventDefault();
     const data = e.clipboardData;
-    const fromItems = [...(data?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
-    const files = fromItems.length ? fromItems : [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    const isMedia = (type) => /^(image|video|audio)\//.test(type);
+    const fromItems = [...(data?.items ?? [])].filter((i) => i.kind === "file" && isMedia(i.type)).map((i) => i.getAsFile()).filter(Boolean);
+    const files = fromItems.length ? fromItems : [...(data?.files ?? [])].filter((f) => isMedia(f.type));
     if (files.length) {
       const staged = [];
       for (const f of files) {
@@ -1308,6 +1353,8 @@
   const hist = $derived(history.commits ?? []);
 </script>
 
+<svelte:window onkeydown={(e) => { if (player && e.key === "Escape") { e.preventDefault(); closePlayer(); } }} />
+
 <ViewerShell path={path || "sin-titulo.capynote"} relativePath={untitled ? "Nota sin guardar" : relativePath} {onFocusRequest} {controls} info={saving ? "guardando…" : untitled ? "solo en memoria · Ctrl+S para guardar" : dirty ? "●" : ""}>
   {#snippet actions()}
     <button disabled={!canUndo} onclick={undo} title="Deshacer (Ctrl+Z)">↶</button>
@@ -1360,9 +1407,9 @@
       </div>
     {:else if chipBar}
       <div class="subbar">
-        <span>Imagen</span>
-        <input bind:value={chipBar.caption} placeholder="Pie de imagen" onchange={commitCaption} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCaption(); } }} />
-        <button onclick={() => openChip(chipBar.img)}>Abrir</button>
+        <span>{MEDIA_LABEL[chipBar.img.dataset.media || "image"]}</span>
+        <input bind:value={chipBar.caption} placeholder="Pie" onchange={commitCaption} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCaption(); } }} />
+        <button onclick={() => openChip(chipBar.img)}>{chipBar.img.dataset.media ? "Reproducir" : "Abrir"}</button>
         <button onclick={removeChip}>Quitar</button>
       </div>
     {:else if tableActive}
@@ -1398,8 +1445,9 @@
               <span class="when">{item.lines} líneas</span>
             </button>
           {:else}
-            <button onclick={() => revealChip(item)} ondblclick={() => openChip(item.el)} title="Clic: ir a la imagen · doble clic: abrir">
-              {#await urlFor(item.staged) then { url }}<img src={url} alt="" />{/await}
+            <button onclick={() => revealChip(item)} ondblclick={() => openChip(item.el)} title="Clic: ir al adjunto · doble clic: abrir o reproducir">
+              {#if item.media === "audio"}<span class="thumb">♪</span>
+              {:else}{#await urlFor(item.staged) then { url }}{#if item.media === "video"}<video src={url} muted preload="metadata"></video>{:else}<img src={url} alt="" />{/if}{/await}{/if}
               <span class="num">#{item.n}</span>
               <span class="msg">{item.caption || item.name}</span>
               <span class="when">{fmtSize(item.size)}</span>
@@ -1446,9 +1494,22 @@
         ondrop={onDrop}
       ></div>
     </div>
+    {#if player}
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <div class="player" onclick={(e) => e.target === e.currentTarget && closePlayer()}>
+        <div class="box">
+          <div class="meta"><span class="num">#{player.n}</span><span>{player.name}</span><button onclick={closePlayer} title="Cerrar (Esc)">✕</button></div>
+          <!-- svelte-ignore a11y_media_has_caption -->
+          {#if player.media === "video"}<video src={player.url} controls autoplay></video>
+          {:else}<audio src={player.url} controls autoplay></audio>{/if}
+        </div>
+      </div>
+    {/if}
     {#if preview}
       <div class="preview" style="left:{preview.left}px;{preview.top != null ? `top:${preview.top}px` : `bottom:${preview.bottom}px`}">
-        <img src={preview.url} alt="" />
+        {#if preview.media === "video"}<video src={preview.url} muted autoplay loop></video>
+        {:else if preview.media === "audio"}<div class="audio">♪ Doble clic para escuchar</div>
+        {:else}<img src={preview.url} alt="" />{/if}
         <div class="meta"><span class="num">#{preview.n}</span><span>{preview.caption || preview.name}</span><span class="when">{fmtSize(preview.size)}</span></div>
       </div>
     {/if}
@@ -1509,11 +1570,13 @@
   .doc :global(td) { border: 1px solid var(--line-focus); padding: 4px 10px; min-width: 60px; vertical-align: top; }
   .doc :global(.nchip) { counter-increment: chip; display: inline-flex; align-items: center; gap: 6px; height: 1.55em; padding: 0 8px; margin: 0 2px; vertical-align: 0.05em; line-height: 1; font-size: 0.85em; color: var(--accent); background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-chip); cursor: pointer; user-select: none; white-space: nowrap; transition: border-color var(--ease); }
   .doc :global(.nchip::before) { content: "Imagen #" counter(chip); font-variant-numeric: tabular-nums; }
+  .doc :global(.nchip[data-media="video"]::before) { content: "▶ Video #" counter(chip); }
+  .doc :global(.nchip[data-media="audio"]::before) { content: "♪ Audio #" counter(chip); }
   .doc :global(.nchip[data-caption]:not([data-caption=""])::after) { content: attr(data-caption); color: var(--fg-muted); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
   .doc :global(.nchip:hover), .doc :global(.nchip.flash) { border-color: var(--accent); }
   .doc :global(.nchip.broken) { border-style: dashed; border-color: var(--danger); }
-  .doc.big :global(.nchip) { width: var(--w); height: var(--h); max-width: 100%; padding: 0; margin: 4px 2px; vertical-align: middle; background-image: var(--img); background-size: contain; background-repeat: no-repeat; background-position: center; border-radius: var(--radius-ctl); }
-  .doc.big :global(.nchip::before), .doc.big :global(.nchip::after) { content: none; }
+  .doc.big :global(.nchip:not([data-media])) { width: var(--w); height: var(--h); max-width: 100%; padding: 0; margin: 4px 2px; vertical-align: middle; background-image: var(--img); background-size: contain; background-repeat: no-repeat; background-position: center; border-radius: var(--radius-ctl); }
+  .doc.big :global(.nchip:not([data-media])::before), .doc.big :global(.nchip:not([data-media])::after) { content: none; }
   .doc :global(pre[data-extra*='"paste":true']) { counter-increment: paste; position: relative; padding-top: 30px; }
   .doc :global(pre[data-extra*='"paste":true']::before) { content: "Texto pegado #" counter(paste) " · " attr(data-lines) " líneas"; position: absolute; top: 7px; left: 12px; font-family: var(--font-ui); font-size: 12px; color: var(--accent); cursor: pointer; }
   .doc :global(pre[data-extra*='"paste":true']:not([data-open="true"])) { height: 30px; overflow: hidden; padding-bottom: 0; cursor: pointer; user-select: none; }
@@ -1521,6 +1584,16 @@
   .doc :global(pre[data-extra*='"paste":true'].flash) { border-color: var(--accent); }
   .attachments .thumb { width: 44px; height: 32px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid var(--line); border-radius: var(--radius-chip); color: var(--fg-muted); }
   .preview { position: fixed; z-index: 90; width: 420px; padding: 6px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); pointer-events: none; }
+  .preview video { display: block; max-width: 100%; max-height: 280px; margin: 0 auto; border-radius: var(--radius-ctl); background: #000; }
+  .preview .audio { padding: 10px 4px; color: var(--fg-muted); font-size: 12px; }
+  .attachments video { width: 44px; height: 32px; object-fit: cover; border-radius: var(--radius-chip); border: 1px solid var(--line); flex-shrink: 0; background: #000; }
+  .player { position: absolute; inset: 0; z-index: 95; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+  .player .box { max-width: min(92%, 960px); padding: 8px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
+  .player .meta { display: flex; gap: 8px; align-items: center; padding: 0 2px 8px; font-size: 12px; color: var(--fg); }
+  .player .meta span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player .meta button { color: var(--fg-muted); }
+  .player video { display: block; max-width: 100%; max-height: 70vh; border-radius: var(--radius-ctl); background: #000; }
+  .player audio { display: block; width: min(480px, 80vw); }
   .preview img { display: block; max-width: 100%; max-height: 280px; margin: 0 auto; border-radius: var(--radius-ctl); }
   .preview .meta { display: flex; gap: 8px; align-items: center; padding: 6px 2px 0; font-size: 12px; color: var(--fg); }
   .preview .meta span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

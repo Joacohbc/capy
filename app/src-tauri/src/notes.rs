@@ -1,7 +1,7 @@
 //! Tauri side of `.capynote` notes (SPEC §2.13). Each note panel owns a staging folder named
 //! after its panel id; images travel by path (`file_bytes`) or raw bodies, never as JSON.
 
-use capy_note::archive::{self, Contents, Payload, PayloadAsset, MAX_ASSET_BYTES};
+use capy_note::archive::{self, Contents, Payload, PayloadAsset};
 use capy_note::history::{self, Status};
 use serde::Serialize;
 use serde_json::Value;
@@ -9,7 +9,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-const IMAGE_EXTS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"];
 const PROMPT_ROOT: &str = "/tmp/capy-prompts";
 const MAX_PROMPT_EXPORTS: usize = 20;
 const PROMPT_MAX_AGE_SECS: u64 = 24 * 60 * 60;
@@ -82,9 +81,16 @@ pub async fn note_draft(token: String, draft: Option<Value>) -> Result<(), Strin
     .await
 }
 
-fn image_ext(name: &str) -> Result<String, String> {
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    if IMAGE_EXTS.contains(&ext.as_str()) { Ok(ext) } else { Err(format!("formato de imagen no soportado: .{ext}")) }
+/// The size limit of an accepted image, video or audio file.
+fn media_limit(name: &str) -> Result<u64, String> {
+    archive::media_limit(name).ok_or_else(|| {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        format!("formato no soportado: .{ext}")
+    })
+}
+
+fn too_big(name: &str, limit: u64) -> String {
+    format!("{name}: vacío o supera {} MB", limit / 1024 / 1024)
 }
 
 fn unique_name(dir: &Path, name: &str) -> String {
@@ -105,19 +111,19 @@ pub struct Staged {
     size_bytes: u64,
 }
 
-/// Stages a pasted image; the raw body is the image, headers carry `token` and `name`.
+/// Stages a pasted image, video or audio; the raw body is the file, headers carry `token` and `name`.
 #[tauri::command]
 pub async fn note_stage_bytes(request: tauri::ipc::Request<'_>) -> Result<Staged, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("se esperaban bytes".into()) };
     let header = |key: &str| request.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string).ok_or(format!("falta el encabezado {key}"));
     let (token, name, bytes) = (header("token")?, header("name")?, bytes.clone());
     blocking(move || {
-        image_ext(&name)?;
+        let limit = media_limit(&name)?;
         if !archive::is_plain_name(&name) {
-            return Err("nombre de imagen inválido".into());
+            return Err("nombre de adjunto inválido".into());
         }
-        if bytes.is_empty() || bytes.len() as u64 > MAX_ASSET_BYTES {
-            return Err("la imagen está vacía o supera 10 MB".into());
+        if bytes.is_empty() || bytes.len() as u64 > limit {
+            return Err(too_big(&name, limit));
         }
         let assets = stage(&token)?.join("assets");
         fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
@@ -128,17 +134,17 @@ pub async fn note_stage_bytes(request: tauri::ipc::Request<'_>) -> Result<Staged
     .await
 }
 
-/// Stages a local image file (picked or dropped).
+/// Stages a local image, video or audio file (picked or dropped).
 #[tauri::command]
 pub async fn note_stage_file(token: String, path: String, name: String) -> Result<Staged, String> {
     blocking(move || {
-        image_ext(&path)?;
+        let limit = media_limit(&path)?;
         if !archive::is_plain_name(&name) {
-            return Err("nombre de imagen inválido".into());
+            return Err("nombre de adjunto inválido".into());
         }
         let size = fs::metadata(&path).map_err(|e| format!("no se puede leer {path}: {e}"))?.len();
-        if size == 0 || size > MAX_ASSET_BYTES {
-            return Err(format!("{name}: vacía o supera 10 MB"));
+        if size == 0 || size > limit {
+            return Err(too_big(&name, limit));
         }
         let assets = stage(&token)?.join("assets");
         fs::create_dir_all(&assets).map_err(|e| e.to_string())?;

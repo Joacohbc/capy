@@ -70,6 +70,7 @@ export function chipElement(doc, chip, token) {
     size: String(chip.image.sizeBytes || 0),
     token: token ?? "",
   });
+  if (chip.image.media && chip.image.media !== "image") el.dataset.media = chip.image.media;
   return el;
 }
 
@@ -194,6 +195,7 @@ export function chipFromImage(img, token) {
     width: Number(img.dataset.w) || 0,
     height: Number(img.dataset.h) || 0,
     sizeBytes: Number(img.dataset.size) || 0,
+    media: img.dataset.media || "image",
   }, img.dataset.caption || "");
   if (img.dataset.nodeId) chip.id = img.dataset.nodeId;
   return chip;

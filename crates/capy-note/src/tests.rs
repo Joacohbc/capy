@@ -77,6 +77,15 @@ fn merged_meta_keeps_newer_versions() {
 }
 
 #[test]
+fn media_limits_depend_on_the_kind() {
+    assert_eq!(archive::media_limit("a.PNG"), Some(archive::MAX_IMAGE_BYTES));
+    assert_eq!(archive::media_limit("clip.mp4"), Some(archive::MAX_ASSET_BYTES));
+    assert_eq!(archive::media_limit("voz.opus"), Some(archive::MAX_AUDIO_BYTES));
+    assert_eq!(archive::media_limit("x.exe"), None);
+    assert_eq!(archive::media_limit("noext"), None);
+}
+
+#[test]
 fn stage_tokens_are_plain() {
     let root = std::path::Path::new("/tmp/r");
     assert!(stage_dir(root, "p-12").is_ok());

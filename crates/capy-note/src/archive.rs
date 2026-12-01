@@ -10,12 +10,34 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub const FORMAT_VERSION: u64 = 3;
-pub const MAX_ARCHIVE_BYTES: u64 = 50 * 1024 * 1024;
-pub const MAX_UNCOMPRESSED_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_ARCHIVE_BYTES: u64 = 250 * 1024 * 1024;
+pub const MAX_UNCOMPRESSED_BYTES: u64 = 300 * 1024 * 1024;
 pub const MAX_ASSETS: usize = 20;
-pub const MAX_ASSET_BYTES: u64 = 10 * 1024 * 1024;
+/// The biggest single asset (a video); images and audio have lower limits, see [`media_limit`].
+pub const MAX_ASSET_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+pub const MAX_AUDIO_BYTES: u64 = 20 * 1024 * 1024;
 
-const ALREADY_COMPRESSED: [&str; 10] = ["png", "jpg", "jpeg", "webp", "gif", "avif", "mp4", "webm", "ogg", "opus"];
+pub const IMAGE_EXTS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"];
+/// Video and audio make a note format version 4 (SPEC §2.14); Herdr only reads images.
+pub const VIDEO_EXTS: [&str; 5] = ["mp4", "webm", "mov", "m4v", "ogv"];
+pub const AUDIO_EXTS: [&str; 8] = ["mp3", "ogg", "oga", "opus", "wav", "m4a", "flac", "aac"];
+
+const ALREADY_COMPRESSED: [&str; 18] = ["png", "jpg", "jpeg", "webp", "gif", "avif", "mp4", "webm", "mov", "m4v", "ogv", "ogg", "oga", "opus", "mp3", "m4a", "aac", "flac"];
+
+/// Size limit for an asset by its extension, or `None` when it is not an accepted medium.
+pub fn media_limit(name: &str) -> Option<u64> {
+    let ext = extension(name);
+    if IMAGE_EXTS.contains(&ext.as_str()) {
+        Some(MAX_IMAGE_BYTES)
+    } else if VIDEO_EXTS.contains(&ext.as_str()) {
+        Some(MAX_ASSET_BYTES)
+    } else if AUDIO_EXTS.contains(&ext.as_str()) {
+        Some(MAX_AUDIO_BYTES)
+    } else {
+        None
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]

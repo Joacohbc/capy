@@ -35,7 +35,7 @@ for action in "$@"; do
     click:*) xdotool mousemove ${action#click:} click 1; sleep 0.4 ;;
     rclick:*) xdotool mousemove ${action#rclick:} click 3; sleep 0.4 ;;
     move:*) xdotool mousemove ${action#move:}; sleep 0.4 ;;
-    focus:*) xdotool search --sync --name "${action#focus:}" windowfocus --sync 2>/dev/null; sleep 0.3 ;;
+    focus:*) xdotool search --sync --onlyvisible --name "${action#focus:}" windowfocus --sync 2>/dev/null || true; sleep 0.3 ;;
     restart) sleep 1; stop; sleep 0.5; start ;;
   esac
 done
