@@ -48,6 +48,7 @@
   .actions { display: flex; gap: 2px; }
   .actions :global(button) { background: none; border: 0; width: 22px; height: 22px; border-radius: 3px; color: var(--fg-muted); cursor: pointer; padding: 0; }
   .actions :global(button:hover) { background: var(--bg-hover); color: var(--fg); }
+  .actions :global(button.on) { color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
   .grip { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
   .left .grip { right: -3px; }
   .right .grip { left: -3px; }

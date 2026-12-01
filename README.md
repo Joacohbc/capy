@@ -128,3 +128,10 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - Límites: más de 2 MB sin resaltado, más de 20 MB solo lectura, más de 100 MB se ofrece abrirlo con `less` en una terminal.
 - Modo vim opcional con `"editor.vim": true` en `settings.json`.
 - `Ctrl+P` también funciona con el foco en una terminal, como en VS Code; si lo prefieres en la shell, agrega `"ctrl+p": "-"` a `keys.json`.
+
+## Búsqueda
+
+- `Ctrl+Shift+F` abre la búsqueda en el sidebar izquierdo (`Ctrl+Shift+E` vuelve al explorador). Busca en la carpeta del espacio respetando `.gitignore`, con las librerías de ripgrep.
+- Botones `Aa` (mayúsculas), `ab` (palabra completa) y `.*` (expresión regular), y campos para incluir/excluir globs separados por coma (`src/**, *.rs`).
+- Los resultados llegan mientras se busca. `Esc` o «Detener» cancelan la búsqueda; si escribes de nuevo, la anterior se cancela sola. Tope: 5000 coincidencias (200 por archivo); archivos de más de 20 MB y binarios se omiten.
+- Clic en una coincidencia abre el archivo en esa línea y columna.

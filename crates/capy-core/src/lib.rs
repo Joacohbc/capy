@@ -6,4 +6,5 @@ pub mod files;
 pub mod fs;
 pub mod index;
 pub mod state;
+pub mod search;
 pub mod theme;

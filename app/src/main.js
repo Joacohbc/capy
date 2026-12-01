@@ -4,7 +4,7 @@ import App from "./App.svelte";
 import "./theme.css";
 
 // Surface uncaught UI errors in the process log (printed by bench_mark when CAPY_BENCH=1).
-const report = (label, error) => invoke("bench_mark", { label: `error ${label}: ${error?.stack ?? error}` }).catch(() => {});
+const report = (label, error) => invoke("bench_mark", { label: `error ${label}: ${error?.message ?? error} @ ${error?.stack?.split("\n")[0] ?? ""}` }).catch(() => {});
 window.addEventListener("error", (e) => report("uncaught", e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => report("unhandled", e.reason));
 

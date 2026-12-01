@@ -19,6 +19,7 @@
     panelId,
     path,
     viewState = null,
+    goto = null,
     focused = false,
     focusTick = 0,
     themeTick = 0,
@@ -225,6 +226,7 @@
     if (!isDirty && backup) invoke("backup_delete", { key: panelId });
     if (backup && disk && backup.version?.hash !== disk.version.hash) externalChange = true;
     createView(state, viewState);
+    if (goto) gotoPosition(goto.line, goto.col);
     loadLanguage();
     loadVim();
   }
@@ -277,6 +279,16 @@
     if (!current || current.hash === version?.hash) return;
     if (dirty) externalChange = true;
     else reload();
+  }
+
+  /** Moves the cursor to a 1-based line and column and centers it. */
+  export function gotoPosition(line, col = 1) {
+    if (!view) return;
+    const doc = view.state.doc;
+    const target = doc.line(Math.max(1, Math.min(doc.lines, line)));
+    const pos = Math.min(target.to, target.from + Math.max(0, col - 1));
+    view.dispatch({ selection: EditorSelection.single(pos), effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+    view.focus();
   }
 
   export function isDirty() {

@@ -2,6 +2,7 @@ mod daemon;
 mod editor;
 mod files;
 mod platform;
+mod search;
 mod terminal;
 
 use capy_core::config::{config_dir, ConfigStore};
@@ -109,6 +110,7 @@ fn main() {
             app.manage(editor::OpenFileWatcher(open_files));
             app.manage(capy_core::backups::Backups::new(state_dir().join("backups")));
             app.manage(std::sync::Arc::new(capy_core::index::FileIndex::default()));
+            app.manage(search::Searches::default());
             app.manage(config);
             app.manage(daemon::DaemonClient::new());
             Ok(())
@@ -140,6 +142,8 @@ fn main() {
             editor::backup_keys,
             editor::index_search,
             editor::index_invalidate,
+            search::search_start,
+            search::search_cancel,
             terminal::term_spawn,
             terminal::term_attach,
             terminal::term_detach,

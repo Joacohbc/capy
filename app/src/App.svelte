@@ -22,12 +22,14 @@
   import Confirm from "./lib/Confirm.svelte";
   import { fileSource } from "./palette/files.js";
   import { relativeTo } from "./explorer/tree.js";
+  import SearchView from "./search/SearchView.svelte";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
   const DIRECTIONS = ["left", "right", "up", "down"];
 
-  let ws = $state(null);
+  // The workspace is immutable (every change builds a new object), so no deep proxies.
+  let ws = $state.raw(null);
   let home = "/";
   let titles = $state({});
   let resizeMode = $state(false);
@@ -44,7 +46,9 @@
   let focusTick = $state(0);
   let themeTick = $state(0);
   let settings = $state(parseSettings(null));
-  let ui = $state({ left: { open: true, width: 260 } });
+  let ui = $state({ left: { open: true, width: 260, view: "explorer" } });
+  let searchView = $state();
+  let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
   let explorer = $state();
   let themeLabel = $state(null);
@@ -60,22 +64,28 @@
   const space = $derived(ws && W.activeSpace(ws));
   const tab = $derived(ws && W.activeTab(ws));
 
+  // Svelte returns the previous value when state is read during a component's teardown, so
+  // updates that can come from a destroying panel build on this plain mirror instead.
+  let latestWs = null;
+
   function setWs(next) {
+    latestWs = next;
     ws = next;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => invoke("state_save", { name: "workspace", json: W.serialize(ws) }), SAVE_DEBOUNCE_MS);
   }
 
-  const setTab = (fn) => setWs(W.updateTab(ws, fn));
+  const setTab = (fn) => setWs(W.updateTab(latestWs, fn));
   const killPanels = (tree) => {
     for (const p of panels(tree)) if (p.kind === "terminal" && p.state.sessionId != null) invoke("term_kill", { id: p.state.sessionId });
   };
 
   function patchPanelState(panelId, patch) {
-    const owner = ws.spaces.flatMap((s) => s.tabs).find((t) => findPanel(t.tree, panelId));
+    const current = latestWs;
+    const owner = current.spaces.flatMap((s) => s.tabs).find((t) => findPanel(t.tree, panelId));
     if (!owner) return;
     const walk = (n) => (n.type === "panel" ? (n.id === panelId ? { ...n, state: { ...n.state, ...patch } } : n) : { ...n, a: walk(n.a), b: walk(n.b) });
-    setWs({ ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === owner.id ? { ...t, tree: walk(t.tree) } : t)) })) });
+    setWs({ ...current, spaces: current.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === owner.id ? { ...t, tree: walk(t.tree) } : t)) })) });
   }
 
   async function focusedCwd() {
@@ -93,15 +103,16 @@
     return ws.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree).map((p) => ({ space: s, tab: t, panel: p }))));
   }
 
-  function openFile(path) {
+  function openFile(path, position = null) {
     const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === "editor" && p.state.path === path);
     if (inSpace) {
       const next = W.selectTab(ws, inSpace.tab.id);
       setWs(W.updateTab(next, (t) => ({ ...t, focus: inSpace.panel.id, zoom: false })));
       focusTick++;
+      if (position) setTimeout(() => editorRefs[inSpace.panel.id]?.gotoPosition(position.line, position.col), 0);
       return;
     }
-    const editor = makePanel("editor", { path });
+    const editor = makePanel("editor", { path, goto: position });
     const reusable = panels(tab.tree).find((p) => p.kind === "editor" && !dirtyPanels[p.id]);
     if (reusable) {
       stateCache.drop(reusable.id);
@@ -266,7 +277,14 @@
       const p = findPanel(tab.tree, tab.focus);
       if (p?.kind === "editor") explorer?.reveal(p.state.path);
     });
-    commands.register("sidebar.left.toggle", "Sidebar: mostrar/ocultar explorador", () => saveUi({ ...ui, left: { ...ui.left, open: !ui.left.open } }));
+    commands.register("sidebar.left.toggle", "Sidebar: mostrar/ocultar explorador", () => {
+      const showing = ui.left.open && ui.left.view === "explorer";
+      saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "explorer" } });
+    });
+    commands.register("search.open", "Buscar en el espacio", () => {
+      saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
+      setTimeout(() => searchView?.focus(), 0);
+    });
     commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
     commands.register("theme.select", "Tema: elegir tema de color", pickTheme);
@@ -393,7 +411,7 @@
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
-    ws = initial;
+    setWs(initial);
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {
       if (savedUi) ui = { ...ui, ...JSON.parse(savedUi) };
@@ -433,11 +451,18 @@
     />
     <div class="body">
     {#if ui.left.open}
-      <Sidebar side="left" width={ui.left.width} title={space.name} subtitle={space.cwd} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? "Buscar" : space.name} subtitle={space.cwd} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title="Nuevo archivo" onclick={() => explorer?.newFile()}>＋</button>
-          <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}>⊟</button>
+          <button title="Explorador (Ctrl+Shift+E)" class:on={ui.left.view === "explorer"} onclick={() => saveUi({ ...ui, left: { ...ui.left, view: "explorer" } })}>☰</button>
+          <button title="Buscar (Ctrl+Shift+F)" class:on={ui.left.view === "search"} onclick={() => commands.run("search.open")}>⌕</button>
+          {#if ui.left.view === "explorer"}
+            <button title="Nuevo archivo" onclick={() => explorer?.newFile()}>＋</button>
+            <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}>⊟</button>
+          {/if}
         {/snippet}
+        {#if ui.left.view === "search"}
+          <SearchView bind:this={searchView} root={space.cwd} model={searchModel} {iconsReady} onOpen={openFile} />
+        {:else}
         {#key space.id}
           <Explorer
             bind:this={explorer}
@@ -450,6 +475,7 @@
             onNotice={(text) => (notice = text)}
           />
         {/key}
+        {/if}
       </Sidebar>
     {/if}
     <main>
@@ -479,13 +505,14 @@
                 path={p.state.path}
                 relativePath={relativeTo(space.cwd, p.state.path)}
                 viewState={p.state.view ?? null}
+                goto={p.state.goto ?? null}
                 focused={p.id === tab.focus}
                 {focusTick}
                 {themeTick}
                 {tokenColors}
                 {settings}
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
-                onViewState={(v) => patchPanelState(p.id, { view: v })}
+                onViewState={(v) => patchPanelState(p.id, { view: v, goto: null })}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
               />

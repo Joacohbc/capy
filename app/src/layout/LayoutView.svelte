@@ -7,9 +7,15 @@
 
   let host;
 
-  const visible = $derived(zoom ? listPanels(tree).filter((p) => p.id === focus) : listPanels(tree));
-  const boxes = $derived(zoom ? new Map([[focus, { x: 0, y: 0, w: 1, h: 1 }]]) : rects(tree));
-  const dividers = $derived(zoom ? [] : collectDividers(tree));
+  // One derivation from the tree keeps panels, rects and dividers consistent with each other.
+  const geometry = $derived.by(() => {
+    const current = tree;
+    if (zoom) return { visible: listPanels(current).filter((p) => p.id === focus), boxes: new Map([[focus, { x: 0, y: 0, w: 1, h: 1 }]]), dividers: [] };
+    return { visible: listPanels(current), boxes: rects(current), dividers: collectDividers(current) };
+  });
+  const visible = $derived(geometry.visible);
+  const boxes = $derived(geometry.boxes);
+  const dividers = $derived(geometry.dividers);
   const multiple = $derived(visible.length > 1);
 
   function collectDividers(node, box = { x: 0, y: 0, w: 1, h: 1 }, out = []) {
@@ -30,7 +36,10 @@
 
   const pct = (v) => `${(v * 100).toFixed(4)}%`;
 
+
   function panelStyle(box) {
+    // A keyed panel being removed can re-render once against the new tree.
+    if (!box) return "display:none";
     return `left:${pct(box.x)};top:${pct(box.y)};width:${pct(box.w)};height:${pct(box.h)}`;
   }
 
