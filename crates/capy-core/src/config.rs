@@ -67,6 +67,11 @@ impl ConfigStore {
         let (tx, rx) = mpsc::channel::<String>();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else { return };
+            // Reads raise Access events (open/close-nowrite); reacting to them made every reload
+            // of a document trigger the next one, in a loop at the debounce rate.
+            if matches!(event.kind, notify::EventKind::Access(_)) {
+                return;
+            }
             for path in event.paths {
                 let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
                 let is_json = path.extension().is_some_and(|e| e == "json");
@@ -153,6 +158,23 @@ mod tests {
         std::fs::write(dir.join("ignored.txt"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(*seen.lock().unwrap(), vec!["keys".to_string()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reading_a_document_is_not_a_change() {
+        let dir = temp_dir("watch-read");
+        let store = ConfigStore::new(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let _watcher = store.watch(move |name| sink.lock().unwrap().push(name.to_string())).unwrap();
+        for _ in 0..3 {
+            let _ = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(seen.lock().unwrap().is_empty(), "reads reported as changes: {:?}", seen.lock().unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
