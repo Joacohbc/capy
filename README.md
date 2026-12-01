@@ -225,8 +225,9 @@ Una nota es texto con formato, imágenes, tablas e historial en un solo archivo.
   - `Ctrl+Shift+7`, `Ctrl+Shift+8` y `Ctrl+Shift+9`: lista numerada, de viñetas y de checks.
   - `Tab` y `Shift+Tab` (o `Ctrl+]` y `Ctrl+[`) sangran las listas.
 - **Markdown al escribir:** `# `, `- `, `1. `, `[] `, `> `, ` ``` ` y `---` al inicio de un bloque, y `**x**`, `*x*`, `~~x~~` y `` `x` `` en línea.
-- **Imágenes:** pegarlas, arrastrarlas (desde el sistema o el explorador) o usar el botón «Imagen». Un clic edita el pie y doble clic la abre en el visor. Máximo 20 imágenes de 10 MB.
-- **Pegar:** el HTML y el markdown de varias líneas se convierten en bloques. `Ctrl+Shift+V` pega texto plano.
+- **Imágenes:** pegarlas, arrastrarlas (desde el sistema o el explorador) o usar el botón «Imagen». En el texto se ven como «Imagen #N»; al pasar el mouse se muestra la vista previa. «Ver imágenes» las muestra a tamaño completo. Un clic edita el pie y doble clic la abre en el visor. Máximo 20 imágenes de 10 MB.
+- **Adjuntos:** lista las imágenes y textos pegados con su número, miniatura y tamaño. Un clic lleva al adjunto.
+- **Pegar:** el HTML y el markdown de varias líneas se convierten en bloques. `Ctrl+Shift+V` pega texto plano. Un texto plano de 8 líneas o más (o más de 1200 caracteres) queda plegado como «Texto pegado #N · X líneas»; un clic lo despliega. En el markdown y el prompt sale como bloque de código.
 - **Guardar** (`Ctrl+S`) y **Deshacer** (`Ctrl+Z`, `Ctrl+Y`). Si se cierra capy sin guardar, la nota se recupera al reabrirlo.
 - **Historial:** se guarda un checkpoint en git a los 700 ms sin escribir, hasta 80, y viaja dentro del archivo. Desde «Historial» se salta a cualquiera, también de sesiones anteriores. Sin `git` instalado, el historial se desactiva.
 - **Exportar prompt:** escribe `prompt.md` con sus imágenes en `/tmp/capy-prompts/`. Puedes copiar la ruta o el markdown, o pegarlo en la terminal de un agente (pide confirmación y no envía Enter).

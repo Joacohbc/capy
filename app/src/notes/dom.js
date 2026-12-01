@@ -38,24 +38,29 @@ export function blockTypeOf(el) {
   return { P: "paragraph", BLOCKQUOTE: "quote", PRE: "codeblock", HR: "divider", TABLE: "table" }[tag] ?? "paragraph";
 }
 
-export const isEmptyBlock = (el) => !el.textContent.replace(ZWSP, "").length && !el.querySelector("img");
+export const isEmptyBlock = (el) => !el.textContent.replace(ZWSP, "").length && !el.querySelector(".nchip, img");
+
+/** Image chips are atoms: one caret unit, never entered. */
+export const isChipNode = (node) => node?.nodeType === 1 && node.classList.contains("nchip");
 
 /** Appends a <br> to empty blocks so the caret has somewhere to go. */
 export function ensureCaretSlot(el) {
   if (el.tagName !== "HR" && el.tagName !== "TABLE" && isEmptyBlock(el) && !el.querySelector("br")) el.append(el.ownerDocument.createElement("br"));
 }
 
+/**
+ * An image chip: a non-editable inline box labelled "Imagen #N" by a CSS counter. The picture is
+ * its background, shown on hover or when the note displays images inline.
+ */
 export function chipElement(doc, chip, token) {
-  const img = doc.createElement("img");
-  img.className = "nchip";
-  img.contentEditable = "false";
-  img.draggable = false;
-  img.alt = chip.image.caption || chip.image.assetName || "imagen";
-  img.title = chip.image.caption || chip.image.assetName || "";
+  const el = doc.createElement("span");
+  el.className = "nchip";
+  el.contentEditable = "false";
+  el.title = chip.image.caption || chip.image.assetName || "";
   const { w, h } = fitImageDimensions(chip.image.width, chip.image.height, 480, 300);
-  img.width = w;
-  img.height = h;
-  Object.assign(img.dataset, {
+  el.style.setProperty("--w", `${w}px`);
+  el.style.setProperty("--h", `${h}px`);
+  Object.assign(el.dataset, {
     nodeId: chip.id,
     staged: chip.image.stagedName,
     asset: chip.image.assetName || "",
@@ -65,7 +70,7 @@ export function chipElement(doc, chip, token) {
     size: String(chip.image.sizeBytes || 0),
     token: token ?? "",
   });
-  return img;
+  return el;
 }
 
 /** Appends styled runs to `parent`. Newlines become <br>. */
@@ -155,7 +160,7 @@ export function runsOf(el, opts = {}) {
         if (text) out.push({ type: "text", text, ...marks });
       } else if (child.nodeType === 1) {
         if (child.tagName === "BR") out.push({ type: "text", text: "\n", ...marks });
-        else if (child.tagName === "IMG") {
+        else if (isChipNode(child) || child.tagName === "IMG") {
           const chip = opts.chip?.(child);
           if (chip) out.push(chip);
         } else if (isBlockNode(child)) {

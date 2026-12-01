@@ -10,11 +10,11 @@
   import { MIME, extensionOf } from "../viewers/kinds.js";
   import {
     ALLOWED_IMAGE_EXTS, MAX_BLOCKS, MAX_IMAGES, computeOrderedAssets, createTableBlock, fitImageDimensions, hydrateDocJson,
-    listImageChips, makeImageChip, parseMarkdownToBlocks, readImageDimensionsFromBytes, sanitizeAssetName, serializeDocJson,
+    listImageChips, makeBlockId, makeImageChip, parseMarkdownToBlocks, readImageDimensionsFromBytes, sanitizeAssetName, serializeDocJson,
     serializeToMarkdown, slugifyTitle,
   } from "./doc.js";
   import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "./editing.js";
-  import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "./dom.js";
+  import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "./dom.js";
 
   let {
     panelId,
@@ -34,6 +34,8 @@
   const UNDO_MAX_BYTES = 4 * 1024 * 1024;
   const COALESCE_MS = 500;
   const CHECKPOINT_MS = 700;
+  const PASTE_COLLAPSE_LINES = 8;
+  const PASTE_COLLAPSE_CHARS = 1200;
   const MARK_COMMANDS = { bold: "bold", italic: "italic", underline: "underline", strike: "strikeThrough" };
 
   let root = $state();
@@ -51,6 +53,19 @@
   let tableActive = $state(false);
   let active = $state({ type: "paragraph", level: 0, bold: false, italic: false, underline: false, strike: false, code: false, link: false });
   let canUndo = $state(false);
+  let preview = $state(null);
+  let showAttachments = $state(false);
+  let attachments = $state([]);
+  let bigImages = $state(readBig());
+
+  function readBig() {
+    try { return localStorage.getItem("capy.note.bigImages") === "1"; } catch { return false; }
+  }
+
+  function toggleBig() {
+    bigImages = !bigImages;
+    try { localStorage.setItem("capy.note.bigImages", bigImages ? "1" : "0"); } catch {}
+  }
   let canRedo = $state(false);
 
   let stageDir = "";
@@ -91,6 +106,29 @@
   function show(blocks) {
     renderBlocks(root, blocks, token);
     loadImages();
+    decorate();
+  }
+
+  /** Big pastes are code blocks tagged `paste` (Herdr shows them as plain code); here they fold. */
+  const isPaste = (el) => {
+    if (el?.tagName !== "PRE" || !el.dataset.extra) return false;
+    try { return JSON.parse(el.dataset.extra).paste === true; } catch { return false; }
+  };
+
+  function decorate() {
+    for (const pre of root.querySelectorAll("pre[data-extra]")) {
+      if (!isPaste(pre)) continue;
+      const text = pre.textContent;
+      pre.dataset.lines = String(text.split("\n").length);
+      pre.title = pre.dataset.open === "true" ? "" : text.slice(0, 600);
+      pre.contentEditable = pre.dataset.open === "true" ? "true" : "false";
+    }
+  }
+
+  function togglePaste(pre) {
+    if (pre.dataset.open === "true") delete pre.dataset.open;
+    else pre.dataset.open = "true";
+    decorate();
   }
 
   function lookupOf(assets) {
@@ -212,23 +250,22 @@
   }
 
   function loadImages() {
-    for (const img of root.querySelectorAll("img.nchip")) {
-      const staged = img.dataset.staged;
-      urlFor(staged).then(({ url, dims }) => {
-        if (img.src !== url) img.src = url;
-        if (!Number(img.dataset.w)) {
-          img.dataset.w = String(dims.width);
-          img.dataset.h = String(dims.height);
+    for (const chip of root.querySelectorAll(".nchip")) {
+      urlFor(chip.dataset.staged).then(({ url, dims }) => {
+        chip.style.setProperty("--img", `url("${url}")`);
+        if (!Number(chip.dataset.w)) {
+          chip.dataset.w = String(dims.width);
+          chip.dataset.h = String(dims.height);
           const fit = fitImageDimensions(dims.width, dims.height, 480, 300);
-          img.width = fit.w;
-          img.height = fit.h;
+          chip.style.setProperty("--w", `${fit.w}px`);
+          chip.style.setProperty("--h", `${fit.h}px`);
         }
-      }).catch(() => img.classList.add("broken"));
+      }).catch(() => chip.classList.add("broken"));
     }
   }
 
   async function insertImages(staged) {
-    const count = root.querySelectorAll("img.nchip").length;
+    const count = root.querySelectorAll(".nchip").length;
     if (count + staged.length > MAX_IMAGES) {
       onNotice(`Una nota admite hasta ${MAX_IMAGES} imágenes`);
       staged = staged.slice(0, Math.max(0, MAX_IMAGES - count));
@@ -289,7 +326,7 @@
 
   function unitsOf(node) {
     if (node.nodeType === 3) return node.data.length;
-    if (node.nodeName === "BR" || node.nodeName === "IMG") return 1;
+    if (node.nodeName === "BR" || node.nodeName === "IMG" || isChipNode(node)) return 1;
     let n = 0;
     for (const c of node.childNodes) n += unitsOf(c);
     return n;
@@ -306,14 +343,15 @@
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     let node = walker.nextNode();
     while (node) {
+      if (node.nodeType === 1 && node.parentElement?.closest?.(".nchip")) { node = walker.nextNode(); continue; }
       if (node.nodeType === 3) {
         if (units <= node.data.length) return [node, units];
         units -= node.data.length;
-      } else if (node.nodeName === "BR" || node.nodeName === "IMG") {
+      } else if (node.nodeName === "BR" || node.nodeName === "IMG" || isChipNode(node)) {
         const index = [...node.parentNode.childNodes].indexOf(node);
         if (units === 0) return [node.parentNode, index];
         units -= 1;
-        if (units === 0 && node.nodeName === "IMG") return [node.parentNode, index + 1];
+        if (units === 0 && node.nodeName !== "BR") return [node.parentNode, index + 1];
       }
       node = walker.nextNode();
     }
@@ -407,6 +445,7 @@
     root.focus();
     restoreSel(entry.sel);
     loadImages();
+    decorate();
     refreshState();
   }
 
@@ -530,7 +569,7 @@
     const range = getSelection().getRangeAt(0);
     tail.setStart(range.startContainer, range.startOffset);
     tail.setEnd(block, block.childNodes.length);
-    const atEnd = !tail.toString().length && !tail.cloneContents().querySelector?.("img");
+    const atEnd = !tail.toString().length && !tail.cloneContents().querySelector?.(".nchip, img");
     const nextType = LIST_TYPES.includes(type) || (type === "heading" && !atEnd) || type === "quote" ? type : "paragraph";
     const el = blockElement(document, nextType, { ...optionsOf(block), checked: false });
     if (!insertBlockAfter(block, el)) return;
@@ -566,10 +605,10 @@
       return;
     }
     const prev = block.previousElementSibling;
-    if (prev?.tagName === "HR" || prev?.tagName === "TABLE") {
+    if (prev?.tagName === "HR" || prev?.tagName === "TABLE" || (isPaste(prev) && prev.dataset.open !== "true")) {
       e.preventDefault();
       record("delete");
-      if (prev.tagName === "HR") prev.remove();
+      if (prev.tagName !== "TABLE") prev.remove();
       else if (isEmptyBlock(block)) { block.remove(); placeCaret(prev.querySelector("td:last-child") ?? prev, 0); }
       changed("Borrar");
     }
@@ -794,6 +833,51 @@
 
   const openChip = (img) => onOpenPath(`${stageDir}/assets/${img.dataset.staged}`);
 
+  const chipInfo = (el, i) => ({ el, n: i + 1, name: el.dataset.asset || el.dataset.staged, caption: el.dataset.caption || "", size: Number(el.dataset.size) || 0, staged: el.dataset.staged });
+  const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+  async function showPreview(el) {
+    const all = [...root.querySelectorAll(".nchip")];
+    const info = chipInfo(el, all.indexOf(el));
+    const rect = el.getBoundingClientRect();
+    const { url } = await urlFor(info.staged).catch(() => ({ url: null }));
+    if (!url || !el.matches(":hover")) return;
+    const width = 420;
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
+    const below = window.innerHeight - rect.bottom > 320;
+    preview = { ...info, url, left, top: below ? rect.bottom + 6 : null, bottom: below ? null : window.innerHeight - rect.top + 6 };
+  }
+
+  function onMouseOver(e) {
+    if (bigImages) return;
+    const el = e.target.closest?.(".nchip");
+    if (el && el !== preview?.el) showPreview(el);
+  }
+
+  function onMouseOut(e) {
+    const el = e.target.closest?.(".nchip");
+    if (el && !el.contains(e.relatedTarget)) preview = null;
+  }
+
+  function toggleAttachments() {
+    showHistory = false;
+    showExport = false;
+    showAttachments = !showAttachments;
+    if (!showAttachments) return;
+    const pastes = [...root.querySelectorAll("pre[data-extra]")].filter(isPaste);
+    attachments = [...[...root.querySelectorAll(".nchip")].map(chipInfo), ...pastes.map((el, i) => ({ el, n: i + 1, paste: true, name: el.textContent.split("\n")[0].slice(0, 80), caption: "", lines: Number(el.dataset.lines) || 0 }))];
+  }
+
+  function revealChip(item) {
+    showAttachments = false;
+    item.el.scrollIntoView({ block: "center" });
+    root.focus();
+    if (item.paste) { if (item.el.dataset.open !== "true") togglePaste(item.el); }
+    else selectChip(item.el);
+    item.el.classList.add("flash");
+    setTimeout(() => item.el.classList.remove("flash"), 900);
+  }
+
   // ---- paste and drop ----
 
   function insertFragment(frag) {
@@ -894,7 +978,13 @@
       return;
     }
     record("paste");
-    if (inCode()) document.execCommand("insertText", false, plain);
+    const lines = plain.split("\n").length;
+    if (!inCode() && (lines >= PASTE_COLLAPSE_LINES || plain.length >= PASTE_COLLAPSE_CHARS)) {
+      insertBlocks([{ id: makeBlockId(), type: "codeblock", extra: { paste: true }, children: [{ type: "text", text: plain.replace(/\n+$/, "") }] }]);
+      decorate();
+      const folded = topOf(getSelection().anchorNode);
+      if (folded && isPaste(folded)) placeCaret(ensureParagraphAfter(folded), 0);
+    } else if (inCode()) document.execCommand("insertText", false, plain);
     else if (html && !html.includes("<pre")) {
       const holder = document.createElement("div");
       holder.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
@@ -959,6 +1049,7 @@
   }
 
   function onInput(e) {
+    decorate();
     if (e.inputType === "insertText" && e.data) liveMarkdown(e.data);
     if (e.inputType?.startsWith("delete")) cleanStyleSpans();
     changed(e.inputType?.startsWith("delete") ? "Borrar" : "Escribir");
@@ -1071,7 +1162,7 @@
 
   function onMouseDown(e) {
     onFocusRequest();
-    const img = e.target.closest?.("img.nchip");
+    const img = e.target.closest?.(".nchip");
     if (img) {
       e.preventDefault();
       if (e.detail >= 2) openChip(img);
@@ -1079,6 +1170,12 @@
       return;
     }
     chipBar = null;
+    const pre = e.target.closest?.("pre");
+    if (isPaste(pre) && (pre.dataset.open !== "true" || e.clientY - pre.getBoundingClientRect().top < 28)) {
+      e.preventDefault();
+      togglePaste(pre);
+      return;
+    }
     const item = e.target.closest?.('.nlist[data-type="check"]');
     if (item && e.target === item) {
       const rect = item.getBoundingClientRect();
@@ -1192,10 +1289,11 @@
   {#snippet actions()}
     <button disabled={!canUndo} onclick={undo} title="Deshacer (Ctrl+Z)">↶</button>
     <button disabled={!canRedo} onclick={redo} title="Rehacer (Ctrl+Y)">↷</button>
+    <button class:on={showAttachments} onclick={toggleAttachments} title="Imágenes y textos pegados de la nota, con su número">Adjuntos</button>
     {#if historyOn}
-      <button class:on={showHistory} onclick={() => { showExport = false; showHistory = !showHistory; }} title="Checkpoints guardados en la nota">Historial · {history.total ?? 0}</button>
+      <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} title="Checkpoints guardados en la nota">Historial · {history.total ?? 0}</button>
     {/if}
-    <button class:on={showExport} onclick={() => { showHistory = false; showExport = !showExport; }} title="Markdown con imágenes para un agente">Exportar prompt</button>
+    <button class:on={showExport} onclick={() => { showHistory = false; showAttachments = false; showExport = !showExport; }} title="Markdown con imágenes para un agente">Exportar prompt</button>
     <button onclick={save} disabled={saving} title="Guardar (Ctrl+S)">Guardar</button>
   {/snippet}
 
@@ -1223,6 +1321,7 @@
       <button class:on={active.type === "codeblock"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("codeblock", 1, true)} title="Bloque de código">{"{ }"}</button>
       <span class="sep"></span>
       <button onmousedown={(e) => e.preventDefault()} onclick={pickImages} title="Insertar imagen (también pegar o arrastrar)">Imagen</button>
+      <button class:on={bigImages} onmousedown={(e) => e.preventDefault()} onclick={toggleBig} title="Mostrar las imágenes dentro del texto en vez de «Imagen #N»">Ver imágenes</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={insertTable} title="Insertar tabla">Tabla</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title="Insertar divisor">―</button>
     </div>
@@ -1265,6 +1364,29 @@
         {/each}
       </div>
     {/if}
+    {#if showAttachments}
+      <div class="popover attachments">
+        {#each attachments as item (item.el)}
+          {#if item.paste}
+            <button onclick={() => revealChip(item)} title="Ir al texto pegado y desplegarlo">
+              <span class="thumb">¶</span>
+              <span class="num">#{item.n}</span>
+              <span class="msg">{item.name}</span>
+              <span class="when">{item.lines} líneas</span>
+            </button>
+          {:else}
+            <button onclick={() => revealChip(item)} ondblclick={() => openChip(item.el)} title="Clic: ir a la imagen · doble clic: abrir">
+              {#await urlFor(item.staged) then { url }}<img src={url} alt="" />{/await}
+              <span class="num">#{item.n}</span>
+              <span class="msg">{item.caption || item.name}</span>
+              <span class="when">{fmtSize(item.size)}</span>
+            </button>
+          {/if}
+        {:else}
+          <p class="empty">La nota no tiene imágenes.</p>
+        {/each}
+      </div>
+    {/if}
     {#if showExport}
       <div class="popover export">
         <button onclick={() => exportPrompt("path")}>Copiar ruta de prompt.md</button>
@@ -1293,11 +1415,20 @@
         onkeydown={onKeyDown}
         onpaste={onPaste}
         onmousedown={onMouseDown}
+        onmouseover={onMouseOver}
+        onmouseout={onMouseOut}
+        class:big={bigImages}
         onclick={onClick}
         ondragover={(e) => e.dataTransfer?.types.includes("text/x-capy-path") && e.preventDefault()}
         ondrop={onDrop}
       ></div>
     </div>
+    {#if preview}
+      <div class="preview" style="left:{preview.left}px;{preview.top != null ? `top:${preview.top}px` : `bottom:${preview.bottom}px`}">
+        <img src={preview.url} alt="" />
+        <div class="meta"><span class="num">#{preview.n}</span><span>{preview.caption || preview.name}</span><span class="when">{fmtSize(preview.size)}</span></div>
+      </div>
+    {/if}
   </div>
 </ViewerShell>
 
@@ -1326,7 +1457,7 @@
   .popover .empty { margin: 8px; color: var(--fg-muted); font-size: 12px; }
   .scroll { flex: 1; min-height: 0; overflow: auto; }
   .error { color: var(--danger); padding: 16px 24px; }
-  .doc { max-width: 860px; margin: 0 auto; padding: 20px 32px 40vh; outline: none; font-family: var(--font-ui); font-size: calc(14px * var(--note-zoom, 1)); line-height: 1.65; color: var(--fg); caret-color: var(--accent); word-wrap: break-word; counter-reset: num; }
+  .doc { max-width: 860px; margin: 0 auto; padding: 20px 32px 40vh; outline: none; font-family: var(--font-ui); font-size: calc(14px * var(--note-zoom, 1)); line-height: 1.65; color: var(--fg); caret-color: var(--accent); word-wrap: break-word; counter-reset: num chip paste; }
   .doc.hidden { visibility: hidden; }
   .doc :global(> *) { margin: 0 0 6px; }
   .doc :global(h1) { font-size: 1.7em; line-height: 1.25; margin: 14px 0 8px; }
@@ -1353,8 +1484,26 @@
   .doc :global(.nlist[data-type="check"][data-checked="true"]) { color: var(--fg-muted); text-decoration: line-through; }
   .doc :global(table) { border-collapse: collapse; margin: 8px 0; }
   .doc :global(td) { border: 1px solid var(--line-focus); padding: 4px 10px; min-width: 60px; vertical-align: top; }
-  .doc :global(img.nchip) { display: inline-block; vertical-align: middle; max-width: 100%; height: auto; margin: 4px 2px; border-radius: var(--radius-ctl); border: 1px solid var(--line); cursor: pointer; background: var(--bg-raised); }
-  .doc :global(img.nchip.broken) { outline: 1px dashed var(--danger); }
-  .doc :global(img.nchip:hover) { border-color: var(--line-focus); }
+  .doc :global(.nchip) { counter-increment: chip; display: inline-flex; align-items: center; gap: 6px; height: 1.55em; padding: 0 8px; margin: 0 2px; vertical-align: 0.05em; line-height: 1; font-size: 0.85em; color: var(--accent); background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-chip); cursor: pointer; user-select: none; white-space: nowrap; transition: border-color var(--ease); }
+  .doc :global(.nchip::before) { content: "Imagen #" counter(chip); font-variant-numeric: tabular-nums; }
+  .doc :global(.nchip[data-caption]:not([data-caption=""])::after) { content: attr(data-caption); color: var(--fg-muted); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+  .doc :global(.nchip:hover), .doc :global(.nchip.flash) { border-color: var(--accent); }
+  .doc :global(.nchip.broken) { border-style: dashed; border-color: var(--danger); }
+  .doc.big :global(.nchip) { width: var(--w); height: var(--h); max-width: 100%; padding: 0; margin: 4px 2px; vertical-align: middle; background-image: var(--img); background-size: contain; background-repeat: no-repeat; background-position: center; border-radius: var(--radius-ctl); }
+  .doc.big :global(.nchip::before), .doc.big :global(.nchip::after) { content: none; }
+  .doc :global(pre[data-extra*='"paste":true']) { counter-increment: paste; position: relative; padding-top: 30px; }
+  .doc :global(pre[data-extra*='"paste":true']::before) { content: "Texto pegado #" counter(paste) " · " attr(data-lines) " líneas"; position: absolute; top: 7px; left: 12px; font-family: var(--font-ui); font-size: 12px; color: var(--accent); cursor: pointer; }
+  .doc :global(pre[data-extra*='"paste":true']:not([data-open="true"])) { height: 30px; overflow: hidden; padding-bottom: 0; cursor: pointer; user-select: none; }
+  .doc :global(pre[data-extra*='"paste":true']:not([data-open="true"])::after) { content: "clic para ver"; position: absolute; top: 7px; right: 12px; font-family: var(--font-ui); font-size: 11px; color: var(--fg-faint); }
+  .doc :global(pre[data-extra*='"paste":true'].flash) { border-color: var(--accent); }
+  .attachments .thumb { width: 44px; height: 32px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid var(--line); border-radius: var(--radius-chip); color: var(--fg-muted); }
+  .preview { position: fixed; z-index: 90; width: 420px; padding: 6px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); pointer-events: none; }
+  .preview img { display: block; max-width: 100%; max-height: 280px; margin: 0 auto; border-radius: var(--radius-ctl); }
+  .preview .meta { display: flex; gap: 8px; align-items: center; padding: 6px 2px 0; font-size: 12px; color: var(--fg); }
+  .preview .meta span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .num { color: var(--accent); font-variant-numeric: tabular-nums; min-width: 2.2em; }
+  .attachments img { width: 44px; height: 32px; object-fit: cover; border-radius: var(--radius-chip); border: 1px solid var(--line); flex-shrink: 0; }
+  .attachments button { min-height: 40px; }
+  .attachments .msg { overflow: hidden; text-overflow: ellipsis; }
   .doc :global(::selection) { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 </style>
