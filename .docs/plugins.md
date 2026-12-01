@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos permisos se aplican en Rust. Hoy solo aportan **secciones del sidebar**; por eso las notas son un panel nativo (D21).
+Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos permisos se aplican en Rust. Aportan **secciones del sidebar**, **tipos de mascota** y **tilesets** (D29); por eso las notas son un panel nativo (D21).
 
 ## 1. Carga
 
@@ -25,13 +25,71 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 }
 ```
 
-`order` ordena las secciones (menor primero, 100 por defecto). `main` es `index.js` por defecto.
+`order` ordena las secciones (menor primero, 100 por defecto). `main` es `index.js` por defecto y solo se importa si el plugin aporta secciones (`needsModule`): un plugin que solo trae mascotas no tiene código.
 
-| Permiso | Habilita | Dónde se verifica |
-| --- | --- | --- |
-| `exec:<programa>` | `capy.exec(argv)` cuando el basename de `argv[0]` es `<programa>`. En un plugin incluido, `<programa>` va también en `OPTIONAL` de `install.sh` | Rust, `plugin_exec` |
-| `system` | `capy.system.snapshot()`, `capy.system.ports()` e íconos de programas | Rust, `sys_snapshot` / `sys_ports` |
-| `terminal` | `capy.terminal.open({ argv, cwd, name })` | JS, `host.js` |
+### Mascotas (`contributes.pets`)
+
+```json
+"contributes": { "pets": [{
+  "id": "capybara", "name": "Capibara", "sprite": "capybara.svg", "frame": [32, 24], "scale": 2, "speed": 22,
+  "animations": {
+    "idle": [{ "row": 0, "frames": 16, "fps": 10, "weight": 5 }, { "row": 3, "frames": 16, "fps": 12, "loop": false }],
+    "walk": [{ "row": 5, "frames": 8, "fps": 12, "weight": 3 }, { "row": 6, "frames": 8, "fps": 18, "speed": 2.2 }]
+  }
+}] }
+```
+
+- **Sprite sheet** PNG o SVG dentro de la carpeta del plugin: una fila por variante y los frames de izquierda a derecha. Mira a la derecha (para caminar a la izquierda se espeja) y tiene los pies en el borde inferior del frame. Se sirve por `capy-plugin://<id>/<sprite>`.
+- **Animaciones:** `idle` (obligatoria), `walk`, `sit`, `sleep`, `drag`, `fall`, `land`, `eat`, `peek`, `climb` (salto de un escalón) y `fly`. Las que faltan usan `idle`, salvo `climb`, que usa `walk`.
+- **Vuelo:** `"flies": true` hace que la mascota despegue seguido (`fly`), cruce la pantalla por 2–5 puntos ondulando y aterrice en otro piso.
+- **Dieta:** `"diet": ["fish", "milk"]` lista las categorías de comida que come (hasta 8). Sin `diet` come cualquier comida.
+- **Nombres traducidos:** `name` (de mascotas, tilesets, tiles y estructuras) puede ser un texto o `{ "es": "Gato negro", "en": "Black cat" }`; se usa el idioma de la UI, si no el español y si no cualquiera. Estados en [domain-model.md §6](domain-model.md#6-mascotas).
+- **Variantes:** cada animación es un objeto o una lista de variantes.
+  - `weight`: probabilidad relativa.
+  - `loop: false`: se reproduce una vez y termina el estado.
+  - `speed`: multiplica la velocidad al caminar.
+- **Límites** (`app/src/pets/spec.js`, `PET_LIMITS`):
+  - frame de 8 a 128 px;
+  - como máximo 16 frames y 8 variantes por animación;
+  - `fps` de 1 a 24;
+  - `weight` de 0,01 a 100;
+  - `speed` de la variante de 0,25 a 4;
+  - `scale` de 1 a 4;
+  - `speed` de la mascota de 5 a 80 px/s;
+  - `sprite` sin `..`, sin ruta absoluta y sin URL.
+- **Validación:** Rust pasa las entradas sin tocarlas (`serde_json::Value`). La UI descarta las inválidas y lo avisa.
+### Tiles (`contributes.tiles`)
+
+```json
+"contributes": { "tiles": [{
+  "id": "meadow", "name": "Pradera", "sprite": "tiles.svg", "size": 16,
+  "tiles": [{ "id": "grass", "name": "Pasto", "col": 0, "row": 0, "under": "dirt" }, { "id": "dirt", "name": "Tierra", "col": 1, "row": 0 },
+            { "id": "flower", "name": "Flor", "col": 9, "row": 0, "solid": false }]
+}] }
+```
+
+- **Sprite sheet** PNG o SVG con celdas de `size` × `size` (de 8 a 64), dibujadas siempre a 16 px. Hasta 64 tiles por tileset.
+- **Tipo de tile:** `<plugin>/<tileset>/<tile>`.
+- **Campos del tile:**
+  - `solid: false` lo hace decorativo (no es piso).
+  - `food` lo hace comida: decorativo, las mascotas van a comerlo (animación `eat`) y desaparece. `food: "<categoría>"` (`[a-z0-9-]`) solo lo comen las mascotas con esa categoría en su `diet`; `food: true` lo come cualquiera.
+  - `under` nombra otro tile del mismo set, que se dibuja cuando hay uno sólido encima.
+  - Validación en `parseTileset` (`app/src/pets/spec.js`, `TILE_LIMITS`).
+
+### Estructuras (`contributes.structures`)
+
+```json
+"contributes": { "structures": [{
+  "id": "house", "name": "Casita",
+  "tiles": [[3, 0, "meadow/wood"], [1, 2, "meadow/brick"], [0, 5, "meadow/grass"]]
+}] }
+```
+
+- Construcciones ya hechas que el usuario coloca desde el menú «Estructuras» del modo construcción.
+- `tiles`: `[columna, fila, tipo]` desde la esquina superior izquierda. El tipo es `<tileset>/<tile>` del mismo plugin o un tipo completo `<plugin>/<tileset>/<tile>`.
+- Límites (`STRUCTURE_LIMITS`): hasta 128 × 128 celdas y 2000 tiles. Validación en `parseStructure`.
+
+- **Skill de usuario:** [`skills/pet-creator`](../skills/pet-creator/SKILL.md) crea o adapta mascotas y tilesets. Su `validate.mjs` repite estos límites, y `app/src/pets/pets.test.js` comprueba que coincidan. Las mascotas, la pradera y las estructuras incluidas se generan con `skills/pet-creator/examples/capybara.py` (que usa `cat.py`, `tero.py` y `tiles.py`).
 
 ## 3. API `capy`
 
@@ -67,3 +125,4 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 | `ports-monitor` | `system` | Sockets en escucha de `/proc/net` con su programa dueño. |
 | `docker-monitor` | `exec:docker`, `terminal` | `docker ps` / `docker stats` en JSON; logs y shell en una terminal. |
 | `ai-usage` | `exec:node` | `claude -p /usage` y `agy -p /usage` (sin gastar tokens) más logs locales, cada 5 min. |
+| `pets` | — | Solo datos, generados por `skills/pet-creator/examples/`: la capibara (come plantas), tres gatos (negro, naranja y vaca; comen pescado, carne y leche) y el tero (vuela; come bichos y semillas), todos al estilo del logo con variantes de idle, caminar, sentarse, dormir, arrastre, caída, aterrizaje, comer, asomarse y subir escalones; el tileset «Pradera» (plataformas, decoraciones y comida: frutas y verduras, pescado, leche, atún, pollo, gusanos y semillas) y nueve estructuras (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato y comedero del tero). |

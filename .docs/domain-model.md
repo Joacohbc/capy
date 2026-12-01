@@ -90,3 +90,55 @@ Lógica en `crates/capy-core/src/git.rs`, siempre con el CLI de `git` (D11) y `-
 - El explorador lista hasta 5000 entradas por carpeta; `.git` siempre oculto.
 - Índice difuso: hasta 200 000 rutas, 200 resultados, respeta `.gitignore`, se invalida a los 20 s o por cambios.
 - Búsqueda: hasta 5000 coincidencias (200 por archivo); omite binarios y archivos de más de 20 MB; cancelable.
+
+## 6. Mascotas
+
+Mascotas animadas que pasean sobre los paneles (D29). Son decorativas, están **desactivadas por defecto** (`pets.enabled`) y no tapan lo que hay debajo: la capa tiene `pointer-events: none` salvo sobre cada sprite.
+
+- **Tipo de mascota:** lo aporta un plugin con `contributes.pets` ([plugins.md §2](plugins.md#mascotas-contributespets)); su id es `<plugin>/<mascota>`. Validación en `app/src/pets/spec.js`. Cada animación es una lista de **variantes** elegidas al azar por `weight`. Una variante con `loop: false` se reproduce una vez y termina su estado (un bostezo); `speed` multiplica la velocidad al caminar (un trote).
+- **Instancias:** `app/src/pets/instances.js`, guardadas en `$XDG_STATE_HOME/capy/pets.json` (`id`, `kind`, `name`, `x`, `y`), con un máximo de 20. Si el tipo de una instancia no está cargado (plugin desactivado), la instancia se conserva sin dibujarse.
+- **Pisos:** el borde inferior de cada tarjeta (`.slot`, incluidas las flotantes) recortado 8 px por lado (el radio de la tarjeta), las plataformas de tiles y el piso de la ventana, que siempre va último (`floorsFrom`).
+  - Una mascota solo usa una tarjeta en la que entra completa. En una plataforma de tiles basta con que tenga las patas (su centro, a 4 px o más del borde) sobre un tile sólido, así que se para en escalones más angostos que ella.
+  - Si el layout lo achica, se corre hacia adentro; si desaparece, cae.
+  - Al arrastrarla, queda limitada a la capa, así que nunca se ve cortada.
+- **Máquina de estados** (`app/src/pets/behavior.js`, pura, con `rng` inyectado):
+
+| Estado | Duración | Sigue |
+| --- | --- | --- |
+| `idle` | 1,5–4 s, o lo que dure una variante sin bucle | `walk` (50 %), `sit` (25 %) u otra variante de `idle` |
+| `walk` | 2–7 s; da la vuelta en los bordes del piso. Si va hacia comida, camina hasta ella sin límite de tiempo | `idle` (70 %) o `sit`; `eat` al llegar a la comida |
+| `sit` | 3–8 s | `sleep` (40 %) o `idle` |
+| `sleep` | 8–20 s | `sit` (50 %) o `idle` |
+| `drag` | Mientras se arrastra. Se inclina como un péndulo según la velocidad horizontal (resorte amortiguado, hasta 35°), mira hacia donde va y patalea más rápido cuanto más rápido se la mueve | `fall` al soltar |
+| `fall` | Gravedad hasta el piso más alto debajo. Conserva la velocidad del lanzamiento y rebota en los bordes de la ventana | `land` |
+| `land` | Lo que dure su animación (aplastarse) | `idle` |
+| `eat` | 2,5–4 s, con la trompa sobre la comida | `idle`; el tile de comida desaparece |
+| `climb` | Lo que dure el salto (al menos 0,28 s): al subir o bajar un escalón de un tile. La mascota ya está en el piso nuevo y se dibuja desde la altura vieja con un arco (`drawY`) | `walk`, con el tiempo que le quedaba |
+| `fly` | Solo mascotas con `flies`: al decidir qué hacer (salvo dormida), con 60 % de probabilidad despega. Vuela a 3 veces su velocidad por 2–5 puntos repartidos en toda la zona de paneles, ondulando 3 px arriba y abajo (`drawY`), y aterriza en un piso al azar que la sostenga. Si ese piso ya no está, cae | `land` |
+| `peek` | Lo que dure su animación (una vez): al llegar a un borde con caída adelante (no el de la ventana), con 50 % de probabilidad se inclina y mira hacia abajo | `walk` en sentido contrario |
+
+- **Tiles** (`app/src/pets/world.js`, `TileLayer.svelte`):
+  - Hay un solo mundo para todos los espacios: una grilla de 16 px fija a la zona de paneles, guardada en `$XDG_STATE_HOME/capy/pets-world.json` (`[col, fila, tipo]`, máximo 4000 tiles). Lo que queda fuera de la ventana se oculta, no se borra.
+  - Los tiles son **plataformas de un solo sentido**: cada tramo horizontal de tiles sólidos sin otro sólido encima es un piso (`tileFloors`). Se camina arriba y se atraviesa desde abajo o de costado. Los decorativos (`solid: false`) no son piso.
+  - Al final de una plataforma, si al lado hay otra hasta 20 px más arriba o más abajo (un tile), la mascota sigue caminando por ella: sube y baja escaleras. Si no, se asoma (`peek`) o da la vuelta. Solo se tira del borde (30 %) cuando abajo la recibe otra plataforma de tiles: los tiles no son paredes, así que tirarse hacia afuera de una estructura o contra una columna la haría atravesarla y caer fuera.
+  - **Comida** (`food`): tiles decorativos con una categoría opcional (`food: "fish"`). Cada mascota tiene una dieta (`diet`): solo va a la comida de sus categorías, o a cualquiera si no tiene dieta o si la comida no tiene categoría. Cuando la mascota en `idle` o `walk` decide qué hacer, con 70 % de probabilidad va a la comida de su dieta más cercana que esté apoyada en su piso (`foodSpots`), la come (`eat`) y el tile desaparece (sale un corazón). Si otra mascota se la come antes o se borra, la deja.
+  - Desde `idle`, con 30 % de probabilidad salta a una plataforma que esté hasta 120 px más arriba y 96 px hacia el costado (`jumpTarget`). Apunta bien adentro de la plataforma (al medio si es angosta) y calcula la velocidad con la misma física de `fall` (gravedad y freno del aire), así que aterriza donde apunta.
+  - Al caer, aterriza en el piso más alto que cruza mientras baja; una plataforma la atrapa aunque sus patas queden hasta 4 px fuera del borde (por el paso de cada frame) y la acomoda encima.
+  - Un tile con `under` se dibuja con ese otro tile cuando tiene uno sólido encima (el pasto se vuelve tierra).
+  - Se dibujan en un `<canvas>` debajo de las mascotas, que solo se redibuja cuando cambian el mundo, los tilesets o el tamaño.
+- **Modo construcción** («Mascotas: construir (tiles)»):
+  - Muestra la grilla, una línea verde sobre el borde de cada plataforma por donde se camina y una barra con lápiz, goma, selección, tamaño del pincel (1, 2, 3 o 5 celdas), los tiles agrupados en Plataformas (subrayado verde), Decoración (subrayado punteado) y Comida, borrar todo (pide confirmación) y salir.
+  - Clic o arrastre pinta; con la goma o con clic derecho borra, con el tamaño elegido.
+  - **Estructuras:** el menú «Estructuras» lista las que traen los plugins (`contributes.structures`) y las guardadas por el usuario (`$XDG_STATE_HOME/capy/pets-structures.json`, hasta 50). Al elegir una, sigue al cursor como vista previa y un clic la coloca con su centro inferior en la celda (pisa lo que haya); clic derecho suelta la herramienta. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre, recortada a sus tiles. Borrar una guardada pide confirmación y no cambia lo ya colocado.
+  - **Deshacer:** `Ctrl+Z` (o el botón) deshace y `Ctrl+Shift+Z` / `Ctrl+Y` rehace (`history.js`, hasta 100 pasos). Cada trazo, estructura colocada, movimiento de zona, borrado de zona o «borrar todo» es un paso. El historial vive en memoria mientras capy está abierto.
+  - **Selección:** arrastrar marca una zona; arrastrarla la mueve (pisa lo que haya en el destino); `Supr` la borra.
+  - **Salir:** `Esc` sale del modo construcción (y suelta la selección y la estructura); si el menú de estructuras o el campo de nombre están abiertos, primero los cierra (`escapeAction`, `app/src/pets/keys.js`). «Mascotas: quitar todas y borrar las construcciones» quita las mascotas y vacía el mundo de tiles, con confirmación; las estructuras guardadas se conservan.
+  - Mientras está activo, los clics van a la grilla y no a los paneles.
+- **Clic sin arrastrar:** la mascota salta (`tap`: `fall` con velocidad hacia arriba) y sale un corazón.
+- **Movimiento reducido** (`prefers-reduced-motion`): solo se sienta; no hay corazones.
+- **Ritmo** (`PetLayer.svelte`):
+  - Mientras alguna mascota camina, cae, aterriza, se balancea o se arrastra, avanza con `requestAnimationFrame` a 30 fps como máximo.
+  - Si todas descansan, solo despierta para el próximo frame del sprite o el próximo cambio de estado.
+  - Con la ventana oculta no avanza.
+  - Los pisos se recalculan cada 250 ms o cuando cambia el tamaño de la capa.
+  - El sprite sheet se dibuja a su tamaño final (sin `transform: scale`), así un SVG queda nítido.

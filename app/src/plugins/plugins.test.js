@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
-import { shellQuote } from "@/plugins/host.js";
+import { setLang } from "@/lib/i18n.js";
+import { needsModule, pluginPets, pluginStructures, pluginTilesets, shellQuote } from "@/plugins/host.js";
 import { groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
 
 describe("plugin kit", () => {
@@ -51,5 +52,54 @@ describe("install.sh", () => {
     });
     expect(programs.length).toBeGreaterThan(0);
     expect(listed).toEqual(expect.arrayContaining(programs));
+  });
+});
+
+describe("plugin pets", () => {
+  const pet = { id: "capybara", sprite: "capybara.svg", frame: [32, 24], animations: { idle: { row: 0, frames: 2, fps: 2 } } };
+  const info = (id, pets, sidebar = []) => ({ info: { id, contributes: { pets, sidebar } } });
+
+  it("collects valid pets from every plugin and reports the invalid ones", () => {
+    const errors = [];
+    const kinds = pluginPets([info("pets", [pet, { ...pet, id: "bad", sprite: "../x.svg" }]), info("mine", [{ ...pet, id: "dragon" }])], (e) => errors.push(e));
+    expect([...kinds.keys()]).toEqual(["pets/capybara", "mine/dragon"]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("only imports code for plugins that contribute sidebar sections", () => {
+    expect(needsModule(info("pets", [pet]).info)).toBe(false);
+    expect(needsModule(info("x", [], [{ id: "a", title: "A" }]).info)).toBe(true);
+  });
+
+  it("ships a valid built-in capybara", () => {
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "../../../plugins/pets/plugin.json"), "utf8"));
+    expect([...pluginPets([{ info: manifest }]).keys()]).toContain("pets/capybara");
+    const [meadow] = pluginTilesets([{ info: manifest }]);
+    expect(meadow.tiles.find((t) => t.id === "grass")).toMatchObject({ solid: true, under: "pets/meadow/dirt" });
+    expect(meadow.tiles.filter((t) => !t.solid).length).toBeGreaterThan(0);
+    // Built-in structures only use built-in tiles.
+    const kinds = new Set(meadow.tiles.map((t) => t.kind));
+    const structures = pluginStructures([{ info: manifest }]);
+    expect(structures.length).toBeGreaterThan(0);
+    for (const s of structures) expect(s.tiles.every(([, , kind]) => kinds.has(kind))).toBe(true);
+    // Every built-in pet kind is valid, the tero flies and the others do not.
+    const pets = pluginPets([{ info: manifest }]);
+    expect([...pets.keys()]).toEqual(expect.arrayContaining(["pets/capybara", "pets/cat-black", "pets/cat-orange", "pets/cat-cow", "pets/tero"]));
+    expect([...pets.values()].filter((p) => p.flies).map((p) => p.kind)).toEqual(["pets/tero"]);
+    // Every pet has food it eats, and every food has a pet that eats it.
+    const categories = new Set(meadow.tiles.filter((t) => t.food).map((t) => t.category));
+    for (const p of pets.values()) expect(p.diet?.some((d) => categories.has(d))).toBe(true);
+    for (const c of categories) expect([...pets.values()].some((p) => p.diet.includes(c))).toBe(true);
+    expect(pets.get("pets/cat-black").diet).toEqual(expect.arrayContaining(["fish", "milk"]));
+  });
+
+  it("names built-in pets, tiles and structures in the UI language", () => {
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "../../../plugins/pets/plugin.json"), "utf8"));
+    for (const [lang, cat, house] of [["en", "Black cat", "Little house"], ["es", "Gato negro", "Casita"]]) {
+      setLang(lang);
+      expect(pluginPets([{ info: manifest }]).get("pets/cat-black").name).toBe(cat);
+      expect(pluginStructures([{ info: manifest }]).find((s) => s.id === "pets/house").name).toBe(house);
+    }
+    setLang("es");
   });
 });

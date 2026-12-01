@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import * as kit from "@/plugins/kit.js";
 import { getLang, t } from "@/lib/i18n.js";
+import { parsePetSpec, parseStructure, parseTileset } from "@/pets/spec.js";
 
 export const MAX_STORAGE_BYTES = 64 * 1024;
 const bus = new EventTarget();
@@ -15,6 +16,11 @@ export async function loadPlugins({ disabled = [], onError = () => {} } = {}) {
   const loaded = [];
   for (const info of infos) {
     if (disabled.includes(info.id)) continue;
+    // A plugin that only contributes pets has no code to run.
+    if (!needsModule(info)) {
+      loaded.push({ info, module: null });
+      continue;
+    }
     try {
       const module = await import(/* @vite-ignore */ `capy-plugin://${info.id}/${info.main}`);
       loaded.push({ info, module });
@@ -23,6 +29,50 @@ export async function loadPlugins({ disabled = [], onError = () => {} } = {}) {
     }
   }
   return loaded;
+}
+
+export const needsModule = (info) => (info.contributes?.sidebar ?? []).length > 0;
+
+/**
+ * Pet kinds contributed by loaded plugins, keyed by `<plugin>/<pet>`. Invalid entries are
+ * reported through `onError` and skipped.
+ */
+export function pluginPets(loaded, onError = () => {}) {
+  const kinds = new Map();
+  for (const { info } of loaded) {
+    for (const raw of info.contributes?.pets ?? []) {
+      const spec = parsePetSpec(raw, info.id, getLang());
+      if (spec) kinds.set(spec.kind, spec);
+      else onError(t("plugin {id}: mascota inválida «{pet}»", { id: info.id, pet: String(raw?.id ?? "?") }));
+    }
+  }
+  return kinds;
+}
+
+/** Tilesets contributed by loaded plugins; invalid ones are reported through `onError` and skipped. */
+export function pluginTilesets(loaded, onError = () => {}) {
+  const sets = [];
+  for (const { info } of loaded) {
+    for (const raw of info.contributes?.tiles ?? []) {
+      const set = parseTileset(raw, info.id, getLang());
+      if (set) sets.push(set);
+      else onError(t("plugin {id}: tileset inválido «{set}»", { id: info.id, set: String(raw?.id ?? "?") }));
+    }
+  }
+  return sets;
+}
+
+/** Prebuilt structures contributed by loaded plugins; invalid ones are reported through `onError` and skipped. */
+export function pluginStructures(loaded, onError = () => {}) {
+  const list = [];
+  for (const { info } of loaded) {
+    for (const raw of info.contributes?.structures ?? []) {
+      const structure = parseStructure(raw, info.id, getLang());
+      if (structure) list.push(structure);
+      else onError(t("plugin {id}: estructura inválida «{name}»", { id: info.id, name: String(raw?.id ?? "?") }));
+    }
+  }
+  return list;
 }
 
 /** Sidebar sections contributed by loaded plugins, in manifest order. */

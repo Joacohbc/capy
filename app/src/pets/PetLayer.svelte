@@ -1,0 +1,333 @@
+<script>
+  // Draws the pets over the layout (.docs/domain-model.md §6). Mounted only while pets.enabled is
+  // on. Runs on requestAnimationFrame while a pet moves or swings; while all rest it only wakes for
+  // the next sprite frame or state change, and never with the window hidden.
+  import { onDestroy, onMount } from "svelte";
+  import { t } from "@/lib/i18n.js";
+  import { dragTo, drawY, drop, enter, floorBelow, floorsFrom, isMoving, pick, step, tap } from "@/pets/behavior.js";
+  import { frameOf, nextFrameIn } from "@/pets/spec.js";
+
+  /** kinds: Map kind → spec (pluginPets); pets: the user's list (instances.js); tileFloors: world.js platforms. */
+  /** food: world.js foodSpots; onEat(cell) removes a food tile a pet finished. */
+  let { kinds, pets, tileFloors = [], food = [], onMove, onRename, onRemove, onEat = () => {} } = $props();
+
+  const FLOORS_EVERY_MS = 250;
+  /** Moving pets redraw at most at 30 fps: smooth for a small sprite at a fraction of 60 fps' cost. */
+  const MOVING_FRAME_MS = 1000 / 30;
+  const MAX_MOVING_DT = 0.05;
+  const MAX_RESTING_DT = 1;
+  const MIN_REST_MS = 1000 / 24;
+  const MAX_REST_MS = 1000;
+  const TAP_MS = 300;
+  const TAP_PX = 4;
+  const HEART_MS = 900;
+  const MENU_W = 180;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  let host = $state();
+  let view = $state.raw([]);
+  let hearts = $state.raw([]);
+  /** Natural size of each sprite sheet, so it is drawn at its final size (crisp SVG) instead of scaled. */
+  let sheets = $state.raw({});
+  let menu = $state(null);
+  let renaming = $state(null);
+  let live = {};
+  let raf = 0;
+  let timer = 0;
+  let last = 0;
+  let floorsCache = null;
+  let floorsAt = 0;
+  let press = null;
+  let heartSeq = 0;
+
+  const sizeOf = (spec) => ({ w: spec.w * spec.scale, h: spec.h * spec.scale });
+  const variantOf = (spec, pet) => (spec.animations[pet.state] ?? spec.animations.idle)[pet.v ?? 0] ?? spec.animations.idle[0];
+
+  function sync() {
+    const next = {};
+    for (const p of pets) {
+      const spec = kinds.get(p.kind);
+      if (!spec) continue;
+      const box = sizeOf(spec);
+      next[p.id] = live[p.id] ? { ...live[p.id], ...box } : enter({ id: p.id, x: p.x, y: p.y, dir: 1, vx: 0, vy: 0, angle: 0, av: 0, ...box }, "fall", Math.random, spec.animations);
+    }
+    live = next;
+    render();
+    wake();
+  }
+
+  $effect(() => {
+    pets;
+    kinds;
+    sync();
+  });
+
+  // New or erased platforms or food: recompute floors now so pets react right away.
+  $effect(() => {
+    tileFloors;
+    food;
+    floorsCache = null;
+    if (host) wake();
+  });
+
+  function floors(now) {
+    if (floorsCache && now - floorsAt < FLOORS_EVERY_MS) return floorsCache;
+    const origin = host.getBoundingClientRect();
+    const rects = [...host.parentElement.querySelectorAll(".slot")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+    });
+    floorsCache = floorsFrom(rects, { w: host.clientWidth, h: host.clientHeight }, tileFloors);
+    floorsAt = now;
+    return floorsCache;
+  }
+
+  function render() {
+    view = pets.flatMap((p) => {
+      const pet = live[p.id];
+      if (!pet) return [];
+      const spec = kinds.get(p.kind);
+      const anim = variantOf(spec, pet);
+      const floorY = floorsCache ? floorBelow(floorsCache, pet).y : pet.y;
+      const near = Math.max(0, 1 - Math.max(0, floorY - pet.y) / 240);
+      return [{ id: p.id, name: p.name ?? spec.name, spec, pet, frame: frameOf(anim, pet.t), row: anim.row, floorY, near }];
+    });
+  }
+
+  function tick(now) {
+    raf = 0;
+    timer = 0;
+    if (!host || document.hidden) return;
+    const elapsed = Math.max(0, (now - last) / 1000);
+    last = now;
+    const ctx = { floors: floors(now), rng: Math.random, still: reducedMotion.matches, food };
+    for (const p of pets) {
+      const pet = live[p.id];
+      if (!pet) continue;
+      const spec = kinds.get(p.kind);
+      // A dragged pet moves with the pointer; stepping it only swings it and paddles its legs.
+      const dt = Math.min(elapsed, isMoving(pet) ? MAX_MOVING_DT : MAX_RESTING_DT);
+      const next = step(pet, dt, { ...ctx, speed: spec.speed, anims: spec.animations, flies: spec.flies, diet: spec.diet });
+      live[p.id] = next.ate ? { ...next, ate: null } : next;
+      if (next.ate) {
+        onEat(next.ate);
+        if (!reducedMotion.matches) addHeart(next);
+      }
+    }
+    render();
+    schedule();
+  }
+
+  function schedule() {
+    if (raf || timer || document.hidden || !host) return;
+    const list = pets.map((p) => [live[p.id], kinds.get(p.kind)]).filter(([pet, spec]) => pet && spec);
+    if (!list.length) return;
+    if (press?.picked || list.some(([pet]) => isMoving(pet))) {
+      const due = last + MOVING_FRAME_MS - performance.now();
+      if (due <= 4) raf = requestAnimationFrame(tick);
+      else timer = setTimeout(() => (raf = requestAnimationFrame(tick)), due - 4);
+      return;
+    }
+    let wait = Infinity;
+    for (const [pet, spec] of list) wait = Math.min(wait, nextFrameIn(variantOf(spec, pet), pet.t), Math.max(0, pet.left));
+    timer = setTimeout(() => tick(performance.now()), Math.min(MAX_REST_MS, Math.max(MIN_REST_MS, wait * 1000)));
+  }
+
+  /** Restarts the loop right away (new pets, a drop, the window shown again). */
+  function wake() {
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    raf = 0;
+    timer = 0;
+    last = performance.now();
+    schedule();
+  }
+
+  function pointIn(e) {
+    const origin = host.getBoundingClientRect();
+    return { x: e.clientX - origin.left, y: e.clientY - origin.top };
+  }
+
+  function onDown(e, id) {
+    if (e.button !== 0 || !live[id]) return;
+    e.preventDefault();
+    menu = null;
+    const at = pointIn(e);
+    press = { id, at, time: performance.now(), lastMove: performance.now(), dx: at.x - live[id].x, dy: at.y - live[id].y, picked: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e) {
+    if (!press || !live[press.id]) return;
+    const at = pointIn(e);
+    if (!press.picked) {
+      if (Math.hypot(at.x - press.at.x, at.y - press.at.y) < TAP_PX) return;
+      press.picked = true;
+      live[press.id] = pick(live[press.id]);
+      wake();
+    }
+    const pet = live[press.id];
+    const now = performance.now();
+    // Keep the whole pet inside the layer so it is never clipped at a panel edge.
+    const x = Math.min(Math.max(at.x - press.dx, 0), host.clientWidth - pet.w);
+    const y = Math.min(Math.max(at.y - press.dy, pet.h), host.clientHeight);
+    live[press.id] = dragTo(pet, x, y, (now - press.lastMove) / 1000);
+    press.lastMove = now;
+    render();
+  }
+
+  function onUp() {
+    if (!press) return;
+    const { id, picked, time } = press;
+    press = null;
+    const pet = live[id];
+    if (!pet) return;
+    if (picked) {
+      live[id] = drop(pet, pet.x, pet.y);
+      onMove(id, pet.x, pet.y);
+      floorsCache = null;
+    } else if (performance.now() - time < TAP_MS) {
+      live[id] = tap(pet);
+      if (!reducedMotion.matches) addHeart(pet);
+    }
+    wake();
+  }
+
+  function addHeart(pet) {
+    const heart = { id: ++heartSeq, x: pet.x + pet.w * 0.7, y: pet.y - pet.h };
+    hearts = [...hearts, heart];
+    setTimeout(() => (hearts = hearts.filter((h) => h.id !== heart.id)), HEART_MS);
+  }
+
+  function openMenu(e, item) {
+    e.preventDefault();
+    press = null;
+    const at = pointIn(e);
+    // Pets stand on floors near the bottom, so the menu opens upward and stays inside the layer.
+    menu = { id: item.id, name: item.name, x: Math.max(0, Math.min(at.x, host.clientWidth - MENU_W)), y: at.y };
+  }
+
+  function startRename() {
+    const item = view.find((v) => v.id === menu.id);
+    renaming = { id: menu.id, value: item?.name ?? "" };
+    menu = null;
+  }
+
+  function finishRename(save) {
+    if (save && renaming) onRename(renaming.id, renaming.value);
+    renaming = null;
+  }
+
+  const focusInput = (el) => { el.focus(); el.select(); };
+
+  let resizeObserver;
+  function onVisibility() {
+    if (!document.hidden) wake();
+  }
+
+  onMount(() => {
+    document.addEventListener("visibilitychange", onVisibility);
+    resizeObserver = new ResizeObserver(() => (floorsCache = null));
+    resizeObserver.observe(host);
+  });
+
+  onDestroy(() => {
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    resizeObserver?.disconnect();
+    document.removeEventListener("visibilitychange", onVisibility);
+    for (const pet of Object.values(live)) onMove(pet.id, pet.x, pet.y);
+  });
+
+  /** The box covers [x, x+w] × [y-h, y]; it swings from its top while held or falling, from its feet otherwise. */
+  function boxStyle({ pet }) {
+    const origin = pet.state === "drag" || pet.state === "fall" ? "50% 12%" : "50% 100%";
+    return `width:${pet.w}px;height:${pet.h}px;transform-origin:${origin};transform:translate(${pet.x}px,${drawY(pet) - pet.h}px) rotate(${pet.angle ?? 0}deg)`;
+  }
+
+  /** The frame window, mirrored when facing left. */
+  const spriteStyle = ({ pet }) => `width:${pet.w}px;height:${pet.h}px;${pet.dir < 0 ? "transform:scaleX(-1)" : ""}`;
+
+  function sheetStyle({ spec, frame, row }) {
+    const sheet = sheets[spec.url];
+    if (!sheet) return "visibility:hidden";
+    return `width:${sheet.w * spec.scale}px;height:${sheet.h * spec.scale}px;left:${-frame * spec.w * spec.scale}px;top:${-row * spec.h * spec.scale}px`;
+  }
+
+  function onSheet(e, url) {
+    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+    if (w && h && !sheets[url]) sheets = { ...sheets, [url]: { w, h } };
+  }
+
+  function shadowStyle({ pet, floorY, near }) {
+    const w = pet.w * 0.8;
+    return `width:${w}px;transform:translate(${pet.x + (pet.w - w) / 2}px,${floorY - 5}px) scale(${0.4 + 0.6 * near});opacity:${0.3 + 0.7 * near}`;
+  }
+</script>
+
+<svelte:window onclick={() => (menu = null)} />
+
+<div class="pets" bind:this={host}>
+  {#each view as item (item.id)}
+    <div class="shadow" style={shadowStyle(item)}></div>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="pet"
+      class:held={item.pet.state === "drag"}
+      title={item.name}
+      style={boxStyle(item)}
+      onpointerdown={(e) => onDown(e, item.id)}
+      onpointermove={onPointerMove}
+      onpointerup={onUp}
+      onpointercancel={onUp}
+      oncontextmenu={(e) => openMenu(e, item)}
+    >
+      <div class="sprite" style={spriteStyle(item)}>
+        <img src={item.spec.url} alt="" draggable="false" style={sheetStyle(item)} onload={(e) => onSheet(e, item.spec.url)} />
+      </div>
+    </div>
+  {/each}
+  {#each hearts as heart (heart.id)}
+    <span class="heart" style="left:{heart.x}px;top:{heart.y}px">♥</span>
+  {/each}
+  {#if renaming}
+    {@const pet = view.find((v) => v.id === renaming.id)?.pet}
+    {#if pet}
+      <input
+        class="rename"
+        style="left:{Math.min(Math.max(pet.x + pet.w / 2, 80), (host?.clientWidth ?? 0) - 80)}px;top:{pet.y - pet.h - 8}px"
+        maxlength="40"
+        placeholder={t("Nombre de la mascota")}
+        bind:value={renaming.value}
+        use:focusInput
+        onkeydown={(e) => { if (e.key === "Enter") finishRename(true); if (e.key === "Escape") finishRename(false); e.stopPropagation(); }}
+        onblur={() => finishRename(true)}
+      />
+    {/if}
+  {/if}
+  {#if menu}
+    <div class="menu" style="left:{menu.x}px;top:{menu.y}px" role="menu">
+      <div class="head">{menu.name}</div>
+      <button onclick={startRename}>{t("Renombrar")}</button>
+      <button class="danger" onclick={() => { onRemove(menu.id); menu = null; }}>{t("Quitar mascota")}</button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* Above floating panels (z-index 20–21), below drop zones (30), the palette and dialogs. */
+  .pets { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 25; }
+  .pet { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: grab; will-change: transform; touch-action: none; }
+  .pet.held { cursor: grabbing; }
+  .sprite { position: absolute; left: 0; top: 0; overflow: hidden; }
+  .sprite img { position: absolute; max-width: none; image-rendering: pixelated; user-select: none; pointer-events: none; }
+  .shadow { position: absolute; left: 0; top: 0; height: 6px; border-radius: 50%; pointer-events: none; transform-origin: center; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg-app) 85%, transparent), transparent); }
+  .heart { position: absolute; transform: translate(-50%, 0); color: var(--danger); font-size: 14px; pointer-events: none; animation: heart 900ms ease-out forwards; }
+  @keyframes heart { from { opacity: 1; transform: translate(-50%, 0) scale(0.6); } 30% { transform: translate(-50%, -10px) scale(1.1); } to { opacity: 0; transform: translate(-50%, -34px) scale(1); } }
+  .rename { position: absolute; transform: translateX(-50%); width: 160px; height: 24px; padding: 0 8px; pointer-events: auto; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); font: inherit; outline: none; }
+  .menu { position: absolute; transform: translateY(-100%); pointer-events: auto; z-index: 1; width: 180px; box-sizing: border-box; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
+  .menu .head { font-size: 11px; color: var(--fg-muted); padding: 2px 8px 4px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu button { background: none; border: 0; cursor: pointer; text-align: left; height: var(--row-h); padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
+  .menu button:hover { background: var(--bg-hover); }
+  .menu button.danger:hover { color: var(--danger); }
+</style>

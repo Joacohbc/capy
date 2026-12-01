@@ -16,6 +16,12 @@ describe("settings", () => {
     expect(s["editor.vim"]).toBe(false);
   });
 
+  it("keeps pets off by default and accepts only booleans", () => {
+    expect(DEFAULT_SETTINGS["pets.enabled"]).toBe(false);
+    expect(parseSettings('{"pets.enabled": "yes"}')["pets.enabled"]).toBe(false);
+    expect(parseSettings('{"pets.enabled": true}')["pets.enabled"]).toBe(true);
+  });
+
   it("keeps comment markers inside strings", () => {
     expect(JSON.parse(stripComments('{"a": "x // y /* z */"}')).a).toBe("x // y /* z */");
     expect(parseSettings('{"ui.appIcon": "peek"}')["ui.appIcon"]).toBeNull();

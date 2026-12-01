@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = {
   "explorer.showHidden": true,
   "explorer.exclude": [],
   "plugins.disabled": [],
+  "pets.enabled": false,
 };
 
 const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8] };
@@ -127,7 +128,8 @@ export const settingsSchema = () => [
   { section: "Editor", key: "editor.wordWrap", label: t("Ajuste de línea"), type: "boolean" },
   { section: "Editor", key: "editor.vim", label: t("Modo vim"), type: "boolean" },
   { section: t("Explorador"), key: "explorer.showHidden", label: t("Mostrar archivos ocultos"), type: "boolean", description: t("Archivos y carpetas que empiezan con «.».") },
-  { section: "Plugins", key: "plugins.disabled", label: t("Plugins desactivados"), type: "list", description: t("Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage. Se aplica al reiniciar.") },
+  { section: "Plugins", key: "plugins.disabled", label: t("Plugins desactivados"), type: "list", description: t("Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage, pets. Se aplica al reiniciar.") },
+  { section: t("Mascotas"), key: "pets.enabled", label: t("Mostrar mascotas"), type: "boolean", description: t("Mascotas que pasean sobre los paneles. Agrégalas desde la paleta («Mascotas: agregar…»), arrástralas o lánzalas con el mouse y haz clic para que salten. Animan a 30 fps mientras se mueven y nunca con la ventana oculta.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
 ];
 

@@ -29,6 +29,16 @@ pub struct SidebarSection {
 pub struct Contributes {
     #[serde(default)]
     pub sidebar: Vec<SidebarSection>,
+    /// Pet kinds (.docs/plugins.md §2). Passed through untouched: the UI validates them
+    /// (`app/src/pets/spec.js`) and serves the sprite through `capy-plugin://`, which `inside()` guards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pets: Vec<serde_json::Value>,
+    /// Tilesets pets walk on, passed through like `pets` (`parseTileset` validates them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<serde_json::Value>,
+    /// Prebuilt tile structures, passed through like `tiles` (`parseStructure` validates them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structures: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -346,7 +356,23 @@ mod tests {
             let file = dir.get_file(dir.path().join("plugin.json")).unwrap_or_else(|| panic!("{id}: missing plugin.json"));
             let manifest: Manifest = serde_json::from_slice(file.contents()).unwrap_or_else(|e| panic!("{id}: {e}"));
             assert_eq!(manifest.id, id);
-            assert!(dir.get_file(dir.path().join(&manifest.main)).is_some(), "{id}: main missing");
+            if !manifest.contributes.sidebar.is_empty() {
+                assert!(dir.get_file(dir.path().join(&manifest.main)).is_some(), "{id}: main missing");
+            }
+            for entry in manifest.contributes.pets.iter().chain(&manifest.contributes.tiles) {
+                let sprite = entry["sprite"].as_str().unwrap_or_else(|| panic!("{id}: pet or tileset without sprite"));
+                assert!(dir.get_file(dir.path().join(sprite)).is_some(), "{id}: sprite {sprite} missing");
+            }
         }
+    }
+
+    #[test]
+    fn manifests_without_pets_still_parse_and_pets_keep_their_fields() {
+        let plain: Manifest = serde_json::from_str(r#"{"id":"x","contributes":{"sidebar":[{"id":"a","title":"A"}]}}"#).unwrap();
+        assert!(plain.contributes.pets.is_empty() && plain.contributes.tiles.is_empty() && plain.contributes.structures.is_empty());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("pets"));
+        let pets: Manifest = serde_json::from_str(r#"{"id":"x","contributes":{"pets":[{"id":"cat","sprite":"cat.png","frame":[32,32],"extra":1}]}}"#).unwrap();
+        assert_eq!(pets.contributes.pets[0]["extra"], 1);
+        assert!(serde_json::to_string(&pets).unwrap().contains("\"extra\":1"));
     }
 }

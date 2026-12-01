@@ -18,7 +18,12 @@
   import Sidebar from "@/layout/Sidebar.svelte";
   import NavSidebar from "@/layout/NavSidebar.svelte";
   import PluginSection from "@/plugins/PluginSection.svelte";
-  import { loadPlugins, pluginSections } from "@/plugins/host.js";
+  import { loadPlugins, pluginPets, pluginSections, pluginStructures, pluginTilesets } from "@/plugins/host.js";
+  import PetLayer from "@/pets/PetLayer.svelte";
+  import TileLayer from "@/pets/TileLayer.svelte";
+  import { emptyHistory, record, redo, undo } from "@/pets/history.js";
+  import { emptyWorld, erase, foodSpots, parseStructures, parseWorld, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
+  import { addPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
   import PanelControls from "@/layout/PanelControls.svelte";
@@ -558,6 +563,152 @@
 
   const gitColors = $derived(fileDecorations(gitStatus));
   let loadedPlugins = $state.raw([]);
+  /** Pet kinds from plugins (kind → spec) and the user's pets (.docs/domain-model.md §6). */
+  let petKinds = $state.raw(new Map());
+  let pets = $state.raw([]);
+  let petsSaveTimer;
+  /** Tilesets from plugins, the tile world (one grid for every space) and build mode. */
+  let tilesets = $state.raw([]);
+  let world = $state.raw(emptyWorld());
+  let building = $state(false);
+  let worldSaveTimer;
+  const solidTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.solid).map((tile) => tile.kind))));
+  const platforms = $derived(tileFloors(world, (kind) => solidTiles.has(kind)));
+  /** Food tile kind → its category (null: any pet eats it). */
+  const foodTiles = $derived(new Map(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.food).map((tile) => [tile.kind, tile.category]))));
+  const food = $derived(foodSpots(world, (kind) => foodTiles.get(kind)));
+
+  /** A pet finished eating: the food tile goes away, unless it was repainted meanwhile. */
+  function eatFood({ c, r }) {
+    if (foodTiles.has(world.tiles.get(`${c},${r}`))) setWorld(erase(world, [{ c, r }]));
+  }
+
+  let worldHistory = $state.raw(emptyHistory());
+  /** Prebuilt structures from plugins and the user's saved ones (`pets-structures.json`). */
+  let pluginBuilt = $state.raw([]);
+  let userStructures = $state.raw([]);
+  const structures = $derived([...pluginBuilt, ...userStructures.map((s) => ({ ...s, user: true }))]);
+
+  function setUserStructures(list) {
+    userStructures = list;
+    invoke("state_save", { name: "pets-structures", json: serializeStructures(list) }).catch((e) => (notice = String(e)));
+  }
+
+  function saveStructure(name, structure) {
+    if (userStructures.length >= 50) return (notice = t("Máximo {n} estructuras", { n: 50 }));
+    setUserStructures([...userStructures, { id: `user-${Date.now().toString(36)}`, name, ...structure }]);
+    notice = t("Estructura «{name}» guardada", { name });
+  }
+
+  function deleteStructure(structure) {
+    askConfirm({
+      message: t("¿Borrar la estructura «{name}»?", { name: structure.name }),
+      detail: t("Lo que ya colocaste no cambia. No se puede deshacer."),
+      action: t("Borrar"),
+      run: () => setUserStructures(userStructures.filter((s) => s.id !== structure.id)),
+    });
+  }
+
+  /** Build-mode edits (a stroke, a zone move, delete all) are recorded once, before they change the world. */
+  const recordWorld = () => (worldHistory = record(worldHistory, world));
+
+  function stepWorld(move) {
+    const result = move(worldHistory, world);
+    if (!result) return;
+    worldHistory = result.history;
+    setWorld(result.world);
+  }
+
+  function setWorld(next) {
+    world = next;
+    clearTimeout(worldSaveTimer);
+    worldSaveTimer = setTimeout(() => invoke("state_save", { name: "pets-world", json: serializeWorld(world) }), SAVE_DEBOUNCE_MS);
+  }
+
+  function toggleBuild() {
+    if (!tilesets.length) return (notice = t("No hay tiles: el plugin «pets» está desactivado"));
+    building = !building;
+    if (building && !settings["pets.enabled"]) setSetting("pets.enabled", true);
+    if (!building) focusTick++;
+  }
+
+  function clearWorld() {
+    askConfirm({
+      message: t("¿Borrar todas las construcciones?"),
+      detail: t("Se quitan todos los tiles de las mascotas. No se puede deshacer."),
+      action: t("Borrar todo"),
+      run: () => {
+        recordWorld();
+        setWorld(emptyWorld());
+      },
+    });
+  }
+
+  function pickPetToRemove() {
+    if (!pets.length) return (notice = t("No hay mascotas"));
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Elige la mascota que quieres quitar"),
+        items: removeLabels(pets, (kind) => petKinds.get(kind)?.name ?? kind).map((label, i) => ({ label, key: pets[i].id })),
+        onPick: (item) => setPets(removePet(pets, item.key)),
+      },
+    };
+  }
+
+  function removeEverything() {
+    askConfirm({
+      message: t("¿Quitar todas las mascotas y borrar las construcciones?"),
+      detail: t("Se quitan las mascotas y todos los tiles. Las estructuras guardadas se conservan."),
+      action: t("Quitar todo"),
+      run: () => {
+        setPets([]);
+        recordWorld();
+        setWorld(emptyWorld());
+        building = false;
+      },
+    });
+  }
+
+  function setPets(next) {
+    pets = next;
+    clearTimeout(petsSaveTimer);
+    petsSaveTimer = setTimeout(() => invoke("state_save", { name: "pets", json: serializePets(pets) }), SAVE_DEBOUNCE_MS);
+  }
+
+  function pickPet() {
+    if (!petKinds.size) return (notice = t("No hay mascotas: el plugin «pets» está desactivado"));
+    if (pets.length >= MAX_PETS) return (notice = t("Máximo {n} mascotas", { n: MAX_PETS }));
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Elige una mascota"),
+        items: [...petKinds.values()].map((k) => ({ label: k.name, key: k.kind })),
+        onPick: (item) => namePet(item.key, item.label),
+      },
+    };
+  }
+
+  /** Second step of «add»: type a name, or Enter on an empty field to keep the kind's name. */
+  function namePet(kind, kindName) {
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Nombre para {kind} (Enter para dejarla sin nombre)", { kind: kindName }),
+        items: [],
+        typed: (query) => {
+          const name = typedName(query);
+          return name
+            ? { label: t("Llamarla «{name}»", { name }), detail: kindName, name }
+            : { label: t("Sin nombre"), detail: kindName, name: null };
+        },
+        onPick: (item) => {
+          setPets(addPet(pets, { id: crypto.randomUUID(), kind, name: item.name, x: 40 + Math.random() * 240, y: 0 }));
+          if (!settings["pets.enabled"]) setSetting("pets.enabled", true);
+        },
+      },
+    };
+  }
   let pluginHeaders = $state({});
   const headerHandles = new Map();
   const pluginHooks = {
@@ -779,6 +930,12 @@
     commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", t("Explorador: colapsar todo"), () => explorer?.collapseAll());
     commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
+    commands.register("pets.add", t("Mascotas: agregar…"), pickPet);
+    commands.register("pets.toggle", t("Mascotas: mostrar u ocultar"), () => setSetting("pets.enabled", !settings["pets.enabled"]));
+    commands.register("pets.remove", t("Mascotas: quitar una…"), pickPetToRemove);
+    commands.register("pets.removeAll", t("Mascotas: quitar todas"), () => setPets([]));
+    commands.register("pets.removeEverything", t("Mascotas: quitar todas y borrar las construcciones"), removeEverything);
+    commands.register("pets.build", t("Mascotas: construir (tiles)"), toggleBuild);
     commands.register("explorer.toggleHidden", t("Explorador: mostrar u ocultar archivos ocultos"), () => setSetting("explorer.showHidden", !settings["explorer.showHidden"]));
     commands.register("font.terminal", t("Fuente: elegir fuente de la terminal"), () => pickFont("terminal.fontFamily", true));
     commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
@@ -936,7 +1093,15 @@
     }
     loadIcons().then(() => (iconsReady = true));
     await Promise.all([loadKeys(), loadAliases(), loadSettings()]);
-    loadPlugins({ disabled: settings["plugins.disabled"], onError: (text) => (notice = text) }).then((loaded) => (loadedPlugins = loaded));
+    loadPlugins({ disabled: settings["plugins.disabled"], onError: (text) => (notice = text) }).then((loaded) => {
+      loadedPlugins = loaded;
+      petKinds = pluginPets(loaded, (text) => (notice = text));
+      tilesets = pluginTilesets(loaded, (text) => (notice = text));
+      pluginBuilt = pluginStructures(loaded, (text) => (notice = text));
+    });
+    invoke("state_load", { name: "pets-world" }).then((text) => { if (text) world = parseWorld(text); }).catch(() => {});
+    invoke("state_load", { name: "pets-structures" }).then((text) => { if (text) userStructures = parseStructures(text); }).catch(() => {});
+    invoke("state_load", { name: "pets" }).then((text) => (pets = parsePets(text))).catch(() => {});
     setTimeout(() => checkUpdates(), UPDATE_FIRST_CHECK_MS);
     setInterval(() => checkUpdates(), UPDATE_EVERY_MS);
     const agentEvents = new Channel();
@@ -1233,6 +1398,21 @@
           {/snippet}
         </LayoutView>
       {/key}
+      {#if settings["pets.enabled"] && tilesets.length}
+        <TileLayer {tilesets} {world} {platforms} {structures} onSaveStructure={saveStructure} onDeleteStructure={deleteStructure} building={building && settings["pets.enabled"]} paused={!!confirmDialog || !!palette} canUndo={worldHistory.past.length > 0} canRedo={worldHistory.future.length > 0} onPaint={setWorld} onEdit={recordWorld} onUndo={() => stepWorld(undo)} onRedo={() => stepWorld(redo)} onExit={() => { building = false; focusTick++; }} onClear={clearWorld} />
+      {/if}
+      {#if settings["pets.enabled"] && petKinds.size}
+        <PetLayer
+          kinds={petKinds}
+          {pets}
+          tileFloors={platforms}
+          {food}
+          onEat={eatFood}
+          onMove={(id, x, y) => setPets(movePet(pets, id, x, y))}
+          onRename={(id, name) => setPets(renamePet(pets, id, name))}
+          onRemove={(id) => setPets(removePet(pets, id))}
+        />
+      {/if}
       {#if resizeMode}
         <div class="mode">Resize · <kbd>←↓↑→</kbd> · <kbd>Esc</kbd> {t("salir")}</div>
       {/if}

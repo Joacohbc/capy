@@ -1,0 +1,2269 @@
+{
+  "id": "pets",
+  "name": "Pets",
+  "version": "2.0.0",
+  "permissions": [],
+  "contributes": {
+    "pets": [
+      {
+        "id": "capybara",
+        "name": {
+          "es": "Capibara",
+          "en": "Capybara"
+        },
+        "diet": [
+          "plant"
+        ],
+        "sprite": "capybara.svg",
+        "frame": [
+          32,
+          24
+        ],
+        "scale": 2,
+        "speed": 22,
+        "animations": {
+          "idle": [
+            {
+              "row": 0,
+              "frames": 16,
+              "fps": 10,
+              "weight": 5
+            },
+            {
+              "row": 1,
+              "frames": 16,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 2,
+              "frames": 12,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 3,
+              "frames": 16,
+              "fps": 12,
+              "loop": false
+            },
+            {
+              "row": 4,
+              "frames": 12,
+              "fps": 16,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "row": 5,
+              "frames": 8,
+              "fps": 12,
+              "weight": 3
+            },
+            {
+              "row": 6,
+              "frames": 8,
+              "fps": 18,
+              "speed": 2.2
+            }
+          ],
+          "sit": [
+            {
+              "row": 7,
+              "frames": 16,
+              "fps": 8,
+              "weight": 3
+            },
+            {
+              "row": 8,
+              "frames": 16,
+              "fps": 8
+            }
+          ],
+          "sleep": {
+            "row": 9,
+            "frames": 16,
+            "fps": 6
+          },
+          "drag": {
+            "row": 10,
+            "frames": 8,
+            "fps": 14
+          },
+          "fall": {
+            "row": 11,
+            "frames": 4,
+            "fps": 14
+          },
+          "land": {
+            "row": 12,
+            "frames": 6,
+            "fps": 20,
+            "loop": false
+          },
+          "eat": [
+            {
+              "row": 13,
+              "frames": 12,
+              "fps": 10,
+              "weight": 2
+            },
+            {
+              "row": 14,
+              "frames": 12,
+              "fps": 10
+            }
+          ],
+          "peek": [
+            {
+              "row": 15,
+              "frames": 16,
+              "fps": 10,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 16,
+              "frames": 16,
+              "fps": 10,
+              "loop": false
+            }
+          ],
+          "climb": {
+            "row": 17,
+            "frames": 5,
+            "fps": 18,
+            "loop": false
+          }
+        }
+      },
+      {
+        "id": "cat-black",
+        "name": {
+          "es": "Gato negro",
+          "en": "Black cat"
+        },
+        "diet": [
+          "fish",
+          "meat",
+          "milk"
+        ],
+        "sprite": "cat-black.svg",
+        "frame": [
+          32,
+          24
+        ],
+        "scale": 2,
+        "speed": 26,
+        "animations": {
+          "idle": [
+            {
+              "row": 0,
+              "frames": 16,
+              "fps": 10,
+              "weight": 5
+            },
+            {
+              "row": 1,
+              "frames": 16,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 2,
+              "frames": 12,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 3,
+              "frames": 16,
+              "fps": 12,
+              "loop": false
+            },
+            {
+              "row": 4,
+              "frames": 12,
+              "fps": 16,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "row": 5,
+              "frames": 8,
+              "fps": 12,
+              "weight": 3
+            },
+            {
+              "row": 6,
+              "frames": 8,
+              "fps": 18,
+              "speed": 2.2
+            }
+          ],
+          "sit": [
+            {
+              "row": 7,
+              "frames": 16,
+              "fps": 8,
+              "weight": 3
+            },
+            {
+              "row": 8,
+              "frames": 16,
+              "fps": 8
+            }
+          ],
+          "sleep": {
+            "row": 9,
+            "frames": 16,
+            "fps": 6
+          },
+          "drag": {
+            "row": 10,
+            "frames": 8,
+            "fps": 14
+          },
+          "fall": {
+            "row": 11,
+            "frames": 4,
+            "fps": 14
+          },
+          "land": {
+            "row": 12,
+            "frames": 6,
+            "fps": 20,
+            "loop": false
+          },
+          "eat": [
+            {
+              "row": 13,
+              "frames": 12,
+              "fps": 10,
+              "weight": 2
+            },
+            {
+              "row": 14,
+              "frames": 12,
+              "fps": 10
+            }
+          ],
+          "peek": [
+            {
+              "row": 15,
+              "frames": 16,
+              "fps": 10,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 16,
+              "frames": 16,
+              "fps": 10,
+              "loop": false
+            }
+          ],
+          "climb": {
+            "row": 17,
+            "frames": 5,
+            "fps": 18,
+            "loop": false
+          }
+        }
+      },
+      {
+        "id": "cat-orange",
+        "name": {
+          "es": "Gato naranja",
+          "en": "Orange cat"
+        },
+        "diet": [
+          "fish",
+          "meat",
+          "milk"
+        ],
+        "sprite": "cat-orange.svg",
+        "frame": [
+          32,
+          24
+        ],
+        "scale": 2,
+        "speed": 26,
+        "animations": {
+          "idle": [
+            {
+              "row": 0,
+              "frames": 16,
+              "fps": 10,
+              "weight": 5
+            },
+            {
+              "row": 1,
+              "frames": 16,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 2,
+              "frames": 12,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 3,
+              "frames": 16,
+              "fps": 12,
+              "loop": false
+            },
+            {
+              "row": 4,
+              "frames": 12,
+              "fps": 16,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "row": 5,
+              "frames": 8,
+              "fps": 12,
+              "weight": 3
+            },
+            {
+              "row": 6,
+              "frames": 8,
+              "fps": 18,
+              "speed": 2.2
+            }
+          ],
+          "sit": [
+            {
+              "row": 7,
+              "frames": 16,
+              "fps": 8,
+              "weight": 3
+            },
+            {
+              "row": 8,
+              "frames": 16,
+              "fps": 8
+            }
+          ],
+          "sleep": {
+            "row": 9,
+            "frames": 16,
+            "fps": 6
+          },
+          "drag": {
+            "row": 10,
+            "frames": 8,
+            "fps": 14
+          },
+          "fall": {
+            "row": 11,
+            "frames": 4,
+            "fps": 14
+          },
+          "land": {
+            "row": 12,
+            "frames": 6,
+            "fps": 20,
+            "loop": false
+          },
+          "eat": [
+            {
+              "row": 13,
+              "frames": 12,
+              "fps": 10,
+              "weight": 2
+            },
+            {
+              "row": 14,
+              "frames": 12,
+              "fps": 10
+            }
+          ],
+          "peek": [
+            {
+              "row": 15,
+              "frames": 16,
+              "fps": 10,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 16,
+              "frames": 16,
+              "fps": 10,
+              "loop": false
+            }
+          ],
+          "climb": {
+            "row": 17,
+            "frames": 5,
+            "fps": 18,
+            "loop": false
+          }
+        }
+      },
+      {
+        "id": "cat-cow",
+        "name": {
+          "es": "Gato vaca",
+          "en": "Cow cat"
+        },
+        "diet": [
+          "fish",
+          "meat",
+          "milk"
+        ],
+        "sprite": "cat-cow.svg",
+        "frame": [
+          32,
+          24
+        ],
+        "scale": 2,
+        "speed": 26,
+        "animations": {
+          "idle": [
+            {
+              "row": 0,
+              "frames": 16,
+              "fps": 10,
+              "weight": 5
+            },
+            {
+              "row": 1,
+              "frames": 16,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 2,
+              "frames": 12,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 3,
+              "frames": 16,
+              "fps": 12,
+              "loop": false
+            },
+            {
+              "row": 4,
+              "frames": 12,
+              "fps": 16,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "row": 5,
+              "frames": 8,
+              "fps": 12,
+              "weight": 3
+            },
+            {
+              "row": 6,
+              "frames": 8,
+              "fps": 18,
+              "speed": 2.2
+            }
+          ],
+          "sit": [
+            {
+              "row": 7,
+              "frames": 16,
+              "fps": 8,
+              "weight": 3
+            },
+            {
+              "row": 8,
+              "frames": 16,
+              "fps": 8
+            }
+          ],
+          "sleep": {
+            "row": 9,
+            "frames": 16,
+            "fps": 6
+          },
+          "drag": {
+            "row": 10,
+            "frames": 8,
+            "fps": 14
+          },
+          "fall": {
+            "row": 11,
+            "frames": 4,
+            "fps": 14
+          },
+          "land": {
+            "row": 12,
+            "frames": 6,
+            "fps": 20,
+            "loop": false
+          },
+          "eat": [
+            {
+              "row": 13,
+              "frames": 12,
+              "fps": 10,
+              "weight": 2
+            },
+            {
+              "row": 14,
+              "frames": 12,
+              "fps": 10
+            }
+          ],
+          "peek": [
+            {
+              "row": 15,
+              "frames": 16,
+              "fps": 10,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 16,
+              "frames": 16,
+              "fps": 10,
+              "loop": false
+            }
+          ],
+          "climb": {
+            "row": 17,
+            "frames": 5,
+            "fps": 18,
+            "loop": false
+          }
+        }
+      },
+      {
+        "id": "tero",
+        "name": {
+          "es": "Tero",
+          "en": "Southern lapwing"
+        },
+        "diet": [
+          "bug",
+          "seed"
+        ],
+        "sprite": "tero.svg",
+        "frame": [
+          32,
+          24
+        ],
+        "scale": 2,
+        "speed": 30,
+        "flies": true,
+        "animations": {
+          "idle": [
+            {
+              "row": 0,
+              "frames": 16,
+              "fps": 10,
+              "weight": 5
+            },
+            {
+              "row": 1,
+              "frames": 16,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 2,
+              "frames": 12,
+              "fps": 12,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 3,
+              "frames": 12,
+              "fps": 12,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "row": 4,
+              "frames": 8,
+              "fps": 12,
+              "weight": 3
+            },
+            {
+              "row": 5,
+              "frames": 8,
+              "fps": 18,
+              "speed": 2
+            }
+          ],
+          "sit": {
+            "row": 6,
+            "frames": 16,
+            "fps": 8
+          },
+          "sleep": {
+            "row": 7,
+            "frames": 16,
+            "fps": 6
+          },
+          "drag": {
+            "row": 8,
+            "frames": 8,
+            "fps": 16
+          },
+          "fall": {
+            "row": 9,
+            "frames": 4,
+            "fps": 16
+          },
+          "land": {
+            "row": 10,
+            "frames": 6,
+            "fps": 20,
+            "loop": false
+          },
+          "eat": {
+            "row": 11,
+            "frames": 12,
+            "fps": 10
+          },
+          "peek": [
+            {
+              "row": 12,
+              "frames": 16,
+              "fps": 10,
+              "weight": 2,
+              "loop": false
+            },
+            {
+              "row": 13,
+              "frames": 16,
+              "fps": 10,
+              "loop": false
+            }
+          ],
+          "fly": [
+            {
+              "row": 14,
+              "frames": 8,
+              "fps": 14,
+              "weight": 3
+            },
+            {
+              "row": 15,
+              "frames": 8,
+              "fps": 8,
+              "speed": 1.2
+            }
+          ],
+          "climb": {
+            "row": 16,
+            "frames": 5,
+            "fps": 18,
+            "loop": false
+          }
+        }
+      }
+    ],
+    "tiles": [
+      {
+        "id": "meadow",
+        "name": {
+          "es": "Pradera",
+          "en": "Meadow"
+        },
+        "sprite": "tiles.svg",
+        "size": 16,
+        "tiles": [
+          {
+            "id": "grass",
+            "name": {
+              "es": "Pasto",
+              "en": "Grass"
+            },
+            "col": 0,
+            "row": 0,
+            "under": "dirt"
+          },
+          {
+            "id": "dirt",
+            "name": {
+              "es": "Tierra",
+              "en": "Dirt"
+            },
+            "col": 1,
+            "row": 0
+          },
+          {
+            "id": "wood",
+            "name": {
+              "es": "Madera",
+              "en": "Wood"
+            },
+            "col": 2,
+            "row": 0
+          },
+          {
+            "id": "stone",
+            "name": {
+              "es": "Piedra",
+              "en": "Stone"
+            },
+            "col": 3,
+            "row": 0
+          },
+          {
+            "id": "brick",
+            "name": {
+              "es": "Ladrillo",
+              "en": "Brick"
+            },
+            "col": 4,
+            "row": 0
+          },
+          {
+            "id": "bridge",
+            "name": {
+              "es": "Puente",
+              "en": "Bridge"
+            },
+            "col": 5,
+            "row": 0
+          },
+          {
+            "id": "cloud",
+            "name": {
+              "es": "Nube",
+              "en": "Cloud"
+            },
+            "col": 6,
+            "row": 0
+          },
+          {
+            "id": "leaves",
+            "name": {
+              "es": "Hojas",
+              "en": "Leaves"
+            },
+            "col": 7,
+            "row": 0
+          },
+          {
+            "id": "trunk",
+            "name": {
+              "es": "Tronco",
+              "en": "Trunk"
+            },
+            "col": 8,
+            "row": 0,
+            "solid": false
+          },
+          {
+            "id": "flower",
+            "name": {
+              "es": "Flor",
+              "en": "Flower"
+            },
+            "col": 9,
+            "row": 0,
+            "solid": false
+          },
+          {
+            "id": "mushroom",
+            "name": {
+              "es": "Hongo",
+              "en": "Mushroom"
+            },
+            "col": 10,
+            "row": 0,
+            "solid": false
+          },
+          {
+            "id": "yuzu",
+            "name": {
+              "es": "Yuzu",
+              "en": "Yuzu"
+            },
+            "col": 11,
+            "row": 0,
+            "food": "plant"
+          },
+          {
+            "id": "watermelon",
+            "name": {
+              "es": "Sand\u00eda",
+              "en": "Watermelon"
+            },
+            "col": 12,
+            "row": 0,
+            "food": "plant"
+          },
+          {
+            "id": "carrot",
+            "name": {
+              "es": "Zanahoria",
+              "en": "Carrot"
+            },
+            "col": 13,
+            "row": 0,
+            "food": "plant"
+          },
+          {
+            "id": "apple",
+            "name": {
+              "es": "Manzana",
+              "en": "Apple"
+            },
+            "col": 14,
+            "row": 0,
+            "food": "plant"
+          },
+          {
+            "id": "corn",
+            "name": {
+              "es": "Ma\u00edz",
+              "en": "Corn"
+            },
+            "col": 15,
+            "row": 0,
+            "food": "plant"
+          },
+          {
+            "id": "lettuce",
+            "name": {
+              "es": "Lechuga",
+              "en": "Lettuce"
+            },
+            "col": 16,
+            "row": 0,
+            "food": "plant"
+          },
+          {
+            "id": "fish",
+            "name": {
+              "es": "Pescado",
+              "en": "Fish"
+            },
+            "col": 17,
+            "row": 0,
+            "food": "fish"
+          },
+          {
+            "id": "milk",
+            "name": {
+              "es": "Leche",
+              "en": "Milk"
+            },
+            "col": 18,
+            "row": 0,
+            "food": "milk"
+          },
+          {
+            "id": "tuna",
+            "name": {
+              "es": "At\u00fan",
+              "en": "Tuna"
+            },
+            "col": 19,
+            "row": 0,
+            "food": "fish"
+          },
+          {
+            "id": "chicken",
+            "name": {
+              "es": "Pollo",
+              "en": "Chicken"
+            },
+            "col": 20,
+            "row": 0,
+            "food": "meat"
+          },
+          {
+            "id": "worm",
+            "name": {
+              "es": "Gusano",
+              "en": "Worm"
+            },
+            "col": 21,
+            "row": 0,
+            "food": "bug"
+          },
+          {
+            "id": "seeds",
+            "name": {
+              "es": "Semillas",
+              "en": "Seeds"
+            },
+            "col": 22,
+            "row": 0,
+            "food": "seed"
+          }
+        ]
+      }
+    ],
+    "structures": [
+      {
+        "id": "house",
+        "name": {
+          "es": "Casita",
+          "en": "Little house"
+        },
+        "tiles": [
+          [
+            3,
+            0,
+            "meadow/wood"
+          ],
+          [
+            4,
+            0,
+            "meadow/wood"
+          ],
+          [
+            5,
+            0,
+            "meadow/wood"
+          ],
+          [
+            6,
+            0,
+            "meadow/wood"
+          ],
+          [
+            2,
+            1,
+            "meadow/wood"
+          ],
+          [
+            3,
+            1,
+            "meadow/wood"
+          ],
+          [
+            4,
+            1,
+            "meadow/wood"
+          ],
+          [
+            5,
+            1,
+            "meadow/wood"
+          ],
+          [
+            6,
+            1,
+            "meadow/wood"
+          ],
+          [
+            7,
+            1,
+            "meadow/wood"
+          ],
+          [
+            1,
+            2,
+            "meadow/brick"
+          ],
+          [
+            8,
+            2,
+            "meadow/brick"
+          ],
+          [
+            1,
+            3,
+            "meadow/brick"
+          ],
+          [
+            4,
+            3,
+            "meadow/yuzu"
+          ],
+          [
+            7,
+            3,
+            "meadow/apple"
+          ],
+          [
+            8,
+            3,
+            "meadow/brick"
+          ],
+          [
+            1,
+            4,
+            "meadow/brick"
+          ],
+          [
+            8,
+            4,
+            "meadow/brick"
+          ],
+          [
+            0,
+            5,
+            "meadow/grass"
+          ],
+          [
+            1,
+            5,
+            "meadow/grass"
+          ],
+          [
+            2,
+            5,
+            "meadow/grass"
+          ],
+          [
+            3,
+            5,
+            "meadow/grass"
+          ],
+          [
+            4,
+            5,
+            "meadow/grass"
+          ],
+          [
+            5,
+            5,
+            "meadow/grass"
+          ],
+          [
+            6,
+            5,
+            "meadow/grass"
+          ],
+          [
+            7,
+            5,
+            "meadow/grass"
+          ],
+          [
+            8,
+            5,
+            "meadow/grass"
+          ],
+          [
+            9,
+            5,
+            "meadow/grass"
+          ],
+          [
+            0,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            6,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            6,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "tree",
+        "name": {
+          "es": "\u00c1rbol",
+          "en": "Tree"
+        },
+        "tiles": [
+          [
+            2,
+            0,
+            "meadow/leaves"
+          ],
+          [
+            3,
+            0,
+            "meadow/leaves"
+          ],
+          [
+            4,
+            0,
+            "meadow/leaves"
+          ],
+          [
+            5,
+            0,
+            "meadow/leaves"
+          ],
+          [
+            6,
+            0,
+            "meadow/leaves"
+          ],
+          [
+            1,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            2,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            3,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            4,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            5,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            6,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            7,
+            1,
+            "meadow/leaves"
+          ],
+          [
+            2,
+            2,
+            "meadow/leaves"
+          ],
+          [
+            3,
+            2,
+            "meadow/leaves"
+          ],
+          [
+            4,
+            2,
+            "meadow/leaves"
+          ],
+          [
+            5,
+            2,
+            "meadow/leaves"
+          ],
+          [
+            6,
+            2,
+            "meadow/leaves"
+          ],
+          [
+            4,
+            3,
+            "meadow/trunk"
+          ],
+          [
+            4,
+            4,
+            "meadow/trunk"
+          ],
+          [
+            1,
+            5,
+            "meadow/flower"
+          ],
+          [
+            4,
+            5,
+            "meadow/trunk"
+          ],
+          [
+            6,
+            5,
+            "meadow/mushroom"
+          ],
+          [
+            7,
+            5,
+            "meadow/apple"
+          ],
+          [
+            0,
+            6,
+            "meadow/grass"
+          ],
+          [
+            1,
+            6,
+            "meadow/grass"
+          ],
+          [
+            2,
+            6,
+            "meadow/grass"
+          ],
+          [
+            3,
+            6,
+            "meadow/grass"
+          ],
+          [
+            4,
+            6,
+            "meadow/grass"
+          ],
+          [
+            5,
+            6,
+            "meadow/grass"
+          ],
+          [
+            6,
+            6,
+            "meadow/grass"
+          ],
+          [
+            7,
+            6,
+            "meadow/grass"
+          ],
+          [
+            8,
+            6,
+            "meadow/grass"
+          ],
+          [
+            0,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            7,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            7,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "island",
+        "name": {
+          "es": "Isla flotante",
+          "en": "Floating island"
+        },
+        "tiles": [
+          [
+            2,
+            0,
+            "meadow/apple"
+          ],
+          [
+            6,
+            0,
+            "meadow/yuzu"
+          ],
+          [
+            0,
+            1,
+            "meadow/grass"
+          ],
+          [
+            1,
+            1,
+            "meadow/grass"
+          ],
+          [
+            2,
+            1,
+            "meadow/grass"
+          ],
+          [
+            3,
+            1,
+            "meadow/grass"
+          ],
+          [
+            4,
+            1,
+            "meadow/grass"
+          ],
+          [
+            5,
+            1,
+            "meadow/grass"
+          ],
+          [
+            6,
+            1,
+            "meadow/grass"
+          ],
+          [
+            7,
+            1,
+            "meadow/grass"
+          ],
+          [
+            8,
+            1,
+            "meadow/grass"
+          ],
+          [
+            9,
+            1,
+            "meadow/grass"
+          ],
+          [
+            1,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            4,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "stairs",
+        "name": {
+          "es": "Escalera",
+          "en": "Stairs"
+        },
+        "tiles": [
+          [
+            7,
+            0,
+            "meadow/flower"
+          ],
+          [
+            8,
+            0,
+            "meadow/grass"
+          ],
+          [
+            9,
+            0,
+            "meadow/grass"
+          ],
+          [
+            5,
+            1,
+            "meadow/grass"
+          ],
+          [
+            6,
+            1,
+            "meadow/grass"
+          ],
+          [
+            7,
+            1,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            1,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            1,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            2,
+            "meadow/grass"
+          ],
+          [
+            4,
+            2,
+            "meadow/grass"
+          ],
+          [
+            5,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            3,
+            "meadow/grass"
+          ],
+          [
+            2,
+            3,
+            "meadow/grass"
+          ],
+          [
+            3,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            0,
+            4,
+            "meadow/grass"
+          ],
+          [
+            1,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            4,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            4,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "bridge",
+        "name": {
+          "es": "Puente",
+          "en": "Bridge"
+        },
+        "tiles": [
+          [
+            1,
+            0,
+            "meadow/yuzu"
+          ],
+          [
+            10,
+            0,
+            "meadow/carrot"
+          ],
+          [
+            0,
+            1,
+            "meadow/grass"
+          ],
+          [
+            1,
+            1,
+            "meadow/grass"
+          ],
+          [
+            2,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            3,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            4,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            5,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            6,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            7,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            8,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            9,
+            1,
+            "meadow/bridge"
+          ],
+          [
+            10,
+            1,
+            "meadow/grass"
+          ],
+          [
+            11,
+            1,
+            "meadow/grass"
+          ],
+          [
+            0,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            10,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            11,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            0,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            10,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            11,
+            3,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "clouds",
+        "name": {
+          "es": "Nubes",
+          "en": "Clouds"
+        },
+        "tiles": [
+          [
+            7,
+            0,
+            "meadow/cloud"
+          ],
+          [
+            8,
+            0,
+            "meadow/cloud"
+          ],
+          [
+            9,
+            0,
+            "meadow/cloud"
+          ],
+          [
+            4,
+            1,
+            "meadow/cloud"
+          ],
+          [
+            5,
+            1,
+            "meadow/cloud"
+          ],
+          [
+            1,
+            2,
+            "meadow/cloud"
+          ],
+          [
+            2,
+            2,
+            "meadow/cloud"
+          ],
+          [
+            3,
+            2,
+            "meadow/cloud"
+          ]
+        ]
+      },
+      {
+        "id": "garden",
+        "name": {
+          "es": "Huerta",
+          "en": "Vegetable garden"
+        },
+        "tiles": [
+          [
+            1,
+            0,
+            "meadow/carrot"
+          ],
+          [
+            3,
+            0,
+            "meadow/corn"
+          ],
+          [
+            5,
+            0,
+            "meadow/lettuce"
+          ],
+          [
+            7,
+            0,
+            "meadow/watermelon"
+          ],
+          [
+            9,
+            0,
+            "meadow/carrot"
+          ],
+          [
+            0,
+            1,
+            "meadow/grass"
+          ],
+          [
+            1,
+            1,
+            "meadow/grass"
+          ],
+          [
+            2,
+            1,
+            "meadow/grass"
+          ],
+          [
+            3,
+            1,
+            "meadow/grass"
+          ],
+          [
+            4,
+            1,
+            "meadow/grass"
+          ],
+          [
+            5,
+            1,
+            "meadow/grass"
+          ],
+          [
+            6,
+            1,
+            "meadow/grass"
+          ],
+          [
+            7,
+            1,
+            "meadow/grass"
+          ],
+          [
+            8,
+            1,
+            "meadow/grass"
+          ],
+          [
+            9,
+            1,
+            "meadow/grass"
+          ],
+          [
+            10,
+            1,
+            "meadow/grass"
+          ],
+          [
+            0,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            10,
+            2,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "cat-corner",
+        "name": {
+          "es": "Rinc\u00f3n del gato",
+          "en": "Cat corner"
+        },
+        "tiles": [
+          [
+            0,
+            0,
+            "meadow/wood"
+          ],
+          [
+            1,
+            0,
+            "meadow/wood"
+          ],
+          [
+            2,
+            0,
+            "meadow/wood"
+          ],
+          [
+            3,
+            0,
+            "meadow/wood"
+          ],
+          [
+            4,
+            0,
+            "meadow/wood"
+          ],
+          [
+            5,
+            1,
+            "meadow/fish"
+          ],
+          [
+            7,
+            1,
+            "meadow/milk"
+          ],
+          [
+            9,
+            1,
+            "meadow/tuna"
+          ],
+          [
+            0,
+            2,
+            "meadow/grass"
+          ],
+          [
+            1,
+            2,
+            "meadow/grass"
+          ],
+          [
+            2,
+            2,
+            "meadow/grass"
+          ],
+          [
+            3,
+            2,
+            "meadow/grass"
+          ],
+          [
+            4,
+            2,
+            "meadow/grass"
+          ],
+          [
+            5,
+            2,
+            "meadow/grass"
+          ],
+          [
+            6,
+            2,
+            "meadow/grass"
+          ],
+          [
+            7,
+            2,
+            "meadow/grass"
+          ],
+          [
+            8,
+            2,
+            "meadow/grass"
+          ],
+          [
+            9,
+            2,
+            "meadow/grass"
+          ],
+          [
+            10,
+            2,
+            "meadow/grass"
+          ],
+          [
+            11,
+            2,
+            "meadow/grass"
+          ],
+          [
+            0,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            1,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            9,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            10,
+            3,
+            "meadow/dirt"
+          ],
+          [
+            11,
+            3,
+            "meadow/dirt"
+          ]
+        ]
+      },
+      {
+        "id": "meadow-feeder",
+        "name": {
+          "es": "Comedero del tero",
+          "en": "Lapwing feeder"
+        },
+        "tiles": [
+          [
+            2,
+            0,
+            "meadow/worm"
+          ],
+          [
+            5,
+            0,
+            "meadow/seeds"
+          ],
+          [
+            7,
+            0,
+            "meadow/worm"
+          ],
+          [
+            0,
+            1,
+            "meadow/grass"
+          ],
+          [
+            1,
+            1,
+            "meadow/grass"
+          ],
+          [
+            2,
+            1,
+            "meadow/grass"
+          ],
+          [
+            3,
+            1,
+            "meadow/grass"
+          ],
+          [
+            4,
+            1,
+            "meadow/grass"
+          ],
+          [
+            5,
+            1,
+            "meadow/grass"
+          ],
+          [
+            6,
+            1,
+            "meadow/grass"
+          ],
+          [
+            7,
+            1,
+            "meadow/grass"
+          ],
+          [
+            8,
+            1,
+            "meadow/grass"
+          ],
+          [
+            9,
+            1,
+            "meadow/grass"
+          ],
+          [
+            1,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            2,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            3,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            4,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            5,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            6,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            7,
+            2,
+            "meadow/dirt"
+          ],
+          [
+            8,
+            2,
+            "meadow/dirt"
+          ]
+        ]
+      }
+    ]
+  }
+}

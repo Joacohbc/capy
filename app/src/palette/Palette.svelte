@@ -44,9 +44,12 @@
     if (mode === "pick") {
       // Captured now: accepting closes the palette first, which clears the `picker` prop.
       const onPick = picker.onPick;
-      return rank(picker.items, query, (i) => i.label, MAX_VISIBLE).map(({ item, positions }) => ({
+      const ranked = rank(picker.items, query, (i) => i.label, MAX_VISIBLE).map(({ item, positions }) => ({
         key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, badge: item.badge, active: item.active, run: () => onPick(item),
       }));
+      // A free-text picker (e.g. a name): the typed text is always the first entry.
+      const typed = picker.typed?.(query);
+      return typed ? [{ key: "typed", label: typed.label, positions: [], detail: typed.detail, icon: typed.icon ?? "✎", run: () => onPick(typed) }, ...ranked] : ranked;
     }
     if (mode === "commands") {
       return rank(orderCommands(commands, commandMru), query, (c) => c.title, MAX_VISIBLE).map(({ item, positions }) => ({

@@ -1,0 +1,641 @@
+import { escapeAction } from "@/pets/keys.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+import { frameOf, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
+import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, onFloor, pick, step, tap } from "@/pets/behavior.js";
+import { brushCells, cellAt, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
+import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
+import { addPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
+
+const SPEC = { id: "capybara", name: "Capibara", sprite: "capybara.svg", frame: [32, 24], animations: { idle: { row: 0, frames: 2, fps: 2 }, walk: { row: 1, frames: 4, fps: 8 } } };
+const V = (row, frames, fps, extra = {}) => ({ row, frames, fps, weight: 1, loop: true, speed: 1, ...extra });
+
+/** Deterministic rng that cycles through the given values. */
+const seq = (...values) => { let i = 0; return () => values[i++ % values.length]; };
+
+describe("pet spec", () => {
+  it("parses a valid entry, namespacing the kind by plugin and filling missing animations with idle", () => {
+    const spec = parsePetSpec(SPEC, "pets");
+    expect(spec.kind).toBe("pets/capybara");
+    expect(spec.url).toBe("capy-plugin://pets/capybara.svg");
+    expect([spec.w, spec.h, spec.scale, spec.speed]).toEqual([32, 24, 2, 24]);
+    expect(spec.animations.walk).toEqual([V(1, 4, 8)]);
+    expect(spec.animations.sleep).toEqual(spec.animations.idle);
+    expect(spec.animations.land).toEqual(spec.animations.idle);
+  });
+
+  it("accepts a list of variants with weight, loop and speed, dropping the invalid ones", () => {
+    const spec = parsePetSpec({ ...SPEC, animations: { idle: [{ row: 0, frames: 8, fps: 10, weight: 3 }, { row: 1, frames: 12, fps: 12, loop: false }, { row: 2, frames: 99 }], walk: [{ row: 3, frames: 8, fps: 12 }, { row: 4, frames: 8, fps: 18, speed: 2 }] } }, "pets");
+    expect(spec.animations.idle).toEqual([V(0, 8, 10, { weight: 3 }), V(1, 12, 12, { loop: false })]);
+    expect(spec.animations.walk[1].speed).toBe(2);
+    const many = parsePetSpec({ ...SPEC, animations: { idle: Array.from({ length: 20 }, (_, i) => ({ row: i, frames: 1 })) } }, "pets");
+    expect(many.animations.idle).toHaveLength(PET_LIMITS.maxVariants);
+  });
+
+  it("rejects sprites that leave the plugin folder or are not images", () => {
+    for (const sprite of ["../x.svg", "/abs.svg", "a/../../b.png", "a\\b.png", "https://x.y/a.png", "capybara.js", ""]) {
+      expect(parsePetSpec({ ...SPEC, sprite }, "pets")).toBeNull();
+    }
+    expect(parsePetSpec({ ...SPEC, sprite: "sprites/capy.png" }, "pets").url).toBe("capy-plugin://pets/sprites/capy.png");
+  });
+
+  it("rejects out-of-range frames, ids and a missing idle animation", () => {
+    expect(parsePetSpec({ ...SPEC, frame: [PET_LIMITS.minFrame - 1, 24] }, "pets")).toBeNull();
+    expect(parsePetSpec({ ...SPEC, frame: [32, PET_LIMITS.maxFrame + 1] }, "pets")).toBeNull();
+    expect(parsePetSpec({ ...SPEC, id: "Bad Id" }, "pets")).toBeNull();
+    expect(parsePetSpec({ ...SPEC, animations: { walk: SPEC.animations.walk } }, "pets")).toBeNull();
+    expect(parsePetSpec({ ...SPEC, animations: { idle: [] } }, "pets")).toBeNull();
+    expect(parsePetSpec(null, "pets")).toBeNull();
+  });
+
+  it("drops invalid animations and clamps fps, weight, variant speed, scale and speed", () => {
+    const spec = parsePetSpec({ ...SPEC, scale: 9, speed: 1000, animations: { ...SPEC.animations, sit: { row: 2, frames: PET_LIMITS.maxFrames + 1, fps: 2 }, sleep: { row: 3, frames: 2, fps: 60, weight: -1, speed: 50, loop: "no" } } }, "pets");
+    expect(spec.animations.sit).toEqual(spec.animations.idle);
+    expect(spec.animations.sleep).toEqual([V(3, 2, PET_LIMITS.maxFps, { weight: PET_LIMITS.minWeight, speed: PET_LIMITS.maxVariantSpeed })]);
+    expect(spec.scale).toBe(PET_LIMITS.maxScale);
+    expect(spec.speed).toBe(PET_LIMITS.maxSpeed);
+  });
+
+  it("picks the frame from the time spent in the state, holding the last one when it does not loop", () => {
+    const anim = V(0, 4, 8);
+    expect([frameOf(anim, 0), frameOf(anim, 0.125), frameOf(anim, 0.5), frameOf(anim, 0.6)]).toEqual([0, 1, 0, 0]);
+    expect(frameOf({ ...anim, loop: false }, 2)).toBe(3);
+  });
+});
+
+describe("build mode keys and pet removal", () => {
+  it("Esc closes the structures menu or the name field first, else leaves build mode (even with a stamp or selection)", () => {
+    expect(escapeAction({ menuOpen: true, naming: "x" })).toBe("menu");
+    expect(escapeAction({ naming: "" })).toBe("naming");
+    expect(escapeAction({})).toBe("exit");
+  });
+
+  it("names a new pet from what was typed, or leaves it unnamed", () => {
+    expect(typedName("  Lola  ")).toBe("Lola");
+    expect(typedName("   ")).toBeNull();
+    expect(typedName("x".repeat(200)).length).toBeLessThan(200);
+    expect(addPet([], { id: "a", kind: "p/cat", name: typedName("Michi") })[0].name).toBe("Michi");
+  });
+
+  it("numbers repeated labels in the remove picker", () => {
+    const list = [{ kind: "p/cat" }, { kind: "p/cat" }, { kind: "p/capy", name: "Lola" }, { kind: "p/tero" }];
+    expect(removeLabels(list, (k) => ({ "p/cat": "Cat", "p/tero": "Tero" })[k])).toEqual(["Cat 1", "Cat 2", "Lola", "Tero"]);
+  });
+});
+
+describe("plugin names", () => {
+  const names = { es: "Gato negro", en: "Black cat" };
+
+  it("picks the UI language from a { es, en } name, then Spanish, then any; plain strings still work", () => {
+    expect(parsePetSpec({ ...SPEC, name: names }, "p", "en").name).toBe("Black cat");
+    expect(parsePetSpec({ ...SPEC, name: names }, "p", "es").name).toBe("Gato negro");
+    expect(parsePetSpec({ ...SPEC, name: { es: "Gato" } }, "p", "en").name).toBe("Gato");
+    expect(parsePetSpec({ ...SPEC, name: { fr: "Chat" } }, "p", "en").name).toBe("Chat");
+    expect(parsePetSpec({ ...SPEC, name: {} }, "p", "en").name).toBe("capybara");
+    expect(parsePetSpec(SPEC, "p", "en").name).toBe("Capibara");
+  });
+
+  it("localizes tileset, tile and structure names too", () => {
+    const set = parseTileset({ id: "m", name: { es: "Pradera", en: "Meadow" }, sprite: "t.svg", size: 16, tiles: [{ id: "g", name: { es: "Pasto", en: "Grass" }, col: 0, row: 0 }] }, "p", "en");
+    expect([set.name, set.tiles[0].name]).toEqual(["Meadow", "Grass"]);
+    expect(parseStructure({ id: "h", name: { es: "Casita", en: "Little house" }, tiles: [[0, 0, "m/g"]] }, "p", "en").name).toBe("Little house");
+  });
+});
+
+describe("pet behavior", () => {
+  const bounds = { w: 800, h: 600 };
+  const floors = floorsFrom([{ x: 0, y: 0, w: 400, h: 300 }, { x: 400, y: 0, w: 400, h: 600 }], bounds);
+  const anims = parsePetSpec({ ...SPEC, animations: { idle: [{ row: 0, frames: 8, fps: 8 }, { row: 1, frames: 12, fps: 12, loop: false, weight: 3 }], walk: [{ row: 2, frames: 8, fps: 12 }, { row: 3, frames: 8, fps: 16, speed: 2 }], land: { row: 4, frames: 5, fps: 20, loop: false } } }, "p").animations;
+  const pet = (over = {}) => ({ id: "a", x: 100, y: 600, w: 64, h: 48, dir: 1, state: "idle", t: 0, v: 0, left: 1, vx: 0, vy: 0, angle: 0, av: 0, ...over });
+  const ctx = (over = {}) => ({ floors, rng: seq(0.5), speed: 100, still: false, anims, ...over });
+  const settle = (p, c = ctx(), n = 400) => { for (let i = 0; i < n && p.state !== "idle"; i++) p = step(p, 1 / 60, c); return p; };
+
+  it("turns card bottoms (inset by the card radius) and the window bottom into floors, the window floor last", () => {
+    expect(floors.map((f) => [f.y, f.x1, f.x2])).toEqual([[300, 8, 392], [600, 408, 792], [600, 0, 800]]);
+    expect(floorsFrom([{ x: 0, y: 0, w: 10, h: 300 }], bounds)).toHaveLength(1);
+    expect(floorBelow(floors, pet({ x: 100, y: 100 }))).toEqual(floors[0]);
+    expect(floorBelow(floors, pet({ x: 100, y: 301 }))).toEqual(floors[2]);
+    expect(floorBelow(floors, pet({ x: 500, y: 100 }))).toEqual(floors[1]);
+    expect(floorBelow(floorsFrom([{ x: 0, y: 0, w: 60, h: 300 }], bounds), pet({ x: 0, y: 100 })).y).toBe(600);
+  });
+
+  it("stays whole inside its floor when the layout shrinks it", () => {
+    const narrow = floorsFrom([{ x: 0, y: 0, w: 120, h: 300 }], bounds);
+    expect(step(pet({ x: 80, y: 300, left: 10 }), 0.01, ctx({ floors: narrow })).x).toBe(120 - 8 - 64);
+  });
+
+  it("picks a variant by weight and plays a non-looping one exactly once", () => {
+    expect(enter(pet(), "idle", seq(0.1, 0.5), anims).v).toBe(0);
+    const once = enter(pet(), "idle", seq(0.9, 0.5), anims);
+    expect([once.v, once.left]).toEqual([1, 1]);
+    expect(enter(pet(), "land", seq(0.5), anims).left).toBeCloseTo(0.25);
+    expect(enter(pet(), "sleep", seq(0), {}).left).toBeGreaterThan(0);
+  });
+
+  it("walks along its floor at the variant's speed and turns around at the edges", () => {
+    let p = step(pet({ state: "walk", x: 330, y: 300, left: 10 }), 0.1, ctx());
+    expect([p.x, p.dir, p.state]).toEqual([392 - 64, -1, "walk"]);
+    p = step(pet({ state: "walk", x: 10, y: 300, dir: -1, left: 10 }), 0.1, ctx());
+    expect([p.x, p.dir]).toEqual([8, 1]);
+    p = step(pet({ state: "walk", v: 1, x: 100, y: 300, left: 10 }), 0.1, ctx());
+    expect(p.x).toBe(120);
+  });
+
+  it("moves between idle variants, walking, sitting and sleeping when its time runs out", () => {
+    expect(step(pet({ left: 0.05 }), 0.1, ctx({ rng: seq(0.1) })).state).toBe("walk");
+    expect(step(pet({ left: 0.05 }), 0.1, ctx({ rng: seq(0.6) })).state).toBe("sit");
+    expect(step(pet({ left: 0.05 }), 0.1, ctx({ rng: seq(0.9) })).state).toBe("idle");
+    expect(step(pet({ state: "sit", left: 0.05 }), 0.1, ctx({ rng: seq(0.1) })).state).toBe("sleep");
+    expect(step(pet({ state: "sleep", left: 0.05 }), 0.1, ctx({ rng: seq(0.9) })).state).toBe("idle");
+    const walked = step(pet({ state: "walk", left: 0.05 }), 0.1, ctx({ rng: seq(0.5) }));
+    expect([walked.state, walked.t]).toEqual(["idle", 0]);
+  });
+
+  it("falls when its floor disappears, lands with a squash and then idles", () => {
+    let p = step(pet({ x: 100, y: 450 }), 1 / 60, ctx());
+    expect(p.state).toBe("fall");
+    for (let i = 0; i < 120 && p.state === "fall"; i++) p = step(p, 1 / 60, ctx());
+    expect([p.state, p.y]).toEqual(["land", 600]);
+    expect(settle(p).state).toBe("idle");
+  });
+
+  it("lands inside the window when it was outside after a resize", () => {
+    const p = settle(pet({ x: 2000, y: 900, state: "fall" }));
+    expect([p.state, p.y, p.x]).toEqual(["idle", 600, 800 - 8 - 64]);
+  });
+
+  it("swings while dragged: tilts against the motion, faces it and settles back when it stops", () => {
+    let p = pick(pet({ state: "walk" }));
+    for (let i = 1; i <= 10; i++) p = step(dragTo(p, 100 + i * 10, 200, 1 / 60), 1 / 60, ctx());
+    expect(p.vx).toBeGreaterThan(300);
+    expect(p.dir).toBe(1);
+    expect(p.angle).toBeGreaterThan(5);
+    for (let i = 0; i < 180; i++) p = step(p, 1 / 60, ctx());
+    expect(Math.abs(p.angle)).toBeLessThan(1);
+    expect(p.state).toBe("drag");
+    p = dragTo(p, p.x - 20, 200, 1 / 60);
+    expect(p.dir).toBe(-1);
+  });
+
+  it("keeps the throw speed when dropped, bounces off the window edge and lands", () => {
+    let p = pick(pet({ x: 700, y: 100 }));
+    for (let i = 1; i <= 5; i++) p = dragTo(p, 700 + i * 15, 100, 1 / 60);
+    p = drop(p, p.x, p.y);
+    expect(p.state).toBe("fall");
+    expect(p.vx).toBeGreaterThan(0);
+    let bounced = false;
+    for (let i = 0; i < 200 && p.state === "fall"; i++) { p = step(p, 1 / 60, ctx()); bounced ||= p.vx < 0; }
+    expect(bounced).toBe(true);
+    expect(p.x).toBeLessThanOrEqual(800 - 64);
+    expect([p.state, p.y]).toEqual(["land", 600]);
+  });
+
+  it("hops when tapped, but not while in the air", () => {
+    const p = tap(pet({ y: 300 }));
+    expect([p.state, p.vy < 0]).toEqual(["fall", true]);
+    expect(tap(pet({ state: "fall", y: 100 })).vy).toBe(0);
+    expect(settle(p).y).toBe(300);
+  });
+
+  it("only sits when motion is reduced", () => {
+    expect(step(pet({ state: "walk", y: 300, left: 10 }), 0.1, ctx({ still: true }))).toMatchObject({ state: "sit", x: 100, v: 0 });
+    expect(step(pet({ state: "sit", y: 300, left: 0.01 }), 0.1, ctx({ still: true })).state).toBe("sit");
+  });
+
+  it("knows when it stands on a floor and when it needs smooth frames", () => {
+    expect(onFloor(pet({ y: 300 }), floors)).toBe(true);
+    expect(onFloor(pet({ y: 299 }), floors)).toBe(false);
+    expect(isMoving(pet())).toBe(false);
+    expect(isMoving(pet({ state: "walk" }))).toBe(true);
+    expect(isMoving(pet({ angle: 4 }))).toBe(true);
+  });
+});
+
+describe("tilesets", () => {
+  const SET = { id: "meadow", name: "Pradera", sprite: "tiles.svg", size: 16, tiles: [{ id: "grass", name: "Pasto", col: 0, row: 0, under: "dirt" }, { id: "dirt", name: "Tierra", col: 1, row: 0 }, { id: "flower", name: "Flor", col: 2, row: 0, solid: false }] };
+
+  it("parses a tileset, namespacing tile kinds and resolving `under`", () => {
+    const set = parseTileset(SET, "pets");
+    expect(set.url).toBe("capy-plugin://pets/tiles.svg");
+    expect(set.tiles.map((t) => [t.kind, t.solid, t.under])).toEqual([["pets/meadow/grass", true, "pets/meadow/dirt"], ["pets/meadow/dirt", true, null], ["pets/meadow/flower", false, null]]);
+  });
+
+  it("makes food tiles edible decorations", () => {
+    const set = parseTileset({ ...SET, tiles: [{ id: "melon", col: 0, row: 0, food: true }, { id: "rock", col: 1, row: 0 }] }, "pets");
+    expect(set.tiles.map((t) => [t.id, t.solid, t.food])).toEqual([["melon", false, true], ["rock", true, false]]);
+  });
+
+  it("gives food a category when `food` names one", () => {
+    const set = parseTileset({ ...SET, tiles: [{ id: "fish", col: 0, row: 0, food: "fish" }, { id: "any", col: 1, row: 0, food: true }, { id: "bad", col: 2, row: 0, food: "Not Valid" }] }, "pets");
+    expect(set.tiles.map((t) => [t.id, t.food, t.category])).toEqual([["fish", true, "fish"], ["any", true, null], ["bad", false, null]]);
+  });
+
+  it("rejects bad sprites, sizes and ids, drops bad tiles and unknown `under`", () => {
+    expect(parseTileset({ ...SET, sprite: "../t.svg" }, "pets")).toBeNull();
+    expect(parseTileset({ ...SET, size: TILE_LIMITS.maxSize + 1 }, "pets")).toBeNull();
+    expect(parseTileset({ ...SET, tiles: [] }, "pets")).toBeNull();
+    const set = parseTileset({ ...SET, tiles: [{ id: "x", col: -1, row: 0 }, { id: "y", col: 0, row: 0, under: "nope" }] }, "pets");
+    expect(set.tiles.map((t) => [t.id, t.under])).toEqual([["y", null]]);
+  });
+});
+
+describe("tile world", () => {
+  const solid = (kind) => kind !== "p/s/flower";
+
+  it("paints, erases and caps the number of tiles", () => {
+    let w = paint(emptyWorld(), [{ c: 1, r: 2 }, { c: 2, r: 2 }], "p/s/grass");
+    expect(w.tiles.get("1,2")).toBe("p/s/grass");
+    w = erase(w, [{ c: 1, r: 2 }]);
+    expect([...w.tiles.keys()]).toEqual(["2,2"]);
+    const many = Array.from({ length: MAX_TILES + 10 }, (_, i) => ({ c: i % 500, r: Math.floor(i / 500) }));
+    expect(paint(emptyWorld(), many, "k").tiles.size).toBe(MAX_TILES);
+  });
+
+  it("maps pixels to cells and fills the cells between two pointer samples", () => {
+    expect(cellAt(GRID * 3 + 5, GRID * 2 - 1)).toEqual({ c: 3, r: 1 });
+    expect(lineCells({ c: 0, r: 0 }, { c: 3, r: 1 })).toEqual([{ c: 0, r: 0 }, { c: 1, r: 0 }, { c: 2, r: 1 }, { c: 3, r: 1 }]);
+  });
+
+  it("turns the top faces of solid runs into one-way floors, skipping covered and decorative tiles", () => {
+    let w = paint(emptyWorld(), [0, 1, 2, 4].map((c) => ({ c, r: 10 })), "p/s/grass");
+    w = paint(w, [{ c: 1, r: 9 }], "p/s/grass");
+    w = paint(w, [{ c: 6, r: 10 }], "p/s/flower");
+    const floors = tileFloors(w, solid).map((f) => [f.y, f.x1, f.x2]);
+    expect(floors).toEqual([[9 * GRID, GRID, 2 * GRID], [10 * GRID, 0, GRID], [10 * GRID, 2 * GRID, 3 * GRID], [10 * GRID, 4 * GRID, 5 * GRID]]);
+    expect(tileFloors(w, solid).every((f) => f.tile)).toBe(true);
+  });
+
+  it("draws a tile's `under` look when a solid tile sits on top of it", () => {
+    const tiles = new Map([["p/s/grass", { solid: true, under: "p/s/dirt" }], ["p/s/dirt", { solid: true, under: null }]]);
+    const w = paint(paint(emptyWorld(), [{ c: 0, r: 5 }], "p/s/grass"), [{ c: 0, r: 4 }], "p/s/grass");
+    expect([tileLook(w, 0, 4, tiles), tileLook(w, 0, 5, tiles)]).toEqual(["p/s/grass", "p/s/dirt"]);
+  });
+
+  it("expands a cell into a square brush, centered and clipped at the origin", () => {
+    expect(brushCells({ c: 5, r: 5 }, 1)).toEqual([{ c: 5, r: 5 }]);
+    expect(brushCells({ c: 5, r: 5 }, 3)).toHaveLength(9);
+    expect(brushCells({ c: 5, r: 5 }, 3)[0]).toEqual({ c: 4, r: 4 });
+    expect(brushCells({ c: 0, r: 0 }, 3)).toHaveLength(4);
+  });
+
+  it("moves the tiles of a selection, overwriting the destination and dropping what leaves the grid", () => {
+    const rect = normRect({ c: 3, r: 2 }, { c: 1, r: 1 });
+    expect(rect).toEqual({ c1: 1, r1: 1, c2: 3, r2: 2 });
+    expect([inRect(rect, { c: 2, r: 2 }), inRect(rect, { c: 4, r: 2 })]).toEqual([true, false]);
+    let w = paint(emptyWorld(), [{ c: 1, r: 1 }, { c: 3, r: 2 }], "a");
+    w = paint(w, [{ c: 4, r: 3 }, { c: 9, r: 9 }], "b");
+    const moved = moveRegion(w, rect, 1, 1);
+    expect([...moved.tiles].sort()).toEqual([["2,2", "a"], ["4,3", "a"], ["9,9", "b"]]);
+    expect(moveRegion(w, rect, -2, 0).tiles.has("1,2")).toBe(true);
+    expect(moveRegion(w, rect, -2, 0).tiles.size).toBe(3);
+  });
+
+  it("lists food tiles with the point a pet eats from and their category", () => {
+    const w = paint(paint(emptyWorld(), [{ c: 2, r: 3 }], "p/s/melon"), [{ c: 0, r: 0 }], "p/s/grass");
+    const foods = new Map([["p/s/melon", "plant"]]);
+    expect(foodSpots(w, (k) => foods.get(k))).toEqual([{ c: 2, r: 3, x: 2.5 * GRID, y: 4 * GRID, category: "plant" }]);
+  });
+
+  it("round-trips through JSON and ignores corrupt input", () => {
+    const w = paint(emptyWorld(), [{ c: 3, r: 4 }], "p/s/grass");
+    expect(parseWorld(serializeWorld(w)).tiles).toEqual(w.tiles);
+    expect(parseWorld("{").tiles.size).toBe(0);
+    expect(parseWorld(JSON.stringify({ tiles: [[1, 2, "k"], [-1, 0, "k"], ["a", 0, "k"], [1, 1]] })).tiles.size).toBe(1);
+  });
+});
+
+describe("pets on tiles", () => {
+  const bounds = { w: 800, h: 600 };
+  const platform = { y: 500, x1: 96, x2: 224, tile: true };
+  const floors = floorsFrom([], bounds, [platform]);
+  const anims = parsePetSpec(SPEC, "p").animations;
+  const pet = (over = {}) => ({ id: "a", x: 120, y: 500, w: 64, h: 48, dir: 1, state: "walk", t: 0, v: 0, left: 10, vx: 0, vy: 0, angle: 0, av: 0, ...over });
+  const ctx = (over = {}) => ({ floors, rng: () => 0.9, speed: 100, still: false, anims, ...over });
+
+  it("adds tile floors among the card floors, the window floor still last", () => {
+    expect(floors.map((f) => f.y)).toEqual([500, 600]);
+  });
+
+  it("usually turns around at a platform edge, sometimes drops onto a lower platform", () => {
+    const lower = floorsFrom([], bounds, [platform, { y: 560, x1: 0, x2: 400, tile: true }]);
+    expect(step(pet({ x: 170 }), 0.2, ctx({ floors: lower })).dir).toBe(-1);
+    let p = step(pet({ x: 170 }), 0.2, ctx({ floors: lower, rng: () => 0.1 }));
+    expect(p.leaving).toBe(true);
+    for (let i = 0; i < 10 && p.state === "walk"; i++) p = step(p, 0.1, ctx({ floors: lower, rng: () => 0.1 }));
+    expect(p.state).toBe("fall");
+    for (let i = 0; i < 60 && p.state === "fall"; i++) p = step(p, 1 / 60, ctx({ floors: lower }));
+    expect(p.y).toBe(560);
+  });
+
+  it("never walks off the outside of a structure or through a wall: it turns around", () => {
+    // A basin: floor 96–224 with a pillar on its left whose top is 48 px higher (a wall, not a stair).
+    const basin = floorsFrom([], bounds, [{ y: 500, x1: 112, x2: 224, tile: true }, { y: 452, x1: 96, x2: 112, tile: true }]);
+    for (const [x, dir] of [[170, 1], [100, -1]]) {
+      let p = pet({ x, dir, left: 100 });
+      for (let i = 0; i < 60; i++) p = step(p, 0.05, ctx({ floors: basin, rng: () => 0.01 }));
+      expect(p.y).toBe(500);
+      expect(["walk", "peek"]).toContain(p.state);
+    }
+    // On top of the pillar, the outside is the window floor: it stays up there too.
+    let top = pet({ x: 72, y: 452, dir: -1, left: 100 });
+    for (let i = 0; i < 60; i++) top = step(top, 0.05, ctx({ floors: basin, rng: () => 0.01 }));
+    expect(top.y === 452 || top.y === 500).toBe(true);
+  });
+
+  it("stands on a platform narrower than itself as long as its feet are on it", () => {
+    const step2 = { y: 400, x1: 320, x2: 352, tile: true };
+    const fl = floorsFrom([], bounds, [step2]);
+    const onStep = pet({ x: 304, y: 400, state: "idle", left: 5 });
+    expect(onFloor(onStep, fl)).toBe(true);
+    expect(step(onStep, 0.1, ctx({ floors: fl })).y).toBe(400);
+    expect(onFloor(pet({ x: 340, y: 400 }), fl)).toBe(false);
+  });
+
+  it("walks down and up one-tile stairs instead of falling or turning", () => {
+    const stairs = floorsFrom([], bounds, [{ y: 400, x1: 0, x2: 96, tile: true }, { y: 416, x1: 96, x2: 192, tile: true }, { y: 400, x1: 192, x2: 288, tile: true }]);
+    let p = pet({ x: 40, y: 400, dir: 1, left: 100 });
+    const ys = new Set();
+    const states = new Set();
+    for (let i = 0; i < 40; i++) {
+      p = step(p, 0.05, ctx({ floors: stairs, rng: () => 0.9 }));
+      ys.add(p.y);
+      states.add(p.state);
+    }
+    expect(p.state).toBe("walk");
+    expect([...ys].sort()).toEqual([400, 416]);
+    expect(states).toContain("climb");
+    expect(p.x + p.w / 2).toBeGreaterThan(192);
+  });
+
+  it("hops up a step: drawn from the old height, through an arc, to the new floor, then keeps walking", () => {
+    const stairs = floorsFrom([], bounds, [{ y: 416, x1: 0, x2: 96, tile: true }, { y: 400, x1: 96, x2: 192, tile: true }]);
+    let p = pet({ x: 40, y: 416, dir: 1, left: 100 });
+    while (p.state === "walk") p = step(p, 0.05, ctx({ floors: stairs, rng: () => 0.9 }));
+    expect([p.state, p.y]).toEqual(["climb", 400]);
+    expect(isMoving(p)).toBe(true);
+    const heights = [drawY(p)];
+    while (p.state === "climb") {
+      p = step(p, 0.02, ctx({ floors: stairs, rng: () => 0.9 }));
+      heights.push(drawY(p));
+    }
+    expect(heights[0]).toBeCloseTo(416, 0);
+    expect(Math.min(...heights)).toBeLessThan(400);
+    expect([p.state, drawY(p), p.left]).toEqual(["walk", 400, expect.any(Number)]);
+    expect(drawY(pet({ y: 300 }))).toBe(300);
+  });
+
+  it("stops at an edge with a drop ahead to look down, then walks back", () => {
+    let p = step(pet({ x: 170, dir: 1 }), 0.2, ctx({ rng: () => 0.4 }));
+    expect([p.state, p.dir, p.x + p.w / 2]).toEqual(["peek", 1, 220]);
+    for (let i = 0; i < 100 && p.state === "peek"; i++) p = step(p, 0.05, ctx({ rng: () => 0.4 }));
+    expect([p.state, p.dir, p.y]).toEqual(["walk", -1, 500]);
+    // The window floor's ends are walls, not drops: it just turns.
+    expect(step(pet({ x: 720, y: 600, dir: 1 }), 0.2, ctx({ rng: () => 0.4 })).state).toBe("walk");
+  });
+
+  it("lands a jump onto a one-tile pillar instead of overshooting it and falling outside", () => {
+    const basin = floorsFrom([], bounds, [{ y: 500, x1: 112, x2: 224, tile: true }, { y: 452, x1: 96, x2: 112, tile: true }]);
+    for (const x of [90, 100, 130]) {
+      let p = step(pet({ x, y: 500, state: "idle", left: 0.01 }), 0.02, ctx({ floors: basin, rng: () => 0.05 }));
+      expect(p.state).toBe("fall");
+      for (let i = 0; i < 120 && p.state === "fall"; i++) p = step(p, 1 / 30, ctx({ floors: basin }));
+      expect([p.state, p.y]).toEqual(["land", 452]);
+    }
+  });
+
+  it("jumps up to a reachable platform and lands on it", () => {
+    const below = pet({ x: 100, y: 600, state: "idle", left: 0.01 });
+    expect(jumpTarget(below, floors)).toEqual(platform);
+    expect(jumpTarget(pet({ x: 600, y: 600 }), floors)).toBeNull();
+    let p = step(below, 0.02, ctx({ rng: () => 0.05 }));
+    expect([p.state, p.vy < 0]).toEqual(["fall", true]);
+    for (let i = 0; i < 120 && p.state === "fall"; i++) p = step(p, 1 / 60, ctx());
+    expect(p.y).toBe(500);
+  });
+});
+
+describe("flying pets", () => {
+  const bounds = { w: 800, h: 600 };
+  const floors = floorsFrom([{ x: 400, y: 0, w: 300, h: 300 }], bounds, [{ y: 200, x1: 64, x2: 160, tile: true }]);
+  const BIRD = { ...SPEC, id: "tero", flies: true, animations: { ...SPEC.animations, fly: { row: 2, frames: 8, fps: 14 } } };
+  const anims = parsePetSpec(BIRD, "p").animations;
+  const pet = (over = {}) => ({ id: "a", x: 100, y: 600, w: 64, h: 48, dir: 1, state: "idle", t: 0, v: 0, left: 0.01, vx: 0, vy: 0, angle: 0, av: 0, ...over });
+  const ctx = (over = {}) => ({ floors, rng: () => 0.2, speed: 30, still: false, anims, flies: true, ...over });
+
+  it("reads `flies` from the manifest; a missing `fly` animation uses idle", () => {
+    const bird = parsePetSpec(BIRD, "p");
+    expect([bird.flies, bird.animations.fly[0].row]).toEqual([true, 2]);
+    expect(parsePetSpec(SPEC, "p").flies).toBe(false);
+    expect(parsePetSpec(SPEC, "p").animations.fly).toEqual(parsePetSpec(SPEC, "p").animations.idle);
+  });
+
+  it("takes off on a route of points inside the window that ends on a floor, then lands there", () => {
+    let p = step(pet(), 0.02, ctx());
+    expect(p.state).toBe("fly");
+    expect(p.route.length).toBeGreaterThan(0);
+    for (const wp of p.route) {
+      expect(wp.x).toBeGreaterThanOrEqual(0);
+      expect(wp.x + p.w).toBeLessThanOrEqual(bounds.w);
+      expect(wp.y).toBeGreaterThanOrEqual(p.h);
+      expect(wp.y).toBeLessThanOrEqual(bounds.h);
+    }
+    expect(p.route.length).toBeGreaterThanOrEqual(3);
+    const end = p.route[p.route.length - 1];
+    expect(floors.some((f) => f.y === end.y)).toBe(true);
+    expect(isMoving(p)).toBe(true);
+    // It bobs while flying: drawn a little above or below its path.
+    const bob = new Set();
+    for (let i = 0; i < 10; i++) {
+      p = step(p, 1 / 30, ctx({ rng: () => 0.9 }));
+      bob.add(Math.round((drawY(p) - p.y) * 10));
+    }
+    expect(bob.size).toBeGreaterThan(2);
+    for (let i = 0; i < 4000 && p.state === "fly"; i++) p = step(p, 1 / 30, ctx({ rng: () => 0.9 }));
+    expect([p.state, p.y]).toEqual(["land", end.y]);
+    expect(onFloor(p, floors)).toBe(true);
+  });
+
+  it("falls when the floor it was flying to is gone, and pets that cannot fly never take off", () => {
+    let p = { ...step(pet(), 0.02, ctx()), route: [{ x: 300, y: 450, land: true }] };
+    for (let i = 0; i < 400 && p.state === "fly"; i++) p = step(p, 1 / 30, ctx({ rng: () => 0.9 }));
+    expect(p.state).toBe("fall");
+    for (let i = 0; i < 50; i++) expect(step(pet(), 0.02, ctx({ flies: false, rng: () => (i % 10) / 10 })).state).not.toBe("fly");
+  });
+
+  it("stops flying when picked up", () => {
+    const flying = step(pet(), 0.02, ctx());
+    const held = pick(flying);
+    expect([held.state, held.route]).toEqual(["drag", null]);
+    expect(tap(flying)).toBe(flying);
+  });
+});
+
+describe("structures", () => {
+  const world = paint(paint(emptyWorld(), [{ c: 10, r: 5 }, { c: 11, r: 5 }], "p/s/grass"), [{ c: 11, r: 4 }], "p/s/flower");
+
+  it("extracts the tiles of a selection trimmed to their bounding box", () => {
+    const s = extractStructure(world, normRect({ c: 8, r: 2 }, { c: 13, r: 7 }));
+    expect(s).toEqual({ w: 2, h: 2, tiles: [[0, 1, "p/s/grass"], [1, 1, "p/s/grass"], [1, 0, "p/s/flower"]] });
+    expect(extractStructure(world, normRect({ c: 0, r: 0 }, { c: 2, r: 2 }))).toBeNull();
+  });
+
+  it("stamps a structure with its bottom-center on a cell, overwriting what is there and clipping at the origin", () => {
+    const s = extractStructure(world, normRect({ c: 10, r: 4 }, { c: 11, r: 5 }));
+    const stamped = stampStructure(emptyWorld(), s, { c: 20, r: 9 });
+    expect([...stamped.tiles].sort()).toEqual([["19,9", "p/s/grass"], ["20,8", "p/s/flower"], ["20,9", "p/s/grass"]]);
+    expect(stampStructure(emptyWorld(), s, { c: 0, r: 0 }).tiles.size).toBe(1);
+  });
+
+  it("parses plugin structures, resolving tile kinds relative to the plugin and checking limits", () => {
+    const s = parseStructure({ id: "house", name: "Casita", tiles: [[0, 0, "meadow/grass"], [1, 0, "other/x/y"], [-1, 0, "meadow/dirt"], [0, 1, 5]] }, "pets");
+    expect(s).toMatchObject({ id: "pets/house", name: "Casita", w: 2, h: 1, tiles: [[0, 0, "pets/meadow/grass"], [1, 0, "other/x/y"]] });
+    expect(parseStructure({ id: "x", tiles: [] }, "pets")).toBeNull();
+    expect(parseStructure({ id: "x", tiles: [[STRUCTURE_LIMITS.maxSize, 0, "a/b"]] }, "pets")).toBeNull();
+  });
+
+  it("saves the user's structures and reads them back, skipping corrupt ones", () => {
+    const s = { id: "mine-1", name: "Mi casa", ...extractStructure(world, normRect({ c: 10, r: 4 }, { c: 11, r: 5 })) };
+    expect(parseStructures(serializeStructures([s]))).toEqual([s]);
+    expect(parseStructures("{")).toEqual([]);
+    expect(parseStructures(JSON.stringify({ structures: [{ id: "a", name: "A", tiles: "no" }, s] }))).toEqual([s]);
+  });
+});
+
+describe("build history", () => {
+  const w = (n) => paint(emptyWorld(), [{ c: n, r: 0 }], "k");
+
+  it("undoes and redoes whole edits, and a new edit drops what could be redone", () => {
+    let h = record(record(emptyHistory(), w(0)), w(1));
+    let step1 = undo(h, w(2));
+    expect(step1.world).toEqual(w(1));
+    const step2 = undo(step1.history, step1.world);
+    expect(step2.world).toEqual(w(0));
+    expect(undo(step2.history, step2.world)).toBeNull();
+    const again = redo(step2.history, step2.world);
+    expect(again.world).toEqual(w(1));
+    expect(redo(record(again.history, again.world), w(5))).toBeNull();
+  });
+
+  it("keeps at most MAX_UNDO steps", () => {
+    let h = emptyHistory();
+    for (let i = 0; i < MAX_UNDO + 20; i++) h = record(h, w(i));
+    expect(h.past).toHaveLength(MAX_UNDO);
+    expect(h.past[0]).toEqual(w(20));
+  });
+});
+
+describe("pets eating", () => {
+  const bounds = { w: 800, h: 600 };
+  const floors = floorsFrom([], bounds);
+  const anims = parsePetSpec({ ...SPEC, animations: { ...SPEC.animations, eat: { row: 0, frames: 2, fps: 4 } } }, "p").animations;
+  const melon = { c: 30, r: 36, x: 488, y: 592 };
+  const pet = (over = {}) => ({ id: "a", x: 100, y: 600, w: 64, h: 48, dir: 1, state: "idle", t: 0, v: 0, left: 0.01, vx: 0, vy: 0, angle: 0, av: 0, ...over });
+  const ctx = (over = {}) => ({ floors, rng: () => 0.1, speed: 100, still: false, anims, food: [melon], ...over });
+
+  it("walks to food on its floor, eats it with its snout over it and reports it eaten", () => {
+    let p = step(pet(), 0.02, ctx());
+    expect([p.state, p.dir, p.goal?.c]).toEqual(["walk", 1, 30]);
+    for (let i = 0; i < 400 && p.state === "walk"; i++) p = step(p, 1 / 30, ctx());
+    expect(p.state).toBe("eat");
+    expect(p.x + p.w / 2 + 0.42 * p.w).toBeCloseTo(melon.x, 0);
+    for (let i = 0; i < 200 && p.state === "eat"; i++) p = step(p, 1 / 30, ctx());
+    expect(p.ate).toEqual({ c: 30, r: 36 });
+  });
+
+  it("only goes for food in its diet; food without a category is for everyone", () => {
+    const veggie = { ...melon, category: "plant" };
+    const fish = { c: 10, r: 36, x: 168, y: 592, category: "fish" };
+    const cat = (food) => step(pet(), 0.02, ctx({ food, diet: ["fish", "milk"] })).goal;
+    expect(cat([veggie])).toBeFalsy();
+    expect(cat([veggie, fish])).toMatchObject({ c: 10 });
+    expect(cat([{ ...melon, category: null }])).toMatchObject({ c: 30 });
+    expect(step(pet(), 0.02, ctx({ food: [veggie] })).goal).toMatchObject({ c: 30 });
+    expect(parsePetSpec({ ...SPEC, diet: ["fish", "BAD", "milk"] }, "p").diet).toEqual(["fish", "milk"]);
+    expect(parsePetSpec(SPEC, "p").diet).toBeNull();
+  });
+
+  it("ignores food on another floor and gives up when the food is gone", () => {
+    expect(step(pet(), 0.02, ctx({ food: [{ ...melon, y: 400 }] })).goal).toBeFalsy();
+    const going = step(pet(), 0.02, ctx());
+    expect(step(going, 0.02, ctx({ food: [] })).goal).toBeFalsy();
+  });
+});
+
+describe("pet instances", () => {
+  it("adds up to MAX_PETS and removes and renames by id", () => {
+    let list = [];
+    for (let i = 0; i < MAX_PETS + 3; i++) list = addPet(list, { id: `p${i}`, kind: "pets/capybara", x: i });
+    expect(list).toHaveLength(MAX_PETS);
+    list = renamePet(list, "p1", "  Carpincho  ");
+    expect(list[1].name).toBe("Carpincho");
+    expect(renamePet(list, "p1", "x".repeat(100))[1].name).toHaveLength(40);
+    expect(renamePet(list, "p1", "   ")[1].name).toBeNull();
+    expect(removePet(list, "p0").map((p) => p.id)).not.toContain("p0");
+  });
+
+  it("round-trips through JSON and keeps kinds that are not loaded", () => {
+    const list = addPet(addPet([], { id: "a", kind: "pets/capybara", x: 10, y: 20 }), { id: "b", kind: "mine/dragon", name: "Smaug", x: 5 });
+    expect(parsePets(serializePets(list))).toEqual(list);
+  });
+
+  it("returns an empty list for corrupt or foreign JSON and skips invalid entries", () => {
+    expect(parsePets("{")).toEqual([]);
+    expect(parsePets("{\"a\":1}")).toEqual([]);
+    expect(parsePets(null)).toEqual([]);
+    expect(parsePets(JSON.stringify([{ id: "a", kind: "pets/capybara", x: 1, y: 2 }, { id: 3 }, { id: "c" }]))).toHaveLength(1);
+  });
+});
+
+describe("pet-creator skill", () => {
+  const ROOT = join(import.meta.dirname, "../../..");
+  const SCRIPTS = join(ROOT, "skills/pet-creator/scripts");
+  const load = () => import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, "validate.mjs")).href);
+
+  it("clips every frame of the built-in capybara to its cell, so no pose bleeds into a neighbor", () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, "plugins/pets/plugin.json"), "utf8"));
+    const frames = Object.values(manifest.contributes.pets[0].animations).flat().reduce((sum, v) => sum + v.frames, 0);
+    const svg = readFileSync(join(ROOT, "plugins/pets/capybara.svg"), "utf8");
+    const [w, h] = manifest.contributes.pets[0].frame;
+    expect(svg).toContain(`<clipPath id="cell"><rect width="${w}" height="${h}"/></clipPath>`);
+    expect(svg.match(/clip-path="url\(#cell\)"/g)).toHaveLength(frames);
+  });
+
+  it("validates with the same limits, animations and sprite rules as capy", async () => {
+    const v = await load();
+    expect(v.LIMITS).toEqual(PET_LIMITS);
+    expect(v.ANIMATIONS).toEqual(PET_ANIMATIONS);
+    expect(v.TILE_LIMITS).toEqual(TILE_LIMITS);
+    expect(v.STRUCTURE_LIMITS).toEqual(STRUCTURE_LIMITS);
+    expect(v.checkStructure({ id: "s", tiles: [[0, 0, "meadow/nope"]] }, new Set(["meadow/grass"])).errors.join()).toMatch(/no tile/);
+    for (const sprite of ["a.svg", "dir/a.png", "../a.svg", "/a.svg", "a.js", "https://x/a.png", "a\\b.png"]) {
+      const ours = parsePetSpec({ ...SPEC, sprite }, "p") !== null;
+      expect(v.validSprite(sprite), sprite).toBe(ours);
+    }
+  });
+
+  it("accepts the built-in capybara and catches animations that overflow the sheet", async () => {
+    const v = await load();
+    expect(v.checkPlugin(join(ROOT, "plugins/pets")).errors).toEqual([]);
+    const { errors } = v.checkPet({ ...SPEC, sprite: "capybara.svg", animations: { idle: { row: 40, frames: 2, fps: 1 } } }, join(ROOT, "plugins/pets"));
+    expect(errors.join()).toMatch(/does not fit/);
+    const bad = v.checkTileset({ id: "t", sprite: "tiles.svg", size: 16, tiles: [{ id: "far", col: 40, row: 0 }] }, join(ROOT, "plugins/pets"));
+    expect(bad.errors.join()).toMatch(/does not fit/);
+  });
+
+  it("composes frames into a sheet that validates", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pet-"));
+    const plugin = join(dir, "mine");
+    execFileSync("mkdir", [plugin]);
+    const frame = (n) => { const f = join(dir, `f${n}.svg`); writeFileSync(f, `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="${n + 4}" height="16"/></svg>`); return f; };
+    const out = execFileSync("node", [join(SCRIPTS, "compose.mjs"), "--frame", "16x16", "--out", join(plugin, "cat.svg"), `idle=${frame(1)},${frame(2)}`, `walk=${frame(3)},${frame(4)},${frame(5)}`, `idle=${frame(6)}`], { encoding: "utf8" });
+    const block = JSON.parse(out.slice(out.indexOf("{")));
+    expect(block.animations.walk).toEqual({ row: 1, frames: 3, fps: 12 });
+    expect(block.animations.idle).toEqual([{ row: 0, frames: 2, fps: 8 }, { row: 2, frames: 1, fps: 8 }]);
+    writeFileSync(join(plugin, "plugin.json"), JSON.stringify({ id: "mine", contributes: { pets: [{ id: "cat", sprite: "cat.svg", ...block }] } }));
+    expect((await load()).checkPlugin(plugin).errors).toEqual([]);
+  });
+});

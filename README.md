@@ -21,7 +21,8 @@ Gestor de terminales para agentes + editor estilo VSCode para Linux. Liviano en 
 | `app/src` | Interfaz Svelte |
 | `app/src-tauri` | Proceso UI (binario `capy`) |
 | `crates/` | Crates del núcleo (`capy-term`, `capy-proto`, `capyd`, `capy-core`, `capy-note`) |
-| `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage) |
+| `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage, Pets) |
+| `skills/` | Skills para usuarios de capy (`pet-creator`: crear mascotas con un agente de IA) |
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas (`shot.sh`) bajo Xvfb |
 | `assets/` | Logo, íconos de la app y fuentes |
 | `.docs/` | Documentación técnica |
@@ -168,7 +169,7 @@ El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorado
 
 ### Módulos laterales (plugins)
 
-Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos. Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.
+Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos (el plugin `pets` no tiene sección: aporta las [mascotas](#mascotas)). Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.
 
 - **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema y su memoria real (PSS: la compartida se reparte entre procesos, así que las filas suman lo que de verdad se usa), agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera.
 - **Ports**: puertos en escucha con el programa dueño y su ícono, filtrables por `HTTP`, `DB`, `TCP` y `UDP`; los HTTP se abren en el navegador con un clic. `Sys` muestra los de procesos del sistema.
@@ -176,6 +177,37 @@ Debajo de los espacios y los agentes, la barra lateral muestra los plugins inclu
 - **AI Usage**: cuota de Claude Code (`claude -p /usage`) y Antigravity (`agy -p /usage`), sin gastar tokens, cada 5 minutos. Requiere Node.js.
 
 Un plugin es una carpeta con `plugin.json` e `index.js` (módulo ES que exporta `mount(sección, elemento, capy)`). Los propios van en `~/.config/capy/plugins/<id>/` y reemplazan a uno incluido con el mismo id. `exec` solo corre programas declarados como `"exec:<programa>"` en `permissions`, sin pasar por una shell. Para desactivar uno: `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
+
+### Mascotas
+
+Capibaras, gatos (negro, naranja y vaca) y teros (que vuelan), o cualquier otra mascota, que pasean sobre el borde inferior de los paneles. Están desactivadas por defecto.
+
+- **Agregar:** «Mascotas: agregar…» en la paleta: eliges el animal y le das un nombre (Enter con el campo vacío la deja sin nombre). Puedes tener hasta 20, y agregar la primera las activa.
+- **Mover:** arrástralas con el mouse. Se balancean y patalean al moverlas, y si las sueltas con impulso salen lanzadas, rebotan en los bordes y caen al panel de abajo. Un clic las hace saltar.
+- **Renombrar o quitar:** clic derecho sobre la mascota.
+- **Mostrar u ocultar todas:** «Mascotas: mostrar u ocultar» en la paleta, o `"pets.enabled"` en `settings.json`.
+- **Quitar:** «Mascotas: quitar una…» elige cuál, «Mascotas: quitar todas» las borra y «Mascotas: quitar todas y borrar las construcciones» además borra los tiles (pide confirmación; las estructuras guardadas se conservan).
+
+Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema solo se sientan.
+
+**Construir:** «Mascotas: construir (tiles)» abre el modo construcción.
+- Pintas con el lápiz (clic o arrastre) plataformas de pasto, madera, piedra, ladrillo, puente, nube u hojas, decoraciones (flores, hongos, troncos) y comida (yuzu, sandía, zanahoria, manzana, maíz, lechuga).
+- La barra agrupa los tiles en Plataformas (sólidas, subrayadas en verde), Decoración (se atraviesa) y Comida; en el modo construcción una línea verde marca por dónde se camina.
+- El lápiz y la goma tienen pincel de 1, 2, 3 o 5 celdas. La goma o el clic derecho borra y el tacho borra todo.
+- Con la selección marcas una zona y la arrastras para moverla; `Supr` la borra.
+- `Esc` sale del modo construcción (si está abierto el menú de estructuras o el nombre, primero lo cierra).
+- `Ctrl+Z` deshace y `Ctrl+Shift+Z` (o `Ctrl+Y`) rehace, también desde la barra.
+- **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, comedero del tero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
+- Las mascotas caminan sobre las plataformas (basta con que tengan las patas encima), suben y bajan escalones de un tile con un saltito y a veces saltan para subir a una cercana. En un borde con caída se asoman a mirar hacia abajo; solo se tiran si abajo hay otra plataforma, así que no se escapan de lo que construyes.
+- Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara frutas y verduras, los gatos pescado, leche, atún y pollo, y el tero gusanos y semillas.
+- El tero vuela seguido por toda la pantalla y se posa en cualquier plataforma o panel.
+- Lo que construyes es uno solo para todos los espacios y queda guardado.
+
+**Mascotas propias:** son un plugin sin código, con `plugin.json` (`contributes.pets`) y un sprite sheet PNG o SVG en `~/.config/capy/plugins/<id>/` ([formato](.docs/plugins.md#mascotas-contributespets)); un plugin también puede traer tiles ([formato](.docs/plugins.md#tiles-contributestiles)) y estructuras ([formato](.docs/plugins.md#estructuras-contributesstructures)); `"flies": true` hace que vuele, `"diet"` elige qué comida come y los nombres pueden venir en español e inglés. La skill [`skills/pet-creator`](skills/pet-creator/SKILL.md) hace el trabajo con un agente de IA:
+- dibuja una mascota original o arma el sprite sheet con tus imágenes, frames o GIF;
+- escribe el manifiesto y lo valida.
+
+Para instalarla, copia la carpeta a `~/.claude/skills/` (o a la carpeta de skills de tu agente) y pídele, por ejemplo, «crea una mascota de un gato naranja para capy».
 
 ### Íconos de espacios
 
@@ -203,7 +235,8 @@ Acepta comentarios y se recarga al guardar:
   "editor.wordWrap": false,
   "editor.vim": false,
   "explorer.showHidden": true,      // también con el ojo del explorador
-  "explorer.exclude": ["node_modules", "*.pyc", "target"]
+  "explorer.exclude": ["node_modules", "*.pyc", "target"],
+  "pets.enabled": false             // mascotas que pasean sobre los paneles
 }
 ```
 

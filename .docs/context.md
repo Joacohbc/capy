@@ -52,7 +52,15 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 
 | Término | Código | Definición |
 | --- | --- | --- |
-| Plugin | `plugin.json` + `index.js` | Módulo ES de confianza con manifiesto y permisos aplicados en Rust. Solo aporta secciones del sidebar. Ver [plugins.md](plugins.md). |
+| Plugin | `plugin.json` + `index.js` | Módulo ES de confianza con manifiesto y permisos aplicados en Rust. Aporta secciones del sidebar y tipos de mascota (estos sin código). Ver [plugins.md](plugins.md). |
+| Mascota | `pets.json`, `app/src/pets/` | Animación que pasea sobre el borde inferior de las tarjetas y se arrastra con el mouse. Opt-in con `pets.enabled`; máximo 20. Ver [domain-model.md §6](domain-model.md#6-mascotas). |
+| Tipo de mascota | `contributes.pets`, `<plugin>/<mascota>` | Sprite sheet + animaciones que aporta un plugin. El capibara viene en el plugin `pets`; la skill `skills/pet-creator` crea más. |
+| Tile | `contributes.tiles`, `<plugin>/<tileset>/<tile>` | Bloque de 16 px que el usuario dibuja para que las mascotas caminen encima: sólido (plataforma de un solo sentido), decorativo o comida (`food`: las mascotas la comen y desaparece). |
+| Dieta | `"diet"` de la mascota, `food: "<categoría>"` del tile | Categorías de comida que come una mascota: la capibara plantas, los gatos pescado, carne y leche, el tero bichos y semillas. |
+| Estructura | `contributes.structures`, `pets-structures.json` | Conjunto de tiles con nombre que se coloca de una vez en el modo construcción: viene en un plugin o la guarda el usuario desde una selección. |
+| Mascota voladora | `"flies": true`, estado `fly` | Mascota que a veces despega, recorre unos puntos en el aire y aterriza en otro piso (el tero). |
+| Mundo de tiles | `pets-world.json`, `app/src/pets/world.js` | La grilla de tiles, una sola para todos los espacios y fija a la zona de paneles. |
+| Modo construcción | `pets.build`, `TileLayer.svelte` | Modo en el que los clics pintan o borran tiles en vez de llegar a los paneles. `Esc` sale. |
 | Plugin incluido | `plugins/` → `include_dir!` | Plugin embebido en el binario y escrito en `$XDG_STATE_HOME/capy/plugins/` al arrancar. Uno del usuario con el mismo id lo reemplaza. |
 | Permiso | `exec:<programa>`, `system`, `terminal` | Capacidad que el manifiesto declara y Rust verifica en cada llamada. |
 | Tema de VS Code | `theme_load`, `vscode-theme.js` | JSON de tema importado. Solo pinta la terminal, el código, git y los diffs; nunca la interfaz. |

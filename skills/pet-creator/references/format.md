@@ -1,0 +1,149 @@
+# capy pet format
+
+Source of truth in capy: `app/src/pets/spec.js` (validation), `app/src/pets/behavior.js` (states) and `.docs/plugins.md`.
+
+## plugin.json
+
+```json
+{
+  "id": "my-pets",
+  "name": "My pets",
+  "version": "1.0.0",
+  "permissions": [],
+  "contributes": {
+    "pets": [
+      {
+        "id": "cat",
+        "name": "Cat",
+        "sprite": "cat.svg",
+        "frame": [32, 24],
+        "scale": 2,
+        "speed": 24,
+        "animations": {
+          "idle": [
+            { "row": 0, "frames": 16, "fps": 10, "weight": 4 },
+            { "row": 1, "frames": 12, "fps": 12, "loop": false },
+            { "row": 2, "frames": 16, "fps": 12, "loop": false }
+          ],
+          "walk": [
+            { "row": 3, "frames": 8, "fps": 12, "weight": 3 },
+            { "row": 4, "frames": 8, "fps": 18, "speed": 2 }
+          ],
+          "sit":   { "row": 5, "frames": 16, "fps": 8 },
+          "sleep": { "row": 6, "frames": 16, "fps": 6 },
+          "drag":  { "row": 7, "frames": 8, "fps": 14 },
+          "fall":  { "row": 8, "frames": 4, "fps": 14 },
+          "land":  { "row": 9, "frames": 6, "fps": 20, "loop": false }
+        }
+      }
+    ]
+  }
+}
+```
+
+One plugin can contribute several pets. Each pet shows up in the picker as `name`, and its kind is `<plugin-id>/<pet-id>`.
+
+## Fields and limits
+
+| Field | Rule | Default |
+| --- | --- | --- |
+| `id` | `[a-z0-9-]{1,64}` | required |
+| `name` | Text, trimmed to 40 characters | the `id` |
+| `sprite` | Relative path to a `.png` or `.svg` inside the plugin folder: no `..`, no leading `/`, no URL; segments use `[A-Za-z0-9._-]` | required |
+| `frame` | `[width, height]` in sheet pixels, integers from 8 to 128 | required |
+| `scale` | 1–4: on-screen size = frame × scale. The sheet is drawn at its final size, so an SVG stays crisp at any scale | 2 |
+| `speed` | Walking speed in screen px/s, 5–80 | 24 |
+| `animations.<name>` | One variant, or a list of up to 8 variants that capy picks at random | — |
+| variant `row` | Row of the sheet (0 = top), integer 0–63 | required |
+| variant `frames` | Frames in that row from the left, 1–16 | required |
+| variant `fps` | 1–24 (out-of-range values are clamped) | 4 |
+| variant `weight` | Relative chance among the variants, 0.01–100 | 1 |
+| variant `loop` | `false`: play once, then the state ends (a yawn, a shake, a landing) | `true` |
+| variant `speed` | Walking speed multiplier for `walk` variants (a trot), 0.25–4 | 1 |
+
+An invalid variant is dropped, and an animation without a valid variant falls back to `idle`. A pet without a valid `idle` is skipped.
+
+## Sheet layout
+
+- Cell `(col, row)` is at `x = col × frame.w`, `y = row × frame.h`.
+- The sheet must be at least `max(frames) × w` wide and `(max(row) + 1) × h` tall.
+- The art faces **right**. Walking left mirrors it horizontally.
+- The feet touch the **bottom edge** of the cell, since that line rests on the floor.
+- Transparent background.
+- Keep every shape inside its cell. Anything that crosses the edge shows up in the neighboring frame. In an SVG sheet, also clip each frame to its cell (`<clipPath id="cell"><rect width="W" height="H"/></clipPath>` and `clip-path="url(#cell)"` on each frame group), as `examples/capybara.py` does, so a pose that pokes out (a lowered snout) is cut instead of bleeding.
+- capy draws pets over terminals and code, under a soft floor shadow. Pick fills that contrast with dark and light backgrounds (the built-in capybara uses the logo's mid browns); an outline is optional.
+
+## Animations (states)
+
+| State | When | Suggested art |
+| --- | --- | --- |
+| `idle` | Standing, 1.5–4 s, or as long as a non-looping variant lasts. Idle can follow idle, so variants mix | A breathing loop (with a blink) as the heavy-weight base, plus one-shot variants: look around, sniff, yawn, shake |
+| `walk` | Walking along a floor, 2–7 s, turning around at the edges | 8-frame leg cycle with a small body bob; a faster `speed` variant for a trot |
+| `sit` | Resting 3–8 s. It is also the only state when the system asks for reduced motion | Sitting and breathing; an accessory variant is a nice touch |
+| `sleep` | After sitting, 8–20 s | Lying down, eyes closed, slow breathing, rising «z» |
+| `drag` | While the user holds it. capy swings the whole sprite like a pendulum and speeds up the frames with the pointer speed | Legs paddling, eyes wide |
+| `fall` | Dropped, thrown, after a hop, or when its floor vanished | Legs spread, eyes wide |
+| `land` | Right after touching the floor (`loop: false`) | Squash and recover, 4–6 frames |
+| `climb` | A hop up or down a one-tile step (`loop: false`, ~0.28 s) | Crouch, push off, tuck, touch down, 4–6 frames. Missing: the walk cycle |
+| `fly` | Only with `"flies": true`: flying between floors | Wings flapping (and a glide variant), legs tucked, 6–8 frames |
+| `peek` | At an edge with a drop ahead (`loop: false`) | Lean over and look down, then lean back, 12–16 frames |
+| `eat` | Standing next to a food tile, snout over it (2.5–4 s) | Head down, chewing, 8–12 frames. The snout should sit about 0.42 × frame width ahead of the center |
+
+Smooth motion comes from frames, not from capy:
+- Sample a pose function over time (`sin` for breathing and leg cycles, an ease-in-out envelope for one-shots).
+- Do not hand-place 2 frames: a 16-frame loop at 8–12 fps reads as fluid.
+- capy moves pets at up to 30 fps, so an `fps` above 24 would add nothing anyway.
+
+## Tilesets
+
+```json
+"contributes": {
+  "tiles": [{
+    "id": "meadow", "name": "Meadow", "sprite": "tiles.svg", "size": 16,
+    "tiles": [
+      { "id": "grass", "name": "Grass", "col": 0, "row": 0, "under": "dirt" },
+      { "id": "dirt", "name": "Dirt", "col": 1, "row": 0 },
+      { "id": "flower", "name": "Flower", "col": 2, "row": 0, "solid": false }
+    ]
+  }]
+}
+```
+
+| Field | Rule | Default |
+| --- | --- | --- |
+| `id` | `[a-z0-9-]{1,64}`; tile kinds are `<plugin>/<set>/<tile>` | required |
+| `sprite` | Relative `.png` / `.svg` inside the plugin folder | required |
+| `size` | Cell size in sheet pixels, 8–64. Always drawn at 16 screen px | required |
+| `tiles[].id` | `[a-z0-9-]{1,64}`, unique in the set | required |
+| `tiles[].col`, `row` | Cell of the sheet, integers 0–63 | required |
+| `tiles[].solid` | `false` makes it decoration (not walkable) | `true` |
+| `tiles[].food` | `true` makes it food: not walkable; pets walk to it, play `eat` and it disappears. Draw it at the bottom of the cell | `false` |
+| `tiles[].under` | Id of a tile in the same set, drawn instead when a solid tile sits on top | — |
+
+At most 64 tiles per set. Solid tiles are one-way platforms: pets walk on the top face of each horizontal run and pass through from below or the sides.
+
+## Flying pets
+
+`"flies": true` on a pet makes it take off now and then (`fly`), fly through a few points in the air and land on another floor (a platform, a panel or the window floor). Give it a `fly` animation; the validator warns when it is missing. Keep raised wings inside the cell: frames are clipped.
+
+## Structures
+
+```json
+"contributes": {
+  "structures": [{ "id": "house", "name": "House", "tiles": [[3, 0, "meadow/wood"], [0, 5, "meadow/grass"]] }]
+}
+```
+
+Prebuilt builds the user places from the «Estructuras» menu in build mode. `tiles` are `[col, row, kind]` from the top-left; `kind` is `<tileset>/<tile>` of the same plugin (or a full `<plugin>/<tileset>/<tile>`). Up to 128 × 128 cells and 2000 tiles. `examples/tiles.py` writes them from text maps (one character per cell), which is the easiest way to draw them.
+
+## Diets and food categories
+
+A food tile may name a category: `"food": "fish"` (`[a-z0-9-]`); `"food": true` is food for every pet. A pet's `"diet": ["fish", "milk"]` lists the categories it eats; a pet without `diet` eats anything. capy's set uses `plant` (capybara), `fish`, `meat`, `milk` (cats) and `bug`, `seed` (tero).
+
+## Localized names
+
+Any `name` (pet, tileset, tile, structure) may be `{ "es": "Gato negro", "en": "Black cat" }`; capy picks the UI language, then Spanish, then any.
+
+## Checking that frames stay in their cell
+
+Frames are clipped to their cell, so a pose that pokes out shows as a cut ear or tail. `PET_AUDIT=<dir> python3 examples/capybara.py` also writes unclipped copies of every sheet with padding around each cell; render them (`rsvg-convert -z 4`) and look for anything in the padding.

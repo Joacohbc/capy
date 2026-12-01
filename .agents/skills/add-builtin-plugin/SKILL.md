@@ -5,7 +5,7 @@ description: Create or change a built-in capy plugin under plugins/ (sidebar sec
 
 # add-builtin-plugin
 
-**Entry rule (D5, D21):** plugins are trusted ES modules that only contribute **sidebar sections** through the `capy` API. If the feature needs a panel, binary I/O or editor keyboard handling, it is a native panel (`add-panel-kind`), not a plugin.
+**Entry rule (D5, D21, D29):** plugins are trusted ES modules that contribute **sidebar sections** through the `capy` API, or **pet kinds** as pure data (`contributes.pets`, no `index.js`; see `.docs/plugins.md` §2 and `skills/pet-creator`). If the feature needs a panel, binary I/O or editor keyboard handling, it is a native panel (`add-panel-kind`), not a plugin.
 
 ## Steps
 

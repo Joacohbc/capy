@@ -9,6 +9,10 @@ Aspecto curvo y minimalista (referencia: Herdr), no el de VS Code (D26). Los tok
 - **Densidad aireada:** filas de 28 px; encabezados de sección pequeños y tenues.
 - **Foco:** la tarjeta con foco tiene un borde claro tenue de 1 px; las inactivas, uno casi invisible.
 - **Animaciones sutiles (120 ms):** solo hover, foco y abrir o cerrar secciones. Nada en bucle, cero CPU en reposo, y se respeta `prefers-reduced-motion`.
+  - **Única excepción: las mascotas** (D29, [domain-model.md §6](domain-model.md#6-mascotas)).
+  - Están desactivadas por defecto y se activan a pedido del usuario.
+  - Animan a 30 fps como máximo mientras se mueven y en reposo solo cuando cambia su frame.
+  - Se detienen con la ventana oculta y con movimiento reducido solo se sientan.
 - **Números** con `font-variant-numeric: tabular-nums`.
 
 ## 2. Fuentes
