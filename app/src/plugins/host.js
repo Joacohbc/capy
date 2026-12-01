@@ -52,7 +52,7 @@ export function createApi(info, hooks, section) {
   const api = {
     id: info.id,
     dir: info.dir,
-    kit,
+    kit: { ...kit, ...kit.iconScope() },
     exec: (argv, { cwd = null } = {}) => invoke("plugin_exec", { id: info.id, argv, cwd }),
     system: {
       snapshot: () => invoke("sys_snapshot", { id: info.id }),

@@ -22,8 +22,38 @@ export function render(el, ...children) {
   el.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false).map((c) => (c instanceof Node ? c : document.createTextNode(String(c)))));
 }
 
+// Plugins rebuild their DOM on every tick; handing back the same <img> keeps it decoded, so icons
+// do not blink while a fresh element reloads (or first fails and falls back). Each plugin gets
+// its own cache (see `iconScope`) so one plugin never steals a node another one is showing.
+function reuser() {
+  const reused = new Map();
+  const claimed = new Set();
+  return (key, make) => {
+    const cached = reused.get(key);
+    const el = cached && !claimed.has(cached) ? cached : make();
+    if (!cached) {
+      if (reused.size > 400) reused.clear();
+      reused.set(key, el);
+    }
+    if (!claimed.size) queueMicrotask(() => claimed.clear());
+    claimed.add(el);
+    return el;
+  };
+}
+
+const makeIcon = (name, size) => h("img", { class: "ck-icon", src: `/icons/${name}.svg`, width: size, height: size, alt: "" });
+
+/** `icon` and `appIcon` bound to a private element cache, one per plugin. */
+export function iconScope() {
+  const reusable = reuser();
+  return {
+    icon: (name, size = 14) => reusable(`i|${name}|${size}`, () => makeIcon(name, size)),
+    appIcon: (program, fallback = "console", size = 16, label = "") => reusable(`a|${program}|${fallback}|${size}|${label}`, () => makeAppIcon(program, fallback, size, label)),
+  };
+}
+
 /** Material Icon Theme icon by name (e.g. "docker", "claude"). */
-export const icon = (name, size = 14) => h("img", { class: "ck-icon", src: `/icons/${name}.svg`, width: size, height: size, alt: "" });
+export const icon = (name, size = 14) => makeIcon(name, size);
 
 export function meter({ label, value, text = "", tone = null, title = null, icon: iconEl = null }) {
   const pct = Math.max(0, Math.min(1, Number(value) || 0));
@@ -83,7 +113,9 @@ const level = (pct) => (pct >= 0.9 ? "danger" : pct >= 0.75 ? "warn" : "ok");
  * Desktop icon of a running program (from installed .desktop entries and the icon theme),
  * falling back to a Material icon name when the system has none.
  */
-export function appIcon(program, fallback = "console", size = 16, label = "") {
+export const appIcon = (program, fallback = "console", size = 16, label = "") => makeAppIcon(program, fallback, size, label);
+
+function makeAppIcon(program, fallback, size, label) {
   const own = /^capyd?$/.test(program ?? "");
   const src = own ? capyLogo : program ? `capy-plugin://_appicon/${encodeURIComponent(program)}?name=${encodeURIComponent(label)}` : `/icons/${fallback}.svg`;
   const img = h("img", { class: "ck-icon", width: size, height: size, alt: "", src });
