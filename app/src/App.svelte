@@ -83,6 +83,7 @@
   let dirtyPanels = $state({});
   /** Self-update (SPEC §2.15): null, { state: "available" | "installing" | "ready", version, protocolChanged }. */
   let update = $state(null);
+  let appliedIcon;
   const UPDATE_FIRST_CHECK_MS = 15_000;
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
@@ -637,6 +638,10 @@
       // Labels are resolved once at startup, so a language change reloads the window; terminals
       // live in capyd and the layout is saved, so nothing is lost.
       if (resolveLang(settings["ui.language"]) !== getLang()) return location.reload();
+      if (settings["ui.appIcon"] !== appliedIcon) {
+        appliedIcon = settings["ui.appIcon"];
+        invoke("app_icon_apply", { name: appliedIcon }).catch((e) => (notice = String(e)));
+      }
     } catch (e) {
       notice = t("settings.json inválido: {error}", { error: e });
     }

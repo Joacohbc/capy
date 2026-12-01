@@ -23,6 +23,7 @@ export function excludeMatcher(patterns) {
 export const DEFAULT_SETTINGS = {
   theme: null,
   "ui.language": null,
+  "ui.appIcon": null,
   "updates.mode": null,
   "ui.fontSize": 13,
   "ui.fontFamily": null,
@@ -110,6 +111,7 @@ export function applySettings(settings, root = document.documentElement) {
 export const settingsSchema = () => [
   { section: t("Apariencia"), key: "ui.language", label: t("Idioma"), type: "choice", options: [{ value: "", label: t("Sistema") }, { value: "es", label: "Español" }, { value: "en", label: "English" }], description: t("Idioma de la interfaz. Al cambiarlo la ventana se recarga; las terminales siguen abiertas.") },
   { section: t("Actualizaciones"), key: "updates.mode", label: t("Actualizaciones"), type: "choice", options: [{ value: "", label: t("Automáticas") }, { value: "notify", label: t("Solo avisar") }, { value: "off", label: t("Desactivadas") }], description: t("Busca un release nuevo al abrir y cada 6 horas. Automáticas lo instala solo y se aplica al reiniciar capy (botón en la barra de estado); las terminales siguen abiertas.") },
+  { section: t("Apariencia"), key: "ui.appIcon", label: t("Ícono de la app"), type: "choice", options: [{ value: "", label: "Onsen" }, { value: "peek", label: t("Asoma") }, { value: "yuzu", label: "Yuzu" }], description: t("Ícono de la ventana y, si capy se instaló con install.sh, del menú y el panel del escritorio.") },
   { section: t("Apariencia"), key: "theme", label: t("Tema de color"), type: "theme", description: t("Temas de VS Code instalados o JSON en ~/.config/capy/themes. Colorea la terminal, el código y git; la interfaz mantiene la paleta neutra de capy.") },
   { section: t("Apariencia"), key: "ui.fontFamily", label: t("Fuente de la interfaz"), type: "font", mono: false, description: t("Vacío usa MonaspiceXe (Monaspace Xenon), incluida en capy.") },
   { section: t("Apariencia"), key: "ui.fontSize", label: t("Tamaño de la interfaz"), type: "number", min: 9, max: 24, step: 1, unit: "px" },

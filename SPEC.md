@@ -414,6 +414,8 @@ Es una app independiente **en Rust**, liviana. Toma lo de la nota y suma medios.
 
 ### 2.15 Releases y auto-actualización
 
+- **Ícono de la app** (`ui.appIcon`): Onsen (por defecto), Asoma o Yuzu; SVG en `assets/app-icons/`, PNG 32/128/256/512 en `app/src-tauri/icons/app/` (generados con `rsvg-convert`). `app_icon_apply` cambia el ícono de la ventana y reescribe `~/.local/share/icons/hicolor/*/apps/capy.*` solo si `install.sh` los puso ahí, refrescando la caché de íconos. El logo dentro de la interfaz sigue siendo la cabeza sola, que se lee mejor a 18 px.
+
 - **Releases:** solo al empujar un tag `vX.Y.Z` (`release.yml`): build + tests y release con `capy`, `capyd`, íconos y `sha256`. Los push a `main` y los PR solo corren CI.
 - **Quién se actualiza:** solo binarios compilados por CI (`CAPY_RELEASE` en tiempo de compilación). Un `cargo build` local nunca reemplaza su propio binario.
 - **Flujo:** al abrir (15 s) y cada 6 h, `update_check` consulta el último release (API de GitHub vía `curl`). En modo `auto` (por defecto) `update_install` descarga, verifica el `sha256`, extrae y reemplaza `capy` y `capyd` por rename en su carpeta (si no se puede escribir, pide usar `install.sh`). El proceso en marcha sigue con el archivo viejo; la barra de estado ofrece «Reiniciar para vX».

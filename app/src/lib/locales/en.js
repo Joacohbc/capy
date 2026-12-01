@@ -470,5 +470,8 @@ export default {
   "Automáticas": "Automatic",
   "Solo avisar": "Notify only",
   "Desactivadas": "Off",
-  "Busca un release nuevo al abrir y cada 6 horas. Automáticas lo instala solo y se aplica al reiniciar capy (botón en la barra de estado); las terminales siguen abiertas.": "Looks for a new release at startup and every 6 hours. Automatic installs it on its own and it applies when capy restarts (button in the status bar); terminals stay open."
+  "Busca un release nuevo al abrir y cada 6 horas. Automáticas lo instala solo y se aplica al reiniciar capy (botón en la barra de estado); las terminales siguen abiertas.": "Looks for a new release at startup and every 6 hours. Automatic installs it on its own and it applies when capy restarts (button in the status bar); terminals stay open.",
+  "Ícono de la app": "App icon",
+  "Asoma": "Peek",
+  "Ícono de la ventana y, si capy se instaló con install.sh, del menú y el panel del escritorio.": "Icon of the window and, if capy was installed with install.sh, of the desktop menu and panel."
 };

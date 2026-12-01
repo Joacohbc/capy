@@ -25,6 +25,8 @@ curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 
 Baja el último release, verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a correrlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta. Necesita `libwebkit2gtk-4.1` (el script avisa si falta).
 
+**Ícono:** en Ajustes → Apariencia → «Ícono de la app» se elige entre Onsen (por defecto), Asoma y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran recién al reabrir la app).
+
 **Actualizaciones:** los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. Por defecto la instalan solos (mismo reemplazo que `install.sh`) y en la barra de estado aparece «Reiniciar para vX»: reinicia la ventana y las terminales siguen abiertas. Si la versión nueva cambia el protocolo con `capyd`, avisa antes que al reiniciar se cierran las terminales. `"updates.mode"` en `settings.json` (o Ajustes → Actualizaciones): `"notify"` solo avisa, `"off"` no busca. La paleta tiene «capy: buscar actualizaciones». Una compilación local (`cargo build`) nunca se actualiza sola.
 
 ## Desarrollo
@@ -155,6 +157,7 @@ Acepta comentarios y se recarga al guardar:
 {
   "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
   "ui.language": null,            // "es", "en" o null (idioma del sistema)
+  "ui.appIcon": null,             // ícono de la app: null (Onsen), "peek" (Asoma) o "yuzu"
   "ui.fontSize": 13,
   "terminal.fontSize": 14,
   "terminal.fontFamily": "JetBrains Mono",

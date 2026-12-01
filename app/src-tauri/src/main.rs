@@ -1,3 +1,4 @@
+mod app_icon;
 mod daemon;
 mod editor;
 mod files;
@@ -157,6 +158,7 @@ fn main() {
             bench_mark,
             state_load,
             state_save,
+            app_icon::app_icon_apply,
             update::update_check,
             update::update_install,
             update::app_restart,

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs><clipPath id="t"><rect x="4" y="4" width="120" height="120" rx="28"/></clipPath></defs>
+  <g clip-path="url(#t)">
+        <rect x="4" y="4" width="120" height="120" fill="#12303a"/>
+        <path d="M30 30c-4-4 4-8 0-12M40 28c-4-4 4-8 0-12" fill="none" stroke="#5f97a3" stroke-width="3.5" stroke-linecap="round"/>
+        <g transform="translate(16 12) scale(4)"><rect x="14" y="3" width="5" height="5" rx="2.5" fill="#7a4b2f"/><path d="M2 12c0-3.3 2.7-6 6-6h7.5c3.6 0 6.5 2.9 6.5 6.5V15c0 2.8-2.2 5-5 5H8c-3.3 0-6-2.7-6-6z" fill="#b07a52"/><path d="M2 13.5h6.5c1.1 0 2 .9 2 2V20H8c-3.3 0-6-2.7-6-6z" fill="#96613f"/><rect x="3.5" y="11" width="2" height="1.5" rx=".75" fill="#2a1810"/><circle cx="13.5" cy="10.5" r="1.5" fill="#2a1810"/></g>
+        <rect x="4" y="74" width="120" height="50" fill="#1b5466"/>
+        <g stroke="#8fe0d4" stroke-width="5.5" stroke-linecap="round">
+          <path d="M22 88h44M76 88h28"/><path d="M22 101h24M56 101h48" opacity=".75"/><path d="M22 114h60" opacity=".5"/>
+        </g>
+      </g>
+</svg>
