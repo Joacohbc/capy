@@ -40,7 +40,7 @@ export function mount(_section, el, capy) {
         { label: "RAM", value: ram, text: fmtPct(ram * 100), title: `${fmtBytes(s.mem_used)} / ${fmtBytes(s.mem_total)}` },
       ]));
     }
-    const sorted = s.groups.filter((g) => g.rss >= MIN_RSS || g.cpu >= 1).sort(sort === "cpu" ? (a, b) => b.cpu - a.cpu : (a, b) => b.rss - a.rss).slice(0, VISIBLE);
+    const sorted = s.groups.filter((g) => g.mem >= MIN_RSS || g.cpu >= 1).sort(sort === "cpu" ? (a, b) => b.cpu - a.cpu : (a, b) => b.mem - a.mem).slice(0, VISIBLE);
     put(el,
       meter({ label: "CPU", value: s.cpu / 100, text: fmtPct(s.cpu), title: `${s.cores} núcleos` }),
       meter({ label: "RAM", value: ram, text: `${fmtBytes(s.mem_used)} / ${fmtBytes(s.mem_total)} (${fmtPct(ram * 100)})` }),
@@ -51,10 +51,10 @@ export function mount(_section, el, capy) {
           icon: appIcon(g.program, FALLBACK_ICONS[g.name] ?? "console", 16, g.name),
           label: g.name,
           count: g.count > 1 ? `+${g.count - 1}` : null,
-          title: `${g.name}: ${g.count} proceso${g.count === 1 ? "" : "s"} (${g.program})\nCPU ${fmtPct(g.cpu, 1)} de un núcleo`,
+          title: `${g.name}: ${g.count} proceso${g.count === 1 ? "" : "s"} (${g.program})\nMemoria ${fmtBytes(g.mem)} (PSS, compartida repartida) · RSS ${fmtBytes(g.rss)}\nCPU ${fmtPct(g.cpu, 1)} de un núcleo`,
           cells: [
             { text: fmtPct(cpu, cpu < 10 ? 1 : 0), width: 40, tone: cpu >= 50 ? "warn" : null, strong: sort === "cpu" },
-            { text: fmtBytes(g.rss), width: 42, strong: sort === "ram" },
+            { text: fmtBytes(g.mem), width: 42, strong: sort === "ram" },
           ],
         });
       }),

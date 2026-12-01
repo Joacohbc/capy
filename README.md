@@ -110,7 +110,7 @@ El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorado
 
 Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos. Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.
 
-- **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema, agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera.
+- **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema y su memoria real (PSS: la compartida se reparte entre procesos, así que las filas suman lo que de verdad se usa), agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera.
 - **Ports**: puertos en escucha con el programa dueño y su ícono, filtrables por `HTTP`, `DB`, `TCP` y `UDP`; los HTTP se abren en el navegador con un clic. `Sys` muestra los de procesos del sistema.
 - **Docker**: contenedores agrupados por proyecto de compose con CPU (de la máquina entera) y memoria. Clic en un contenedor abre su ficha: puertos, memoria contra su límite, historial de CPU y acciones `Logs`, `Shell`, `Restart`, `Stop`/`Start` y `Remove` (estas dos piden confirmación). Requiere `docker`.
 - **AI Usage**: cuota de Claude Code (`claude -p /usage`) y Antigravity (`agy -p /usage`), sin gastar tokens, cada 5 minutos. Requiere Node.js.

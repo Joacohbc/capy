@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -15,6 +15,8 @@ pub const MAX_GROUPS: usize = 40;
 pub const MAX_PORTS: usize = 64;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_PROBE_CACHE: usize = 256;
+/// PSS needs a page-table walk per process, so it is refreshed less often than CPU.
+const PSS_TTL: Duration = Duration::from_secs(30);
 
 /// Parents that start other programs on the user's behalf; their children are separate apps.
 const LAUNCHERS: &[&str] = &[
@@ -45,6 +47,12 @@ pub struct ProcGroup {
     /// Percent of one core, summed over the group (can exceed 100).
     pub cpu: f32,
     pub rss: u64,
+    /// Proportional memory (PSS): shared pages split among the processes that map them, so
+    /// groups add up to what the system really uses. Falls back to RSS for processes we may
+    /// not inspect.
+    pub mem: u64,
+    #[serde(skip)]
+    pub pids: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +89,7 @@ pub struct Sampler {
     last_idle: u64,
     last_ticks: HashMap<u32, u64>,
     probes: HashMap<(u16, Option<u32>), bool>,
+    pss: HashMap<u32, (Option<u64>, Instant)>,
 }
 
 impl Sampler {
@@ -101,7 +110,29 @@ impl Sampler {
         self.last_ticks = procs.iter().map(|p| (p.pid, p.ticks)).collect();
         self.last_total = total;
         self.last_idle = idle;
-        Snapshot { cores, cpu: cpu.clamp(0.0, 100.0), mem_total, mem_used, swap_total, swap_used, groups: group_processes(&procs, &deltas, page) }
+        let mut groups = group_processes(&procs, &deltas, page);
+        self.fill_pss(&mut groups, &procs, page);
+        Snapshot { cores, cpu: cpu.clamp(0.0, 100.0), mem_total, mem_used, swap_total, swap_used, groups }
+    }
+
+    /// Replaces each shown group's RSS-based `mem` with PSS, cached per pid for PSS_TTL.
+    fn fill_pss(&mut self, groups: &mut [ProcGroup], procs: &[ProcStat], page: u64) {
+        let live: HashMap<u32, u64> = procs.iter().map(|p| (p.pid, p.rss_pages * page)).collect();
+        self.pss.retain(|pid, _| live.contains_key(pid));
+        let now = Instant::now();
+        for g in groups.iter_mut() {
+            let mut total = 0;
+            for pid in &g.pids {
+                let fresh = self.pss.get(pid).filter(|(_, at)| now.duration_since(*at) < PSS_TTL).map(|(v, _)| *v);
+                let pss = fresh.unwrap_or_else(|| {
+                    let read = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok().and_then(|t| parse_pss(&t));
+                    self.pss.insert(*pid, (read, now));
+                    read
+                });
+                total += pss.unwrap_or_else(|| live.get(pid).copied().unwrap_or(0));
+            }
+            g.mem = total;
+        }
     }
 
     /// Listening TCP and bound UDP ports with their owning process; HTTP-ness is probed once
@@ -287,10 +318,12 @@ pub fn group_processes(procs: &[ProcStat], cpu: &HashMap<u32, f32>, page: u64) -
         }
         let root = group_root(p.pid, &by_pid);
         let name = app_label(&root);
-        let g = groups.entry(name.clone()).or_insert(ProcGroup { name, program: root, count: 0, cpu: 0.0, rss: 0 });
+        let g = groups.entry(name.clone()).or_insert(ProcGroup { name, program: root, count: 0, cpu: 0.0, rss: 0, mem: 0, pids: Vec::new() });
         g.count += 1;
         g.cpu += cpu.get(&p.pid).copied().unwrap_or(0.0);
         g.rss += p.rss_pages * page;
+        g.mem += p.rss_pages * page;
+        g.pids.push(p.pid);
     }
     let mut list: Vec<ProcGroup> = groups.into_values().collect();
     list.sort_by(|a, b| b.rss.cmp(&a.rss));
@@ -303,6 +336,11 @@ pub fn group_processes(procs: &[ProcStat], cpu: &HashMap<u32, f32>, page: u64) -
         }
     }
     top
+}
+
+/// `Pss:` line of /proc/<pid>/smaps_rollup, in bytes.
+pub fn parse_pss(text: &str) -> Option<u64> {
+    text.lines().find_map(|l| l.strip_prefix("Pss:")).and_then(|v| v.split_whitespace().next()).and_then(|kb| kb.parse::<u64>().ok()).map(|kb| kb * 1024)
 }
 
 #[derive(Debug, PartialEq)]
@@ -428,6 +466,23 @@ mod tests {
         assert_eq!((claude.count, claude.cpu, claude.rss), (2, 40.0, 75));
         assert!(groups.iter().all(|g| g.name != "zsh" && g.name != "systemd"));
         assert_eq!(groups[0].name, "Vivaldi", "sorted by memory");
+        assert_eq!(vivaldi.pids, vec![11, 12]);
+    }
+
+    #[test]
+    fn reads_pss_from_smaps_rollup() {
+        let text = "55d0-7ffd ---p 00000000 00:00 0 [rollup]\nRss:              213000 kB\nPss:              131072 kB\nPss_Anon:          55000 kB\n";
+        assert_eq!(parse_pss(text), Some(128 * 1024 * 1024));
+        assert_eq!(parse_pss("Rss: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn group_memory_uses_pss_of_this_process() {
+        let me = std::process::id();
+        let procs = vec![ProcStat { pid: me, ppid: 1, comm: "capy-test".into(), ticks: 0, rss_pages: 1 }];
+        let mut groups = group_processes(&procs, &HashMap::new(), 1);
+        Sampler::default().fill_pss(&mut groups, &procs, 1);
+        assert!(groups[0].mem > 1, "PSS read from /proc for our own pid");
     }
 
     #[test]
