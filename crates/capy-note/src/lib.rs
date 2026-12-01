@@ -1,4 +1,4 @@
-//! `.capynote` notes (SPEC §2.13): the archive format and its git history. Shared with the
+//! `.capynote` notes (.docs/notes.md): the archive format and its git history. Shared with the
 //! multimedia editor (D23), so it has no Tauri dependency.
 
 pub mod archive;

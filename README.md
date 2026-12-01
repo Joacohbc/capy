@@ -11,7 +11,8 @@
 Gestor de terminales para agentes + editor estilo VSCode para Linux. Liviano en RAM y CPU, extensible con plugins propios.
 
 - **Stack:** Tauri v2 · Svelte 5 · CodeMirror 6 · terminal emulada en Rust (`alacritty_terminal`) dibujada en canvas.
-- **Especificación y roadmap:** [`SPEC.md`](SPEC.md) (decisiones D1–D20, criterios de aceptación, slices S0–S13).
+- **Documentación técnica:** [`.docs/`](.docs/) (arquitectura y decisiones, modelo de dominio, notas, plugins, diseño y pruebas). Lo que capy toma de otros proyectos (Material Icon Theme, fuentes, código adaptado) está en [`.docs/third-party.md`](.docs/third-party.md).
+- **Agentes de IA:** [`AGENTS.md`](AGENTS.md).
 
 ## Estructura
 
@@ -19,9 +20,12 @@ Gestor de terminales para agentes + editor estilo VSCode para Linux. Liviano en 
 | --- | --- |
 | `app/src` | Interfaz Svelte |
 | `app/src-tauri` | Proceso UI (binario `capy`) |
-| `crates/` | Crates del núcleo (`capy-term`, `capy-proto`, `capyd`, `capy-core`) |
+| `crates/` | Crates del núcleo (`capy-term`, `capy-proto`, `capyd`, `capy-core`, `capy-note`) |
+| `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage) |
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas (`shot.sh`) bajo Xvfb |
-| `assets/` | Logo |
+| `assets/` | Logo, íconos de la app y fuentes |
+| `.docs/` | Documentación técnica |
+| `.agents/` | Skills y subagentes para agentes de IA (enlazados desde `.claude/`) |
 
 ## Instalación
 
@@ -131,7 +135,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 | `>` (`Ctrl+Shift+R`) | Ejecutar un alias de `aliases.json` o lo que escribas en una terminal nueva |
 | `/` o `~` | Archivos y rutas (llega con el editor) |
 
-`~/.config/capy/aliases.json` usa el mismo formato que `command-aliases.json` de my-herdr (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.
+`~/.config/capy/aliases.json` usa este formato (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.
 
 ## Explorador, iconos y temas
 
@@ -191,7 +195,7 @@ capy incluye las 5 variantes de [Monaspace](https://monaspace.githubnext.com) co
 
 Las fuentes también se eligen desde la paleta («Fuente: elegir fuente de la terminal / del editor / de la interfaz»), que lista las instaladas. Detrás de la fuente elegida siempre van FiraCode Nerd Font Mono (incluida) y las Nerd Font comunes (Symbols, JetBrainsMono, MesloLGS, Hack), así los íconos del prompt se ven aunque la fuente principal no los tenga.
 
-El tema de color solo pinta la terminal, el código, git y los diffs. La interfaz (paneles en tarjetas, tabs, sidebar y barra de estado) mantiene siempre la paleta neutra de capy (ver §2.12 del SPEC).
+El tema de color solo pinta la terminal, el código, git y los diffs. La interfaz (paneles en tarjetas, tabs, sidebar y barra de estado) mantiene siempre la paleta neutra de capy (ver [`.docs/design.md`](.docs/design.md)).
 
 La interfaz está en español e inglés. Con `ui.language` en `null` sigue el idioma del sistema (español si empieza con `es`, si no inglés). Cambiarlo en Ajustes → Apariencia → Idioma, o en el JSON, recarga la ventana; las terminales siguen abiertas. Los mensajes de error que vienen del backend (Rust) siguen en español.
 
@@ -257,7 +261,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 ## Notas (`.capynote`)
 
-Una nota es texto con formato, imágenes, tablas e historial en un solo archivo. El formato es el mismo zip que el `.hnote` de Herdr (§2.13 del SPEC).
+Una nota es texto con formato, imágenes, tablas e historial en un solo archivo. El formato es el mismo zip que el `.hnote` de Herdr ([`.docs/notes.md`](.docs/notes.md)).
 
 - **Crear:** «Nueva nota…» en el menú contextual de una carpeta del explorador crea el archivo ahí. «Nueva nota» en la paleta abre una nota sin guardar: vive solo en su carpeta temporal (sobrevive a reiniciar capy) y `Ctrl+S` pregunta dónde guardarla. No tiene atajo.
 - **Abrir un `.hnote`:** se abre igual. Al guardar se escribe un `.capynote` al lado; el `.hnote` no se modifica.

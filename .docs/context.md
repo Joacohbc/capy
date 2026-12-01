@@ -1,0 +1,62 @@
+# Glosario (lenguaje del dominio)
+
+Vocabulario propio de capy. Cada término tiene un único significado; el código usa el identificador de la columna «Código». Los detalles viven en el documento enlazado.
+
+## Espacio de trabajo
+
+| Término | Código | Definición |
+| --- | --- | --- |
+| Espacio | `space` (`newSpace`, `app/src/layout/workspace.js`) | Una carpeta raíz con sus pestañas. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Un espacio nunca queda vacío: si pierde su última pestaña recibe una terminal nueva. Ver [domain-model.md §1](domain-model.md#1-espacio-de-trabajo). |
+| Pestaña | `tab` | Un árbol de splits dentro de un espacio, con su panel enfocado, zoom y paneles flotantes. Una pestaña sin paneles desaparece. |
+| Árbol de splits | `tree` (`app/src/layout/model.js`) | `split { dir: row | column, ratio, a, b }` o `panel`. Las funciones son puras: devuelven un árbol nuevo. |
+| Panel | `panel { id, kind, state }` | La unidad del layout. Terminales, editores, diffs, visores, notas y ajustes son paneles iguales que se mezclan. Mover un panel conserva su `id` y su `state`. |
+| Tipo de panel | `kind` | `terminal`, `editor`, `diff`, `settings`, o un visor (`image`, `pdf`, `csv`, `markdown`, `note`) elegido por `viewerFor()` según la extensión. |
+| Auto-tiling | `autoDir()` | Un panel nuevo parte al enfocado por su lado más largo (`w >= h` → al lado; si no, abajo). |
+| Panel flotante | `floating` (`FLOAT_BOX`) | Panel sacado del layout y dibujado encima, con posición guardada en la pestaña. Si no quedan paneles fijos, los flotantes vuelven al layout. |
+| Modo Editor / Normal | `Ctrl+Shift+M` | Editor: explorador fijo. Normal: explorador ocultable. |
+
+## Terminales y agentes
+
+| Término | Código | Definición |
+| --- | --- | --- |
+| Daemon | `capyd` (`crates/capyd`) | Proceso que es dueño de las PTY y del estado de cada terminal. Sobrevive a la UI. Ver [daemon.md](daemon.md). |
+| Sesión | `SessionId`, `SessionInfo` (`capy-proto`) | Una terminal viva dentro de `capyd`. Un panel `terminal` guarda su `sessionId` para volver a engancharse. |
+| Frame | `take_frame` (`capy-term`), `DaemonMsg::Frame` | Bytes binarios con las filas modificadas de una terminal. La UI los reenvía al WebView sin decodificarlos. |
+| Versión de protocolo | `PROTOCOL_VERSION` | Número que la UI y el daemon comparan en el saludo. Si difiere, la UI no habla con ese daemon. |
+| Agente | `AgentSpec` | CLI de IA reconocido en el proceso en primer plano de una terminal (`claude`, `codex`, `agy`, `gemini`, `opencode`, `aider`, más los de `agents.json`). |
+| Estado del agente | `AgentState` | `Idle`, `Working`, `Waiting`, `Done`. Ver la máquina de estados en [domain-model.md §3](domain-model.md#3-estado-de-un-agente). |
+| Passthrough | `Ctrl+Alt+Shift+K` | Modo en que todas las teclas van a la terminal (vim o tmux anidados). |
+
+## Editor y archivos
+
+| Término | Código | Definición |
+| --- | --- | --- |
+| Versión esperada | `file_version`, `capy-core::fs` | `mtime + hash` del archivo al leerlo. Guardar solo escribe si no cambió; si cambió, el usuario elige sobrescribir, recargar o comparar. |
+| Hot exit | `backups` (`capy-core::backups`) | Respaldo de los buffers sin guardar en `~/.local/state/capy/backups/`, que vuelven marcados al reabrir. |
+| Hibernación | `HIBERNATE_AFTER_MS` (`app/src/editor/states.js`) | Un editor oculto más de 45 s **y sin cambios** libera su `EditorView`. Un editor con cambios nunca hiberna. |
+| Índice del espacio | `FileIndex` (`capy-core::index`) | Rutas del espacio para `Ctrl+P` (respeta `.gitignore`, máximo 200 000). |
+
+## Notas
+
+| Término | Código | Definición |
+| --- | --- | --- |
+| Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
+| `.hnote` | — | Nota de Herdr. Mismo zip v3: capy la abre y al guardar escribe un `.capynote` al lado, sin tocar el original. |
+| Bloque / Run / Chip | `doc.json` | Bloque: párrafo, título, lista, cita, código, tabla o divisor. Run: tramo de texto con formato. Chip: referencia a un adjunto (imagen, video o audio). |
+| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes, compatible con Herdr. v4: con video o audio; Herdr ya no la abre. |
+| Staging | `stage_dir` | Carpeta temporal de un panel de nota (`$XDG_STATE_HOME/capy/notes/<panelId>/`) con assets, repo git y borrador. Vive mientras exista el panel. |
+| Checkpoint | `history::checkpoint` | Commit en el repo git del staging tras 700 ms sin escribir o una acción estructural. Máximo 80. Viaja en `history.bundle`. |
+| Exportar prompt | `note_export_prompt` | Copia la nota como `prompt.md` con assets en `/tmp/capy-prompts/` para pasársela a un agente. |
+
+## Extensión y aspecto
+
+| Término | Código | Definición |
+| --- | --- | --- |
+| Plugin | `plugin.json` + `index.js` | Módulo ES de confianza con manifiesto y permisos aplicados en Rust. Solo aporta secciones del sidebar. Ver [plugins.md](plugins.md). |
+| Plugin incluido | `plugins/` → `include_dir!` | Plugin embebido en el binario y escrito en `$XDG_STATE_HOME/capy/plugins/` al arrancar. Uno del usuario con el mismo id lo reemplaza. |
+| Permiso | `exec:<programa>`, `system`, `terminal` | Capacidad que el manifiesto declara y Rust verifica en cada llamada. |
+| Tema de VS Code | `theme_load`, `vscode-theme.js` | JSON de tema importado. Solo pinta la terminal, el código, git y los diffs; nunca la interfaz. |
+| Token de diseño | `--bg-card`, `--accent`… (`app/src/theme.css`) | Variables CSS de la paleta neutra de capy. Ver [design.md](design.md). |
+| Clave de traducción | `t("Cerrar panel")` | El texto en español **es** la clave; `locales/en.js` lo traduce. Ver [i18n.md](i18n.md). |
+| Ícono de la app | `ui.appIcon` | Onsen (por defecto), Asoma (`peek`) o Yuzu. |
+| Lanzador web | `web_launch`, `WebLauncher.svelte` | Abre un link en un navegador Chromium instalado, con un perfil, como app o en sesión limpia. |

@@ -1,4 +1,4 @@
-//! Plugin host (SPEC §2.10): trusted ES-module plugins with a manifest whose permissions are
+//! Plugin host (.docs/plugins.md): trusted ES-module plugins with a manifest whose permissions are
 //! enforced here. Built-in plugins ship inside the binary and are written to the state dir so
 //! they can carry helper scripts; user plugins in ~/.config/capy/plugins override them by id.
 

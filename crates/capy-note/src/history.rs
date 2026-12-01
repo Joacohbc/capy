@@ -1,4 +1,4 @@
-//! Persistent checkpoints (SPEC §2.13): a git repo in the note's staging folder, shipped inside
+//! Persistent checkpoints (.docs/notes.md): a git repo in the note's staging folder, shipped inside
 //! the archive as `history.bundle`. `main` is the current position and `refs/capy/tip` the newest
 //! checkpoint, so jumping back keeps the way forward until the next edit.
 

@@ -1,0 +1,99 @@
+# Arquitectura
+
+## 1. Procesos
+
+```mermaid
+flowchart LR
+  subgraph UI["capy (proceso UI, app/src-tauri)"]
+    WV["WebView WebKitGTK: shell Svelte 5 (app/src)"]
+    CMD["Comandos Tauri (adaptadores finos)"]
+    CORE["capy-core / capy-note (sin Tauri)"]
+    DC["Cliente del daemon (daemon.rs)"]
+    PH["Host de plugins (plugins.rs + capy-plugin://)"]
+  end
+  subgraph D["capyd (daemon headless)"]
+    HUB["Hub: sesiones y suscriptores"]
+    TERM["capy-term: alacritty_terminal + codec de frames"]
+    AG["Detector de agentes (1 s)"]
+    PTY["PTY + procesos hijos"]
+  end
+  WV -- "invoke + Channel (frames binarios)" --> CMD
+  WV -- "import ES" --> PH
+  CMD --> CORE
+  CMD --> DC
+  DC -- "socket Unix 0600: capy-proto" --> HUB
+  HUB --> TERM
+  HUB --> AG
+  TERM --> PTY
+```
+
+- **`capyd`** es el único dueño de las PTY y del estado de las terminales. La UI puede cerrarse, colgarse o reiniciarse (por idioma o actualización) y las terminales siguen vivas. Protocolo y ciclo de vida en [daemon.md](daemon.md).
+- **La UI** lanza `capyd` si no responde (`setsid`, sin terminal de control) y se reconecta sola.
+- **El WebView** solo habla con Rust por comandos Tauri y canales. No toca el disco ni procesos de forma directa.
+
+## 2. Módulos
+
+| Ruta | Responsabilidad | Regla de dependencia |
+| --- | --- | --- |
+| `crates/capy-term` | Emulación (`alacritty_terminal`) y codificación de las filas modificadas en frames. Sin IO. | No depende de ningún otro crate de capy. |
+| `crates/capy-proto` | Mensajes `ClientMsg` / `DaemonMsg`, framing (`u32` LE + `postcard`), `PROTOCOL_VERSION`, ruta del socket. | Solo `serde` y `postcard`. |
+| `crates/capyd` | Binario del daemon: socket, `Hub`, sesiones, detección de agentes. Test de integración en `crates/capyd/tests/daemon.rs`. | `capy-term` + `capy-proto`. Nada de lógica de UI. |
+| `crates/capy-core` | Servicios de la UI sin Tauri: `fs`, `files`, `git`, `search`, `index`, `config`, `state`, `backups`, `theme`, `sysinfo`, `appicons`, `env`. | Sin Tauri: todo se testea con `cargo test`. |
+| `crates/capy-note` | Formato `.capynote` (zip) e historial git. Compartido con el editor multimedia (D23). | Sin Tauri. |
+| `app/src-tauri` | Binario `capy`: `#[tauri::command]` finos sobre `capy-core`, `capy-note` y el cliente del daemon; host de plugins; actualizaciones; foco; lanzador web. | Adaptador: la lógica testeable va a un crate. |
+| `app/src` | Shell Svelte 5. Módulos puros (`model.js`, `workspace.js`, `keymap.js`, `doc.js`…) con sus tests Vitest al lado, y componentes `.svelte` que los usan. | Lógica pura fuera de los `.svelte`. |
+| `plugins/` | Plugins incluidos (`system-monitor`, `ports-monitor`, `docker-monitor`, `ai-usage`), embebidos con `include_dir!`. | Solo la API `capy` ([plugins.md](plugins.md)). |
+| `bench/` | Puertas de rendimiento y capturas en Xvfb. | — |
+
+## 3. Persistencia y configuración
+
+| Qué | Dónde | Cómo |
+| --- | --- | --- |
+| Configuración del usuario | `$XDG_CONFIG_HOME/capy/` (`~/.config/capy/`): `settings.json`, `keys.json`, `aliases.json`, `agents.json`, `themes/`, `plugins/` | `ConfigStore` vigila la carpeta y emite `config-changed`; la UI recarga en caliente. `settings.json` acepta comentarios. |
+| Estado de la UI | `$XDG_STATE_HOME/capy/` (`~/.local/state/capy/`): `workspace.json`, `palette.json`, `ui.json` | `StateStore`: escritura atómica (tmp + `rename`). Un JSON corrupto se renombra a `.json.bak` y se arranca limpio. La UI guarda el workspace con debounce de 400 ms. |
+| Buffers sin guardar | `$XDG_STATE_HOME/capy/backups/` | Máximo 50 archivos y 20 MB; se descartan los más viejos. Se borran al guardar o descartar. |
+| Staging de notas | `$XDG_STATE_HOME/capy/notes/<panelId>/` | Ver [notes.md §3](notes.md#3-staging-e-historial). |
+| Plugins incluidos | `$XDG_STATE_HOME/capy/plugins/` | Reescritos desde el binario en cada arranque. |
+| Sockets | `$XDG_RUNTIME_DIR/capy/` (`capyd.sock`, `ui.sock`, `capyd.lock`, `capyd.pid`) | Carpeta `0700`, socket `0600`. Sin `XDG_RUNTIME_DIR`: `/tmp/capy-<uid>/`. |
+
+## 4. Mecanismos transversales
+
+- **Eventos del backend al WebView:** `config-changed`, `fs-changed` (explorador), `file-changed` (archivos abiertos), `git-changed` (repo del espacio). Los watchers tienen tope de carpetas (`fs::MAX_WATCHED_DIRS` = 256, `git::MAX_WATCHED_DIRS` = 1024).
+- **Frames de terminal:** `capyd` produce bytes con `capy-term`; la UI los pasa al WebView como `ArrayBuffer` por un `Channel` sin decodificarlos; `app/src/terminal/renderer.js` los dibuja en canvas.
+- **Escritura de archivos del usuario:** siempre con versión esperada ([domain-model.md §2](domain-model.md#2-buffer-del-editor)).
+- **Herramientas externas por CLI:** `git` (`--porcelain=v2 -z`), `gh`, `docker`, `curl` (actualizaciones), `code`. Nunca por una shell: siempre `argv`.
+- **Idioma:** español como clave de traducción ([i18n.md](i18n.md)).
+- **WebKit:** `platform::configure_webkit()` pone `WEBKIT_DISABLE_COMPOSITING_MODE=1` salvo con `CAPY_GPU_COMPOSITING=1` (D17).
+- **Una sola instancia enfocable:** la primera ventana escucha en `ui.sock`; `capy --focus` le pide traerse al frente (en X11 con `_NET_ACTIVE_WINDOW`).
+
+## 5. Decisiones (D1–Dn)
+
+| # | Decisión | Por qué |
+| --- | --- | --- |
+| D1 | **Tauri v2 + Svelte 5 + CodeMirror 6** | Validado con un prototipo: ~231 MB, terminal fluida y velocidad de desarrollo web. Electron se descartó por RAM. |
+| D2 | **Terminal emulada en Rust** (`alacritty_terminal`) dibujada en canvas | Reduce el IPC ~97× frente a mandar los bytes crudos; sin parser JS; el historial vive en Rust. xterm.js se descartó. |
+| D3 | **Daemon `capyd` separado**, dueño de las PTY | Las terminales y los agentes sobreviven a la UI; se puede reiniciar la UI para liberar RAM. |
+| D4 | La v1 es **solo local**; el protocolo ya sirve sobre un túnel SSH | Alcance acotado sin cerrar el modo remoto. |
+| D5 | **Plugins de confianza** (solo propios): módulos ES con manifiesto y permisos aplicados en Rust | Rápido de construir; aislar cada plugin no compensa mientras no haya plugins de terceros. |
+| D6 | **Layout Espacio → Pestaña → árbol de splits → Panel** (como Herdr) | Terminales, editores y visores son paneles iguales que se mezclan. |
+| D7 | **Auto-tiling por el lado más largo** | `Alt+Enter` siempre divide bien. |
+| D8 | **Atajos: Super = sistema, Alt = paneles, Ctrl = pestañas y app**, por tecla física | Respeta Cinnamon (`Alt+1..5`, `Ctrl+Alt+flechas`, `Super+*`) y la shell; igual en teclado US o ES. |
+| D9 | **Editor sin LSP** en la v1 | Un LSP pesa cientos de MB. |
+| D10 | **Agentes: estado + notificaciones**, detectados en el daemon | Sin acoplarse a los hooks de cada CLI. |
+| D11 | **Git por el CLI de `git`** (`--porcelain=v2 -z`), no libgit2 | Respeta la config, los hooks y las credenciales del usuario. |
+| D12 | **Paleta con 4 modos** como núcleo de la navegación | Pedido explícito. |
+| D13 | **Restaurar todo**, con backup de los buffers sin guardar | Igual que el *hot exit* de VS Code. |
+| D14 | **Material Icon Theme** desde el paquete npm `material-icon-theme` | Mismo mapeo que VS Code; los SVG se cargan bajo demanda ([third-party.md](third-party.md)). |
+| D15 | **Temas importados de VS Code** (JSON) | Reutiliza el ecosistema de temas. Desde D26 solo pintan terminal, código, git y diffs. |
+| D16 | **Config en JSON** dentro de `~/.config/capy/` con recarga en caliente | Versionable en git y editable a mano. |
+| D17 | **Compositing de WebKit desactivado por defecto** | Medido: −100 MB con NVIDIA y sin pérdida para esta UI. `CAPY_GPU_COMPOSITING=1` lo reactiva. |
+| D18 | **Búsqueda con las librerías de ripgrep** (`grep-searcher`, `ignore`) y archivos difusos con `nucleo-matcher` | Sin depender de `rg` ni `fd` instalados; con streaming y cancelación. |
+| D19 | **Una sola ventana** por instancia | Simplifica la restauración y el estado. |
+| D20 | Nombre **`capy`**, daemon **`capyd`**, logo de capibara en SVG | Elegido por el usuario. |
+| D21 | **Notas como panel nativo** `note`, no como plugin | La API de plugins solo ofrece secciones de sidebar; una nota necesita un panel, I/O binario, portapapeles de imágenes y teclado de editor. Ampliar la API para un solo caso no compensa. |
+| D22 | Extensión **`.capynote`**, el mismo zip v3 que `.hnote` | Nombre propio con contenido compatible: las notas de Herdr se abren sin convertir. |
+| D23 | El formato vive en el crate **`capy-note`** | Lo comparten capy y el editor multimedia; el v4 se define una sola vez. |
+| D24 | Video y audio en un **formato v4 común** con el editor multimedia | Una sola nota con texto, imágenes y medios. |
+| D25 | **Interfaz en español e inglés**, con el texto en español como clave | No hay que inventar claves y el código se lee como la UI. El idioma se fija al arrancar y cambiarlo recarga la ventana; las terminales sobreviven porque viven en `capyd`. |
+| D26 | **Estilo visual propio**: paleta neutra, tarjetas flotantes y fuentes incluidas; el tema de VS Code no toca la interfaz | Aspecto curvo y minimalista (referencia: Herdr), igual en cualquier equipo ([design.md](design.md)). |
+| D27 | **Auto-actualización solo de binarios de CI** (`CAPY_RELEASE` en compilación) | Un `cargo build` local nunca se reemplaza a sí mismo ([releases.md](releases.md)). |

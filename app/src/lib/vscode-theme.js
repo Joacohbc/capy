@@ -4,7 +4,7 @@ const ANSI = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "Whi
 
 /**
  * First defined VS Code color key wins for each capy variable.
- * Only code-facing colors come from the theme; the chrome keeps capy's neutral palette (SPEC §2.12),
+ * Only code-facing colors come from the theme; the chrome keeps capy's neutral palette (.docs/design.md),
  * and the terminal background follows the card so panels look the same with any theme.
  */
 const MAPPING = {

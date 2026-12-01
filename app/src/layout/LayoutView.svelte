@@ -54,7 +54,7 @@
     // A keyed panel being removed can re-render once against the new tree.
     if (!box) return "display:none";
     if (floating) return `left:${pct(box.x)};top:${pct(box.y)};width:${pct(box.w)};height:${pct(box.h)}`;
-    // Each card is inset by half a gap, so neighbours end up one gap apart (SPEC §2.12).
+    // Each card is inset by half a gap, so neighbours end up one gap apart (.docs/design.md).
     return `left:calc(${pct(box.x)} + var(--gap) / 2);top:calc(${pct(box.y)} + var(--gap) / 2);width:calc(${pct(box.w)} - var(--gap));height:calc(${pct(box.h)} - var(--gap))`;
   }
 

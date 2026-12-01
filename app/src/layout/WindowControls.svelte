@@ -1,5 +1,5 @@
 <script>
-  // Own minimize/maximize/close: the window runs undecorated so the header can host the tabs (SPEC §2.12).
+  // Own minimize/maximize/close: the window runs undecorated so the header can host the tabs (.docs/design.md).
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "../lib/Icon.svelte";

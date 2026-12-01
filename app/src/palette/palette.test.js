@@ -31,7 +31,7 @@ describe("modes", () => {
     expect(touch(["x", "y"], "y", 2)).toEqual(["y", "x"]);
   });
 
-  it("parses my-herdr aliases and builds run entries", () => {
+  it("parses command aliases and builds run entries", () => {
     const aliases = parseAliases({ aliases: [{ name: "htop", command: "htop", place: "tab", keepOpen: false }, { name: "bad" }] });
     expect(aliases).toEqual([{ name: "htop", command: "htop", description: "", place: "tab", keepOpen: false }]);
     const { entries, typed } = runEntries(aliases, ["htop", "make"], "cargo test");

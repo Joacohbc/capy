@@ -1,4 +1,4 @@
-//! The `.capynote` zip (SPEC §2.13): `note.md`, `doc.json`, `meta.json`, `history.bundle` and
+//! The `.capynote` zip (.docs/notes.md): `note.md`, `doc.json`, `meta.json`, `history.bundle` and
 //! `assets/NN-name.ext`. Same layout as Herdr's `.hnote`, so both open each other's files.
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_AUDIO_BYTES: u64 = 20 * 1024 * 1024;
 
 pub const IMAGE_EXTS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"];
-/// Video and audio make a note format version 4 (SPEC §2.14); Herdr only reads images.
+/// Video and audio make a note format version 4 (.docs/notes.md); Herdr only reads images.
 pub const VIDEO_EXTS: [&str; 5] = ["mp4", "webm", "mov", "m4v", "ogv"];
 pub const AUDIO_EXTS: [&str; 8] = ["mp3", "ogg", "oga", "opus", "wav", "m4a", "flac", "aac"];
 

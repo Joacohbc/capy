@@ -1,0 +1,56 @@
+# Entorno de desarrollo
+
+## 1. Regla base
+
+**Nada se instala en el host y no se llama a `docker` directo.** Todo se compila y prueba en un devcontainer manejado con `devcontainer-cli`. El repo se monta en `/workspaces/capy` dentro del contenedor (no en la ruta del host). `devcontainer.config.json` y `.dc_*/` son locales y están en `.gitignore`.
+
+## 2. Contenedor
+
+```bash
+# Crear (una vez): Rust, Node, pnpm, C/C++ y las librerías de Tauri/WebKitGTK + Xvfb
+devcontainer-cli agent create --modules rust,nodejs,pnpm,c-cpp --script .devcontainer-scripts/tauri-deps.sh:build
+```
+
+`.devcontainer-scripts/tauri-deps.sh` instala `libwebkit2gtk-4.1-dev`, GTK, `librsvg2-bin` (`rsvg-convert` para los íconos), Xvfb, `xdotool` y utilidades de X11 para el bench.
+
+Todos los comandos se corren así:
+
+```bash
+devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && <comando>'
+```
+
+## 3. Compilar
+
+| Paso | Comando | Notas |
+| --- | --- | --- |
+| Dependencias del frontend | `cd app && pnpm install` | — |
+| Frontend | `cd app && pnpm build` | `prebuild` corre `scripts/icons.mjs` (regenera `app/public/icons/`). Deja `app/dist`. |
+| Binarios | `cargo build --release` | **Siempre después de `pnpm build`**: Tauri embebe `app/dist` y `include_dir!` embebe `plugins/`. |
+| Tests | `cd app && pnpm test` y `cargo test --workspace` | Ver [testing.md](testing.md). |
+| Bench | `bench/bench.sh` | Bajo Xvfb, en release. |
+
+Los binarios quedan en `target/release/capy` y `target/release/capyd`. `capy` corre en el host si tiene `libwebkit2gtk-4.1` (Linux Mint 22 / Ubuntu 24.04 ya la traen).
+
+## 4. Probar en el host
+
+- Relanzar la UI está permitido: `pkill -x capy` y volver a abrir `target/release/capy`. **Nunca** `pkill -f` con rutas (mataría otros procesos).
+- **Nunca matar ni reiniciar `capyd` sin preguntar:** cierra todas las terminales y agentes del usuario. Si un cambio de protocolo lo exige, pedirlo explícitamente.
+- Un build local nunca se auto-actualiza (no tiene `CAPY_RELEASE`).
+
+## 5. Variables de entorno
+
+| Variable | Efecto |
+| --- | --- |
+| `CAPY_GPU_COMPOSITING=1` | Reactiva el compositing de WebKit (por defecto se pone `WEBKIT_DISABLE_COMPOSITING_MODE=1`, D17) |
+| `CAPY_BENCH` y `CAPY_BENCH_*` | Marcas y escenarios del bench ([testing.md §3](testing.md#3-puertas-de-rendimiento)) |
+| `CAPY_RELEASE` | Solo en compilación, lo pone CI: habilita la auto-actualización |
+| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` | Ubicación de config, estado y sockets ([architecture.md §3](architecture.md#3-persistencia-y-configuración)) |
+
+## 6. Problemas comunes
+
+| Síntoma | Causa y solución |
+| --- | --- |
+| La UI dice que el protocolo no coincide | Quedó corriendo un `capyd` de otra versión. Pedir al usuario permiso para cerrarlo (cierra sus terminales). |
+| Un plugin no refleja el cambio | El binario se compiló antes de `pnpm build` o con un archivo de `plugins/` viejo. Recompilar en orden. |
+| Faltan íconos de archivos | `app/public/icons/` se genera: correr `pnpm build` (o `pnpm icons`). |
+| Ventana en blanco o CPU alta con NVIDIA | Revisar que no esté `CAPY_GPU_COMPOSITING=1`. |

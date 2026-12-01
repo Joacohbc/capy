@@ -1,0 +1,64 @@
+# Diseño visual
+
+Aspecto curvo y minimalista (referencia: Herdr), no el de VS Code (D26). Los tokens viven en `app/src/theme.css`; **los componentes usan siempre tokens, nunca colores sueltos.**
+
+## 1. Principios
+
+- **Tarjetas flotantes:** cada panel es una tarjeta sobre un fondo más oscuro, con gap de 6 px, radio de 8 px y sin líneas divisorias.
+- **Paleta neutra:** grises sin tinte y un solo acento azul suave. El tema de VS Code importado colorea solo la terminal, el código, git y los diffs; **nunca la interfaz** (variables `--term-*` y resaltado de CodeMirror, vía `app/src/lib/vscode-theme.js`). Un tema claro cambia la interfaz con `:root[data-light="1"]`.
+- **Densidad aireada:** filas de 28 px; encabezados de sección pequeños y tenues.
+- **Foco:** la tarjeta con foco tiene un borde claro tenue de 1 px; las inactivas, uno casi invisible.
+- **Animaciones sutiles (120 ms):** solo hover, foco y abrir o cerrar secciones. Nada en bucle, cero CPU en reposo, y se respeta `prefers-reduced-motion`.
+- **Números** con `font-variant-numeric: tabular-nums`.
+
+## 2. Fuentes
+
+Incluidas en la app (`assets/fonts/`, woff2 Regular y Bold; licencias en [third-party.md §2](third-party.md#2-recursos-incluidos-en-el-repo)). Si el sistema ya tiene una, se usa con `local()`, y solo se descargan las que se usan.
+
+| Uso | Token | Fuente por defecto | Respaldo |
+| --- | --- | --- | --- |
+| Interfaz | `--font-ui` | MonaspiceXe (Xenon) | Inter Variable, `system-ui` |
+| Terminal | `--font-mono` | MonaspiceRn (Radon) | FiraCode Nerd Font Mono y Nerd Fonts comunes |
+| Editor | `--font-editor` | MonaspiceKr (Krypton) | FiraCode Nerd Font Mono |
+
+Detrás de la fuente elegida siempre van las Nerd Font de respaldo (`NERD_FALLBACK` en `app/src/lib/settings.js`) para que los íconos del prompt se vean.
+
+## 3. Tokens (modo oscuro)
+
+| Token | Valor | Uso |
+| --- | --- | --- |
+| `--bg-app` | `#111113` | Fondo detrás de las tarjetas y barra de espacios |
+| `--bg-card` | `#18181b` | Tarjetas (explorador, terminal, editor, git) |
+| `--bg-raised` | `#202024` | Inputs, menús, paleta, tooltips |
+| `--bg-hover` | `#ffffff0d` | Hover de filas y botones |
+| `--bg-selected` | `#ffffff14` | Fila o espacio seleccionado, pestaña activa |
+| `--line` | `#ffffff0f` | Borde de tarjetas inactivas y separadores internos |
+| `--line-focus` | `#ffffff38` | Borde de la tarjeta con foco |
+| `--fg` / `--fg-muted` / `--fg-faint` | `#e4e4e7` / `#8b8b93` / `#5c5c63` | Texto principal / secundario y encabezados / metadatos y barra de estado |
+| `--accent` | `#7aa2f7` | Foco de inputs, selección activa, botón activo, progreso |
+| `--danger` / `--warning` / `--success` | `#ef6b73` / `#e8b964` / `#7fc787` | Estados, con la saturación baja para no competir con el acento |
+| `--radius-card` / `--radius-ctl` / `--radius-chip` | `8px` / `6px` / `4px` | Tarjetas / botones, pestañas e inputs / chips y tags |
+| `--gap` | `6px` | Separación entre tarjetas y con el borde de la ventana |
+| `--row-h` | `28px` | Filas de listas |
+| `--ease` | `120ms ease-out` | Transiciones |
+| `--shadow-pop` | `0 8px 24px #0006` | Menús, paleta y tooltips |
+
+Los nombres viejos (`--bg`, `--bg-panel`, `--border`…) son alias de estos tokens; el código nuevo usa los nombres de la tabla.
+
+## 4. Componentes
+
+- **Pestañas:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`); las inactivas son solo texto `--fg-muted`. Llevan el ícono del programa o agente y cierran con × al hacer hover.
+- **Botones del header:** ghost con ícono y texto; el activo usa `--bg-selected` y texto `--fg`.
+- **Controles de ventana propios:** `decorations: false` en Tauri; minimizar, maximizar y cerrar a la derecha del header. La zona vacía arrastra la ventana (`data-tauri-drag-region`) y el doble clic maximiza.
+- **Header de un panel angosto:** por debajo de ~340 px los botones pasan a un menú «⋯». En visores y notas se pliega por pasos hasta que entre en una línea.
+- **Barra de espacios:** fondo `--bg-app`; el seleccionado es un bloque `--bg-selected` con radio de 6 px. Encabezados en sans de 11 px y 600, `--fg-muted`.
+- **Barra de estado:** 24 px, sobre `--bg-app`, sans de 11 px `--fg-faint`: máquina · rama · agentes a la izquierda, pista de comandos a la derecha.
+- **Inputs, menús, paleta y tooltips:** `--bg-raised`, `--radius-ctl`, `--shadow-pop`, y foco con anillo `--accent` de 1 px.
+- **Confirmaciones destructivas:** en rojo (`--danger`) y cancelables con `Esc` (`app/src/lib/Confirm.svelte`).
+- **ui-kit de plugins:** `app/src/plugins/kit.css` usa los mismos tokens; barras de progreso de 3 px con extremos redondeados.
+
+## 5. Íconos
+
+- Archivos y carpetas: **Material Icon Theme** con el mismo mapeo que VS Code ([third-party.md §1](third-party.md#1-material-icon-theme)). Componente `app/src/lib/Icon.svelte`, resolución en `app/src/icons/`.
+- Íconos propios (marcas que el tema no tiene): `app/public/icons/antigravity.svg` y `capynote.svg`.
+- Ícono de la app: Onsen, Asoma (`peek`) y Yuzu en `assets/app-icons/*.svg`, con PNG 32/128/256/512 en `app/src-tauri/icons/app/` generados con `rsvg-convert`. Dentro de la interfaz el logo es solo la cabeza, que se lee mejor a 18 px.

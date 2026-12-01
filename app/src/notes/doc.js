@@ -1,4 +1,4 @@
-// Document model of a .capynote (SPEC §2.13), copied from Herdr's rich-notes so both write the same
+// Document model of a .capynote (.docs/notes.md), copied from Herdr's rich-notes so both write the same
 // doc.json v3 and note.md. Changes: unknown block fields survive (kept in `extra`) for format v4.
 
 export const MAX_BLOCKS = 80;
@@ -9,7 +9,7 @@ export const MAX_TEXT_CHARS = 200_000;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
 export const ALLOWED_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"]);
-// capy addition: video and audio chips (format v4, SPEC §2.14). Notes without them stay v3 for Herdr.
+// capy addition: video and audio chips (format v4, .docs/notes.md). Notes without them stay v3 for Herdr.
 export const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
 export const AUDIO_EXTS = new Set(["mp3", "ogg", "oga", "opus", "wav", "m4a", "flac", "aac"]);
 export const ALLOWED_MEDIA_EXTS = new Set([...ALLOWED_IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);

@@ -1,5 +1,5 @@
 <script>
-  // .capynote editor (SPEC §2.13): a contenteditable with one element per block. The DOM is the
+  // .capynote editor (.docs/notes.md): a contenteditable with one element per block. The DOM is the
   // live state; doc.json is produced from it for saving, drafts and history checkpoints.
   import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -1566,7 +1566,7 @@
   .sp { margin-left: 0.35em; }
   :global(.viewer header) .act { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   /* Narrow panel: the title takes its own row, the formatting row scrolls, and the header keeps
-     icons only, so nothing wraps (SPEC §2.12). */
+     icons only, so nothing wraps (.docs/design.md). */
   @container pane (max-width: 620px) {
     .toolbar { flex-direction: column; align-items: stretch; gap: 4px; }
     .toolbar .title { flex: none; width: 100%; }

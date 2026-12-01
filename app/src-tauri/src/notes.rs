@@ -1,4 +1,4 @@
-//! Tauri side of `.capynote` notes (SPEC §2.13). Each note panel owns a staging folder named
+//! Tauri side of `.capynote` notes (.docs/notes.md). Each note panel owns a staging folder named
 //! after its panel id; images travel by path (`file_bytes`) or raw bodies, never as JSON.
 
 use capy_note::archive::{self, Contents, Payload, PayloadAsset};

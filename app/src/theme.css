@@ -1,4 +1,4 @@
-/* Bundled fonts (SPEC §2.12): Monaspace with the Nerd Font patch, plus FiraCode as a fallback. local() wins when installed. */
+/* Bundled fonts (.docs/design.md): Monaspace with the Nerd Font patch, plus FiraCode as a fallback. local() wins when installed. */
 @font-face { font-family: "FiraCode Nerd Font Mono"; src: local("FiraCode Nerd Font Mono"), local("FiraCodeNerdFontMono-Regular"), url("../../assets/fonts/FiraCodeNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
 @font-face { font-family: "FiraCode Nerd Font Mono"; src: local("FiraCode Nerd Font Mono Bold"), local("FiraCodeNerdFontMono-Bold"), url("../../assets/fonts/FiraCodeNerdFontMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
 @font-face { font-family: "MonaspiceAr Nerd Font Mono"; src: local("MonaspiceAr Nerd Font Mono"), local("MonaspiceArNerdFontMono-Regular"), url("../../assets/fonts/MonaspiceArNerdFontMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
@@ -18,7 +18,7 @@
   --font-editor: "MonaspiceKr Nerd Font Mono", "FiraCode Nerd Font Mono", "Symbols Nerd Font Mono", monospace;
   --font-size-ui: 13px;
 
-  /* Herdr-like chrome (SPEC §2.12). The VS Code theme never touches these. */
+  /* Herdr-like chrome (.docs/design.md). The VS Code theme never touches these. */
   --bg-app: #111113;
   --bg-card: #18181b;
   --bg-raised: #202024;

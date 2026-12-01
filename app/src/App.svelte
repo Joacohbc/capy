@@ -82,7 +82,7 @@
   let themeLabel = $state(null);
   let tokenColors = $state([]);
   let dirtyPanels = $state({});
-  /** Self-update (SPEC §2.15): null, { state: "available" | "installing" | "ready", version, protocolChanged }. */
+  /** Self-update (.docs/releases.md): null, { state: "available" | "installing" | "ready", version, protocolChanged }. */
   let update = $state(null);
   let appliedIcon;
   const UPDATE_FIRST_CHECK_MS = 15_000;

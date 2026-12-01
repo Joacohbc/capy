@@ -1,4 +1,4 @@
-// Plugin host (SPEC §2.10): loads trusted ES-module plugins and gives each one a `capy` API.
+// Plugin host (.docs/plugins.md): loads trusted ES-module plugins and gives each one a `capy` API.
 // Sections mount only while visible, and their timers stop when unmounted or the window hides.
 import { invoke } from "@tauri-apps/api/core";
 import * as kit from "./kit.js";

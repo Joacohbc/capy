@@ -1,4 +1,4 @@
-//! Self-update from the GitHub releases (SPEC §2.15). Only release builds made by CI
+//! Self-update from the GitHub releases (.docs/releases.md). Only release builds made by CI
 //! (`CAPY_RELEASE` set at compile time) update themselves; a local `cargo build` never replaces
 //! its own binary. Downloads go through `curl`, the archive is checked with `sha256sum` and the
 //! binaries are replaced by rename, so the running capy and capyd keep their old files until they

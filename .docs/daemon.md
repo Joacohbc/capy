@@ -1,0 +1,65 @@
+# Daemon `capyd` y protocolo `capy-proto`
+
+`capyd` es el dueño único de las PTY y del estado de las terminales ([architecture.md D3](architecture.md#5-decisiones-d1dn)). Es mínimo a propósito: sin lógica de UI, para que un cambio de la interfaz no obligue a reiniciarlo ni a cerrar las terminales.
+
+## 1. Ciclo de vida
+
+- **Arranque:** la UI (`app/src-tauri/src/daemon.rs`) lo lanza con `setsid` si el socket no responde. Flags: `--socket <ruta>`, `--scrollback <líneas>` (10 000 por defecto), `--idle-exit-secs <s>` (60 por defecto) y `--protocol-version` (imprime `PROTOCOL_VERSION` y sale; lo usa el actualizador).
+- **Exclusión:** `flock` sobre `capyd.lock`. Si otro daemon tiene el lock o el socket ya responde, el nuevo sale sin hacer nada.
+- **Socket:** carpeta `0700`, socket `0600`, y cada conexión se verifica con `SO_PEERCRED` (mismo uid). Ver [security.md §1](security.md#1-socket-del-daemon).
+- **Apagado:** sale solo tras 60 s sin sesiones ni clientes (`Hub::is_idle_for`).
+- **Reconexión:** si el socket se cae, el cliente reintenta en segundo plano, reenvía la lista de agentes (`SetAgents`) y emite `reconnected` al WebView.
+- **Aislamiento de fallos:** cada sesión corre su bucle de lectura dentro de `catch_unwind`; un panic cierra solo esa sesión.
+- **Entorno de las shells:** se quitan las variables que marcan a un agente padre (`CLAUDECODE`, `AI_AGENT`, `CLAUDE_CODE_*`, `CLAUDE_PID`…; `is_inherited_agent_marker`) para que un agente lanzado dentro de capy no herede el contexto de otro.
+
+**Nunca** matar ni reiniciar `capyd` sin pedirlo al usuario: cierra todas sus terminales y agentes.
+
+## 2. Framing y versionado
+
+- Cada mensaje: longitud `u32` little-endian + payload `postcard`. Tope: `MAX_MESSAGE_BYTES` = 16 MB.
+- **Saludo:** el cliente manda `Hello { version, client }`. Si `version == PROTOCOL_VERSION`, el daemon responde `Welcome { version, daemon_version }`; si no, responde `Error` con `protocol mismatch` y cierra.
+- **Mensaje desconocido** (bien enmarcado pero que no decodifica, de un par más nuevo): el daemon responde `Error { req: None, "unsupported message" }` y la conexión sigue (`is_decode_error`).
+- **`PROTOCOL_VERSION` (hoy `3`) se incrementa en todo cambio incompatible:** agregar, quitar o reordenar variantes o campos de `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` o `AgentSpec` cambia la codificación de `postcard`. Consecuencias de subirla:
+  - La UI nueva no habla con el daemon viejo; el usuario tiene que cerrarlo (y pierde las terminales).
+  - El actualizador detecta el cambio con `capyd --protocol-version` y pide confirmación antes de reiniciar ([releases.md §3](releases.md#3-auto-actualización)).
+  - El README avisa del cambio en la sección de agentes.
+
+## 3. Mensajes
+
+**Cliente → daemon (`ClientMsg`)**
+
+| Mensaje | Respuesta | Uso |
+| --- | --- | --- |
+| `Hello { version, client }` | `Welcome` | Saludo obligatorio. |
+| `Spawn { req, spec }` | `Spawned { req, info }` | Nueva sesión. `argv` vacío = shell de login. |
+| `Attach { req, id }` | `Attached { req, info }` | Suscribirse a una sesión existente (al restaurar). |
+| `Detach { id }` | — | Dejar de recibir eventos de la sesión. |
+| `Input { id, bytes }` | — | Teclas o texto pegado. |
+| `Resize { id, cols, rows }` | — | Cambio de tamaño de la PTY y del emulador. |
+| `Scroll { id, lines }` | — | Mover el historial. |
+| `Frame { req, id, full }` | `Frame { req, id, bytes }` | Pedir las filas modificadas (o todas). |
+| `SelectStart` / `SelectUpdate` / `SelectClear` | — | Selección en el emulador (`Simple`, `Word`, `Line`). |
+| `SelectionText { req, id }` | `SelectionText { req, text }` | Texto seleccionado para copiar. |
+| `List { req }` | `Sessions { req, sessions }` | Sesiones vivas. |
+| `Kill { id }` | `Exited` | Cerrar la sesión. |
+| `Cwd { req, id }` | `Cwd { req, path }` | Carpeta actual de la shell. |
+| `SetAgents { agents }` | — | Reemplaza los agentes que se detectan (desde `agents.json`). |
+
+**Daemon → cliente (eventos push)**
+
+| Evento | Significado |
+| --- | --- |
+| `Dirty { id }` | Hay salida nueva. Se manda uno por lote: hasta que el cliente pide el frame no se manda otro (`claim_notification`). |
+| `Exited { id, code }` | El proceso terminó. |
+| `Title { id, title }` | Cambio de título (OSC 0/2). |
+| `Bell { id }` | Campana. |
+| `Agent { id, agent, state }` | Cambio de agente o de estado ([domain-model.md §3](domain-model.md#3-estado-de-un-agente)). |
+| `Error { req, message }` | Error de una petición (`req`) o del protocolo (`None`). |
+
+## 4. Frames
+
+`capy-term::Terminal::take_frame(full)` produce un encabezado de 20 bytes (modos: cursor visible, cursor de aplicación, bracketed paste, pantalla alternativa, mouse, SGR mouse, keypad, eventos de foco) y las filas modificadas con colores y estilos (negrita, itálica, subrayado, tachado, seleccionado). La UI reenvía esos bytes como `ArrayBuffer` al WebView y `app/src/terminal/frame.js` los decodifica. El formato es interno entre `capy-term` y `frame.js`: cambiarlo exige cambiar ambos y sus tests en el mismo commit.
+
+## 5. Detección de agentes
+
+Cada `TICK` (1 s), solo para sesiones vivas: grupo de procesos en primer plano de la PTY → `/proc/<pgid>/comm` y los basenames de los primeros 3 argumentos (sin `.js`/`.mjs`, así `node …/gemini` se reconoce) → se compara con `AgentSpec.matches`. Agentes por defecto en `crates/capyd/src/agents.rs::default_agents()`; `agents.json` los amplía o desactiva. La lógica de estado es pura (`Tracker`) y tiene tests en el mismo archivo.
