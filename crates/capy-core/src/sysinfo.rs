@@ -74,6 +74,8 @@ pub struct Port {
     pub proto: &'static str,
     /// "local" (loopback only), "any" (all interfaces) or "ip" (one specific address).
     pub bind: &'static str,
+    /// Bound address as text ("127.0.0.1", "0.0.0.0", "172.17.0.1", "::"), shown when `bind` is "ip".
+    pub addr: String,
     /// None when the socket belongs to a process we may not inspect (root/system services).
     pub pid: Option<u32>,
     pub name: String,
@@ -151,12 +153,12 @@ impl Sampler {
         let owners = socket_owners(&listening.iter().map(|l| l.inode).collect::<Vec<_>>());
         let procs: HashMap<u32, ProcStat> = read_procs().into_iter().map(|p| (p.pid, p)).collect();
         let mut out = Vec::new();
-        for Listening { port, proto, bind, inode } in listening {
+        for Listening { port, proto, bind, addr, inode } in listening {
             let pid = owners.get(&inode).copied();
             let program = pid.and_then(|pid| procs.get(&pid)).map(|p| group_root(p.pid, &procs)).unwrap_or_default();
             let name = if program.is_empty() { String::new() } else { app_label(&program) };
             if proto == "udp" {
-                out.push(Port { port, proto, bind, pid, name, program, http: false });
+                out.push(Port { port, proto, bind, addr, pid, name, program, http: false });
                 continue;
             }
             let key = (port, pid);
@@ -171,7 +173,7 @@ impl Sampler {
                     found
                 }
             };
-            out.push(Port { port, proto, bind, pid, name, program, http });
+            out.push(Port { port, proto, bind, addr, pid, name, program, http });
         }
         out
     }
@@ -348,6 +350,7 @@ pub struct Listening {
     pub port: u16,
     pub proto: &'static str,
     pub bind: &'static str,
+    pub addr: String,
     pub inode: u64,
 }
 
@@ -360,6 +363,20 @@ fn bind_rank(bind: &str) -> u8 {
 }
 
 /// Hex local address from /proc/net (v4 little-endian words, v6 four of them) → bind kind.
+/// `/proc/net` addresses are hex in host byte order per 32-bit word (little-endian on x86/arm).
+fn parse_addr(hex: &str) -> Option<std::net::IpAddr> {
+    let words: Vec<u32> = (0..hex.len() / 8).map(|i| u32::from_str_radix(&hex[i * 8..i * 8 + 8], 16).ok()).collect::<Option<_>>()?;
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    match bytes.len() {
+        4 => Some(std::net::IpAddr::from(<[u8; 4]>::try_from(bytes).ok()?)),
+        16 => {
+            let v6 = std::net::Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?);
+            Some(v6.to_ipv4_mapped().map(std::net::IpAddr::V4).unwrap_or(std::net::IpAddr::V6(v6)))
+        }
+        _ => None,
+    }
+}
+
 fn bind_kind(hex: &str) -> &'static str {
     if hex.chars().all(|c| c == '0') {
         return "any";
@@ -386,7 +403,8 @@ pub fn parse_listening(text: &str, proto: &'static str) -> Vec<Listening> {
             let (addr, port) = f.get(1)?.rsplit_once(':')?;
             let port = u16::from_str_radix(port, 16).ok()?;
             let inode = f.get(9)?.parse().ok()?;
-            (inode != 0).then_some(Listening { port, proto, bind: bind_kind(addr), inode })
+            let text = parse_addr(addr).map(|ip| ip.to_string()).unwrap_or_default();
+            (inode != 0).then_some(Listening { port, proto, bind: bind_kind(addr), addr: text, inode })
         })
         .collect()
 }
@@ -488,8 +506,17 @@ mod tests {
     #[test]
     fn finds_listening_sockets() {
         let text = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1\n   1: 0100007F:1F91 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 999 1\n";
-        assert_eq!(parse_listening(text, "tcp"), vec![Listening { port: 8080, proto: "tcp", bind: "local", inode: 12345 }]);
+        assert_eq!(parse_listening(text, "tcp"), vec![Listening { port: 8080, proto: "tcp", bind: "local", addr: "127.0.0.1".into(), inode: 12345 }]);
         let udp = "  sl  local_address rem_address   st\n   0: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 777 1\n";
-        assert_eq!(parse_listening(udp, "udp"), vec![Listening { port: 5353, proto: "udp", bind: "any", inode: 777 }]);
+        assert_eq!(parse_listening(udp, "udp"), vec![Listening { port: 5353, proto: "udp", bind: "any", addr: "0.0.0.0".into(), inode: 777 }]);
+    }
+
+    #[test]
+    fn decodes_specific_bind_addresses() {
+        let text = "  sl  local_address rem_address   st\n   0: 010011AC:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000  0        0 42 1\n";
+        let found = parse_listening(text, "tcp");
+        assert_eq!((found[0].bind, found[0].addr.as_str()), ("ip", "172.17.0.1"));
+        assert_eq!(parse_addr("00000000000000000000000001000000").map(|ip| ip.to_string()).as_deref(), Some("::1"));
+        assert_eq!(parse_addr("0000000000000000FFFF00000100007F").map(|ip| ip.to_string()).as_deref(), Some("127.0.0.1"));
     }
 }

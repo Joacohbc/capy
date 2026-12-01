@@ -57,7 +57,8 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 | `Alt+←↓↑→` / `Alt+Shift+←↓↑→` | Enfocar / intercambiar panel |
 | `Alt+Enter` / `Alt+Shift+Enter` | Nueva terminal / duplicar en la carpeta actual |
 | `Alt+Shift+Backspace` | Cerrar panel |
-| `Alt+\` | Zoom del panel |
+| `Alt+\` | Maximizar el panel |
+| `Ctrl+rueda` sobre un panel | Agrandar o achicar el texto de esa terminal o editor; también con «− 100% +» en su header (clic en el % vuelve a 100%) |
 | `Alt+=` | Modo resize: las flechas mueven el borde; `Esc`/`Enter` salen |
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Nueva / cerrar / reabrir pestaña |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña por uso reciente |

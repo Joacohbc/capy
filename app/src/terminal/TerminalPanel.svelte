@@ -4,7 +4,7 @@
 </script>
 
 <script>
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
   import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { TerminalRenderer } from "./renderer.js";
@@ -27,6 +27,7 @@
     focused = true,
     focusTick = 0,
     themeTick = 0,
+    zoom = 1,
     passthrough = false,
     agent = null,
     onSession = () => {},
@@ -354,23 +355,31 @@
     if (isFocused && input && document.activeElement !== input) input.focus({ preventScroll: true });
   });
 
+  /** Theme palette with this panel's zoom applied to the font size. */
+  function palette() {
+    const base = terminalPalette();
+    return { ...base, fontSize: Math.round(base.fontSize * zoom * 10) / 10 };
+  }
+
   let appliedThemeTick = themeTick;
+  let appliedZoom = untrack(() => zoom);
   $effect(() => {
-    if (themeTick === appliedThemeTick || !renderer) return;
+    if ((themeTick === appliedThemeTick && zoom === appliedZoom) || !renderer) return;
     appliedThemeTick = themeTick;
-    renderer.setPalette(terminalPalette());
+    appliedZoom = zoom;
+    renderer.setPalette(palette());
     forceFull = true;
     handleResize();
     schedulePull();
   });
 
   onMount(() => {
-    renderer = new TerminalRenderer(canvas, terminalPalette());
+    renderer = new TerminalRenderer(canvas, palette());
     renderer.setFocused(document.activeElement === input);
     const observer = new ResizeObserver(handleResize);
     observer.observe(host);
     document.fonts?.ready.then(() => {
-      renderer.setPalette(terminalPalette());
+      renderer.setPalette(palette());
       connect();
     });
     return () => {

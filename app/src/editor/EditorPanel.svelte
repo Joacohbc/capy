@@ -33,6 +33,7 @@
     onCompare = null,
     onPreview = null,
     wrap = null,
+    zoom = 1,
     onOpenViewer = null,
     onOpenExternal = () => {},
   } = $props();
@@ -306,6 +307,11 @@
   });
 
   $effect(() => {
+    void zoom;
+    view?.requestMeasure();
+  });
+
+  $effect(() => {
     view?.dispatch({ effects: readOnlyConf.reconfigure(EditorState.readOnly.of(meta.readOnly)) });
   });
 
@@ -332,7 +338,7 @@
   });
 </script>
 
-<div class="editor">
+<div class="editor" style={zoom === 1 ? undefined : `--editor-font-size: ${Math.round(settings["editor.fontSize"] * zoom * 10) / 10}px`}>
   {#if externalChange}
     <div class="banner">
       <span>El archivo cambió en disco y tienes cambios sin guardar.</span>

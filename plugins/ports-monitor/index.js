@@ -14,6 +14,9 @@ const FALLBACK_ICONS = { "Claude Code": "claude", Docker: "docker", node: "nodej
 
 const isDb = (p) => DB_PORTS.has(p.port) || DB_NAMES.test(p.name) || DB_NAMES.test(p.program);
 const BIND_LABELS = { local: "localhost", any: "0.0.0.0", ip: "IP" };
+// "ip" means one specific interface (LAN, VPN, Docker bridge…): show which one instead of a bare label.
+const bindLabel = (p) => (p.bind === "ip" && p.addr ? p.addr : BIND_LABELS[p.bind] ?? p.bind);
+const BIND_HELP = { local: "solo accesible desde este equipo", any: "accesible desde todas las interfaces de red", ip: "accesible solo por esa interfaz de red" };
 
 export function mount(_section, el, capy) {
   const { chip, chips, tabs, row, tag, appIcon, icon, glyph, railBox, empty, render: put } = capy.kit;
@@ -34,7 +37,7 @@ export function mount(_section, el, capy) {
   const matches = (p) => filter === "all" || (filter === "http" ? p.http : filter === "db" ? isDb(p) : p.proto === filter);
   const open = (p) => (p.http ? () => capy.openUrl(`http://localhost:${p.port}`) : null);
   const iconOf = (p, size) => (p.http && !p.program ? icon("http", size) : appIcon(p.program, p.http ? "http" : isDb(p) ? "database" : FALLBACK_ICONS[p.name] ?? "console", size, p.name));
-  const describe = (p) => `${p.proto.toUpperCase()} :${p.port} · ${BIND_LABELS[p.bind] ?? p.bind}\n${p.name || "proceso del sistema"}${p.pid ? ` (pid ${p.pid})` : ""}${p.http ? `\nClic: abrir http://localhost:${p.port}` : ""}`;
+  const describe = (p) => `${p.proto.toUpperCase()} :${p.port} · ${bindLabel(p)} (${BIND_HELP[p.bind] ?? p.bind})\n${p.name || "proceso del sistema"}${p.pid ? ` (pid ${p.pid})` : ""}${p.http ? `\nClic: abrir http://localhost:${p.port}` : ""}`;
 
   function render() {
     const mode = capy.section.mode;
@@ -63,7 +66,7 @@ export function mount(_section, el, capy) {
           cells: [
             { text: p.name || "sistema" },
             { text: p.http ? tag("HTTP", "accent") : isDb(p) ? tag("DB", "ok") : tag(p.proto.toUpperCase()) },
-            { text: tag(BIND_LABELS[p.bind] ?? p.bind) },
+            { text: tag(bindLabel(p)) },
           ],
         }))
         : [empty(filter === "all" ? "Ningún puerto en escucha." : "Ningún puerto de este tipo.")]),

@@ -102,6 +102,14 @@
 }
 
 html, body, #app { margin: 0; height: 100%; }
+
+/* Thin overlay-like scrollbars: nearly invisible at rest, visible while hovering the scroller. */
+::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: transparent; border: 2px solid transparent; border-radius: 8px; background-clip: padding-box; }
+:hover::-webkit-scrollbar-thumb { background-color: var(--bg-selected); }
+::-webkit-scrollbar-thumb:hover { background-color: var(--line-focus); }
+::-webkit-scrollbar-button { display: none; }
 body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; }

@@ -55,4 +55,6 @@ mkdirSync(out, { recursive: true });
 cpSync(join(pkg, "icons"), out, { recursive: true });
 writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest));
 cpSync(join(pkg, "LICENSE"), join(out, "LICENSE"));
+// capy's own icons (brands the theme lacks, e.g. Antigravity); written last so they win on name clashes.
+cpSync(join(app, "..", "assets", "icons"), out, { recursive: true });
 console.log(`icons: ${Object.keys(theme.iconDefinitions).length} svgs, manifest ${(JSON.stringify(manifest).length / 1024).toFixed(0)} KB`);

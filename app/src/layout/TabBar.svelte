@@ -3,7 +3,7 @@
   import logo from "../../../assets/capy.svg?url";
   import WindowControls from "./WindowControls.svelte";
 
-  let { tabs, activeTab, labelFor, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {} } = $props();
 </script>
 
 <header class="bar" data-tauri-drag-region>
@@ -23,6 +23,8 @@
         {#if agentOf(t)}
           {@const a = agentOf(t)}
           <span class="agent {a.state}" title="{a.name}: {a.state}"><img src={a.icon} alt="" width="14" height="14" /><span class="state"></span></span>
+        {:else if iconOf(t)}
+          <img class="kind" src={iconOf(t)} alt="" width="14" height="14" />
         {/if}
         <span class="label">{labelFor(t)}</span>
         <button class="close" aria-label="Cerrar pestaña" onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(t.id)}><Icon name="close" size={12} /></button>
@@ -66,6 +68,7 @@
   .agent.waiting .state { background: var(--warning); }
   .agent.done .state { background: var(--success); }
   .agent.idle .state { display: none; }
+  .kind { display: block; flex-shrink: 0; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .close { display: grid; place-items: center; flex-shrink: 0; background: none; border: 0; width: 18px; height: 18px; border-radius: var(--radius-chip); padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }
   .tab:hover .close, .tab.active .close { visibility: visible; }

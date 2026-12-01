@@ -32,26 +32,29 @@ export function mount(_section, el, capy) {
 
   function antigravityBlock(a) {
     if (!a?.installed) return null;
-    const out = [heading(icon("google", 14), "Antigravity", a.conversations ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, `${a.conversations} convs`) : null)];
+    const out = [heading(icon("antigravity", 14), "Antigravity", a.conversations ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, `${a.conversations} convs`) : null)];
     const groups = a.quota?.groups ?? [];
     for (const g of groups) for (const w of g.windows) out.push(quotaMeter(`${g.name} ${WINDOW_LABELS[w.window] ?? w.window ?? ""}`.trim(), w, modelMark(g.name)));
     if (!groups.length && a.quota?.error && !a.quota.disabled) out.push(note(a.quota.missingCli ? "No se encontró el CLI agy." : `Cuota no disponible: ${a.quota.error}`));
     return out;
   }
 
-  const modelMark = (name) => (/claude/i.test(name) ? icon("claude", 13) : /gemini/i.test(name) ? icon("gemini-ai", 13) : glyph("gauge", 13));
+  // Antigravity's third-party group ("Claude and GPT models") is not Claude Code's quota: give it a neutral mark.
+  const modelMark = (name) => (/gemini/i.test(name) ? icon("gemini-ai", 13) : /gpt|claude/i.test(name) ? icon("robot", 13) : glyph("gauge", 13));
 
   const SHORT = { "5h": "5h", Semanal: "wk", Diario: "día" };
   const pctText = (q) => (q ? fmtPct(q.pct) : "—");
 
-  /** Highest use per window kind across Antigravity's model groups: {"5h": q, "wk": q}. */
+  /** Gemini's windows for the summary ({"wk": q, "5h": q}); other groups only when there is no Gemini group. */
   function agyWindows(a) {
     const out = {};
-    for (const g of a?.quota?.groups ?? []) for (const w of g.windows) {
+    const groups = a?.quota?.groups ?? [];
+    const gemini = groups.filter((g) => /gemini/i.test(g.name));
+    for (const g of gemini.length ? gemini : groups) for (const w of g.windows) {
       const key = SHORT[WINDOW_LABELS[w.window] ?? w.window] ?? w.window;
       if (!out[key] || w.pct > out[key].pct) out[key] = w;
     }
-    return out;
+    return Object.fromEntries(Object.entries(out).sort(([k1], [k2]) => (k1 === "wk" ? -1 : k2 === "wk" ? 1 : 0)));
   }
 
   function summary(mode) {
@@ -61,14 +64,14 @@ export function mount(_section, el, capy) {
       const blocks = [];
       const entry = (k, q) => [k, q ? fmtPct(q.pct) : "—", q ? toneFor(q.pct / 100) : null];
       if (c) blocks.push(railBox({ icon: icon("claude", 16), title: "Claude Code", lines: [entry("5h", c.fiveHour), entry("wk", c.sevenDay)] }));
-      if (a && Object.keys(a).length) blocks.push(railBox({ icon: icon("google", 16), title: "Antigravity", lines: Object.entries(a).slice(0, 2).map(([k, q]) => entry(k, q)) }));
+      if (a && Object.keys(a).length) blocks.push(railBox({ icon: icon("antigravity", 16), title: "Antigravity (Gemini)", lines: Object.entries(a).slice(0, 2).map(([k, q]) => entry(k, q)) }));
       return blocks.length ? blocks : railBox({ icon: icon("claude", 16), lines: ["—"] });
     }
     // One line per provider so neither gets clipped in a narrow sidebar.
     const value = (q) => { const el = strong(pctText(q)); const tone = q ? toneFor(q.pct / 100) : null; if (tone) el.classList.add(tone); return el; };
     const lines = [];
     if (c) lines.push(line(icon("claude", 13), muted("5h"), value(c.fiveHour), muted("· wk"), value(c.sevenDay)));
-    if (a && Object.keys(a).length) lines.push(line(icon("google", 13), ...Object.entries(a).flatMap(([k, q], i) => [muted(`${i ? "· " : ""}${k}`), value(q)])));
+    if (a && Object.keys(a).length) lines.push(line(icon("antigravity", 13), ...Object.entries(a).flatMap(([k, q], i) => [muted(`${i ? "· " : ""}${k}`), value(q)])));
     return lines.length ? lines : empty(error || "Sin datos de uso.");
   }
 

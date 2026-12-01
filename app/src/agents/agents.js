@@ -3,7 +3,7 @@
 export const DEFAULT_AGENTS = [
   { name: "claude", matches: ["claude"], prompts: ["Do you want to proceed?", "Do you want to make this edit"], icon: "claude" },
   { name: "codex", matches: ["codex"], prompts: [], icon: "robot" },
-  { name: "agy", matches: ["agy", "antigravity"], prompts: [], icon: "google" },
+  { name: "agy", matches: ["agy", "antigravity"], prompts: [], icon: "antigravity" },
   { name: "gemini", matches: ["gemini"], prompts: [], icon: "gemini-ai" },
   { name: "opencode", matches: ["opencode"], prompts: [], icon: "opencode" },
   { name: "copilot", matches: ["copilot"], prompts: [], icon: "copilot" },

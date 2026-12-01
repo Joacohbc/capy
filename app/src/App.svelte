@@ -124,6 +124,16 @@
     setWs({ ...current, spaces: current.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === owner.id ? { ...t, tree: walk(t.tree) } : t)) })) });
   }
 
+  const ZOOM_MIN = 0.5;
+  const ZOOM_MAX = 3;
+
+  /** Changes a panel's own zoom by `steps` of 10% (0 resets); terminals and editors scale their font. */
+  function zoomPanel(p, steps) {
+    const current = p.state.zoom ?? 1;
+    const next = steps === 0 ? 1 : Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((current + steps * 0.1) * 10) / 10));
+    if (next !== current) patchPanelState(p.id, { zoom: next === 1 ? undefined : next });
+  }
+
   async function focusedCwd() {
     const p = findPanel(tab.tree, tab.focus);
     if (p?.kind !== "terminal") return space.cwd;
@@ -670,6 +680,10 @@
     commands.register("pane.duplicate", "Panel: duplicar", async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", "Panel: cerrar", () => closePanel(tab.focus));
     commands.register("pane.zoom", "Panel: zoom", () => setTab((t) => ({ ...t, zoom: !t.zoom })));
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && (p.kind === "terminal" || p.kind === "editor")) zoomPanel(p, steps); };
+    commands.register("pane.textZoomIn", "Panel: agrandar texto (Ctrl+rueda)", () => zoomFocused(1));
+    commands.register("pane.textZoomOut", "Panel: achicar texto (Ctrl+rueda)", () => zoomFocused(-1));
+    commands.register("pane.textZoomReset", "Panel: texto al 100%", () => zoomFocused(0));
     commands.register("pane.resizeMode", "Panel: modo resize", () => (resizeMode = true));
     commands.register("pane.resizeMode.exit", "Panel: salir del modo resize", () => (resizeMode = false));
     commands.register("tab.new", "Pestaña: nueva", () => setWs(W.addTab(ws, W.newTab(space.cwd))));
@@ -881,6 +895,7 @@
       tabs={space.tabs}
       activeTab={tab.id}
       {labelFor}
+      iconOf={tabIconUrl}
       agentOf={(t) => {
         const found = panels(t.tree).map((p) => agentOfPanel(p)).filter(Boolean);
         const state = mostUrgent(found.map((a) => a.state));
@@ -949,6 +964,8 @@
                 iconName={a ? null : "terminal"}
                 agentIcon={a ? agentIcon(a.agent) : null}
                 focused={p.id === tab.focus}
+                zoom={p.state.zoom ?? 1}
+                onZoom={(steps) => zoomPanel(p, steps)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
@@ -961,6 +978,7 @@
                 focused={p.id === tab.focus}
                 {focusTick}
                 {themeTick}
+                zoom={p.state.zoom ?? 1}
                 passthrough={passthrough}
                 agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
@@ -975,6 +993,8 @@
                 subtitle={dirOf(p.state.path)}
                 iconFile={fileName(p.state.path)}
                 focused={p.id === tab.focus}
+                zoom={p.state.zoom ?? 1}
+                onZoom={(steps) => zoomPanel(p, steps)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
@@ -998,6 +1018,7 @@
                 onCompare={compareEditor}
                 onPreview={viewerFor(p.state.path) ? () => openFile(p.state.path, null, { split: true }) : null}
                 wrap={p.state.wrap ?? null}
+                zoom={p.state.zoom ?? 1}
                 onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
                 onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
               />
