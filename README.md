@@ -165,3 +165,13 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 ```
 
 > Esta versión cambia el protocolo con `capyd` (v3). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
+
+## Visores
+
+- Abrir un archivo elige el visor por extensión; el resto va al editor.
+  - **Markdown** (`.md`): vista previa. El HTML del archivo se muestra como texto, nunca se ejecuta. Los enlaces locales se abren en capy y los `https` en el navegador. «Editar» cambia al editor.
+  - **Imágenes y SVG**: modos «Ajustar» y 100%, con zoom por `Ctrl+rueda`. En los SVG, «Ver código».
+  - **CSV/TSV**: tabla virtualizada que detecta el separador. Muestra hasta 5000 filas × 60 columnas. «Editar como texto» lo abre en el editor.
+  - **PDF**: pdf.js se carga solo al abrir un PDF y dibuja una página a la vez. Se navega con `◀ ▶` o `PageUp/PageDown`, con zoom y ajuste al ancho.
+- En el editor, «Vista previa» (barra inferior) abre el visor al lado. Si el editor rechaza un binario, ofrece abrirlo en el visor o con la aplicación del sistema.
+- Los visores se recargan solos cuando el archivo cambia en disco.

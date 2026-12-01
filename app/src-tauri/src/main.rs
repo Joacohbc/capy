@@ -152,6 +152,8 @@ fn main() {
             editor::backup_keys,
             editor::index_search,
             editor::index_invalidate,
+            editor::file_bytes,
+            editor::open_path,
             search::search_start,
             search::search_cancel,
             git::git_status,

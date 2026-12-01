@@ -21,7 +21,9 @@
     "@replit/codemirror-vim": "6.4.0",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "2.5.0",
-    "codemirror": "6.0.2"
+    "codemirror": "6.0.2",
+    "marked": "15.0.12",
+    "pdfjs-dist": "4.10.38"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",

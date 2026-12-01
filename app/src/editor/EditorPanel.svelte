@@ -31,6 +31,9 @@
     onFocusRequest = () => {},
     onOpenInTerminal = () => {},
     onCompare = null,
+    onPreview = null,
+    onOpenViewer = null,
+    onOpenExternal = () => {},
   } = $props();
 
   let host;
@@ -349,6 +352,8 @@
         <p>No existe {path}.</p>
       {:else if error?.kind === "binary"}
         <p>{fileName(path)} es un archivo binario.</p>
+        {#if onOpenViewer}<button onclick={onOpenViewer}>Abrir en el visor</button>{/if}
+        <button onclick={() => onOpenExternal(path)}>Abrir con la aplicación del sistema</button>
       {:else if error?.kind === "too_large"}
         <p>{fileName(path)} pesa {(error.size / 1048576).toFixed(0)} MB: es demasiado grande para el editor.</p>
         <button onclick={() => onOpenInTerminal(`less -- ${JSON.stringify(path)}`)}>Abrir con less en una terminal</button>
@@ -367,6 +372,7 @@
     {#if cursor.selected}<span>{cursor.selected} sel.</span>{/if}
     <span>Ln {cursor.line}, Col {cursor.col}</span>
     {#if language}<span>{language}</span>{/if}
+    {#if onPreview}<button class="preview" title="Abrir la vista previa al lado" onclick={onPreview}>Vista previa</button>{/if}
     {#if settings["editor.vim"]}<span class="tag">VIM</span>{/if}
   </footer>
 </div>
@@ -386,4 +392,6 @@
   .spacer { flex: 1; }
   .tag { padding: 0 5px; border-radius: 3px; background: var(--bg-active); }
   .tag.warn { color: var(--warning); }
+  .preview { background: none; border: 0; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 11px; padding: 0 4px; }
+  .preview:hover { color: var(--fg); }
 </style>

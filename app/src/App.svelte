@@ -27,6 +27,7 @@
   import { changeCount } from "./git/model.js";
   import { compareTexts } from "./git/compare.js";
   import AgentsView from "./agents/AgentsView.svelte";
+  import { binaryViewer, viewerFor } from "./viewers/kinds.js";
   import { mostUrgent, normalizeState, parseAgents, shouldNotify } from "./agents/agents.js";
 
   const SAVE_DEBOUNCE_MS = 400;
@@ -73,6 +74,15 @@
   const loadEditor = () => (editorModule ??= import("./editor/EditorPanel.svelte"));
   let diffModule = null;
   const loadDiff = () => (diffModule ??= import("./git/DiffPanel.svelte"));
+  const VIEWER_KINDS = ["markdown", "image", "csv", "pdf"];
+  const viewerModules = {};
+  const loadViewer = (kind) => (viewerModules[kind] ??= {
+    markdown: () => import("./viewers/MarkdownViewer.svelte"),
+    image: () => import("./viewers/ImageViewer.svelte"),
+    csv: () => import("./viewers/CsvViewer.svelte"),
+    pdf: () => import("./viewers/PdfViewer.svelte"),
+  }[kind]());
+  const isFileKind = (kind) => kind === "editor" || VIEWER_KINDS.includes(kind);
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
@@ -117,8 +127,13 @@
     return ws.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree).map((p) => ({ space: s, tab: t, panel: p }))));
   }
 
-  function openFile(path, position = null) {
-    const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === "editor" && p.state.path === path);
+  /**
+   * Opens a file in its viewer (by extension) or the editor. A position or `as: "editor"` forces
+   * the editor; `split` keeps the current panel (side-by-side preview).
+   */
+  function openFile(path, position = null, { as = null, split = false } = {}) {
+    const kind = as ?? (position ? "editor" : viewerFor(path) ?? "editor");
+    const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === kind && p.state.path === path);
     if (inSpace) {
       const next = W.selectTab(ws, inSpace.tab.id);
       setWs(W.updateTab(next, (t) => ({ ...t, focus: inSpace.panel.id, zoom: false })));
@@ -126,8 +141,8 @@
       if (position) setTimeout(() => editorRefs[inSpace.panel.id]?.gotoPosition(position.line, position.col), 0);
       return;
     }
-    const editor = makePanel("editor", { path, goto: position });
-    const reusable = panels(tab.tree).find((p) => p.kind === "editor" && !dirtyPanels[p.id]);
+    const editor = makePanel(kind, kind === "editor" ? { path, goto: position } : { path });
+    const reusable = !split && panels(tab.tree).find((p) => (p.kind === "editor" && !dirtyPanels[p.id]) || VIEWER_KINDS.includes(p.kind));
     if (reusable) {
       stateCache.drop(reusable.id);
       setTab((t) => ({ ...t, tree: replacePanel(t.tree, reusable.id, editor), focus: editor.id }));
@@ -222,6 +237,15 @@
 
   function askConfirm(request) {
     confirmDialog = { message: request.message, detail: request.detail ?? "", action: request.action, secondary: null, run: request.run };
+  }
+
+  /** Swaps a file panel for another view of the same file (viewer ↔ editor). */
+  function reopenAs(panelId, kind) {
+    const p = findPanel(tab.tree, panelId);
+    if (!p) return;
+    const next = makePanel(kind, { path: p.state.path });
+    if (p.kind === "editor") stateCache.drop(p.id);
+    setTab((t) => ({ ...t, tree: replacePanel(t.tree, panelId, next), focus: next.id }));
   }
 
   function forgetEditor(p) {
@@ -498,6 +522,7 @@
   function labelFor(t) {
     const focused = findPanel(t.tree, t.focus);
     if (focused?.kind === "editor") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
+    if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
     const title = focused && titles[focused.id];
     if (t.title) return t.title;
@@ -506,7 +531,7 @@
     return cwd.split("/").filter(Boolean).pop() ?? "~";
   }
 
-  const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => p.kind === "editor").map(({ panel: p }) => p.state.path))].sort().join("\n") : "");
+  const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => isFileKind(p.kind)).map(({ panel: p }) => p.state.path))].sort().join("\n") : "");
   $effect(() => {
     invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [] });
   });
@@ -668,6 +693,21 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
                 onCompare={compareEditor}
+                onPreview={viewerFor(p.state.path) ? () => openFile(p.state.path, null, { split: true }) : null}
+                onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
+                onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
+              />
+              {/await}
+            {:else if VIEWER_KINDS.includes(p.kind)}
+              {#await loadViewer(p.kind) then { default: Viewer }}
+              <Viewer
+                path={p.state.path}
+                relativePath={relativeTo(space.cwd, p.state.path)}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onOpenText={() => reopenAs(p.id, "editor")}
+                onOpenPath={(path) => openFile(path)}
+                onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
+                onNotice={(text) => (notice = text)}
               />
               {/await}
             {:else if p.kind === "diff"}

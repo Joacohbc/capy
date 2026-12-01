@@ -1,0 +1,80 @@
+<script>
+  import { onDestroy, onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import ViewerShell from "./ViewerShell.svelte";
+  import { columnWidths, detectDelimiter, MAX_COLS, MAX_ROWS, parseDelimited } from "./csv.js";
+
+  const ROW = 24;
+  const GUTTER = 52;
+
+  let { path, relativePath, onOpenText, onFocusRequest } = $props();
+
+  let table = $state.raw(null);
+  let error = $state("");
+  let host = $state();
+  let scrollTop = $state(0);
+  let viewHeight = $state(400);
+  let stopWatch;
+
+  const header = $derived(table?.rows[0] ?? []);
+  const body = $derived(table?.rows.slice(1) ?? []);
+  const widths = $derived(table ? columnWidths(table.rows, table.columns) : []);
+  const offsets = $derived(widths.reduce((acc, w) => [...acc, acc[acc.length - 1] + w], [GUTTER]));
+  const totalWidth = $derived(offsets[offsets.length - 1] ?? 0);
+  const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 10));
+  const end = $derived(Math.min(body.length, Math.ceil((scrollTop + viewHeight) / ROW) + 10));
+
+  async function load() {
+    try {
+      const file = await invoke("file_read", { path });
+      table = parseDelimited(file.text, detectDelimiter(file.text, path));
+      error = "";
+    } catch (e) {
+      error = e?.kind === "too_large" ? "El archivo es demasiado grande para la tabla." : String(e?.message ?? e?.kind ?? e);
+    }
+  }
+
+  onMount(async () => {
+    load();
+    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
+  });
+  onDestroy(() => stopWatch?.());
+</script>
+
+<ViewerShell {path} {relativePath} {onFocusRequest} info={table ? `${body.length} filas × ${table.columns} columnas${table.truncated ? ` (se muestran como máx. ${MAX_ROWS} × ${MAX_COLS})` : ""}` : ""}>
+  {#snippet actions()}
+    <button onclick={() => onOpenText(path)}>Editar como texto</button>
+  {/snippet}
+  {#if error}
+    <p class="error">{error}</p>
+  {:else if table}
+    <div class="grid" bind:this={host} bind:clientHeight={viewHeight} onscroll={() => (scrollTop = host.scrollTop)}>
+      <div class="head" style="width:{totalWidth}px">
+        <span class="cell num" style="width:{GUTTER}px"></span>
+        {#each header as cell, c}<span class="cell" style="left:{offsets[c]}px;width:{widths[c]}px" title={cell}>{cell}</span>{/each}
+      </div>
+      <div class="rows" style="height:{body.length * ROW}px;width:{totalWidth}px">
+        {#each body.slice(start, end) as row, i (start + i)}
+          <div class="row" class:odd={(start + i) % 2} style="top:{(start + i) * ROW}px;width:{totalWidth}px">
+            <span class="cell num" style="width:{GUTTER}px">{start + i + 1}</span>
+            {#each row as cell, c}<span class="cell" style="left:{offsets[c]}px;width:{widths[c]}px" title={cell.length > 30 ? cell : null}>{cell}</span>{/each}
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
+</ViewerShell>
+
+<style>
+  .grid { position: absolute; inset: 0; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
+  .head { position: sticky; top: 0; z-index: 2; height: 26px; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-weight: 600; }
+  .rows { position: relative; }
+  .row { position: absolute; left: 0; height: 24px; }
+  .row.odd { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+  .row:hover { background: var(--bg-hover); }
+  .cell { position: absolute; top: 0; height: 100%; display: flex; align-items: center; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); box-sizing: border-box; }
+  .head .cell { height: 26px; }
+  .num { left: 0; position: sticky; justify-content: flex-end; color: var(--fg-muted); background: var(--bg-panel); z-index: 1; font-weight: normal; }
+  .error { color: var(--danger); padding: 12px; }
+</style>
