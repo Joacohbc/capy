@@ -1,18 +1,12 @@
 <script>
+  import Icon from "../lib/Icon.svelte";
   import logo from "../../../assets/capy.svg?url";
 
-  let { spaces, activeSpace, tabs, activeTab, labelFor, agentOf = () => null, onSelectSpace, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {} } = $props();
+  let { tabs, activeTab, labelFor, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {} } = $props();
 </script>
 
 <header class="bar">
-  <img class="logo" src={logo} alt="capy" width="18" height="18" />
-  {#if spaces.length > 1}
-    <nav class="spaces">
-      {#each spaces as s (s.id)}
-        <button class="space" class:active={s.id === activeSpace} onclick={() => onSelectSpace(s.id)}>{s.name}</button>
-      {/each}
-    </nav>
-  {/if}
+  {#if showLogo}<button class="logo" title="Mostrar espacios (Ctrl+Shift+B)" onclick={onShowNav}><img src={logo} alt="capy" width="18" height="18" /></button>{/if}
   <nav class="tabs">
     {#each tabs as t, i (t.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -27,15 +21,18 @@
         {#if i < 9}<span class="index">{i + 1}</span>{/if}
         {#if agentOf(t)}<span class="agent {agentOf(t)}" title="Agente {agentOf(t)}"></span>{/if}
         <span class="label">{labelFor(t)}</span>
-        <button class="close" aria-label="Cerrar pestaña" onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(t.id)}>×</button>
+        <button class="close" aria-label="Cerrar pestaña" onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(t.id)}><Icon name="close" size={12} /></button>
       </div>
     {/each}
-    <button class="new" aria-label="Nueva pestaña" onclick={onNewTab}>+</button>
+    <button class="new" aria-label="Nueva pestaña" onclick={onNewTab}><Icon name="plus" size={16} /></button>
   </nav>
   <span class="fill"></span>
+  <button class="tool" class:on={editorMode} title={editorMode ? "Modo Editor: explorador fijo (Ctrl+Shift+M para modo Normal)" : "Modo Normal: explorador ocultable (Ctrl+Shift+M para modo Editor)"} onclick={onToggleMode}>
+    <Icon name="editor" size={14} /> Editor
+  </button>
   {#if gitBranch !== null || gitCount}
     <button class="git" class:on={gitOpen} title="Cambios de git (Ctrl+Shift+G)" onclick={onToggleGit}>
-      <span>⎇ {gitBranch ?? "HEAD"}</span>
+      <Icon name="branch" size={14} /><span>{gitBranch ?? "HEAD"}</span>
       {#if gitCount}<span class="badge">{gitCount > 999 ? "999+" : gitCount}</span>{/if}
     </button>
   {/if}
@@ -43,10 +40,10 @@
 
 <style>
   .bar { display: flex; align-items: stretch; height: 34px; background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-  .logo { align-self: center; margin: 0 8px 0 10px; }
-  .spaces { display: flex; align-items: center; gap: 2px; padding-right: 8px; margin-right: 4px; border-right: 1px solid var(--border); }
-  .space { background: none; border: 0; padding: 2px 8px; border-radius: 4px; color: var(--fg-muted); cursor: pointer; }
-  .space.active { background: var(--bg-active); color: var(--fg); }
+  .logo { display: grid; place-items: center; background: none; border: 0; padding: 0 8px 0 10px; cursor: pointer; }
+  .tool { display: flex; align-items: center; gap: 6px; background: none; border: 0; margin: 5px 2px; padding: 0 10px; border-radius: 4px; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; }
+  .tool:hover { color: var(--fg); background: var(--bg-hover); }
+  .tool.on { color: var(--fg); background: var(--bg-active); }
   .tabs { display: flex; align-items: stretch; min-width: 0; overflow: hidden; }
   .tab { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; max-width: 220px; min-width: 0; border-right: 1px solid var(--border); color: var(--fg-muted); cursor: default; }
   .tab.active { background: var(--bg); color: var(--fg); box-shadow: inset 0 2px 0 var(--accent); }
@@ -55,10 +52,10 @@
   .agent.waiting { background: var(--warning); }
   .agent.done { background: var(--success, #73c991); }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .close { background: none; border: 0; width: 18px; height: 18px; border-radius: 3px; padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }
+  .close { display: grid; place-items: center; flex-shrink: 0; background: none; border: 0; width: 18px; height: 18px; border-radius: 3px; padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }
   .tab:hover .close, .tab.active .close { visibility: visible; }
   .close:hover { background: var(--bg-hover); color: var(--fg); }
-  .new { background: none; border: 0; width: 30px; font-size: 16px; color: var(--fg-muted); cursor: pointer; }
+  .new { display: grid; place-items: center; background: none; border: 0; width: 30px; color: var(--fg-muted); cursor: pointer; }
   .new:hover { color: var(--fg); }
   .fill { flex: 1; }
   .git { display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0 10px; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; }

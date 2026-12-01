@@ -73,6 +73,22 @@ fn config_read(name: String, store: State<ConfigStore>) -> Result<Option<String>
 }
 
 #[tauri::command]
+fn font_list(monospace: bool) -> Result<Vec<String>, String> {
+    // fontconfig is what WebKitGTK resolves font-family names against, so its family names are exact.
+    let filter = if monospace { ":spacing=mono" } else { ":" };
+    let out = std::process::Command::new("fc-list").args([filter, "family"]).output().map_err(|e| format!("fc-list: {e}"))?;
+    let mut families: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split(',').next())
+        .map(|f| f.trim().replace('\\', ""))
+        .filter(|f| !f.is_empty())
+        .collect();
+    families.sort_by_key(|f| f.to_lowercase());
+    families.dedup();
+    Ok(families)
+}
+
+#[tauri::command]
 fn config_dir_path(store: State<ConfigStore>) -> String {
     store.dir().to_string_lossy().into_owned()
 }
@@ -84,6 +100,7 @@ fn main() {
     platform::configure_webkit();
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(StateStore::new(state_dir()));
             let config = ConfigStore::new(config_dir());
@@ -133,6 +150,7 @@ fn main() {
             state_save,
             config_read,
             config_dir_path,
+            font_list,
             terminal::term_cwd,
             files::fs_list,
             files::fs_create,

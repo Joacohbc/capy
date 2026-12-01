@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { panels } from "./model.js";
 import {
   activeSpace, activeTab, addSpace, addTab, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, movePanelToTab, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
+  gotoTab, movePanelToTab, moveSpace, removeSpace, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
 } from "./workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -88,6 +88,25 @@ describe("spaces and persistence", () => {
     let ws = addSpace(base(), "work", "/w");
     expect(activeSpace(ws).name).toBe("work");
     expect(activeSpace(cycleSpace(ws, 1)).name).toBe("main");
+  });
+
+  it("removes spaces, activating the previous one and never leaving zero", () => {
+    let ws = addSpace(base(), "work", "/w");
+    const work = activeSpace(ws).id;
+    ws = closeTab(ws, activeTab(ws).id);
+    ws = removeSpace(ws, work, "/h");
+    expect(ws.spaces.map((s) => s.name)).toEqual(["main"]);
+    expect(activeSpace(ws).name).toBe("main");
+    expect(ws.closedTabs).toEqual([]);
+    const last = removeSpace(ws, activeSpace(ws).id, "/h");
+    expect(last.spaces).toHaveLength(1);
+    expect(activeSpace(last).cwd).toBe("/h");
+  });
+
+  it("reorders spaces", () => {
+    let ws = addSpace(addSpace(base(), "a", "/a"), "b", "/b");
+    const b = activeSpace(ws).id;
+    expect(moveSpace(ws, b, 0).spaces.map((s) => s.name)).toEqual(["b", "main", "a"]);
   });
 
   it("round-trips and survives corrupt input", () => {

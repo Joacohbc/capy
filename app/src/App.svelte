@@ -14,6 +14,9 @@
   import Palette from "./palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "./palette/sources.js";
   import Sidebar from "./layout/Sidebar.svelte";
+  import NavSidebar from "./layout/NavSidebar.svelte";
+  import Icon from "./lib/Icon.svelte";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Explorer from "./explorer/Explorer.svelte";
   import { loadIcons, setLightIcons } from "./icons/icons.js";
   import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
@@ -53,7 +56,9 @@
   let focusTick = $state(0);
   let themeTick = $state(0);
   let settings = $state(parseSettings(null));
-  let ui = $state({ left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
+  let ui = $state({ mode: "normal", nav: { open: true, width: 240, agents: true }, left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
+  // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
+  const explorerVisible = $derived(ui.mode === "editor" || ui.left.open);
   let gitStatus = $state.raw(null);
   let gitTick = $state(0);
   let gitModel = $state({ tab: "changes", message: "", collapsed: {}, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
@@ -297,6 +302,47 @@
     setWs(W.closeTab(ws, tabId));
   }
 
+  async function pickFolder(title, defaultPath) {
+    try {
+      return await openDialog({ directory: true, multiple: false, title, defaultPath });
+    } catch (e) {
+      notice = String(e);
+      return null;
+    }
+  }
+
+  async function createSpace() {
+    const dir = await pickFolder("Carpeta del nuevo espacio", space?.cwd ?? home);
+    if (dir) setWs(W.addSpace(latestWs, fileName(dir) || dir, dir));
+  }
+
+  async function changeSpaceFolder(spaceId) {
+    const target = latestWs.spaces.find((s) => s.id === spaceId);
+    const dir = target && (await pickFolder(`Carpeta de «${target.name}»`, target.cwd));
+    if (!dir) return;
+    const keepName = target.name !== fileName(target.cwd);
+    setWs(W.updateSpace(latestWs, spaceId, (s) => ({ ...s, cwd: dir, name: keepName ? s.name : fileName(dir) || dir, explorer: [] })));
+  }
+
+  function closeSpace(spaceId, force = false) {
+    const target = latestWs.spaces.find((s) => s.id === spaceId);
+    if (!target) return;
+    const all = target.tabs.flatMap((t) => panels(t.tree));
+    const dirty = all.filter((p) => p.kind === "editor" && (dirtyPanels[p.id] || stateCache.isDirty(p.id)));
+    if (!force && dirty.length) return confirmDiscard(dirty, () => closeSpace(spaceId, true));
+    const terminals = all.filter((p) => p.kind === "terminal" && p.state.sessionId != null).length;
+    if (!force && terminals) {
+      return askConfirm({
+        message: `¿Cerrar el espacio «${target.name}»?`,
+        detail: `Se cierran ${terminals === 1 ? "1 terminal" : `${terminals} terminales`} y los procesos que corren en ellas.`,
+        action: "Cerrar espacio",
+        run: () => closeSpace(spaceId, true),
+      });
+    }
+    target.tabs.forEach((t) => { killPanels(t.tree); panels(t.tree).forEach(forgetEditor); });
+    setWs(W.removeSpace(latestWs, spaceId, home));
+  }
+
   function savePaletteState(next) {
     paletteState = next;
     invoke("state_save", { name: "palette", json: JSON.stringify(next) });
@@ -389,6 +435,35 @@
     };
   }
 
+  async function setSetting(key, value) {
+    try {
+      await invoke("config_set_key", { name: "settings", key, value });
+    } catch (e) {
+      settings = { ...settings, [key]: value };
+      applySettings(settings);
+      notice = `${e}. Cambio aplicado solo en esta sesión.`;
+    }
+  }
+
+  async function openSettingsFile() {
+    const dir = await invoke("config_dir_path");
+    const existing = await invoke("config_read", { name: "settings" }).catch(() => null);
+    if (existing == null) await invoke("config_set_key", { name: "settings", key: "theme", value: settings.theme }).catch((e) => (notice = String(e)));
+    openFile(`${dir}/settings.json`, null, { as: "editor" });
+  }
+
+  async function pickFont(key, monospace) {
+    const fonts = await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; });
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: monospace ? "Fuente monoespaciada instalada (las Nerd Font muestran los íconos del prompt)" : "Fuente instalada",
+        items: [{ label: "Por defecto", key: "" }, ...fonts.map((f) => ({ label: f, key: f, active: f === settings[key] }))],
+        onPick: (item) => setSetting(key, item.key || null),
+      },
+    };
+  }
+
   function openPalette(initial) {
     palette = palette?.initial === initial ? null : { initial };
   }
@@ -404,10 +479,18 @@
       const p = findPanel(tab.tree, tab.focus);
       if (p?.kind === "editor") explorer?.reveal(p.state.path);
     });
-    commands.register("sidebar.left.toggle", "Sidebar: mostrar/ocultar explorador", () => {
+    commands.register("sidebar.left.toggle", "Explorador: mostrar/ocultar", () => {
+      if (ui.mode === "editor") {
+        if (ui.left.view !== "explorer") saveUi({ ...ui, left: { ...ui.left, view: "explorer" } });
+        else notice = "En modo Editor el explorador siempre está visible. Cambia a modo Normal para ocultarlo.";
+        return;
+      }
       const showing = ui.left.open && ui.left.view === "explorer";
       saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "explorer" } });
     });
+    commands.register("mode.toggle", "Modo: alternar Editor / Normal", () => saveUi({ ...ui, mode: ui.mode === "editor" ? "normal" : "editor", left: { ...ui.left, view: "explorer" } }));
+    commands.register("nav.toggle", "Barra lateral: mostrar/ocultar espacios", () => saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } }));
+    commands.register("config.openSettings", "Config: abrir settings.json", openSettingsFile);
     commands.register("sidebar.right.toggle", "Git: mostrar/ocultar cambios", () => {
       saveUi({ ...ui, right: { ...ui.right, open: !ui.right.open } });
       if (!ui.right.open) focusTick++;
@@ -419,8 +502,8 @@
     commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("agents.open", "Agentes: mostrar lista", () => {
-      const showing = ui.left.open && ui.left.view === "agents";
-      saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "agents" } });
+      const showing = ui.nav.open && ui.nav.agents;
+      saveUi({ ...ui, nav: { ...ui.nav, open: true, agents: !showing } });
     });
     commands.register("agents.nextWaiting", "Agentes: ir al siguiente que espera", () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
@@ -435,6 +518,10 @@
     commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
     commands.register("theme.select", "Tema: elegir tema de color", pickTheme);
+    commands.register("explorer.toggleHidden", "Explorador: mostrar u ocultar archivos ocultos", () => setSetting("explorer.showHidden", !settings["explorer.showHidden"]));
+    commands.register("font.terminal", "Fuente: elegir fuente de la terminal", () => pickFont("terminal.fontFamily", true));
+    commands.register("font.editor", "Fuente: elegir fuente del editor", () => pickFont("editor.fontFamily", true));
+    commands.register("font.ui", "Fuente: elegir fuente de la interfaz", () => pickFont("ui.fontFamily", false));
     commands.register("space.setRoot", "Espacio: usar la carpeta de la terminal como raíz", async () => {
       const cwd = await focusedCwd();
       setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd, name: cwd.split("/").filter(Boolean).pop() ?? s.name, explorer: [] })));
@@ -466,7 +553,9 @@
     commands.register("tab.mruNext", "Pestaña: siguiente reciente", () => { mruCycling = true; setWs(W.cycleMru(ws, 1)); });
     commands.register("tab.mruPrevious", "Pestaña: anterior reciente", () => { mruCycling = true; setWs(W.cycleMru(ws, -1)); });
     for (let n = 1; n <= 9; n++) commands.register(`tab.goto.${n}`, `Pestaña: ir a ${n}`, () => setWs(W.gotoTab(ws, n)));
-    commands.register("space.new", "Espacio: nuevo", () => setWs(W.addSpace(ws, `space ${ws.spaces.length + 1}`, home)));
+    commands.register("space.new", "Espacio: nuevo desde carpeta…", createSpace);
+    commands.register("space.changeFolder", "Espacio: cambiar carpeta…", () => changeSpaceFolder(space.id));
+    commands.register("space.close", "Espacio: cerrar", () => closeSpace(space.id));
     commands.register("space.previous", "Espacio: anterior", () => setWs(W.cycleSpace(ws, -1)));
     commands.register("space.next", "Espacio: siguiente", () => setWs(W.cycleSpace(ws, 1)));
     commands.register("terminal.togglePassthrough", "Terminal: passthrough de teclas", () => (passthrough = !passthrough));
@@ -526,7 +615,8 @@
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
     const title = focused && titles[focused.id];
     if (t.title) return t.title;
-    if (title) return title;
+    // Shells set "user@host:path"; the prefix is the same on every tab and hides the useful part.
+    if (title) return title.replace(/^[^@\s]+@[^:\s]+:\s*/, "") || title;
     const cwd = focused?.state.cwd ?? "";
     return cwd.split("/").filter(Boolean).pop() ?? "~";
   }
@@ -568,7 +658,11 @@
     setWs(initial);
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {
-      if (savedUi) ui = { ...ui, ...JSON.parse(savedUi) };
+      if (savedUi) {
+        const saved = JSON.parse(savedUi);
+        ui = { ...ui, ...saved, nav: { ...ui.nav, ...saved.nav }, mode: saved.mode === "editor" ? "editor" : "normal" };
+        if (ui.left.view === "agents") ui.left = { ...ui.left, view: "explorer" };
+      }
     } catch {
       // Panel sizes are cosmetic; a corrupt file just resets them.
     }
@@ -606,14 +700,34 @@
 
 <div class="window">
   {#if ws}
+    {#if ui.nav.open}
+      <NavSidebar
+        width={ui.nav.width}
+        spaces={ws.spaces}
+        activeSpace={space.id}
+        agentsOf={(id) => agentEntries.filter((e) => e.spaceId === id && e.state !== "idle").map((e) => e.state)}
+        agentCount={agentEntries.length}
+        agentsOpen={ui.nav.agents}
+        onSelect={(id) => setWs({ ...latestWs, activeSpace: id })}
+        onCreate={createSpace}
+        onChangeFolder={changeSpaceFolder}
+        onRename={(id, name) => setWs(W.updateSpace(latestWs, id, (s) => ({ ...s, name })))}
+        onClose={(id) => closeSpace(id)}
+        onMove={(id, index) => setWs(W.moveSpace(latestWs, id, index))}
+        onPalette={() => commands.run("palette.open")}
+        onHide={() => commands.run("nav.toggle")}
+        onSettings={openSettingsFile}
+        onToggleAgents={() => saveUi({ ...ui, nav: { ...ui.nav, agents: !ui.nav.agents } })}
+      >
+        {#snippet agents()}<AgentsView entries={agentEntries} onSelect={selectAgent} />{/snippet}
+      </NavSidebar>
+    {/if}
+    <div class="column">
     <TabBar
-      spaces={ws.spaces}
-      activeSpace={space.id}
       tabs={space.tabs}
       activeTab={tab.id}
       {labelFor}
       agentOf={(t) => mostUrgent(panels(t.tree).map((p) => agentOfPanel(p)?.state))}
-      onSelectSpace={(id) => setWs({ ...ws, activeSpace: id })}
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
@@ -621,22 +735,23 @@
       gitBranch={gitStatus?.branch ?? null}
       gitOpen={ui.right.open}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
+      showLogo={!ui.nav.open}
+      onShowNav={() => commands.run("nav.toggle")}
+      editorMode={ui.mode === "editor"}
+      onToggleMode={() => commands.run("mode.toggle")}
     />
     <div class="body">
-    {#if ui.left.open}
-      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? "Buscar" : ui.left.view === "agents" ? "Agentes" : space.name} subtitle={space.cwd} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+    {#if explorerVisible}
+      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? "Buscar" : "Explorador"} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title="Explorador (Ctrl+Shift+E)" class:on={ui.left.view === "explorer"} onclick={() => saveUi({ ...ui, left: { ...ui.left, view: "explorer" } })}>☰</button>
-          <button title="Buscar (Ctrl+Shift+F)" class:on={ui.left.view === "search"} onclick={() => commands.run("search.open")}>⌕</button>
-          <button title="Agentes (Ctrl+Shift+A)" class:on={ui.left.view === "agents"} onclick={() => saveUi({ ...ui, left: { ...ui.left, view: "agents" } })}>◉{#if agentEntries.some((e) => e.state === "waiting")}<span class="waiting-dot"></span>{/if}</button>
+          <button title={ui.left.view === "search" ? "Volver al explorador" : "Buscar (Ctrl+Shift+F)"} class:on={ui.left.view === "search"} onclick={() => (ui.left.view === "search" ? saveUi({ ...ui, left: { ...ui.left, view: "explorer" } }) : commands.run("search.open"))}><Icon name="search" /></button>
           {#if ui.left.view === "explorer"}
-            <button title="Nuevo archivo" onclick={() => explorer?.newFile()}>＋</button>
-            <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}>⊟</button>
+            <button title={settings["explorer.showHidden"] ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos"} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
+            <button title="Nuevo archivo" onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
+            <button title="Colapsar todo" onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
           {/if}
         {/snippet}
-        {#if ui.left.view === "agents"}
-          <AgentsView entries={agentEntries} onSelect={selectAgent} />
-        {:else if ui.left.view === "search"}
+        {#if ui.left.view === "search"}
           <SearchView bind:this={searchView} root={space.cwd} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
         {#key space.id}
@@ -644,6 +759,8 @@
             bind:this={explorer}
             root={space.cwd}
             initialExpanded={space.explorer ?? []}
+            showHidden={settings["explorer.showHidden"]}
+            exclude={settings["explorer.exclude"]}
             {iconsReady}
             onExpandedChange={(paths) => setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
             onOpen={(path) => openFile(path)}
@@ -801,11 +918,13 @@
       </Sidebar>
     {/if}
     </div>
+    </div>
   {/if}
 </div>
 
 <style>
-  .window { display: flex; flex-direction: column; height: 100%; }
+  .window { display: flex; height: 100%; }
+  .column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: flex; }
   main { flex: 1; min-width: 0; position: relative; flex: 1; min-height: 0; }
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 4px; background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }

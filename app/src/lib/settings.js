@@ -1,8 +1,22 @@
 // settings.json → validated settings and the CSS variables they control.
 
+// Powerline/devicon glyphs live in the Private Use Area; listing the common Nerd Font families
+// after the main font lets the browser fall back per glyph so prompts render their icons.
+export const NERD_FALLBACK = '"Symbols Nerd Font Mono", "Symbols Nerd Font", "FiraCode Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "MesloLGS NF", "Hack Nerd Font Mono"';
+
+/** Glob-lite matcher for explorer.exclude: exact names, "*.ext", "prefix*" and "*part*". */
+export function excludeMatcher(patterns) {
+  const tests = patterns.map((p) => {
+    const escaped = p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+    return new RegExp(`^${escaped}$`);
+  });
+  return (name) => tests.some((t) => t.test(name));
+}
+
 export const DEFAULT_SETTINGS = {
   theme: null,
   "ui.fontSize": 13,
+  "ui.fontFamily": null,
   "terminal.fontSize": 14,
   "terminal.fontFamily": null,
   "terminal.lineHeight": 1.25,
@@ -11,6 +25,8 @@ export const DEFAULT_SETTINGS = {
   "editor.wordWrap": false,
   "editor.vim": false,
   "editor.tabSize": 4,
+  "explorer.showHidden": true,
+  "explorer.exclude": [],
 };
 
 const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8] };
@@ -28,6 +44,8 @@ export function parseSettings(text) {
       if (typeof value === "number" && value >= min && value <= max) out[key] = value;
     } else if (typeof fallback === "boolean") {
       if (typeof value === "boolean") out[key] = value;
+    } else if (Array.isArray(fallback)) {
+      if (Array.isArray(value)) out[key] = value.filter((v) => typeof v === "string" && v).slice(0, 200);
     } else if (typeof value === "string" || value === null) {
       out[key] = value;
     }
@@ -67,6 +85,8 @@ export function applySettings(settings, root = document.documentElement) {
   set("--term-font-size", `${settings["terminal.fontSize"]}px`);
   set("--term-line-height", String(settings["terminal.lineHeight"]));
   set("--editor-font-size", `${settings["editor.fontSize"]}px`);
-  set("--font-mono", settings["terminal.fontFamily"] ? `"${settings["terminal.fontFamily"]}", monospace` : null);
-  set("--font-editor", settings["editor.fontFamily"] ? `"${settings["editor.fontFamily"]}", monospace` : null);
+  const family = (name, fallback) => (name ? `"${name.replace(/"/g, "")}", ${fallback}` : null);
+  set("--font-ui", family(settings["ui.fontFamily"], "system-ui, sans-serif"));
+  set("--font-mono", family(settings["terminal.fontFamily"], `${NERD_FALLBACK}, monospace`));
+  set("--font-editor", family(settings["editor.fontFamily"], `${NERD_FALLBACK}, monospace`));
 }

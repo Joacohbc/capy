@@ -1,4 +1,5 @@
 <script>
+  import Icon from "../lib/Icon.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { iconUrl } from "../icons/icons.js";
   import { sections, splitPath } from "./model.js";
@@ -91,12 +92,12 @@
     <span class="name" class:deleted={item.letter === "D"}>{parts.name}</span>
     <span class="dir">{parts.dir}</span>
     <span class="tools">
-      {#if item.letter !== "D"}<button title="Abrir archivo" onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${item.path}`); }}>↗</button>{/if}
+      {#if item.letter !== "D"}<button title="Abrir archivo" onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${item.path}`); }}><Icon name="external" size={14} /></button>{/if}
       {#if item.staged}
-        <button title="Quitar del stage" onclick={(e) => { e.stopPropagation(); files("unstage", [item]); }}>−</button>
+        <button title="Quitar del stage" onclick={(e) => { e.stopPropagation(); files("unstage", [item]); }}><Icon name="unstage" size={14} /></button>
       {:else}
-        <button title={item.entry.untracked ? "Borrar" : "Descartar cambios"} onclick={(e) => { e.stopPropagation(); discard([item]); }}>↶</button>
-        <button title="Agregar al stage" onclick={(e) => { e.stopPropagation(); files("stage", [item]); }}>+</button>
+        <button title={item.entry.untracked ? "Borrar" : "Descartar cambios"} onclick={(e) => { e.stopPropagation(); discard([item]); }}><Icon name="discard" size={14} /></button>
+        <button title="Agregar al stage" onclick={(e) => { e.stopPropagation(); files("stage", [item]); }}><Icon name="stage" size={14} /></button>
       {/if}
     </span>
     <span class="letter" style="color:{item.color}">{item.letter}</span>
@@ -107,7 +108,7 @@
   {#if items.length}
     <div class="section">
       <div class="head" role="button" tabindex="-1" onclick={() => toggle(name)} onkeydown={() => {}}>
-        <span class="chevron">{model.collapsed[name] ? "▸" : "▾"}</span>
+        <span class="chevron" class:open={!model.collapsed[name]}><Icon name="chevronRight" size={12} /></span>
         <span class="title">{title}</span>
         <span class="tools">{@render actions()}</span>
         <span class="count">{items.length}</span>
@@ -124,17 +125,17 @@
     <p class="empty">La carpeta del espacio no es un repositorio git.</p>
   {:else}
     <div class="branch">
-      <span class="name" title={status.upstream ?? "sin upstream"}>⎇ {status.branch ?? "HEAD separado"}</span>
-      <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root }))}>↓{status.behind || ""}</button>
-      <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root }))}>↑{status.ahead || ""}</button>
-      <button title="Actualizar" onclick={onRefresh}>⟳</button>
-      <button title="Abrir en VS Code" onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}>VS</button>
+      <span class="name" title={status.upstream ?? "sin upstream"}><Icon name="branch" size={13} /> {status.branch ?? "HEAD separado"}</span>
+      <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root }))}><Icon name="pull" size={14} />{status.behind || ""}</button>
+      <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root }))}><Icon name="push" size={14} />{status.ahead || ""}</button>
+      <button title="Actualizar" onclick={onRefresh}><Icon name="refresh" size={14} /></button>
+      <button title="Abrir en VS Code" onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
     </div>
     <div class="commit">
       <textarea bind:value={model.message} onkeydown={onMessageKey} placeholder="Mensaje (Ctrl+Enter para commit)" rows="3" spellcheck="false"></textarea>
       <div class="split">
         <button class="main" disabled={!!busy} onclick={() => commit("smart")}>{busy === "commit" ? "Haciendo commit…" : groups.staged.length ? "Commit" : "Commit (todo)"}</button>
-        <button class="more" aria-label="Más opciones de commit" disabled={!!busy} onclick={() => (menuOpen = !menuOpen)}>▾</button>
+        <button class="more" aria-label="Más opciones de commit" disabled={!!busy} onclick={() => (menuOpen = !menuOpen)}><Icon name="chevronDown" size={14} /></button>
         {#if menuOpen}
           <div class="menu">
             <button onclick={() => commit("staged")}>Commit solo staged</button>
@@ -147,11 +148,11 @@
     <div class="list">
       {#snippet mergeActions()}<span></span>{/snippet}
       {#snippet stagedActions()}
-        <button title="Quitar todo del stage" onclick={(e) => { e.stopPropagation(); files("unstage", groups.staged); }}>−</button>
+        <button title="Quitar todo del stage" onclick={(e) => { e.stopPropagation(); files("unstage", groups.staged); }}><Icon name="unstage" size={14} /></button>
       {/snippet}
       {#snippet changesActions()}
-        <button title="Descartar todo" onclick={(e) => { e.stopPropagation(); discard(groups.changes); }}>↶</button>
-        <button title="Agregar todo al stage" onclick={(e) => { e.stopPropagation(); files("stage", groups.changes); }}>+</button>
+        <button title="Descartar todo" onclick={(e) => { e.stopPropagation(); discard(groups.changes); }}><Icon name="discard" size={14} /></button>
+        <button title="Agregar todo al stage" onclick={(e) => { e.stopPropagation(); files("stage", groups.changes); }}><Icon name="stage" size={14} /></button>
       {/snippet}
       {@render section("merge", "Merge", groups.merge, mergeActions)}
       {@render section("staged", "Staged", groups.staged, stagedActions)}
@@ -165,17 +166,17 @@
   .git { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
   .branch { display: flex; align-items: center; gap: 4px; padding: 0 8px 6px; }
-  .branch .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .branch .name { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
   button { background: none; border: 0; color: var(--fg-muted); cursor: pointer; border-radius: 3px; font: inherit; }
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button:disabled { opacity: 0.5; cursor: default; }
-  .branch button { padding: 1px 6px; font-size: 12px; }
+  .branch button { display: flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: 11px; }
   .commit { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
   textarea { resize: vertical; min-height: 40px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 4px 6px; font: inherit; outline: none; }
   textarea:focus { border-color: var(--accent); }
   .split { position: relative; display: flex; }
   .split .main { flex: 1; background: var(--accent); color: var(--accent-fg); padding: 4px; border-radius: 3px 0 0 3px; }
-  .split .more { background: var(--accent); color: var(--accent-fg); border-left: 1px solid color-mix(in srgb, var(--accent-fg) 30%, transparent); border-radius: 0 3px 3px 0; padding: 0 8px; }
+  .split .more { background: var(--accent); color: var(--accent-fg); border-left: 1px solid color-mix(in srgb, var(--accent-fg) 30%, transparent); border-radius: 0 3px 3px 0; padding: 0 6px; display: grid; place-items: center; }
   .split .main:hover:not(:disabled), .split .more:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, white); color: var(--accent-fg); }
   .menu { position: absolute; top: 100%; right: 0; left: 0; margin-top: 2px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; display: flex; flex-direction: column; padding: 4px; z-index: 3; }
   .menu button { text-align: left; padding: 4px 8px; color: var(--fg); }
@@ -183,7 +184,8 @@
   .head, .row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
   .head { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--fg-muted); }
   .head:hover, .row:hover { background: var(--bg-hover); }
-  .chevron { width: 10px; font-size: 10px; }
+  .chevron { width: 12px; height: 12px; transition: transform 80ms; }
+  .chevron.open { transform: rotate(90deg); }
   .head .title { flex: 1; }
   .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-active); font-weight: normal; }
   .row { padding-left: 22px; }
@@ -192,6 +194,6 @@
   .row .dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-muted); font-size: 11px; }
   .tools { display: none; gap: 2px; }
   .head:hover .tools, .row:hover .tools { display: flex; }
-  .tools button { width: 20px; height: 18px; padding: 0; font-size: 13px; line-height: 1; }
+  .tools button { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; }
   .letter { width: 12px; text-align: center; font-size: 11px; font-weight: 600; }
 </style>

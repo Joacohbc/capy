@@ -1,0 +1,160 @@
+<script>
+  import logo from "../../../assets/capy.svg?url";
+  import Icon from "../lib/Icon.svelte";
+
+  let {
+    width,
+    spaces,
+    activeSpace,
+    agentsOf = () => [],
+    agentCount = 0,
+    agentsOpen = true,
+    onSelect,
+    onCreate,
+    onChangeFolder,
+    onRename,
+    onClose,
+    onMove,
+    onPalette,
+    onHide,
+    onSettings,
+    onToggleAgents,
+    agents,
+  } = $props();
+
+  let menu = $state(null);
+  let renaming = $state(null);
+  let dragging = $state(null);
+
+  const initial = (name) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase();
+  const hue = (name) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const home = (path) => path.replace(/^\/home\/[^/]+/, "~");
+
+  function openMenu(e, space) {
+    e.preventDefault();
+    menu = { x: e.clientX, y: e.clientY, space };
+  }
+
+  function commitRename() {
+    const name = renaming?.value.trim();
+    if (name) onRename(renaming.id, name);
+    renaming = null;
+  }
+
+  function drop(e, index) {
+    e.preventDefault();
+    if (dragging) onMove(dragging, index);
+    dragging = null;
+  }
+</script>
+
+<svelte:window onclick={() => (menu = null)} />
+
+<aside class="nav" style="width:{width}px">
+  <header class="brand">
+    <img src={logo} alt="" width="18" height="18" />
+    <span class="name">capy</span>
+    <button title="Paleta de comandos (Ctrl+Shift+P)" onclick={onPalette}><Icon name="search" size={15} /></button>
+    <button title="Ocultar barra (Ctrl+Shift+B)" onclick={onHide}><Icon name="panel" size={15} /></button>
+  </header>
+
+  <section class="spaces">
+    <div class="section-head">
+      <span>Espacios</span>
+      <button title="Nuevo espacio desde carpeta (Ctrl+Shift+N)" onclick={onCreate}><Icon name="plus" size={14} /></button>
+    </div>
+    {#each spaces as s, i (s.id)}
+      {@const states = agentsOf(s.id)}
+      {#if renaming?.id === s.id}
+        <!-- svelte-ignore a11y_autofocus -->
+        <input
+          class="rename"
+          bind:value={renaming.value}
+          autofocus
+          spellcheck="false"
+          onkeydown={(e) => { if (e.key === "Enter") commitRename(); else if (e.key === "Escape") renaming = null; }}
+          onblur={commitRename}
+        />
+      {:else}
+        <button
+          class="space"
+          class:active={s.id === activeSpace}
+          title={s.cwd}
+          draggable="true"
+          ondragstart={() => (dragging = s.id)}
+          ondragover={(e) => e.preventDefault()}
+          ondrop={(e) => drop(e, i)}
+          onclick={() => onSelect(s.id)}
+          oncontextmenu={(e) => openMenu(e, s)}
+          ondblclick={() => (renaming = { id: s.id, value: s.name })}
+        >
+          <span class="badge" style="--hue:{hue(s.name)}">{initial(s.name)}</span>
+          <span class="label">
+            <span class="title">{s.name}</span>
+            <span class="path">{home(s.cwd)}</span>
+          </span>
+          {#each states.slice(0, 4) as state}<span class="dot {state}"></span>{/each}
+        </button>
+      {/if}
+    {/each}
+  </section>
+
+  <section class="agents" class:collapsed={!agentsOpen}>
+    <button class="section-head toggle" onclick={onToggleAgents}>
+      <span class="chevron" class:open={agentsOpen}><Icon name="chevronRight" size={12} /></span>
+      <span>Agentes ({agentCount})</span>
+    </button>
+    {#if agentsOpen}{@render agents()}{/if}
+  </section>
+
+  <footer>
+    <button class="settings" onclick={onSettings}><Icon name="settings" size={15} /> Ajustes</button>
+  </footer>
+</aside>
+
+{#if menu}
+  <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
+    <div class="head">{home(menu.space.cwd)}</div>
+    <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}>Cambiar carpeta…</button>
+    <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>Renombrar</button>
+    <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>Cerrar espacio</button>
+  </div>
+{/if}
+
+<style>
+  .nav { display: flex; flex-direction: column; flex-shrink: 0; min-height: 0; background: var(--bg-panel); border-right: 1px solid var(--border); }
+  button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; flex-shrink: 0; }
+  .brand .name { flex: 1; font-weight: 600; }
+  .brand button, .section-head > button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; color: var(--fg-muted); }
+  .brand button:hover, .section-head > button:hover { background: var(--bg-hover); color: var(--fg); }
+  .section-head { display: flex; align-items: center; gap: 4px; justify-content: space-between; height: 26px; padding: 0 8px 0 12px; font-size: 11px; color: var(--fg-muted); }
+  .section-head.toggle { justify-content: flex-start; width: 100%; padding-left: 8px; font-weight: 600; color: var(--fg); }
+  .section-head.toggle:hover { background: var(--bg-hover); }
+  .spaces { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--border); overflow-y: auto; max-height: 45%; flex-shrink: 0; }
+  .space { display: flex; align-items: center; gap: 8px; margin: 1px 6px; padding: 4px 6px; border-radius: 5px; text-align: left; }
+  .space:hover { background: var(--bg-hover); }
+  .space.active { background: var(--bg-active); }
+  .badge { width: 20px; height: 20px; flex-shrink: 0; display: grid; place-items: center; border-radius: 5px; font-size: 11px; font-weight: 700; background: hsl(var(--hue) 45% 38%); color: hsl(var(--hue) 80% 92%); }
+  .label { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+  .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { font-size: 10px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .space:not(.active) .path { display: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--fg-muted); }
+  .dot.working { background: var(--accent); }
+  .dot.waiting { background: var(--warning); }
+  .dot.done { background: var(--success, #73c991); }
+  .rename { margin: 1px 6px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--accent); border-radius: 4px; padding: 5px 6px; font: inherit; outline: none; }
+  .agents { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .agents.collapsed { flex: 0 0 auto; }
+  .chevron { display: grid; place-items: center; width: 14px; transition: transform 80ms; }
+  .chevron.open { transform: rotate(90deg); }
+  footer { border-top: 1px solid var(--border); padding: 4px 6px; flex-shrink: 0; margin-top: auto; }
+  .settings { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border-radius: 4px; color: var(--fg-muted); }
+  .settings:hover { background: var(--bg-hover); color: var(--fg); }
+  .menu { position: fixed; z-index: 20; min-width: 180px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; padding: 4px; display: flex; flex-direction: column; box-shadow: 0 4px 16px rgb(0 0 0 / 0.4); }
+  .menu .head { font-size: 11px; color: var(--fg-muted); padding: 2px 8px 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu button { text-align: left; padding: 4px 8px; border-radius: 3px; color: var(--fg); }
+  .menu button:hover { background: var(--bg-hover); }
+  .menu button.danger:hover { color: var(--danger); }
+</style>

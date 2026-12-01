@@ -45,8 +45,9 @@
   .titles { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; }
   .title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
   .subtitle { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-  .actions { display: flex; gap: 2px; }
-  .actions :global(button) { background: none; border: 0; width: 22px; height: 22px; border-radius: 3px; color: var(--fg-muted); cursor: pointer; padding: 0; }
+  .actions { display: flex; align-items: center; gap: 2px; }
+  .actions :global(button) { position: relative; display: grid; place-items: center; background: none; border: 0; width: 24px; height: 24px; border-radius: 4px; color: var(--fg-muted); cursor: pointer; padding: 0; }
+  .actions :global(.sep) { width: 1px; height: 14px; background: var(--border); margin: 0 3px; }
   .actions :global(button:hover) { background: var(--bg-hover); color: var(--fg); }
   .actions :global(button.on) { color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
   .grip { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }

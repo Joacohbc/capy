@@ -1,0 +1,43 @@
+<script>
+  // One stroke icon set (Lucide-style geometry, 24-unit grid) so every toolbar glyph has the same
+  // size and weight regardless of the UI font.
+  const PATHS = {
+    files: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v5h6",
+    search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.35-4.35",
+    agents: "M12 8V4H8M4 12a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM9 13v2M15 13v2",
+    plus: "M12 5v14M5 12h14",
+    collapse: "M5 9h14M5 15h14M9 4l3 3 3-3M9 20l3-3 3 3",
+    eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+    eyeOff: "M3 3l18 18M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.6 3.4M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2",
+    branch: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9",
+    pull: "M12 4v12M6 11l6 6 6-6M5 21h14",
+    push: "M12 20V8M6 13l6-6 6 6M5 3h14",
+    refresh: "M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5",
+    external: "M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+    close: "M6 6l12 12M18 6 6 18",
+    stage: "M12 5v14M5 12h14",
+    unstage: "M5 12h14",
+    discard: "M3 7v6h6M3 13a9 9 0 1 0 3-7.7L3 7",
+    chevronDown: "M6 9l6 6 6-6",
+    panel: "M3 4h18v16H3zM9 4v16",
+    settings: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+    editor: "M4 4h16v16H4zM9 4v16M12 9h5M12 13h5",
+    chevronRight: "M9 6l6 6-6 6",
+    up: "M6 15l6-6 6 6",
+    down: "M6 9l6 6 6-6",
+    split: "M3 4h18v16H3zM12 4v16",
+    lines: "M4 6h16M4 12h16M4 18h16",
+    code: "M8 7l-5 5 5 5M16 7l5 5-5 5",
+  };
+
+  let { name, size = 16, title = undefined } = $props();
+</script>
+
+<svg class="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden={title ? undefined : "true"} role={title ? "img" : undefined}>
+  {#if title}<title>{title}</title>{/if}
+  <path d={PATHS[name] ?? ""} />
+</svg>
+
+<style>
+  .icon { display: block; flex-shrink: 0; }
+</style>

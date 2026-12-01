@@ -62,7 +62,9 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Nueva / cerrar / reabrir pestaña |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña por uso reciente |
 | `Ctrl+1..9` | Ir a la pestaña N (`9` = última) |
-| `Ctrl+Shift+N` / `Ctrl+PgUp/PgDn` | Nuevo espacio / cambiar de espacio |
+| `Ctrl+Shift+N` / `Ctrl+PgUp/PgDn` | Nuevo espacio desde carpeta / cambiar de espacio |
+| `Ctrl+Shift+B` | Mostrar u ocultar la barra de espacios |
+| `Ctrl+Shift+M` | Alternar modo Editor (explorador fijo) / Normal (explorador ocultable) |
 | `Ctrl+Alt+Shift+K` | Passthrough: todas las teclas van a la terminal |
 
 Los atajos se buscan por **tecla física**, así funcionan igual con teclado US o ES.
@@ -98,6 +100,12 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 - Iconos: **Material Icon Theme** (MIT), mismo mapeo que la extensión de VS Code; los SVG se cargan solo cuando se ven.
 - Temas: paleta → **Tema: elegir tema de color** lista los temas de tus extensiones de VS Code (`~/.vscode/extensions`, también VSCodium, Cursor y Windsurf) y los JSON de `~/.config/capy/themes/`. El tema pinta la UI y la paleta ANSI de la terminal.
 
+### Espacios y modos
+
+Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas del sistema, clic derecho permite cambiar la carpeta, renombrar o cerrar, doble clic renombra y se pueden reordenar arrastrando. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
+
+El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
+
 ### `~/.config/capy/settings.json`
 
 Acepta comentarios y se recarga al guardar:
@@ -106,15 +114,20 @@ Acepta comentarios y se recarga al guardar:
 {
   "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
   "ui.fontSize": 13,
+  "ui.fontFamily": "Inter",
   "terminal.fontSize": 14,
   "terminal.fontFamily": "JetBrains Mono",
   "terminal.lineHeight": 1.25,
   "editor.fontSize": 14,
   "editor.tabSize": 4,
   "editor.wordWrap": false,
-  "editor.vim": false
+  "editor.vim": false,
+  "explorer.showHidden": true,      // también con el ojo del explorador
+  "explorer.exclude": ["node_modules", "*.pyc", "target"]
 }
 ```
+
+Las fuentes también se eligen desde la paleta («Fuente: elegir fuente de la terminal / del editor / de la interfaz»), que lista las instaladas. Detrás de la fuente elegida siempre van las Nerd Font comunes (Symbols, FiraCode, JetBrainsMono, MesloLGS, Hack): si tienes alguna instalada, los íconos del prompt se ven aunque la fuente principal no los tenga.
 
 Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene comentarios; si los tiene, se aplica para la sesión y te avisa que lo edites a mano.
 

@@ -79,6 +79,8 @@ export const DEFAULT_BINDINGS = [
   { key: "ctrl+shift+e", command: "sidebar.left.toggle" },
   { key: "ctrl+shift+g", command: "sidebar.right.toggle" },
   { key: "ctrl+shift+a", command: "agents.open" },
+  { key: "ctrl+shift+b", command: "nav.toggle" },
+  { key: "ctrl+shift+m", command: "mode.toggle" },
   { key: "ctrl+shift+w", command: "agents.nextWaiting" },
   { key: "ctrl+alt+shift+k", command: "terminal.togglePassthrough", passthrough: true },
 ];

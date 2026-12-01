@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, parseSettings, stripComments } from "./settings.js";
+import { DEFAULT_SETTINGS, excludeMatcher, parseSettings, stripComments } from "./settings.js";
 
 describe("settings", () => {
   it("parses JSONC and validates ranges and types", () => {
@@ -19,5 +19,14 @@ describe("settings", () => {
   it("keeps comment markers inside strings", () => {
     expect(JSON.parse(stripComments('{"a": "x // y /* z */"}')).a).toBe("x // y /* z */");
     expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it("parses explorer settings and matches exclude patterns", () => {
+    const s = parseSettings('{"explorer.showHidden": false, "explorer.exclude": ["node_modules", "*.pyc", 3], "ui.fontFamily": "Inter"}');
+    expect(s["explorer.showHidden"]).toBe(false);
+    expect(s["explorer.exclude"]).toEqual(["node_modules", "*.pyc"]);
+    expect(s["ui.fontFamily"]).toBe("Inter");
+    const hide = excludeMatcher(s["explorer.exclude"]);
+    expect([hide("node_modules"), hide("a.pyc"), hide("a.py"), hide("node_modules2")]).toEqual([true, true, false, false]);
   });
 });

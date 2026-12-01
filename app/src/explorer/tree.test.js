@@ -38,4 +38,9 @@ describe("explorer tree", () => {
     expect(parentOf("/r")).toBe("/");
     expect(relativeTo("/r", "/r/src/main.rs")).toBe("src/main.rs");
   });
+
+  it("skips entries the visibility filter rejects", () => {
+    const listings = new Map([["/r", { entries: [{ name: ".git", path: "/r/.git", is_dir: true }, { name: "a", path: "/r/a", is_dir: false }] }]]);
+    expect(flatten("/r", new Set(), listings, (e) => !e.name.startsWith(".")).map((r) => r.name)).toEqual(["a"]);
+  });
 });

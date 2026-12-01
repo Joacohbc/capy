@@ -3,10 +3,11 @@
 export const MAX_EXPANDED = 256;
 
 /** Flattens loaded listings into visible rows, depth-first, honoring the expanded set. */
-export function flatten(root, expanded, listings) {
+export function flatten(root, expanded, listings, visible = () => true) {
   const rows = [];
   const walk = (dir, depth) => {
     for (const entry of listings.get(dir)?.entries ?? []) {
+      if (!visible(entry)) continue;
       const open = entry.is_dir && expanded.has(entry.path);
       rows.push({ ...entry, depth, expanded: open, loading: open && !listings.has(entry.path) });
       if (open) walk(entry.path, depth + 1);

@@ -1,4 +1,5 @@
 <script>
+  import Icon from "../lib/Icon.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { EditorSelection, EditorState } from "@codemirror/state";
@@ -181,9 +182,9 @@
     <span class="spacer"></span>
     {#if data?.hunks.length}
       <span class="nav">
-        <button title="Bloque anterior" onclick={() => goto(current - 1)}>↑</button>
+        <button title="Bloque anterior" onclick={() => goto(current - 1)}><Icon name="up" size={14} /></button>
         <span>{current + 1}/{data.hunks.length}</span>
-        <button title="Bloque siguiente" onclick={() => goto(current + 1)}>↓</button>
+        <button title="Bloque siguiente" onclick={() => goto(current + 1)}><Icon name="down" size={14} /></button>
       </span>
       {#if staged}
         <button disabled={busy} onclick={() => hunkAction("unstage")}>Unstage bloque</button>
@@ -199,8 +200,8 @@
         <button disabled={busy} onclick={() => fileAction("stage")}>Stage archivo</button>
       {/if}
     {/if}
-    <button title={inline ? "Lado a lado" : "En línea"} onclick={() => { onInline(!inline); }}>{inline ? "◫" : "☰"}</button>
-    <button title="Abrir archivo" onclick={() => onOpenFile(compare ? path : `${root}/${path}`)}>↗</button>
+    <button title={inline ? "Lado a lado" : "En línea"} onclick={() => { onInline(!inline); }}><Icon name={inline ? "split" : "lines"} size={14} /></button>
+    <button title="Abrir archivo" onclick={() => onOpenFile(compare ? path : `${root}/${path}`)}><Icon name="external" size={14} /></button>
   </header>
   {#if error}
     <p class="message">{error}</p>
@@ -219,7 +220,7 @@
   .kind { color: var(--fg-muted); font-size: 11px; }
   .spacer { flex: 1; }
   .nav { display: flex; align-items: center; gap: 2px; color: var(--fg-muted); font-size: 11px; }
-  button { background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: 3px; padding: 1px 6px; font: inherit; font-size: 11px; }
+  button { display: inline-flex; align-items: center; background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: 3px; padding: 2px 6px; font: inherit; font-size: 11px; }
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
   .message { margin: 0; padding: 8px 12px; color: var(--fg-muted); }

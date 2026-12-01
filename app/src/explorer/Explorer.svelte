@@ -6,11 +6,13 @@
   import { iconUrl } from "../icons/icons.js";
   import { collapse, expand, flatten, parentOf, prune, relativeTo } from "./tree.js";
   import Confirm from "../lib/Confirm.svelte";
+  import Icon from "../lib/Icon.svelte";
+  import { excludeMatcher } from "../lib/settings.js";
 
   const ROW_HEIGHT = 22;
   const OVERSCAN = 10;
 
-  let { root, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null } = $props();
+  let { root, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, showHidden = true, exclude = [] } = $props();
 
   let expanded = $state(new Set(initialExpanded));
   let listings = new Map();
@@ -25,7 +27,8 @@
 
   const rows = $derived.by(() => {
     void version;
-    return flatten(root, expanded, listings);
+    const excluded = excludeMatcher(exclude);
+    return flatten(root, expanded, listings, (e) => (showHidden || !e.name.startsWith(".")) && !excluded(e.name));
   });
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN));
   const end = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewHeight) / ROW_HEIGHT) + OVERSCAN));
@@ -245,7 +248,7 @@
         oncontextmenu={(e) => { e.stopPropagation(); openMenu(e, row); }}
         title={row.path}
       >
-        <span class="chevron">{row.is_dir ? (row.expanded ? "▾" : "▸") : ""}</span>
+        <span class="chevron" class:open={row.expanded}>{#if row.is_dir}<Icon name="chevronRight" size={12} />{/if}</span>
         {#if iconsReady}<img class="icon" src={iconUrl(row.name, { dir: row.is_dir, expanded: row.expanded })} alt="" width="16" height="16" loading="lazy" />{/if}
         {#if editRowIndex === index}
           <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} onclick={(e) => e.stopPropagation()} />
@@ -295,7 +298,8 @@
   .row:hover { background: var(--bg-hover); }
   .row.selected { background: var(--bg-active); }
   .explorer:focus .row.selected { box-shadow: inset 0 0 0 1px var(--accent); }
-  .chevron { width: 10px; flex-shrink: 0; font-size: 10px; color: var(--fg-muted); text-align: center; }
+  .chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--fg-muted); transition: transform 80ms; }
+  .chevron.open { transform: rotate(90deg); }
   .icon { width: 16px; height: 16px; flex-shrink: 0; }
   .name { overflow: hidden; text-overflow: ellipsis; }
   .name.link { font-style: italic; }

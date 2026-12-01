@@ -117,6 +117,29 @@ export function addSpace(ws, name, cwd) {
   return { ...ws, spaces: [...ws.spaces, space], activeSpace: space.id };
 }
 
+/** Removes a space; the last one is replaced by a fresh space so the window is never empty. */
+export function removeSpace(ws, spaceId, home) {
+  const index = ws.spaces.findIndex((s) => s.id === spaceId);
+  if (index < 0) return ws;
+  const remaining = ws.spaces.filter((s) => s.id !== spaceId);
+  const closedTabs = ws.closedTabs.filter((c) => c.spaceId !== spaceId);
+  if (!remaining.length) {
+    const fresh = newSpace("main", home);
+    return { ...ws, spaces: [fresh], activeSpace: fresh.id, closedTabs };
+  }
+  const active = ws.activeSpace === spaceId ? remaining[Math.max(0, index - 1)].id : ws.activeSpace;
+  return { ...ws, spaces: remaining, activeSpace: active, closedTabs };
+}
+
+/** Moves a space to another position in the rail. */
+export function moveSpace(ws, spaceId, toIndex) {
+  const spaces = ws.spaces.filter((s) => s.id !== spaceId);
+  const space = ws.spaces.find((s) => s.id === spaceId);
+  if (!space) return ws;
+  spaces.splice(Math.max(0, Math.min(toIndex, spaces.length)), 0, space);
+  return { ...ws, spaces };
+}
+
 export function updateSpace(ws, spaceId, fn) {
   return mapSpace(ws, spaceId, fn);
 }
