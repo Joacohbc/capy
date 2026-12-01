@@ -40,15 +40,21 @@ pub async fn note_create(path: String) -> Result<String, String> {
     blocking(move || archive::create(Path::new(&path), &root()).map(|p| p.to_string_lossy().into_owned())).await
 }
 
-/// Opens `path` into the panel's staging folder, or returns the unsaved draft left there.
+/// Opens `path` into the panel's staging folder, or returns the unsaved draft left there. An
+/// empty `path` is a note that only lives in its staging folder until it is saved somewhere.
 #[tauri::command]
 pub async fn note_open(token: String, path: String) -> Result<Opened, String> {
     blocking(move || {
         let dir = stage(&token)?;
-        let draft = fs::read(dir.join("draft.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|d| d.get("path").and_then(Value::as_str) == Some(path.as_str()));
+        let draft_path = |d: &Value| d.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let draft = fs::read(dir.join("draft.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|d| draft_path(d) == path);
         let history = history::available();
         if draft.is_some() {
             return Ok(Opened { stage_dir: dir.to_string_lossy().into_owned(), contents: None, draft, history });
+        }
+        if path.is_empty() {
+            fs::create_dir_all(dir.join("assets")).map_err(|e| e.to_string())?;
+            return Ok(Opened { stage_dir: dir.to_string_lossy().into_owned(), contents: None, draft: None, history });
         }
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

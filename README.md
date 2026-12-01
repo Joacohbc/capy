@@ -216,7 +216,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 Una nota es texto con formato, imágenes, tablas e historial en un solo archivo. El formato es el mismo zip que el `.hnote` de Herdr (§2.13 del SPEC).
 
-- **Crear:** «Nueva nota…» en el menú contextual de una carpeta del explorador, o «Nueva nota» en la paleta (en la carpeta del space). No tiene atajo.
+- **Crear:** «Nueva nota…» en el menú contextual de una carpeta del explorador crea el archivo ahí. «Nueva nota» en la paleta abre una nota sin guardar: vive solo en su carpeta temporal (sobrevive a reiniciar capy) y `Ctrl+S` pregunta dónde guardarla. No tiene atajo.
 - **Abrir un `.hnote`:** se abre igual. Al guardar se escribe un `.capynote` al lado; el `.hnote` no se modifica.
 - **Formato** (con el foco en la nota):
   - `Ctrl+B`, `Ctrl+I`, `Ctrl+U` y `Ctrl+E`: negrita, itálica, subrayado y código. `Alt+Shift+5` tacha.

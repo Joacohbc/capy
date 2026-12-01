@@ -98,6 +98,7 @@
   const loadNote = () => (noteModule ??= import("./notes/NotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
+  const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? "Nota sin guardar" : "");
   const unsaved = (p) => (p.kind === "editor" || p.kind === "note") && Boolean(dirtyPanels[p.id] || (p.kind === "editor" && stateCache.isDirty(p.id)));
 
   const commands = new CommandRegistry();
@@ -196,6 +197,13 @@
     setWs(W.splitFocused(ws, editor, autoDir(layout.panelRect(tab.focus))));
   }
 
+  /** A palette note lives only in its staging folder until Ctrl+S asks where to save it. */
+  function newNote() {
+    const panel = makePanel("note", { path: "" });
+    if (takeNewTabIntent()) return openInNewTab(panel);
+    setWs(W.splitFocused(ws, panel, autoDir(layout.panelRect(tab.focus))));
+  }
+
   function refreshGit(delay = 250) {
     clearTimeout(gitTimer);
     gitTimer = setTimeout(async () => {
@@ -246,6 +254,7 @@
     if (!p) return null;
     if (p.kind === "terminal") return agentOfPanel(p) ? agentIcon(agentOfPanel(p).agent) : "/icons/console.svg";
     if (p.kind === "settings") return "/icons/settings.svg";
+    if (p.kind === "note" && !p.state.path) return iconUrl("sin-titulo.capynote");
     return p.state.path ? iconUrl(p.state.path.split("/").pop()) : null;
   }
 
@@ -380,7 +389,7 @@
   }
 
   function confirmDiscard(dirty, onDiscard, onSave = null) {
-    const names = dirty.map((p) => fileName(p.state.path));
+    const names = dirty.map(nameOf);
     confirmDialog = {
       message: dirty.length === 1 ? `«${names[0]}» tiene cambios sin guardar` : `${dirty.length} archivos tienen cambios sin guardar`,
       detail: dirty.length > 1 ? names.join("\n") : "",
@@ -675,7 +684,7 @@
       saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
       setTimeout(() => searchView?.focus(), 0);
     });
-    commands.register("note.new", "Nueva nota", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newNote(); });
+    commands.register("note.new", "Nueva nota", newNote);
     commands.register("explorer.newFile", "Explorador: nuevo archivo", () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", "Explorador: colapsar todo", () => explorer?.collapseAll());
     commands.register("theme.select", "Tema: elegir tema de color", pickTheme);
@@ -776,7 +785,7 @@
 
   function labelFor(t) {
     const focused = findPanel(t.tree, t.focus);
-    if (focused?.kind === "editor" || focused?.kind === "note") return `${fileName(focused.state.path)}${dirtyPanels[focused.id] ? " ●" : ""}`;
+    if (focused?.kind === "editor" || focused?.kind === "note") return `${nameOf(focused)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
     if (focused?.kind === "settings") return "Ajustes";
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
@@ -788,7 +797,7 @@
     return cwd.split("/").filter(Boolean).pop() ?? "~";
   }
 
-  const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => isFileKind(p.kind)).map(({ panel: p }) => p.state.path))].sort().join("\n") : "");
+  const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => isFileKind(p.kind)).map(({ panel: p }) => p.state.path).filter(Boolean))].sort().join("\n") : "");
   $effect(() => {
     invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [] });
   });
@@ -1097,7 +1106,7 @@
                 bind:this={editorRefs[p.id]}
                 panelId={p.id}
                 path={p.state.path}
-                relativePath={relativeTo(space.cwd, p.state.path)}
+                relativePath={p.state.path ? relativeTo(space.cwd, p.state.path) : ""}
                 zoom={p.state.zoom ?? 1}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
@@ -1105,6 +1114,7 @@
                 onOpenPath={(path) => openFile(path, null, { as: "image", split: true })}
                 onPath={(path) => patchPanelState(p.id, { path })}
                 onSendToAgent={(markdown) => sendToAgent(markdown)}
+                defaultDir={space.cwd}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               </NotePanel>

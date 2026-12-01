@@ -6,6 +6,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { readImage, readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import ViewerShell from "../viewers/ViewerShell.svelte";
   import { MIME, extensionOf } from "../viewers/kinds.js";
   import {
@@ -28,7 +29,10 @@
     onOpenPath = () => {},
     onPath = () => {},
     onSendToAgent = null,
+    defaultDir = "",
   } = $props();
+
+  const untitled = $derived(!path);
 
   const UNDO_MAX = 200;
   const UNDO_MAX_BYTES = 4 * 1024 * 1024;
@@ -81,8 +85,8 @@
   let stopDrop = null;
 
   const token = $derived(panelId);
-  const savePath = $derived(path.replace(/\.hnote$/i, ".capynote"));
-  const fileStem = $derived((path.split("/").pop() ?? "").replace(/\.(capynote|hnote)$/i, ""));
+  const savePath = $derived((path ?? "").replace(/\.hnote$/i, ".capynote"));
+  const fileStem = $derived(((path ?? "").split("/").pop() ?? "").replace(/\.(capynote|hnote)$/i, ""));
 
   // ---- document ----
 
@@ -149,7 +153,7 @@
 
   async function load() {
     try {
-      const opened = await invoke("note_open", { token, path });
+      const opened = await invoke("note_open", { token, path: path ?? "" });
       stageDir = opened.stageDir;
       historyOn = opened.history;
       if (opened.draft) {
@@ -158,6 +162,12 @@
         title = d.title ?? "";
         savedJson = d.savedJson ?? "";
         show(d.doc?.blocks ?? []);
+      } else if (!opened.contents) {
+        meta = {};
+        title = "";
+        show([{ id: makeBlockId(), type: "paragraph", children: [] }]);
+        savedJson = serializeDocJson(currentDoc());
+        tick().then(() => { root?.focus(); placeCaret(root?.firstElementChild, 0); });
       } else {
         meta = opened.contents.meta ?? {};
         const doc = docFromContents(opened.contents);
@@ -195,11 +205,19 @@
     const json = serializeDocJson(doc);
     const isDirty = json !== savedJson;
     setDirty(isDirty);
-    invoke("note_draft", { token, draft: isDirty ? { path, doc, meta, title, savedJson } : null }).catch(() => {});
+    invoke("note_draft", { token, draft: isDirty ? { path: path ?? "", doc, meta, title, savedJson } : null }).catch(() => {});
     if (historyOn && json !== checkpointJson) {
       checkpointJson = json;
       history = await invoke("note_checkpoint", { token, payload: payloadOf(doc), message: lastAction }).catch((e) => { onNotice(`historial: ${e}`); return history; });
     }
+  }
+
+  /** Untitled notes ask where to go; the staging folder (images, history) moves with them. */
+  async function chooseTarget(doc) {
+    const name = `${(title.trim() && slugifyTitle(title.trim())) || "sin-titulo"}.capynote`;
+    const chosen = await saveDialog({ title: "Guardar nota", defaultPath: defaultDir ? `${defaultDir}/${name}` : name, filters: [{ name: "Nota de capy", extensions: ["capynote"] }] });
+    if (!chosen) return null;
+    return /\.capynote$/i.test(chosen) ? chosen : `${chosen}.capynote`;
   }
 
   async function save() {
@@ -208,14 +226,19 @@
     try {
       clearTimeout(changeTimer);
       const doc = currentDoc();
+      const target = untitled ? await chooseTarget(doc) : savePath;
+      if (!target) return;
       const payload = payloadOf(doc);
-      history = await invoke("note_save", { token, path: savePath, payload });
+      history = await invoke("note_save", { token, path: target, payload });
       savedJson = payload.docJson;
       checkpointJson = payload.docJson;
       setDirty(false);
-      if (savePath !== path) {
-        onNotice(`Guardada como ${savePath.split("/").pop()} (el .hnote original no se modificó)`);
-        onPath(savePath);
+      if (untitled) {
+        onNotice(`Nota guardada en ${target}`);
+        onPath(target);
+      } else if (target !== path) {
+        onNotice(`Guardada como ${target.split("/").pop()} (el .hnote original no se modificó)`);
+        onPath(target);
       }
     } catch (e) {
       onNotice(`No se pudo guardar: ${e}`);
@@ -1285,7 +1308,7 @@
   const hist = $derived(history.commits ?? []);
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={saving ? "guardando…" : dirty ? "●" : ""}>
+<ViewerShell path={path || "sin-titulo.capynote"} relativePath={untitled ? "Nota sin guardar" : relativePath} {onFocusRequest} {controls} info={saving ? "guardando…" : untitled ? "solo en memoria · Ctrl+S para guardar" : dirty ? "●" : ""}>
   {#snippet actions()}
     <button disabled={!canUndo} onclick={undo} title="Deshacer (Ctrl+Z)">↶</button>
     <button disabled={!canRedo} onclick={redo} title="Rehacer (Ctrl+Y)">↷</button>

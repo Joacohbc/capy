@@ -357,7 +357,7 @@ Es un zip con estas entradas:
   - Tienen un pie editable.
   - Un clic las abre en el visor de imagen.
 - **Tablas:** se agregan y quitan filas y columnas desde un menú en la celda.
-- **Nueva nota:** no tiene atajo y se crea donde se pide, igual que «Nuevo archivo».
+- **Nueva nota:** no tiene atajo. Desde el explorador se crea el archivo donde se pide, igual que «Nuevo archivo». Desde la paleta la nota nace sin archivo (`path` vacío): solo existe en su staging y en `draft.json`, y el primer guardado abre el diálogo «Guardar como» en la carpeta del space.
   - Desde el menú contextual de una carpeta en el explorador, se crea en esa carpeta.
   - Desde la paleta, se crea en la carpeta del space activo.
   - Primero pide el nombre (`sin-titulo.capynote`). El archivo se crea en disco al momento, así que guardar nunca abre un diálogo.
