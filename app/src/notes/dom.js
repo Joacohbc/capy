@@ -77,15 +77,19 @@ export function chipElement(doc, chip, token) {
 /** Appends styled runs to `parent`. Newlines become <br>. */
 export function appendRuns(parent, runs, token) {
   const doc = parent.ownerDocument;
-  for (const run of runs ?? []) {
+  const list = runs ?? [];
+  list.forEach((run, i) => {
     if (isChip(run)) {
       parent.append(chipElement(doc, run, token));
-      continue;
+      // WebKit cannot rest the caret after a non-editable atom with no text behind it.
+      const next = list[i + 1];
+      if (!next || isChip(next)) parent.append(doc.createTextNode("\u200b"));
+      return;
     }
     const pieces = String(run.text ?? "").split("\n");
     let node = doc.createDocumentFragment();
-    pieces.forEach((piece, i) => {
-      if (i) node.append(doc.createElement("br"));
+    pieces.forEach((piece, line) => {
+      if (line) node.append(doc.createElement("br"));
       if (piece) node.append(doc.createTextNode(piece));
     });
     for (const [mark, tag] of MARK_TAGS.slice().reverse()) {
@@ -96,7 +100,7 @@ export function appendRuns(parent, runs, token) {
       node = wrap;
     }
     parent.append(node);
-  }
+  });
 }
 
 export function renderBlock(doc, block, token) {

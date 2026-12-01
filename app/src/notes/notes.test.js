@@ -82,6 +82,17 @@ describe("notes dom", () => {
     expect(JSON.parse(serializeDocJson(roundTrip(hydrateDocJson(docJson, lookup)))).version).toBe(3);
   });
 
+  it("leaves a caret slot after a chip that ends a block or sits before another chip", () => {
+    const chip = (id) => ({ type: "chip", id, archivePath: "assets/01-shot.png", assetName: "shot.png", sizeBytes: 9 });
+    const raw = { version: 3, title: "C", blocks: [{ id: "c1", type: "paragraph", children: [text("fin "), chip("n1"), chip("n2")] }] };
+    const doc = hydrateDocJson(raw, lookup);
+    const root = document.createElement("div");
+    renderBlocks(root, doc.blocks, TOKEN);
+    const nodes = [...root.firstChild.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.className));
+    expect(nodes).toEqual(["fin ", "nchip", "​", "nchip", "​"]);
+    expect(serializeDocJson(roundTrip(doc))).toBe(serializeDocJson(doc));
+  });
+
   it("assigns stable ids to new elements", () => {
     const root = document.createElement("div");
     root.innerHTML = "<p>nuevo</p>";
