@@ -5,4 +5,6 @@ app/src-tauri/gen/
 devcontainer.config.json
 .dc_*/
 bench/results/
-app/public/icons/
+# Generated from material-icon-theme by app/scripts/icons.mjs; capy's own icons are tracked.
+app/public/icons/*
+!app/public/icons/antigravity.svg

@@ -1,7 +1,7 @@
 // Copies Material Icon Theme SVGs into public/icons and writes a compact manifest that resolves
 // names exactly like the VS Code extension (file name → longest extension → language id).
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -50,11 +50,12 @@ const manifest = {
   },
 };
 
-rmSync(out, { recursive: true, force: true });
+// capy's own icons (brands the theme lacks, e.g. Antigravity) live tracked in public/icons and win
+// on name clashes, so the folder is refreshed around them instead of being wiped.
+const OWN = new Set(["antigravity.svg"]);
 mkdirSync(out, { recursive: true });
-cpSync(join(pkg, "icons"), out, { recursive: true });
+for (const name of readdirSync(out)) if (!OWN.has(name)) rmSync(join(out, name), { recursive: true, force: true });
+cpSync(join(pkg, "icons"), out, { recursive: true, filter: (src) => !OWN.has(basename(src)) });
 writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest));
 cpSync(join(pkg, "LICENSE"), join(out, "LICENSE"));
-// capy's own icons (brands the theme lacks, e.g. Antigravity); written last so they win on name clashes.
-cpSync(join(app, "..", "assets", "icons"), out, { recursive: true });
 console.log(`icons: ${Object.keys(theme.iconDefinitions).length} svgs, manifest ${(JSON.stringify(manifest).length / 1024).toFixed(0)} KB`);
