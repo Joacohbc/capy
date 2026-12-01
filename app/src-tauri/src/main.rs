@@ -7,6 +7,7 @@ mod plugins;
 mod platform;
 mod search;
 mod terminal;
+mod update;
 
 use capy_core::config::{config_dir, ConfigStore};
 use capy_core::state::{state_dir, StateStore};
@@ -99,6 +100,7 @@ fn config_dir_path(store: State<ConfigStore>) -> String {
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
 fn main() {
+    update::remember_exe();
     platform::configure_webkit();
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -155,6 +157,9 @@ fn main() {
             bench_mark,
             state_load,
             state_save,
+            update::update_check,
+            update::update_install,
+            update::app_restart,
             config_read,
             config_dir_path,
             font_list,

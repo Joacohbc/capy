@@ -81,6 +81,10 @@
   let themeLabel = $state(null);
   let tokenColors = $state([]);
   let dirtyPanels = $state({});
+  /** Self-update (SPEC §2.15): null, { state: "available" | "installing" | "ready", version, protocolChanged }. */
+  let update = $state(null);
+  const UPDATE_FIRST_CHECK_MS = 15_000;
+  const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
   let confirmDialog = $state(null);
   // CodeMirror is loaded on first use so startup only pays for the terminal UI.
@@ -344,6 +348,60 @@
     next = W.selectTab(next, entry.tabId);
     setWs(W.updateTab(next, (t) => ({ ...t, focus: entry.panelId, zoom: false })));
     focusTick++;
+  }
+
+  /** Looks for a newer release; in "auto" mode installs it right away (it applies on restart). */
+  async function checkUpdates(manual = false) {
+    const mode = settings["updates.mode"] ?? "auto";
+    if ((mode === "off" && !manual) || update?.state === "installing" || update?.state === "ready") return;
+    let info;
+    try {
+      info = await invoke("update_check");
+    } catch (e) {
+      if (manual) notice = t("No se pudo buscar actualizaciones: {error}", { error: e });
+      return;
+    }
+    if (!info.enabled) {
+      if (manual) notice = t("Esta compilación es local y no se actualiza sola; usa install.sh para instalar los releases.");
+      return;
+    }
+    if (!info.available) {
+      if (manual) notice = t("capy está al día (v{version})", { version: info.current });
+      return;
+    }
+    update = { state: "available", version: info.latest, protocolChanged: false };
+    if (mode === "auto" || manual) installUpdate();
+  }
+
+  async function installUpdate() {
+    if (!update || update.state !== "available") return;
+    const version = update.version;
+    update = { ...update, state: "installing" };
+    try {
+      const done = await invoke("update_install");
+      update = { state: "ready", version: done.version, protocolChanged: done.protocol_changed };
+    } catch (e) {
+      update = { state: "available", version, protocolChanged: false };
+      notice = t("No se pudo actualizar: {error}", { error: e });
+    }
+  }
+
+  /** Restarts into the installed version; terminals survive unless the daemon protocol changed. */
+  function restartForUpdate() {
+    if (update?.state !== "ready") return;
+    if (Object.keys(dirtyPanels).length) return (notice = t("Guarda los archivos modificados antes de reiniciar."));
+    const restart = async () => {
+      clearTimeout(saveTimer);
+      await invoke("state_save", { name: "workspace", json: W.serialize(ws) }).catch(() => {});
+      await invoke("app_restart", { stopDaemon: update.protocolChanged }).catch((e) => (notice = String(e)));
+    };
+    if (!update.protocolChanged) return restart();
+    askConfirm({
+      message: t("¿Reiniciar capy en la v{version}?", { version: update.version }),
+      detail: t("Esta versión cambia el protocolo con capyd: al reiniciar se cierran las terminales abiertas."),
+      action: t("Reiniciar"),
+      run: restart,
+    });
   }
 
   function askConfirm(request) {
@@ -657,6 +715,8 @@
 
   function registerCommands() {
     commands.register("palette.open", t("Paleta: comandos"), () => openPalette(""));
+    commands.register("app.checkUpdates", t("capy: buscar actualizaciones"), () => checkUpdates(true));
+    commands.register("app.restartUpdate", t("capy: reiniciar para aplicar la actualización"), restartForUpdate);
     commands.register("palette.switch", t("Paleta: cambiar de espacio o pestaña"), () => openPalette("@"));
     commands.register("palette.run", t("Paleta: ejecutar comando"), () => openPalette(">"));
     commands.register("palette.files", t("Ir a archivo…"), () => (palette = palette?.filesOnly ? null : { initial: "", filesOnly: true }));
@@ -866,6 +926,8 @@
     loadIcons().then(() => (iconsReady = true));
     await Promise.all([loadKeys(), loadAliases(), loadSettings()]);
     loadPlugins({ disabled: settings["plugins.disabled"], onError: (text) => (notice = text) }).then((loaded) => (loadedPlugins = loaded));
+    setTimeout(() => checkUpdates(), UPDATE_FIRST_CHECK_MS);
+    setInterval(() => checkUpdates(), UPDATE_EVERY_MS);
     const agentEvents = new Channel();
     agentEvents.onmessage = onAgentEvent;
     invoke("agents_listen", { events: agentEvents });
@@ -1233,6 +1295,8 @@
       paletteChord={keymap.chordFor("palette.open") ?? ""}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
       onPalette={() => commands.run("palette.open")}
+      {update}
+      onUpdate={() => (update?.state === "ready" ? restartForUpdate() : installUpdate())}
     />
     </div>
   {/if}

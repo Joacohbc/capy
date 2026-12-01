@@ -28,6 +28,11 @@ fn parse_args() -> Args {
         scrollback: DEFAULT_SCROLLBACK,
         idle_exit: Duration::from_secs(DEFAULT_IDLE_EXIT_SECS),
     };
+    if std::env::args().any(|a| a == "--protocol-version") {
+        // The updater asks a downloaded capyd which protocol it speaks before installing it.
+        println!("{}", capy_proto::PROTOCOL_VERSION);
+        std::process::exit(0);
+    }
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let value = it.next().unwrap_or_default();
