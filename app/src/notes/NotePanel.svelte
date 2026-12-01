@@ -1617,7 +1617,7 @@
   .doc :global(.nlist[data-type="bullet"]::before) { content: "•"; }
   .doc :global(.nlist[data-type="numbered"]) { counter-increment: num; }
   .doc :global(:not(.nlist[data-type="numbered"]) + .nlist[data-type="numbered"]), .doc :global(.nlist[data-type="numbered"]:first-child) { counter-reset: num 1; counter-increment: none; }
-  .doc :global(.nlist[data-type="numbered"]::before) { content: counter(num) "."; font-variant-numeric: tabular-nums; }
+  .doc :global(.nlist[data-type="numbered"]::before) { content: counter(num) "."; font-variant-numeric: tabular-nums; left: calc(var(--i) * 22px - 16px); width: 34px; padding-right: 2px; text-align: right; white-space: nowrap; box-sizing: border-box; }
   .doc :global(.nlist[data-type="check"]::before) { content: ""; top: 0.35em; left: calc(var(--i) * 22px + 3px); width: 13px; height: 13px; border: 1.5px solid var(--fg-muted); border-radius: 4px; cursor: pointer; box-sizing: border-box; }
   .doc :global(.nlist[data-type="check"][data-checked="true"]::before) { background: var(--accent); border-color: var(--accent); }
   .doc :global(.nlist[data-type="check"][data-checked="true"]) { color: var(--fg-muted); text-decoration: line-through; }
