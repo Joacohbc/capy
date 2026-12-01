@@ -34,10 +34,10 @@ export function meter({ label, value, text = "", tone = null, title = null }) {
   );
 }
 
-export function row({ icon: iconEl = null, label, count = null, cells = [], onClick = null, title = null, dim = false, indent = 0 }) {
-  return h("div", { class: `ck-row${onClick ? " clickable" : ""}${dim ? " dim" : ""}`, title, onclick: onClick, style: indent ? { paddingLeft: `${8 + indent * 12}px` } : null },
+export function row({ icon: iconEl = null, label, count = null, cells = [], onClick = null, title = null, dim = false, indent = 0, mono = false, active = false }) {
+  return h("div", { class: `ck-row${onClick ? " clickable" : ""}${dim ? " dim" : ""}${active ? " active" : ""}`, title, onclick: onClick, style: indent ? { paddingLeft: `${8 + indent * 12}px` } : null },
     iconEl,
-    h("span", { class: "ck-row-label" }, label),
+    h("span", { class: `ck-row-label${mono ? " mono" : ""}` }, label),
     count != null && h("span", { class: "ck-row-count" }, count),
     h("span", { class: "ck-row-fill" }),
     ...cells.map((c) => h("span", { class: `ck-row-cell${c.strong ? " strong" : ""}${c.tone ? ` ${c.tone}` : ""}`, style: c.width ? { width: `${c.width}px` } : null }, c.text)),
@@ -73,4 +73,96 @@ export function fmtUntil(epochMs, now = Date.now()) {
   if (hr) return `${hr}h ${m}m`;
   if (m) return `${m}m`;
   return `${s}s`;
+}
+
+import capyLogo from "../../../assets/capy.svg?url";
+
+const level = (pct) => (pct >= 0.9 ? "danger" : pct >= 0.75 ? "warn" : "ok");
+
+/**
+ * Desktop icon of a running program (from installed .desktop entries and the icon theme),
+ * falling back to a Material icon name when the system has none.
+ */
+export function appIcon(program, fallback = "console", size = 16, label = "") {
+  const own = /^capyd?$/.test(program ?? "");
+  const src = own ? capyLogo : program ? `capy-plugin://_appicon/${encodeURIComponent(program)}?name=${encodeURIComponent(label)}` : `/icons/${fallback}.svg`;
+  const img = h("img", { class: "ck-icon", width: size, height: size, alt: "", src });
+  img.addEventListener("error", () => { if (!img.src.endsWith(`/icons/${fallback}.svg`)) img.src = `/icons/${fallback}.svg`; }, { once: false });
+  return img;
+}
+
+/** Side-by-side small meters for a one-line summary: [{label, value 0..1, text}]. */
+export function miniMeters(items) {
+  return h("div", { class: "ck-minis" }, ...items.map((i) => {
+    const pct = Math.max(0, Math.min(1, Number(i.value) || 0));
+    return h("div", { class: "ck-mini", title: i.title ?? null },
+      h("div", { class: "ck-mini-head" }, h("span", {}, i.label), h("span", { class: "ck-mini-text" }, i.text)),
+      h("div", { class: `ck-meter-bar ${i.tone ?? level(pct)}` }, h("span", { style: { width: `${(pct * 100).toFixed(1)}%` } })),
+    );
+  }));
+}
+
+/** One summary line: icon/text parts separated by gaps, clipped with ellipsis. */
+export const line = (...parts) => h("div", { class: "ck-line" }, ...parts);
+export const muted = (text) => h("span", { class: "ck-muted" }, text);
+export const strong = (text) => h("span", { class: "ck-strong" }, text);
+
+const GLYPHS = {
+  cpu: "M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
+  gauge: "M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z",
+};
+
+/** Small stroke icon drawn in the theme's text color (cpu, gauge, globe). */
+export function glyph(name, size = 16) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", class: "ck-glyph" })) svg.setAttribute(k, v);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", GLYPHS[name] ?? "");
+  svg.append(path);
+  return svg;
+}
+
+/**
+ * Icon-rail block: an icon over short value lines. A line is "text" or [label, value, tone?];
+ * tone ("warn" | "danger") colors the value.
+ */
+export function railBox({ icon: iconEl = null, lines = [], tone = null, title = null }) {
+  return h("div", { class: `ck-rail${tone ? ` ${tone}` : ""}`, title },
+    iconEl,
+    lines.length ? h("div", { class: "ck-rail-lines" }, ...lines.map((l) => Array.isArray(l)
+      ? h("span", { class: `ck-rail-line${l[2] ? ` ${l[2]}` : ""}` }, h("span", { class: "ck-rail-label" }, l[0]), h("span", { class: "ck-rail-value" }, l[1]))
+      : h("span", { class: "ck-rail-line single" }, h("span", { class: "ck-rail-value" }, l)))) : null,
+  );
+}
+
+/** "warn"/"danger" for a 0..1 share, else null. */
+export const toneFor = (share) => (share >= 0.9 ? "danger" : share >= 0.75 ? "warn" : null);
+
+export const tag = (text, tone = null) => h("span", { class: `ck-tag${tone ? ` ${tone}` : ""}` }, text);
+
+/** Tab-like filter buttons: [{id, label, title}] with the active id. */
+export function tabs(items, active, onPick) {
+  return h("div", { class: "ck-tabs" }, ...items.map((t) => h("button", { type: "button", class: t.id === active ? "on" : null, title: t.title ?? null, onclick: () => onPick(t.id) }, t.label)));
+}
+
+export function button({ text, onClick, tone = null, disabled = false, title = null }) {
+  return h("button", { type: "button", class: `ck-button${tone ? ` ${tone}` : ""}`, disabled, title, onclick: (e) => { e.stopPropagation(); onClick?.(); } }, text);
+}
+
+/** Inline SVG sparkline of values in 0..max. */
+export function sparkline(values, { width = 80, height = 14, max = null } = {}) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.setAttribute("class", "ck-spark");
+  const top = max ?? Math.max(1, ...values);
+  const step = values.length > 1 ? width / (values.length - 1) : width;
+  const points = values.map((v, i) => `${(i * step).toFixed(1)},${(height - 1 - (Math.min(v, top) / top) * (height - 2)).toFixed(1)}`).join(" ");
+  const line = document.createElementNS(ns, "polyline");
+  line.setAttribute("points", points || `0,${height - 1} ${width},${height - 1}`);
+  svg.append(line);
+  return svg;
 }

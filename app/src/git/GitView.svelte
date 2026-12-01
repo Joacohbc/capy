@@ -89,7 +89,7 @@
   {@const parts = splitPath(item.path)}
   <div class="row" role="button" tabindex="-1" title={item.entry.orig ? `${item.entry.orig} → ${item.path}` : item.path} onclick={() => onOpenDiff(item)} onkeydown={() => {}}>
     {#if iconsReady}<img src={iconUrl(parts.name)} alt="" width="16" height="16" />{/if}
-    <span class="name" class:deleted={item.letter === "D"}>{parts.name}</span>
+    <span class="name" class:deleted={item.letter === "D"} style="color:{item.color}">{parts.name}</span>
     <span class="dir">{parts.dir}</span>
     <span class="tools">
       {#if item.letter !== "D"}<button title="Abrir archivo" onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${item.path}`); }}><Icon name="external" size={14} /></button>{/if}

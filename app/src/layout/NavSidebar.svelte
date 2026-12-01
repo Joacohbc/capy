@@ -1,9 +1,11 @@
 <script>
   import logo from "../../../assets/capy.svg?url";
   import Icon from "../lib/Icon.svelte";
+  import SpaceBadge from "./SpaceBadge.svelte";
 
   let {
     width,
+    rail = false,
     spaces,
     activeSpace,
     agentsOf = () => [],
@@ -17,10 +19,12 @@
     onRename,
     onClose,
     onMove,
+    onPickIcon = () => {},
     onPalette,
     onHide,
     onSettings,
     onResize = () => {},
+    onRail = () => {},
     spacesHeight = null,
     onSpacesResize = () => {},
   } = $props();
@@ -53,7 +57,11 @@
 
   const MIN_WIDTH = 160;
   const MAX_WIDTH = 480;
+  const RAIL_WIDTH = 52;
+  const RAIL_BELOW = 110;
   let liveWidth = $state(null);
+  let liveRail = $state(null);
+  const railShown = $derived(liveRail ?? rail);
 
   let liveSpaces = $state(null);
   let spacesHost;
@@ -76,17 +84,25 @@
     window.addEventListener("mouseup", up);
   }
 
+  // Dragging below RAIL_BELOW collapses to the icon rail; dragging the rail out expands it again.
   function startDrag(e) {
     e.preventDefault();
     const startX = e.clientX;
-    const startWidth = width;
-    const move = (ev) => (liveWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + ev.clientX - startX)));
+    const startWidth = rail ? RAIL_WIDTH : width;
+    const move = (ev) => {
+      const raw = startWidth + ev.clientX - startX;
+      liveRail = raw < RAIL_BELOW;
+      liveWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, raw));
+    };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.classList.remove("dragging-row");
-      if (liveWidth !== null) onResize(liveWidth);
-      liveWidth = null;
+      if (liveRail !== null) {
+        if (liveRail) onRail(true);
+        else onResize(liveWidth, false);
+      }
+      liveWidth = liveRail = null;
     };
     document.body.classList.add("dragging-row");
     window.addEventListener("mousemove", move);
@@ -97,8 +113,6 @@
   let renaming = $state(null);
   let dragging = $state(null);
 
-  const initial = (name) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase();
-  const hue = (name) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   const home = (path) => path.replace(/^\/home\/[^/]+/, "~");
 
   function openMenu(e, space) {
@@ -121,12 +135,41 @@
 
 <svelte:window onclick={() => (menu = null)} />
 
+{#if railShown}
+<aside class="nav rail" style="width:{RAIL_WIDTH}px">
+  <div class="rail-top">
+    <button title="Expandir barra" onclick={() => onRail(false)}><Icon name="panel" size={15} /></button>
+    <button title="Paleta de comandos (Ctrl+Shift+P)" onclick={onPalette}><Icon name="search" size={15} /></button>
+    <button title="Nuevo espacio desde carpeta (Ctrl+Shift+N)" onclick={onCreate}><Icon name="plus" size={15} /></button>
+  </div>
+  <div class="rail-spaces">
+    {#each spaces as s (s.id)}
+      {@const states = agentsOf(s.id)}
+      <button class="rail-space" class:active={s.id === activeSpace} title="{s.name}\n{home(s.cwd)}" onclick={() => onSelect(s.id)} oncontextmenu={(e) => openMenu(e, s)}>
+        <SpaceBadge space={s} size={22} />
+        {#if states.length}<span class="dot corner {states[0]}"></span>{/if}
+      </button>
+    {/each}
+  </div>
+  <div class="rail-sections">
+    {#each sections as section (section.key)}
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <div class="rail-block" title="{section.title} {section.badge ?? ''}" onclick={() => { onSectionChange(section.key, { open: true }); onRail(false); }}>
+        {@render body(section, "rail")}
+      </div>
+    {/each}
+  </div>
+  <footer><button class="settings rail-settings" title="Ajustes" onclick={onSettings}><Icon name="settings" size={15} /></button></footer>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="grip" title="Arrastra para expandir" onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
+</aside>
+{:else}
 <aside class="nav" style="width:{liveWidth ?? width}px">
   <header class="brand">
     <img src={logo} alt="" width="18" height="18" />
     <span class="name">capy</span>
     <button title="Paleta de comandos (Ctrl+Shift+P)" onclick={onPalette}><Icon name="search" size={15} /></button>
-    <button title="Ocultar barra (Ctrl+Shift+B)" onclick={onHide}><Icon name="panel" size={15} /></button>
+    <button title="Compactar barra (oculta con Ctrl+Shift+B)" onclick={() => onRail(true)}><Icon name="panel" size={15} /></button>
   </header>
 
   <section class="spaces" bind:this={spacesHost} style={(liveSpaces ?? spacesHeight) != null ? `height:${liveSpaces ?? spacesHeight}px; max-height:none` : ""}>
@@ -159,7 +202,7 @@
           oncontextmenu={(e) => openMenu(e, s)}
           ondblclick={() => (renaming = { id: s.id, value: s.name })}
         >
-          <span class="badge" style="--hue:{hue(s.name)}">{initial(s.name)}</span>
+          <SpaceBadge space={s} />
           <span class="label">
             <span class="title">{s.name}</span>
             <span class="path">{home(s.cwd)}</span>
@@ -192,8 +235,8 @@
             </span>
           {/if}
         </div>
-        <div class="block-body" class:hidden={!open} style={heightOf(section.key) != null ? `height:${heightOf(section.key)}px` : ""}>
-          {@render body(section, open)}
+        <div class="block-body" class:compact={!open} style={open && heightOf(section.key) != null ? `height:${heightOf(section.key)}px` : ""}>
+          {@render body(section, open ? "full" : "compact")}
         </div>
         {#if open}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -207,14 +250,16 @@
     <button class="settings" onclick={onSettings}><Icon name="settings" size={15} /> Ajustes</button>
   </footer>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="grip" title="Arrastra para cambiar el ancho; doble clic restablece" onmousedown={startDrag} ondblclick={() => onResize(240)}></div>
+  <div class="grip" title="Arrastra para cambiar el ancho (hacia la izquierda la compacta); doble clic restablece" onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
 </aside>
+{/if}
 
 {#if menu}
   <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
     <div class="head">{home(menu.space.cwd)}</div>
     <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}>Cambiar carpeta…</button>
     <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>Renombrar</button>
+    <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}>Elegir ícono…</button>
     <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>Cerrar espacio</button>
   </div>
 {/if}
@@ -236,7 +281,6 @@
   .space { display: flex; align-items: center; gap: 8px; margin: 1px 6px; padding: 4px 6px; border-radius: 5px; text-align: left; }
   .space:hover { background: var(--bg-hover); }
   .space.active { background: var(--bg-active); }
-  .badge { width: 20px; height: 20px; flex-shrink: 0; display: grid; place-items: center; border-radius: 5px; font-size: 11px; font-weight: 700; background: hsl(var(--hue) 45% 38%); color: hsl(var(--hue) 80% 92%); }
   .label { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { font-size: 10px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -259,7 +303,23 @@
   .block-actions button.on { background: var(--bg-active); color: var(--fg); }
   .block-body { overflow-y: auto; overflow-x: hidden; max-height: 60vh; }
   .block-body[style*="height"] { max-height: none; }
-  .block-body.hidden { display: none; }
+  .block-body.compact { max-height: none; overflow: hidden; }
+  .nav { container-type: inline-size; }
+  @container (max-width: 215px) { .block-actions { display: none; } }
+  .rail { align-items: stretch; }
+  .rail-top, .rail-spaces { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; flex-shrink: 0; }
+  .rail-top button { display: grid; place-items: center; width: 30px; height: 28px; border-radius: 5px; color: var(--fg-muted); }
+  .rail-top button:hover { background: var(--bg-hover); color: var(--fg); }
+  .rail-spaces { border-top: 1px solid var(--border); overflow-y: auto; max-height: 40%; flex-shrink: 1; }
+  .rail-space { position: relative; display: grid; place-items: center; width: 34px; height: 32px; border-radius: 6px; }
+  .rail-space:hover { background: var(--bg-hover); }
+  .rail-space.active { background: var(--bg-active); }
+  .dot.corner { position: absolute; right: 3px; bottom: 3px; box-shadow: 0 0 0 2px var(--bg-panel); }
+  .rail-sections { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; border-top: 1px solid var(--border); }
+  .rail-block { padding: 6px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .rail-block:hover { background: var(--bg-hover); }
+  .rail-block:empty { display: none; }
+  .rail-settings { justify-content: center; }
   .chevron { display: grid; place-items: center; width: 14px; transition: transform 80ms; }
   .chevron.open { transform: rotate(90deg); }
   footer { border-top: 1px solid var(--border); padding: 4px 6px; flex-shrink: 0; margin-top: auto; }

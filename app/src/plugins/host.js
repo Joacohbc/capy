@@ -66,6 +66,8 @@ export function createApi(info, hooks, section) {
       },
     },
     notice: (text) => hooks.notice(`${info.name || info.id}: ${text}`),
+    /** Asks the user; resolves true when they accept. */
+    confirm: (request) => hooks.confirm(request),
     every,
     storage: {
       get(key, fallback = null) {
@@ -88,6 +90,9 @@ export function createApi(info, hooks, section) {
     section: {
       setBadge: (text) => section.setBadge(text == null ? "" : String(text)),
       setActions: (actions) => section.setActions(Array.isArray(actions) ? actions : []),
+      /** "full" (expanded), "compact" (collapsed: one summary line) or "rail" (icon-only sidebar). */
+      get mode() { return section.mode ?? "full"; },
+      onMode: (fn) => section.onMode?.(fn) ?? (() => {}),
     },
   };
 

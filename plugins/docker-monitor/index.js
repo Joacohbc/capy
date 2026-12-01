@@ -1,15 +1,22 @@
-// Docker containers grouped by compose project, with CPU and memory; clicking a container
-// follows its logs in a terminal.
-import { groupContainers, parseLines } from "./parse.js";
+// Docker containers grouped by compose project. Clicking a container opens a card with its
+// ports, memory against its limit, a CPU history, and Logs / Shell / Restart / Stop / Remove.
+// CPU is a share of the whole machine (docker reports it per core).
+import { NO_PROJECT, groupContainers, parseLines } from "./parse.js";
 
 const INTERVAL_MS = 10_000;
+const HISTORY = 30;
+const SHELL = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
 
 export function mount(_section, el, capy) {
-  const { row, empty, fmtBytes, render: put } = capy.kit;
+  const { row, empty, fmtBytes, icon, railBox, toneFor, line, muted, strong, h, button, sparkline, meter, render: put } = capy.kit;
   let onlyRunning = capy.storage.get("onlyRunning", true);
   let expanded = new Set(capy.storage.get("expanded", []));
+  let selected = null;
   let groups = null;
+  let cores = null;
   let error = "";
+  let busy = "";
+  const history = new Map();
 
   function actions() {
     capy.section.setActions([
@@ -32,14 +39,67 @@ export function mount(_section, el, capy) {
     render();
   }
 
-  const usage = (cpu, mem) => `${cpu.toFixed(cpu < 10 ? 1 : 0)}% · ${fmtBytes(mem)}`;
+  const pct = (cpu) => `${cpu.toFixed(cpu < 10 ? 1 : 0)}%`;
+  const usage = (cpu, mem) => `${pct(cpu)} · ${fmtBytes(mem)}`;
+  const totals = () => (groups ?? []).reduce((t, g) => ({ cpu: t.cpu + g.cpu, mem: t.mem + g.mem, running: t.running + g.running, all: t.all + g.containers.length }), { cpu: 0, mem: 0, running: 0, all: 0 });
+  const shortName = (c, project) => (project !== NO_PROJECT && c.service ? c.service : c.name);
+
+  async function run(label, argv, after = true) {
+    busy = label;
+    render();
+    try {
+      const res = await capy.exec(argv);
+      if (res.code !== 0) capy.notice(res.stderr.trim().split("\n").pop() || `${argv.join(" ")} falló`);
+    } catch (e) {
+      capy.notice(String(e?.message ?? e));
+    } finally {
+      busy = "";
+      if (after) await refresh();
+      else render();
+    }
+  }
+
+  async function confirmRun(message, detail, action, label, argv) {
+    if (await capy.confirm({ message, detail, action })) run(label, argv);
+  }
+
+  function card(c) {
+    const cpuHistory = history.get(c.name) ?? [];
+    const memShare = c.memLimit ? c.mem / c.memLimit : 0;
+    const disabled = !!busy;
+    return h("div", { class: "ck-card", onclick: (e) => e.stopPropagation() },
+      h("div", { class: "ck-card-row" }, muted("imagen"), h("span", { class: "grow", title: c.image }, c.image)),
+      h("div", { class: "ck-card-row" }, c.ports.length ? strong(c.ports.join(" ")) : muted("sin puertos"), h("span", { class: "grow ck-muted", title: c.status }, `· ${c.status}`)),
+      c.running ? h("div", { class: "ck-card-row" }, muted("RAM"), meterBar(memShare), muted(c.memLimit ? `${Math.round(memShare * 100)}% de ${fmtBytes(c.memLimit)}` : fmtBytes(c.mem))) : null,
+      c.running ? h("div", { class: "ck-card-row" }, muted("CPU"), sparkline(cpuHistory, { width: 90, height: 14, max: Math.max(5, ...cpuHistory) }), h("span", { class: "grow" }), muted(`${c.pids} pids`)) : null,
+      h("div", { class: "ck-card-actions" },
+        button({ text: "Logs", title: "docker logs -f en una terminal", onClick: () => capy.terminal.open({ argv: ["docker", "logs", "-f", "--tail", "200", c.name], name: `logs ${c.name}` }) }),
+        button({ text: "Shell", title: "docker exec -it … bash (o sh)", disabled: !c.running, onClick: () => capy.terminal.open({ argv: ["docker", "exec", "-it", c.name, "sh", "-c", SHELL], name: `shell ${c.name}` }) }),
+        button({ text: busy === "restart" ? "Reiniciando…" : "Restart", disabled: disabled || !c.running, onClick: () => run("restart", ["docker", "restart", c.name]) }),
+        c.running
+          ? button({ text: busy === "stop" ? "Deteniendo…" : "Stop", tone: "danger", disabled, onClick: () => confirmRun(`¿Detener «${c.name}»?`, "El contenedor deja de responder hasta que lo vuelvas a iniciar.", "Detener", "stop", ["docker", "stop", c.name]) })
+          : button({ text: busy === "start" ? "Iniciando…" : "Start", disabled, onClick: () => run("start", ["docker", "start", c.name]) }),
+        button({ text: "Remove", tone: "danger", disabled: disabled || c.running, title: c.running ? "Detén el contenedor antes de borrarlo" : "docker rm", onClick: () => confirmRun(`¿Borrar el contenedor «${c.name}»?`, "Se pierde lo que no esté en un volumen. Esta acción no se puede deshacer.", "Borrar", "remove", ["docker", "rm", c.name]) }),
+      ),
+    );
+  }
+
+  function meterBar(share) {
+    const node = meter({ label: "", value: share }).lastChild;
+    return node;
+  }
 
   function render() {
-    if (error) return put(el, empty(error));
-    if (!groups) return put(el, empty("Consultando docker…"));
-    const total = groups.reduce((n, g) => n + g.containers.length, 0);
-    const running = groups.reduce((n, g) => n + g.running, 0);
-    capy.section.setBadge(`(${running}/${total})`);
+    const mode = capy.section.mode;
+    if (error) {
+      capy.section.setBadge("");
+      return put(el, mode === "rail" ? railBox({ icon: icon("docker", 16), lines: ["—"], title: error }) : empty(error));
+    }
+    if (!groups) return put(el, mode === "rail" ? railBox({ icon: icon("docker", 16), lines: ["…"] }) : empty("Consultando docker…"));
+    const t = totals();
+    capy.section.setBadge(`(${t.running}/${t.all})`);
+    if (mode === "rail") return put(el, railBox({ icon: icon("docker", 16), title: `${t.running}/${t.all} contenedores · CPU ${pct(t.cpu)} · RAM ${fmtBytes(t.mem)}`, lines: [["▶", `${t.running}`], ["C", pct(t.cpu), toneFor(t.cpu / 100)], ["R", fmtBytes(t.mem)]] }));
+    if (mode === "compact") return put(el, line(icon("docker", 14), muted("CPU"), strong(pct(t.cpu)), muted("·"), muted("RAM"), strong(fmtBytes(t.mem))));
     const shown = groups.filter((g) => !onlyRunning || g.running);
     if (!shown.length) return put(el, empty(onlyRunning ? "Ningún contenedor corriendo." : "No hay contenedores."));
     const rows = [];
@@ -48,14 +108,18 @@ export function mount(_section, el, capy) {
       rows.push(row({ label: `${open ? "▾" : "▸"} ${g.project} (${g.running}/${g.containers.length})`, cells: [{ text: usage(g.cpu, g.mem), strong: true }], onClick: () => toggle(g.project) }));
       if (!open) continue;
       for (const c of g.containers.filter((c) => !onlyRunning || c.running)) {
+        const isSelected = selected === c.name;
         rows.push(row({
-          label: c.name,
+          icon: h("span", { class: `ck-dot${c.running ? " ok" : ""}` }),
+          label: shortName(c, g.project),
           indent: 1,
           dim: !c.running,
-          title: `${c.image}\n${c.status}\nClic: ver logs en una terminal`,
+          active: isSelected,
+          title: `${c.name}\n${c.image}\n${c.status}\nClic: detalles y acciones`,
           cells: [{ text: c.running ? usage(c.cpu, c.mem) : c.state }],
-          onClick: () => capy.terminal.open({ argv: ["docker", "logs", "-f", "--tail", "200", c.name], name: `logs ${c.name}` }),
+          onClick: () => { selected = isSelected ? null : c.name; render(); },
         }));
+        if (isSelected) rows.push(card(c));
       }
     }
     put(el, ...rows);
@@ -63,21 +127,35 @@ export function mount(_section, el, capy) {
 
   async function refresh() {
     try {
+      if (cores == null) {
+        const info = await capy.exec(["docker", "info", "--format", "{{.NCPU}}"]);
+        cores = Number(info.stdout.trim()) || 1;
+      }
       const ps = await capy.exec(["docker", "ps", "-a", "--format", "{{json .}}"]);
       if (ps.code !== 0) throw new Error(ps.stderr.trim().split("\n").pop() || "docker ps falló");
       const containers = parseLines(ps.stdout);
       const anyRunning = containers.some((c) => c.State === "running");
       const stats = anyRunning ? await capy.exec(["docker", "stats", "--no-stream", "--format", "{{json .}}"]) : { stdout: "" };
-      groups = groupContainers(containers, parseLines(stats.stdout));
+      groups = groupContainers(containers, parseLines(stats.stdout), cores);
+      const alive = new Set();
+      for (const g of groups) for (const c of g.containers) {
+        alive.add(c.name);
+        if (!c.running) continue;
+        const values = [...(history.get(c.name) ?? []), c.cpu].slice(-HISTORY);
+        history.set(c.name, values);
+      }
+      for (const name of history.keys()) if (!alive.has(name)) history.delete(name);
+      if (selected && !alive.has(selected)) selected = null;
       error = "";
     } catch (e) {
-      error = /no se encontró/.test(String(e)) ? "Docker no está instalado." : `Docker no responde: ${e?.message ?? e}`;
-      capy.section.setBadge("");
+      error = /no se encontró|not found/i.test(String(e)) ? "Docker no está instalado." : `Docker no responde: ${e?.message ?? e}`;
     }
     render();
   }
 
   actions();
   render();
-  return capy.every(INTERVAL_MS, refresh);
+  const offMode = capy.section.onMode(render);
+  const stop = capy.every(INTERVAL_MS, refresh);
+  return () => { offMode(); stop(); };
 }

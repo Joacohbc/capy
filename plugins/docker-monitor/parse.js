@@ -25,25 +25,46 @@ export function parseLabels(text) {
   return out;
 }
 
-const NO_PROJECT = "sin proyecto";
+/** "0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp" → ["18080→8080"] (host-published, deduplicated). */
+export function parsePorts(text) {
+  const out = [];
+  for (const m of String(text ?? "").matchAll(/:(\d+)->(\d+)\/(tcp|udp)/g)) {
+    const label = m[1] === m[2] ? m[1] : `${m[1]}→${m[2]}`;
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
 
-/** Containers (from `docker ps -a`) + stats → groups by compose project, busiest first. */
-export function groupContainers(ps, stats) {
+export const NO_PROJECT = "sin proyecto";
+
+/**
+ * Containers (from `docker ps -a`) + stats → groups by compose project, busiest first.
+ * `cores` turns docker's per-core CPU percentages into a share of the whole machine, so a
+ * project never shows more than 100%.
+ */
+export function groupContainers(ps, stats, cores = 1) {
   const byName = new Map(stats.map((s) => [s.Name, s]));
   const groups = new Map();
+  const n = Math.max(1, cores);
   for (const c of ps) {
     const name = String(c.Names ?? "").split(",")[0];
-    const project = parseLabels(c.Labels)["com.docker.compose.project"] || NO_PROJECT;
+    const labels = parseLabels(c.Labels);
+    const project = labels["com.docker.compose.project"] || NO_PROJECT;
     const stat = byName.get(name);
     const running = c.State === "running";
+    const [used, limit] = String(stat?.MemUsage ?? "").split("/");
     const container = {
       name,
+      service: labels["com.docker.compose.service"] || name,
       image: c.Image ?? "",
       state: c.State ?? "",
       status: c.Status ?? "",
+      ports: parsePorts(c.Ports),
       running,
-      cpu: stat ? parseFloat(stat.CPUPerc) || 0 : 0,
-      mem: stat ? parseSize(String(stat.MemUsage ?? "").split("/")[0]) : 0,
+      cpu: stat ? (parseFloat(stat.CPUPerc) || 0) / n : 0,
+      mem: stat ? parseSize(used) : 0,
+      memLimit: stat ? parseSize(limit) : 0,
+      pids: stat ? Number(stat.PIDs) || 0 : 0,
     };
     const g = groups.get(project) ?? { project, containers: [], running: 0, cpu: 0, mem: 0 };
     g.containers.push(container);

@@ -4,7 +4,7 @@ const INTERVAL_MS = 5 * 60_000;
 const WINDOW_LABELS = { five_hour: "5h", "5h": "5h", weekly: "Semanal", week: "Semanal", daily: "Diario" };
 
 export function mount(_section, el, capy) {
-  const { meter, heading, empty, h, fmtUntil, fmtPct, render: put } = capy.kit;
+  const { meter, heading, empty, h, fmtUntil, fmtPct, icon, line, muted, strong, railBox, toneFor, render: put } = capy.kit;
   let data = capy.storage.get("last", null);
   let loading = false;
   let error = "";
@@ -15,7 +15,7 @@ export function mount(_section, el, capy) {
 
   const reset = (at) => (at ? ` · ↻ ${fmtUntil(at)}` : "");
   const quotaMeter = (label, q) => q && meter({ label, value: q.pct / 100, text: `${fmtPct(q.pct)}${reset(q.resetsAt)}`, title: q.resetsAt ? `Se reinicia ${new Date(q.resetsAt).toLocaleString()}` : null });
-  const muted = (text) => h("p", { class: "ck-empty" }, text);
+  const note = (text) => h("p", { class: "ck-empty" }, text);
 
   function claudeBlock(c) {
     if (!c?.installed) return null;
@@ -24,9 +24,9 @@ export function mount(_section, el, capy) {
     if (q.fiveHour || q.sevenDay) {
       out.push(quotaMeter("Sesión 5h", q.fiveHour), quotaMeter("Semanal", q.sevenDay), quotaMeter("Semanal Opus", q.sevenDayOpus), quotaMeter("Semanal Sonnet", q.sevenDaySonnet));
     } else if (q.error && !q.disabled) {
-      out.push(muted(q.missingCli ? "No se encontró el CLI claude." : `Cuota no disponible: ${q.error}`));
+      out.push(note(q.missingCli ? "No se encontró el CLI claude." : `Cuota no disponible: ${q.error}`));
     }
-    if (c.window?.messages) out.push(muted(`Bloque actual: ${c.window.messages} mensajes · semana: ${c.week.messages}`));
+    if (c.window?.messages) out.push(note(`Bloque actual: ${c.window.messages} mensajes · semana: ${c.week.messages}`));
     return out;
   }
 
@@ -35,16 +35,50 @@ export function mount(_section, el, capy) {
     const out = [heading("Antigravity", a.conversations ? h("span", { style: { color: "var(--fg-muted)", fontWeight: "normal" } }, `${a.conversations} convs`) : null)];
     const groups = a.quota?.groups ?? [];
     for (const g of groups) for (const w of g.windows) out.push(quotaMeter(`${g.name} ${WINDOW_LABELS[w.window] ?? w.window ?? ""}`.trim(), w));
-    if (!groups.length && a.quota?.error && !a.quota.disabled) out.push(muted(a.quota.missingCli ? "No se encontró el CLI agy." : `Cuota no disponible: ${a.quota.error}`));
+    if (!groups.length && a.quota?.error && !a.quota.disabled) out.push(note(a.quota.missingCli ? "No se encontró el CLI agy." : `Cuota no disponible: ${a.quota.error}`));
     return out;
+  }
+
+  const SHORT = { "5h": "5h", Semanal: "wk", Diario: "día" };
+  const pctText = (q) => (q ? fmtPct(q.pct) : "—");
+
+  /** Highest use per window kind across Antigravity's model groups: {"5h": q, "wk": q}. */
+  function agyWindows(a) {
+    const out = {};
+    for (const g of a?.quota?.groups ?? []) for (const w of g.windows) {
+      const key = SHORT[WINDOW_LABELS[w.window] ?? w.window] ?? w.window;
+      if (!out[key] || w.pct > out[key].pct) out[key] = w;
+    }
+    return out;
+  }
+
+  function summary(mode) {
+    const c = data?.claude?.installed ? data.claude.quota ?? {} : null;
+    const a = data?.antigravity?.installed ? agyWindows(data.antigravity) : null;
+    if (mode === "rail") {
+      const blocks = [];
+      const entry = (k, q) => [k, q ? fmtPct(q.pct) : "—", q ? toneFor(q.pct / 100) : null];
+      if (c) blocks.push(railBox({ icon: icon("claude", 16), title: "Claude Code", lines: [entry("5h", c.fiveHour), entry("wk", c.sevenDay)] }));
+      if (a && Object.keys(a).length) blocks.push(railBox({ icon: icon("google", 16), title: "Antigravity", lines: Object.entries(a).slice(0, 2).map(([k, q]) => entry(k, q)) }));
+      return blocks.length ? blocks : railBox({ icon: icon("claude", 16), lines: ["—"] });
+    }
+    const parts = [];
+    if (c) parts.push(icon("claude", 13), muted("5h"), strong(pctText(c.fiveHour)), muted("· wk"), strong(pctText(c.sevenDay)));
+    if (a && Object.keys(a).length) {
+      if (parts.length) parts.push(muted(" "));
+      parts.push(icon("google", 13), ...Object.entries(a).flatMap(([k, q], i) => [muted(`${i ? "· " : ""}${k}`), strong(pctText(q))]));
+    }
+    return parts.length ? line(...parts) : empty(error || "Sin datos de uso.");
   }
 
   function render() {
     actions();
+    const mode = capy.section.mode;
+    if (mode !== "full") return put(el, data ? summary(mode) : mode === "rail" ? railBox({ icon: icon("claude", 16), lines: [loading ? "…" : "—"] }) : empty(loading ? "Calculando uso…" : error || "Sin datos."));
     if (error && !data) return put(el, empty(error));
     if (!data) return put(el, empty("Calculando uso…"));
     const blocks = [claudeBlock(data.claude), antigravityBlock(data.antigravity)].filter(Boolean).flat().filter(Boolean);
-    put(el, ...(blocks.length ? blocks : [empty("No se encontró Claude Code ni Antigravity.")]), error ? muted(error) : null);
+    put(el, ...(blocks.length ? blocks : [empty("No se encontró Claude Code ni Antigravity.")]), error ? note(error) : null);
   }
 
   async function refresh(force = false) {
@@ -67,5 +101,7 @@ export function mount(_section, el, capy) {
   }
 
   render();
-  return capy.every(INTERVAL_MS, () => refresh(false));
+  const offMode = capy.section.onMode(render);
+  const stop = capy.every(INTERVAL_MS, () => refresh(false));
+  return () => { offMode(); stop(); };
 }

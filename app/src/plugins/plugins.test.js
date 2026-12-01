@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "./kit.js";
 import { shellQuote } from "./host.js";
-import { groupContainers, parseLabels, parseLines, parseSize } from "../../../plugins/docker-monitor/parse.js";
+import { groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "../../../plugins/docker-monitor/parse.js";
 
 describe("plugin kit", () => {
   it("formats bytes and countdowns", () => {
@@ -30,6 +30,9 @@ describe("docker parsing", () => {
     expect(groups[0].mem).toBe(100 * 1024 ** 2);
     expect(groups[0].containers[0].name).toBe("capy-db");
     expect(parseSize("2.2GB")).toBe(2.2e9);
+    const perMachine = groupContainers(ps, stats, 4);
+    expect(perMachine[0].cpu).toBe(12.5 / 4);
+    expect(parsePorts("0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp, 5432/tcp")).toEqual(["18080→8080"]);
     expect(parseLabels("a=1,b=x=y")).toEqual({ a: "1", b: "x=y" });
   });
 });

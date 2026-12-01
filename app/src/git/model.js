@@ -59,3 +59,31 @@ export function refChips(refs) {
     return [{ label: r, kind: r.includes("/") ? "remote" : "branch" }];
   });
 }
+
+// Higher wins when a folder holds several kinds of change.
+const RANK = { "!": 5, M: 4, T: 4, R: 3, C: 3, A: 2, U: 2, D: 1 };
+
+/**
+ * Explorer colors from git status: absolute path → CSS color, for changed files and every
+ * folder above them (a folder takes the most significant change inside it).
+ */
+export function fileDecorations(status) {
+  const out = new Map();
+  if (!status?.root) return out;
+  const rank = new Map();
+  const root = status.root.replace(/\/$/, "");
+  const mark = (path, letter) => {
+    if ((rank.get(path) ?? 0) >= RANK[letter]) return;
+    rank.set(path, RANK[letter]);
+    out.set(path, COLORS[letter]);
+  };
+  for (const e of status.entries) {
+    const letter = e.conflict ? "!" : e.untracked ? "U" : e.y !== "." ? e.y : e.x;
+    if (!RANK[letter]) continue;
+    const rel = e.path.replace(/\/$/, "");
+    mark(`${root}/${rel}`, letter);
+    const parts = rel.split("/");
+    for (let i = parts.length - 1; i > 0; i--) mark(`${root}/${parts.slice(0, i).join("/")}`, letter === "D" ? "M" : letter);
+  }
+  return out;
+}

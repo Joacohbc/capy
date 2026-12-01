@@ -1,11 +1,24 @@
 <script>
-  let { entries, iconFor = () => null, onSelect } = $props();
+  import Icon from "../lib/Icon.svelte";
+
+  let { entries, iconFor = () => null, onSelect, rail = false } = $props();
 
   const LABELS = { working: "trabajando", waiting: "esperando", done: "terminó", idle: "inactivo" };
   const ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
   const sorted = $derived([...entries].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.label.localeCompare(b.label)));
 </script>
 
+{#if rail}
+  <div class="rail" title="Agentes: {entries.length}">
+    <span class="rail-head"><Icon name="agents" size={16} /><span>{entries.length}</span></span>
+    {#each sorted.slice(0, 8) as e (e.sessionId)}
+      <button class="icon" title="{e.agent} · {LABELS[e.state] ?? e.state}\n{e.space} › {e.label}" onclick={(ev) => { ev.stopPropagation(); onSelect(e); }}>
+        {#if iconFor(e.agent)}<img src={iconFor(e.agent)} alt="" width="18" height="18" />{/if}
+        <span class="dot {e.state}"></span>
+      </button>
+    {/each}
+  </div>
+{:else}
 <div class="agents">
   {#each sorted as e (e.sessionId)}
     <div class="row" role="button" tabindex="-1" title={e.cwd} onclick={() => onSelect(e)} onkeydown={() => {}}>
@@ -22,8 +35,12 @@
     <p class="empty">Ningún agente detectado. Inicia <code>claude</code>, <code>codex</code>, <code>gemini</code>… en una terminal; agrega otros en <code>agents.json</code>.</p>
   {/each}
 </div>
+{/if}
 
 <style>
+  .rail { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .rail .icon { background: none; border: 0; padding: 0; cursor: pointer; }
+  .rail-head { display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--fg-muted); font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; }
   .agents { flex: 1; min-height: 0; overflow-y: auto; }
   .row { display: flex; align-items: center; gap: 8px; padding: 4px 10px; cursor: pointer; }
   .row:hover { background: var(--bg-hover); }

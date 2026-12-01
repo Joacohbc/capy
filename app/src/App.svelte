@@ -22,7 +22,8 @@
   import PanelControls from "./layout/PanelControls.svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Explorer from "./explorer/Explorer.svelte";
-  import { loadIcons, setLightIcons } from "./icons/icons.js";
+  import { iconUrl, loadIcons, setLightIcons } from "./icons/icons.js";
+  import { iconNames } from "./layout/spaceBadge.js";
   import { applyThemeVars, themeToCss } from "./lib/vscode-theme.js";
   import { applySettings, DEFAULT_SETTINGS, parseSettings } from "./lib/settings.js";
   import { fileName, stateCache } from "./editor/session.js";
@@ -31,7 +32,7 @@
   import { relativeTo } from "./explorer/tree.js";
   import SearchView from "./search/SearchView.svelte";
   import GitPanel from "./git/GitPanel.svelte";
-  import { changeCount } from "./git/model.js";
+  import { changeCount, fileDecorations } from "./git/model.js";
   import { compareTexts } from "./git/compare.js";
   import AgentsView from "./agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "./viewers/kinds.js";
@@ -223,6 +224,35 @@
     return allPanels().find(({ panel: p }) => p.kind === "terminal" && p.state.sessionId === sessionId) ?? null;
   }
 
+  /** Icon of a tab in the switcher: its focused panel's agent, file type or kind. */
+  function tabIconUrl(t) {
+    const p = findPanel(t.tree, t.focus) ?? panels(t.tree)[0];
+    if (!p) return null;
+    if (p.kind === "terminal") return agentOfPanel(p) ? agentIcon(agentOfPanel(p).agent) : "/icons/console.svg";
+    if (p.kind === "settings") return "/icons/settings.svg";
+    return p.state.path ? iconUrl(p.state.path.split("/").pop()) : null;
+  }
+
+  function switchIcon(item) {
+    const s = latestWs?.spaces.find((sp) => sp.id === item.spaceId);
+    if (item.kind === "space") return s ? { badge: s } : {};
+    const t = s?.tabs.find((tb) => tb.id === item.id);
+    return t ? { iconUrl: tabIconUrl(t) } : {};
+  }
+
+  async function pickSpaceIcon(spaceId) {
+    const manifest = await fetch("/icons/manifest.json").then((r) => r.json()).catch(() => null);
+    const current = latestWs.spaces.find((sp) => sp.id === spaceId);
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: `Ícono para «${current?.name ?? ""}» (Material Icon Theme)`,
+        items: [{ label: "Letra inicial (sin ícono)", key: "", icon: current?.name?.[0]?.toUpperCase() ?? "A" }, ...iconNames(manifest).map((name) => ({ label: name, key: name, iconUrl: `/icons/${name}.svg`, active: name === current?.icon }))],
+        onPick: (item) => setWs(W.updateSpace(latestWs, spaceId, (sp) => ({ ...sp, icon: item.key || null }))),
+      },
+    };
+  }
+
   function agentOfPanel(p) {
     const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[p.state.sessionId] : null;
     return a && a.agent ? a : null;
@@ -273,7 +303,7 @@
   }
 
   function askConfirm(request) {
-    confirmDialog = { message: request.message, detail: request.detail ?? "", action: request.action, secondary: null, run: request.run };
+    confirmDialog = { message: request.message, detail: request.detail ?? "", action: request.action, secondary: null, run: request.run, cancel: request.cancel ?? null };
   }
 
   /** Swaps a file panel for another view of the same file (viewer ↔ editor). */
@@ -402,11 +432,13 @@
     commands.run(id);
   }
 
+  const gitColors = $derived(fileDecorations(gitStatus));
   let loadedPlugins = $state.raw([]);
   let pluginHeaders = $state({});
   const headerHandles = new Map();
   const pluginHooks = {
     notice: (text) => (notice = text),
+    confirm: ({ message, detail = "", action = "Aceptar" }) => new Promise((resolve) => askConfirm({ message, detail, action, run: () => resolve(true), cancel: () => resolve(false) })),
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
   };
   function headerFor(key) {
@@ -647,6 +679,7 @@
     commands.register("space.new", "Espacio: nuevo desde carpeta…", createSpace);
     commands.register("space.changeFolder", "Espacio: cambiar carpeta…", () => changeSpaceFolder(space.id));
     commands.register("space.close", "Espacio: cerrar", () => closeSpace(space.id));
+    commands.register("space.icon", "Espacio: elegir ícono…", () => pickSpaceIcon(space.id));
     commands.register("space.previous", "Espacio: anterior", () => setWs(W.cycleSpace(ws, -1)));
     commands.register("space.next", "Espacio: siguiente", () => setWs(W.cycleSpace(ws, 1)));
     commands.register("terminal.togglePassthrough", "Terminal: passthrough de teclas", () => (passthrough = !passthrough));
@@ -809,6 +842,8 @@
     {#if ui.nav.open}
       <NavSidebar
         width={ui.nav.width}
+        rail={!!ui.nav.rail}
+        onRail={(rail) => saveUi({ ...ui, nav: { ...ui.nav, rail } })}
         spaces={ws.spaces}
         activeSpace={space.id}
         agentsOf={(id) => agentEntries.filter((e) => e.spaceId === id && e.state !== "idle").map((e) => e.state)}
@@ -821,18 +856,19 @@
         onRename={(id, name) => setWs(W.updateSpace(latestWs, id, (s) => ({ ...s, name })))}
         onClose={(id) => closeSpace(id)}
         onMove={(id, index) => setWs(W.moveSpace(latestWs, id, index))}
+        onPickIcon={pickSpaceIcon}
         onPalette={() => commands.run("palette.open")}
         onHide={() => commands.run("nav.toggle")}
         onSettings={openSettings}
-        onResize={(width) => saveUi({ ...ui, nav: { ...ui.nav, width } })}
+        onResize={(width, rail = false) => saveUi({ ...ui, nav: { ...ui.nav, width, rail } })}
         spacesHeight={ui.nav.spacesHeight ?? null}
         onSpacesResize={(spacesHeight) => saveUi({ ...ui, nav: { ...ui.nav, spacesHeight } })}
       >
-        {#snippet body(section, open)}
+        {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            <AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} />
+            {#if mode !== "compact"}<AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
           {:else}
-            <PluginSection {section} visible={open && ui.nav.open} hooks={pluginHooks} header={headerFor(section.key)} />
+            <PluginSection {section} visible={ui.nav.open} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
           {/if}
         {/snippet}
       </NavSidebar>
@@ -887,6 +923,7 @@
             initialExpanded={space.explorer ?? []}
             showHidden={settings["explorer.showHidden"]}
             exclude={settings["explorer.exclude"]}
+            decorations={(path) => gitColors.get(path)}
             {iconsReady}
             onExpandedChange={(paths) => setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
             onOpen={(path) => openFile(path)}
@@ -1041,6 +1078,7 @@
             commandMru={paletteState.commandMru}
             chordFor={(id) => keymap.chordFor(id)}
             {ws}
+            {switchIcon}
             titleOf={labelFor}
             {aliases}
             recentRuns={paletteState.recentRuns}
@@ -1058,7 +1096,7 @@
           action={confirmDialog.action}
           secondary={confirmDialog.secondary}
           onConfirm={() => { const c = confirmDialog; confirmDialog = null; c.run(); }}
-          onCancel={() => { confirmDialog = null; focusTick++; }}
+          onCancel={() => { const c = confirmDialog; confirmDialog = null; c?.cancel?.(); focusTick++; }}
         />
       {/if}
       {#if notice}

@@ -135,7 +135,7 @@
 <style>
   .history { flex: 1; min-height: 0; display: flex; flex-direction: column; --lane-0: #4fc1ff; --lane-1: #c586c0; --lane-2: #73c991; --lane-3: #e2c08d; --lane-4: #f48771; --lane-5: #b5cea8; }
   .filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
-  input, select { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; font: inherit; outline: none; }
+  input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; font: inherit; outline: none; }
   input:focus, select:focus { border-color: var(--accent); }
   .list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .spacer { position: relative; }

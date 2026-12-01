@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, hunkAt, sections, splitPath } from "./model.js";
+import { changeCount, fileDecorations, hunkAt, sections, splitPath } from "./model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -34,6 +34,20 @@ describe("history helpers", () => {
     expect(relativeTime(0, 7200)).toBe("2 h");
     expect(relativeTime(0, 86400 * 3)).toBe("3 d");
     expect(relativeTime(0, 86400 * 400)).toBe("1 a");
+  });
+
+  it("colors changed files and the folders above them", () => {
+    const status = { root: "/r", entries: [
+      { path: "a/b/new.js", x: "?", y: "?", untracked: true },
+      { path: "a/mod.js", x: ".", y: "M" },
+      { path: "gone/x.js", x: ".", y: "D" },
+    ] };
+    const d = fileDecorations(status);
+    expect(d.get("/r/a/b/new.js")).toContain("untracked");
+    expect(d.get("/r/a/b")).toContain("untracked");
+    expect(d.get("/r/a")).toContain("modified");
+    expect(d.get("/r/gone")).toContain("modified");
+    expect(fileDecorations(null).size).toBe(0);
   });
 
   it("turns decorations into chips", () => {

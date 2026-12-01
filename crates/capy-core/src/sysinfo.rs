@@ -39,6 +39,8 @@ pub struct ProcStat {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ProcGroup {
     pub name: String,
+    /// Process name of the group's root, used to find its desktop icon.
+    pub program: String,
     pub count: usize,
     /// Percent of one core, summed over the group (can exceed 100).
     pub cpu: f32,
@@ -60,8 +62,15 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Port {
     pub port: u16,
+    /// "tcp" or "udp".
+    pub proto: &'static str,
+    /// "local" (loopback only), "any" (all interfaces) or "ip" (one specific address).
+    pub bind: &'static str,
+    /// None when the socket belongs to a process we may not inspect (root/system services).
     pub pid: Option<u32>,
     pub name: String,
+    /// Process name of the owning group's root (for its desktop icon).
+    pub program: String,
     pub http: bool,
 }
 
@@ -95,23 +104,30 @@ impl Sampler {
         Snapshot { cores, cpu: cpu.clamp(0.0, 100.0), mem_total, mem_used, swap_total, swap_used, groups: group_processes(&procs, &deltas, page) }
     }
 
-    /// Listening TCP ports with their owning process; HTTP-ness is probed once per (port, pid).
+    /// Listening TCP and bound UDP ports with their owning process; HTTP-ness is probed once
+    /// per TCP (port, pid).
     pub fn ports(&mut self) -> Vec<Port> {
-        let mut listening: Vec<(u16, u64)> = Vec::new();
-        for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let mut listening: Vec<Listening> = Vec::new();
+        for (file, proto) in [("/proc/net/tcp", "tcp"), ("/proc/net/tcp6", "tcp"), ("/proc/net/udp", "udp"), ("/proc/net/udp6", "udp")] {
             if let Ok(text) = std::fs::read_to_string(file) {
-                listening.extend(parse_listening(&text));
+                listening.extend(parse_listening(&text, proto));
             }
         }
-        listening.sort();
-        listening.dedup_by_key(|(port, _)| *port);
+        // Prefer the widest bind when the same port is listed for v4 and v6.
+        listening.sort_by_key(|l| (l.proto, l.port, bind_rank(l.bind)));
+        listening.dedup_by_key(|l| (l.proto, l.port));
         listening.truncate(MAX_PORTS);
-        let owners = socket_owners(&listening.iter().map(|(_, inode)| *inode).collect::<Vec<_>>());
+        let owners = socket_owners(&listening.iter().map(|l| l.inode).collect::<Vec<_>>());
         let procs: HashMap<u32, ProcStat> = read_procs().into_iter().map(|p| (p.pid, p)).collect();
         let mut out = Vec::new();
-        for (port, inode) in listening {
+        for Listening { port, proto, bind, inode } in listening {
             let pid = owners.get(&inode).copied();
-            let name = pid.and_then(|pid| procs.get(&pid)).map(|p| app_label(&group_root(p.pid, &procs))).unwrap_or_default();
+            let program = pid.and_then(|pid| procs.get(&pid)).map(|p| group_root(p.pid, &procs)).unwrap_or_default();
+            let name = if program.is_empty() { String::new() } else { app_label(&program) };
+            if proto == "udp" {
+                out.push(Port { port, proto, bind, pid, name, program, http: false });
+                continue;
+            }
             let key = (port, pid);
             let http = match self.probes.get(&key) {
                 Some(known) => *known,
@@ -124,7 +140,7 @@ impl Sampler {
                     found
                 }
             };
-            out.push(Port { port, pid, name, http });
+            out.push(Port { port, proto, bind, pid, name, program, http });
         }
         out
     }
@@ -269,8 +285,9 @@ pub fn group_processes(procs: &[ProcStat], cpu: &HashMap<u32, f32>, page: u64) -
         if p.pid <= 2 || p.ppid == 2 || is_launcher(&p.comm) {
             continue;
         }
-        let name = app_label(&group_root(p.pid, &by_pid));
-        let g = groups.entry(name.clone()).or_insert(ProcGroup { name, count: 0, cpu: 0.0, rss: 0 });
+        let root = group_root(p.pid, &by_pid);
+        let name = app_label(&root);
+        let g = groups.entry(name.clone()).or_insert(ProcGroup { name, program: root, count: 0, cpu: 0.0, rss: 0 });
         g.count += 1;
         g.cpu += cpu.get(&p.pid).copied().unwrap_or(0.0);
         g.rss += p.rss_pages * page;
@@ -288,18 +305,50 @@ pub fn group_processes(procs: &[ProcStat], cpu: &HashMap<u32, f32>, page: u64) -
     top
 }
 
-/// `/proc/net/tcp{,6}` → (port, socket inode) for sockets in LISTEN state.
-pub fn parse_listening(text: &str) -> Vec<(u16, u64)> {
+#[derive(Debug, PartialEq)]
+pub struct Listening {
+    pub port: u16,
+    pub proto: &'static str,
+    pub bind: &'static str,
+    pub inode: u64,
+}
+
+fn bind_rank(bind: &str) -> u8 {
+    match bind {
+        "any" => 0,
+        "ip" => 1,
+        _ => 2,
+    }
+}
+
+/// Hex local address from /proc/net (v4 little-endian words, v6 four of them) → bind kind.
+fn bind_kind(hex: &str) -> &'static str {
+    if hex.chars().all(|c| c == '0') {
+        return "any";
+    }
+    match hex {
+        "0100007F" | "00000000000000000000000001000000" => "local",
+        h if h.len() == 8 && h.ends_with("7F") => "local",
+        _ => "ip",
+    }
+}
+
+/// `/proc/net/{tcp,udp}{,6}` → listening TCP sockets (state 0A) or bound, unconnected UDP
+/// sockets (state 07 with no remote port).
+pub fn parse_listening(text: &str, proto: &'static str) -> Vec<Listening> {
     text.lines()
         .skip(1)
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
-            if f.get(3) != Some(&"0A") {
+            let state = *f.get(3)?;
+            let listening = if proto == "tcp" { state == "0A" } else { state == "07" && f.get(2)?.ends_with(":0000") };
+            if !listening {
                 return None;
             }
-            let port = u16::from_str_radix(f.get(1)?.rsplit(':').next()?, 16).ok()?;
+            let (addr, port) = f.get(1)?.rsplit_once(':')?;
+            let port = u16::from_str_radix(port, 16).ok()?;
             let inode = f.get(9)?.parse().ok()?;
-            Some((port, inode))
+            (inode != 0).then_some(Listening { port, proto, bind: bind_kind(addr), inode })
         })
         .collect()
 }
@@ -384,6 +433,8 @@ mod tests {
     #[test]
     fn finds_listening_sockets() {
         let text = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1\n   1: 0100007F:1F91 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 999 1\n";
-        assert_eq!(parse_listening(text), vec![(8080, 12345)]);
+        assert_eq!(parse_listening(text, "tcp"), vec![Listening { port: 8080, proto: "tcp", bind: "local", inode: 12345 }]);
+        let udp = "  sl  local_address rem_address   st\n   0: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 777 1\n";
+        assert_eq!(parse_listening(udp, "udp"), vec![Listening { port: 5353, proto: "udp", bind: "any", inode: 777 }]);
     }
 }

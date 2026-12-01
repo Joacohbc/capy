@@ -3,6 +3,7 @@
   import { highlight, rank } from "./fuzzy.js";
   import { detectMode, orderCommands, runEntries, switchEntries } from "./sources.js";
   import { chordLabel } from "../keymap/keymap.js";
+  import SpaceBadge from "../layout/SpaceBadge.svelte";
 
   const MAX_VISIBLE = 200;
   const MODES = { commands: "Comandos", switch: "Cambiar", run: "Ejecutar", files: "Archivos", pick: "Elegir" };
@@ -23,6 +24,7 @@
     onSwitch,
     onRun,
     onOpenFile = () => {},
+    switchIcon = () => ({}),
     onClose,
   } = $props();
 
@@ -40,7 +42,7 @@
     const { mode, query } = parsed;
     if (mode === "pick") {
       return rank(picker.items, query, (i) => i.label, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, active: item.active, run: () => picker.onPick(item),
+        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, badge: item.badge, active: item.active, run: () => picker.onPick(item),
       }));
     }
     if (mode === "commands") {
@@ -50,7 +52,7 @@
     }
     if (mode === "switch") {
       return rank(switchEntries(ws, titleOf, filter), query, (e) => `${e.label} ${e.detail}`, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "◫" : "▭", active: item.active, run: () => onSwitch(item),
+        key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "◫" : "▭", ...switchIcon(item), active: item.active, run: () => onSwitch(item),
       }));
     }
     if (mode === "run") {
@@ -125,7 +127,7 @@
     <div class="list" bind:this={list} role="listbox">
       {#each results as item, i (item.key)}
         <div class="item" class:selected={i === selected} role="option" aria-selected={i === selected} onmousemove={() => (selected = i)} onclick={() => accept(item)}>
-          {#if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon glyph">{item.icon}</span>{/if}
+          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon glyph">{item.icon}</span>{/if}
           <span class="label">{#each highlight(item.label, item.positions) as part}<span class:hit={part.hit}>{part.text}</span>{/each}</span>
           {#if item.active}<span class="badge">actual</span>{/if}
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}

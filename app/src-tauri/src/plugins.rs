@@ -69,6 +69,7 @@ pub struct Plugins {
     builtin_dir: PathBuf,
     user_dir: PathBuf,
     sampler: Arc<Mutex<capy_core::sysinfo::Sampler>>,
+    app_icons: Mutex<capy_core::appicons::AppIcons>,
 }
 
 impl Plugins {
@@ -76,7 +77,7 @@ impl Plugins {
         if let Err(e) = install_builtins(&builtin_dir) {
             eprintln!("capy: cannot install built-in plugins: {e}");
         }
-        Self { builtin_dir, user_dir, sampler: Arc::new(Mutex::new(Default::default())) }
+        Self { builtin_dir, user_dir, sampler: Arc::new(Mutex::new(Default::default())), app_icons: Default::default() }
     }
 
     fn all(&self) -> BTreeMap<String, PluginInfo> {
@@ -162,6 +163,26 @@ fn mime(path: &Path) -> &'static str {
 }
 
 /// `capy-plugin://<id>/<path>` → the file from that plugin's folder.
+const APP_ICON_HOST: &str = "_appicon";
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Some(b) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub fn serve(plugins: &Plugins, request: &tauri::http::Request<Vec<u8>>) -> Response<Vec<u8>> {
     let uri = request.uri();
     let id = uri.host().unwrap_or_default();
@@ -174,6 +195,23 @@ pub fn serve(plugins: &Plugins, request: &tauri::http::Request<Vec<u8>>) -> Resp
             .body(body)
             .unwrap_or_default()
     };
+    // capy-plugin://_appicon/<program>: the desktop icon of a running program (system permission
+    // is not needed: it only reveals which icons are installed).
+    if id == APP_ICON_HOST {
+        let program = percent_decode(uri.path().trim_start_matches('/'));
+        let label = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("name="))).map(percent_decode).unwrap_or_default();
+        let found = plugins.app_icons.lock().ok().and_then(|mut icons| icons.lookup(&program, &label));
+        return match found.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))) {
+            Some((path, bytes)) => Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", mime(&path))
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", "max-age=3600")
+                .body(bytes)
+                .unwrap_or_default(),
+            None => reply(StatusCode::NOT_FOUND, "text/plain", Vec::new()),
+        };
+    }
     let Ok(info) = plugins.get(id) else { return reply(StatusCode::NOT_FOUND, "text/plain", b"unknown plugin".to_vec()) };
     let Some(path) = inside(Path::new(&info.dir), uri.path()) else { return reply(StatusCode::FORBIDDEN, "text/plain", Vec::new()) };
     match std::fs::read(&path) {

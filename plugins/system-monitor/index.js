@@ -1,56 +1,72 @@
 // CPU, RAM and the applications using them, grouped by the program that launched each process.
-const ICONS = { "Claude Code": "claude", Rust: "rust", Docker: "docker", Java: "java", node: "nodejs", python3: "python", python: "python", Gemini: "gemini-ai", Gradle: "gradle", Erlang: "erlang", Chrome: "chrome", go: "go" };
-const VISIBLE = 8;
+// Percentages are of the whole machine (all cores), like the CPU meter.
+const FALLBACK_ICONS = { "Claude Code": "claude", Rust: "rust", Docker: "docker", Java: "java", node: "nodejs", python3: "python", python: "python", Gemini: "gemini-ai", Gradle: "gradle", Erlang: "erlang", Chrome: "chrome", go: "go", WebKit: "console" };
+const VISIBLE = 10;
 const INTERVAL_MS = 2000;
 const MIN_RSS = 8 * 1024 * 1024;
 
 export function mount(_section, el, capy) {
-  const { meter, row, icon, fmtBytes, fmtPct, empty, render: put } = capy.kit;
-  let mode = capy.storage.get("mode", "ram");
+  const { meter, miniMeters, railBox, toneFor, glyph, row, appIcon, fmtBytes, fmtPct, empty, render: put } = capy.kit;
+  let sort = capy.storage.get("mode", "ram");
   let last = null;
 
-  function setMode(next) {
-    mode = next;
-    capy.storage.set("mode", mode);
+  function setSort(next) {
+    sort = next;
+    capy.storage.set("mode", sort);
     actions();
     render();
   }
 
   function actions() {
     capy.section.setActions([
-      { label: "RAM", title: "Ordenar por memoria", active: mode === "ram", run: () => setMode("ram") },
-      { label: "CPU", title: "Ordenar por CPU", active: mode === "cpu", run: () => setMode("cpu") },
+      { label: "RAM", title: "Ordenar por memoria", active: sort === "ram", run: () => setSort("ram") },
+      { label: "CPU", title: "Ordenar por CPU", active: sort === "cpu", run: () => setSort("cpu") },
     ]);
   }
 
+  const share = (cpu) => cpu / Math.max(1, last.cores);
+
   function render() {
-    if (!last) return put(el, empty("Leyendo /proc…"));
+    const mode = capy.section.mode;
+    if (!last) return put(el, mode === "rail" ? railBox({ icon: glyph("cpu"), lines: ["…"] }) : empty("Leyendo /proc…"));
     const s = last;
     const ram = s.mem_total ? s.mem_used / s.mem_total : 0;
-    const sorted = s.groups.filter((g) => g.rss >= MIN_RSS || g.cpu >= 1).sort(mode === "cpu" ? (a, b) => b.cpu - a.cpu : (a, b) => b.rss - a.rss).slice(0, VISIBLE);
+    if (mode === "rail") {
+      return put(el, railBox({ icon: glyph("cpu"), title: `CPU ${fmtPct(s.cpu, 1)} · RAM ${fmtBytes(s.mem_used)} / ${fmtBytes(s.mem_total)}`, lines: [["C", fmtPct(s.cpu), toneFor(s.cpu / 100)], ["R", fmtPct(ram * 100), toneFor(ram)]] }));
+    }
+    if (mode === "compact") {
+      return put(el, miniMeters([
+        { label: "CPU", value: s.cpu / 100, text: fmtPct(s.cpu, 1), title: `${s.cores} núcleos` },
+        { label: "RAM", value: ram, text: fmtPct(ram * 100), title: `${fmtBytes(s.mem_used)} / ${fmtBytes(s.mem_total)}` },
+      ]));
+    }
+    const sorted = s.groups.filter((g) => g.rss >= MIN_RSS || g.cpu >= 1).sort(sort === "cpu" ? (a, b) => b.cpu - a.cpu : (a, b) => b.rss - a.rss).slice(0, VISIBLE);
     put(el,
       meter({ label: "CPU", value: s.cpu / 100, text: fmtPct(s.cpu), title: `${s.cores} núcleos` }),
       meter({ label: "RAM", value: ram, text: `${fmtBytes(s.mem_used)} / ${fmtBytes(s.mem_total)} (${fmtPct(ram * 100)})` }),
       s.swap_used > 64 * 1024 * 1024 ? meter({ label: "Swap", value: s.swap_used / s.swap_total, text: `${fmtBytes(s.swap_used)} / ${fmtBytes(s.swap_total)}` }) : null,
-      ...sorted.map((g) =>
-        row({
-          icon: ICONS[g.name] ? icon(ICONS[g.name]) : null,
+      ...sorted.map((g) => {
+        const cpu = share(g.cpu);
+        return row({
+          icon: appIcon(g.program, FALLBACK_ICONS[g.name] ?? "console", 16, g.name),
           label: g.name,
           count: g.count > 1 ? `+${g.count - 1}` : null,
-          title: `${g.name}: ${g.count} proceso${g.count === 1 ? "" : "s"}`,
+          title: `${g.name}: ${g.count} proceso${g.count === 1 ? "" : "s"} (${g.program})\nCPU ${fmtPct(g.cpu, 1)} de un núcleo`,
           cells: [
-            { text: fmtPct(g.cpu, g.cpu < 10 ? 1 : 0), width: 46, tone: g.cpu >= 100 ? "warn" : null, strong: mode === "cpu" },
-            { text: fmtBytes(g.rss), width: 42, strong: mode === "ram" },
+            { text: fmtPct(cpu, cpu < 10 ? 1 : 0), width: 40, tone: cpu >= 50 ? "warn" : null, strong: sort === "cpu" },
+            { text: fmtBytes(g.rss), width: 42, strong: sort === "ram" },
           ],
-        }),
-      ),
+        });
+      }),
     );
   }
 
   actions();
   render();
-  return capy.every(INTERVAL_MS, async () => {
+  const offMode = capy.section.onMode(render);
+  const stop = capy.every(INTERVAL_MS, async () => {
     last = await capy.system.snapshot();
     render();
   });
+  return () => { offMode(); stop(); };
 }

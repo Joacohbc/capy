@@ -108,14 +108,18 @@ El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorado
 
 ### Módulos laterales (plugins)
 
-Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos. Cada sección se pliega, se le cambia la altura arrastrando su borde inferior y solo trabaja mientras está visible:
+Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos. Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.
 
-- **System**: CPU, RAM, swap y las aplicaciones que más consumen, agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden).
-- **Ports**: puertos TCP en escucha; los que responden HTTP se abren en el navegador con un clic.
-- **Docker**: contenedores agrupados por proyecto de compose con CPU y memoria; clic en un contenedor sigue sus logs en una terminal. Requiere `docker`.
+- **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema, agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera.
+- **Ports**: puertos en escucha con el programa dueño y su ícono, filtrables por `HTTP`, `DB`, `TCP` y `UDP`; los HTTP se abren en el navegador con un clic. `Sys` muestra los de procesos del sistema.
+- **Docker**: contenedores agrupados por proyecto de compose con CPU (de la máquina entera) y memoria. Clic en un contenedor abre su ficha: puertos, memoria contra su límite, historial de CPU y acciones `Logs`, `Shell`, `Restart`, `Stop`/`Start` y `Remove` (estas dos piden confirmación). Requiere `docker`.
 - **AI Usage**: cuota de Claude Code (`claude -p /usage`) y Antigravity (`agy -p /usage`), sin gastar tokens, cada 5 minutos. Requiere Node.js.
 
 Un plugin es una carpeta con `plugin.json` e `index.js` (módulo ES que exporta `mount(sección, elemento, capy)`). Los propios van en `~/.config/capy/plugins/<id>/` y reemplazan a uno incluido con el mismo id. `exec` solo corre programas declarados como `"exec:<programa>"` en `permissions`, sin pasar por una shell. Para desactivar uno: `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
+
+### Íconos de espacios
+
+Clic derecho en un espacio → «Elegir ícono…» (o el comando «Espacio: elegir ícono…») cambia la letra por cualquier ícono de Material Icon Theme.
 
 ### Abrir en una pestaña nueva
 

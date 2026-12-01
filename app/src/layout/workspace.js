@@ -210,7 +210,7 @@ export function deserialize(json, home) {
       const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
       const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
       const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
-      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, tabs, activeTab, mru, explorer };
+      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}), tabs, activeTab, mru, explorer };
     })
     .filter(Boolean);
   if (!spaces.length) return emptyWorkspace(home);
