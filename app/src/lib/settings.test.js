@@ -18,6 +18,8 @@ describe("settings", () => {
 
   it("keeps comment markers inside strings", () => {
     expect(JSON.parse(stripComments('{"a": "x // y /* z */"}')).a).toBe("x // y /* z */");
+    expect(parseSettings('{"ui.appIcon": "peek"}')["ui.appIcon"]).toBeNull();
+    expect(parseSettings('{"ui.appIcon": "onsen"}')["ui.appIcon"]).toBe("onsen");
     expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS);
   });
 

@@ -24,13 +24,13 @@ macro_rules! variant {
     };
 }
 
-pub const DEFAULT: &str = "onsen";
+pub const DEFAULT: &str = "peek";
 
 fn variant(name: &str) -> Variant {
     match name {
-        "peek" => variant!("peek"),
+        "onsen" => variant!("onsen"),
         "yuzu" => variant!("yuzu"),
-        _ => variant!("onsen"),
+        _ => variant!("peek"),
     }
 }
 
@@ -78,4 +78,17 @@ pub fn app_icon_apply(app: tauri::AppHandle, name: Option<String>) -> Result<(),
     }
     update_desktop_icons(&v)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_and_unknown_names_use_peek() {
+        let peek: &[u8] = include_bytes!("../../../assets/app-icons/peek.svg");
+        assert_eq!(variant(DEFAULT).svg, peek);
+        assert_eq!(variant("unknown").svg, peek);
+        assert_ne!(variant("onsen").svg, peek);
+    }
 }

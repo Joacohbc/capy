@@ -1,7 +1,7 @@
 <p align="center">
-  <img src="assets/app-icons/onsen.svg" width="96" alt="capy (Onsen)">
-  &nbsp;
   <img src="assets/app-icons/peek.svg" width="96" alt="capy (Asoma)">
+  &nbsp;
+  <img src="assets/app-icons/onsen.svg" width="96" alt="capy (Onsen)">
   &nbsp;
   <img src="assets/app-icons/yuzu.svg" width="96" alt="capy (Yuzu)">
 </p>
@@ -61,7 +61,7 @@ capy --version
 
 `--resume` es sinónimo de `--focus`. Para dos atajos de teclado (en Cinnamon: Configuración → Teclado → Atajos → Atajos personalizados), uno con `~/.local/bin/capy` para abrir otra ventana y otro con `~/.local/bin/capy --focus` para volver a la que ya estaba.
 
-**Ícono:** en Ajustes → Apariencia → «Ícono de la app» se elige entre Onsen (por defecto), Asoma y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran recién al reabrir la app).
+**Ícono:** en Ajustes → Apariencia → «Ícono de la app» se elige entre Asoma (por defecto), Onsen y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran recién al reabrir la app).
 
 **Actualizaciones:** los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. Por defecto la instalan solos (mismo reemplazo que `install.sh`) y en la barra de estado aparece «Reiniciar para vX»: reinicia la ventana y las terminales siguen abiertas. Si la versión nueva cambia el protocolo con `capyd`, avisa antes que al reiniciar se cierran las terminales. `"updates.mode"` en `settings.json` (o Ajustes → Actualizaciones): `"notify"` solo avisa, `"off"` no busca. La paleta tiene «capy: buscar actualizaciones». Una compilación local (`cargo build`) nunca se actualiza sola.
 
@@ -193,7 +193,7 @@ Acepta comentarios y se recarga al guardar:
 {
   "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
   "ui.language": null,            // "es", "en" o null (idioma del sistema)
-  "ui.appIcon": null,             // ícono de la app: null (Onsen), "peek" (Asoma) o "yuzu"
+  "ui.appIcon": null,             // ícono de la app: null (Asoma), "onsen" o "yuzu"
   "ui.fontSize": 13,
   "terminal.fontSize": 14,
   "terminal.fontFamily": "JetBrains Mono",

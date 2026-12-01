@@ -77,8 +77,8 @@ jobs:
           cp target/release/capy target/release/capyd README.md uninstall.sh "dist/$name/"
           mkdir -p "dist/$name/icons"
           cp app/src-tauri/icons/128x128.png "dist/$name/capy.png"
-          cp assets/app-icons/onsen.svg "dist/$name/icons/capy.svg"
-          for s in 32 128 256 512; do cp "app/src-tauri/icons/app/onsen/$s.png" "dist/$name/icons/${s}x$s.png"; done
+          cp assets/app-icons/peek.svg "dist/$name/icons/capy.svg"
+          for s in 32 128 256 512; do cp "app/src-tauri/icons/app/peek/$s.png" "dist/$name/icons/${s}x$s.png"; done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 

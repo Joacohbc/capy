@@ -50,4 +50,4 @@ Código en `app/src-tauri/src/update.rs`.
 
 ## 6. Ícono de la app
 
-`ui.appIcon`: Onsen (por defecto), Asoma (`peek`) o Yuzu. `app_icon_apply` cambia el ícono de la ventana y reescribe los de `~/.local/share/icons/hicolor/*/apps/capy.*` **solo si `install.sh` los puso ahí**, y refresca la caché de íconos. CI empaqueta los de Onsen.
+`ui.appIcon`: Asoma (`peek`, por defecto), Onsen o Yuzu. `app_icon_apply` cambia el ícono de la ventana y reescribe los de `~/.local/share/icons/hicolor/*/apps/capy.*` **solo si `install.sh` los puso ahí**, y refresca la caché de íconos. CI empaqueta los de Asoma, y son también los íconos de `tauri.conf.json`.

@@ -61,4 +61,4 @@ Los nombres viejos (`--bg`, `--bg-panel`, `--border`…) son alias de estos toke
 
 - Archivos y carpetas: **Material Icon Theme** con el mismo mapeo que VS Code ([third-party.md §1](third-party.md#1-material-icon-theme)). Componente `app/src/lib/Icon.svelte`, resolución en `app/src/icons/`.
 - Íconos propios (marcas que el tema no tiene): `app/public/icons/antigravity.svg` y `capynote.svg`.
-- Ícono de la app: Onsen, Asoma (`peek`) y Yuzu en `assets/app-icons/*.svg`, con PNG 32/128/256/512 en `app/src-tauri/icons/app/` generados con `rsvg-convert`. Dentro de la interfaz el logo es solo la cabeza, que se lee mejor a 18 px.
+- Ícono de la app: Asoma (`peek`, por defecto), Onsen y Yuzu en `assets/app-icons/*.svg`, con PNG 32/128/256/512 en `app/src-tauri/icons/app/` generados con `rsvg-convert`. Dentro de la interfaz el logo es solo la cabeza, que se lee mejor a 18 px.
