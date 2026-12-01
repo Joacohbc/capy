@@ -25,9 +25,15 @@ export class TerminalRenderer {
     this.font = (style) =>
       `${style & STYLE_ITALIC ? "italic " : ""}${style & STYLE_BOLD ? "bold " : ""}${palette.fontSize}px ${palette.fontFamily}`;
     this.ctx.font = this.font(0);
-    this.cellWidth = this.ctx.measureText("M").width;
-    this.cellHeight = Math.ceil(palette.fontSize * palette.lineHeight);
-    this.baseline = Math.round((this.cellHeight - palette.fontSize) / 2);
+    this.ctx.textBaseline = "alphabetic";
+    const m = this.ctx.measureText("M");
+    this.cellWidth = m.width;
+    // Center the font's real ascent+descent in the cell (Nerd/Monaspace fonts are taller than
+    // their em box), and never make the cell shorter than the glyphs.
+    const ascent = m.fontBoundingBoxAscent || palette.fontSize * 0.8;
+    const descent = m.fontBoundingBoxDescent || palette.fontSize * 0.2;
+    this.cellHeight = Math.max(Math.ceil(palette.fontSize * palette.lineHeight), Math.ceil(ascent + descent));
+    this.baseline = Math.round((this.cellHeight - ascent - descent) / 2 + ascent);
     this.cols = 0;
   }
 
@@ -64,7 +70,7 @@ export class TerminalRenderer {
     this.canvas.style.width = `${cols * this.cellWidth}px`;
     this.canvas.style.height = `${rows * this.cellHeight}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ctx.textBaseline = "top";
+    this.ctx.textBaseline = "alphabetic";
     return true;
   }
 
@@ -104,6 +110,12 @@ export class TerminalRenderer {
     ctx.fillRect(0, y, width, this.cellHeight);
     const runs = this.lines[row];
     if (!runs) return;
+    // Glyphs that overflow their row would be left behind when only this row is redrawn later
+    // (ghost text remnants) or cut when the neighbour redraws, so each row paints only itself.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, y, width, this.cellHeight);
+    ctx.clip();
 
     let col = 0;
     for (const run of runs) {
@@ -133,6 +145,7 @@ export class TerminalRenderer {
       }
       col += cells;
     }
+    ctx.restore();
   }
 
   drawCursor() {
