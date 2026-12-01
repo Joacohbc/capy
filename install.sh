@@ -64,10 +64,22 @@ for bin in capy capyd; do
   mv -f "$BIN_DIR/.$bin.new" "$BIN_DIR/$bin"
 done
 
-if [ -f "$src/capy.png" ]; then
-  mkdir -p "$DATA_DIR/icons/hicolor/128x128/apps" "$DATA_DIR/applications"
-  cp "$src/capy.png" "$DATA_DIR/icons/hicolor/128x128/apps/capy.png"
-  cat >"$DATA_DIR/applications/capy.desktop" <<DESKTOP
+# Icon in every size the archive has (plus the SVG) so menus, the panel and alt-tab all find it.
+icons="$DATA_DIR/icons/hicolor"
+if [ -d "$src/icons" ]; then
+  for png in "$src"/icons/*x*.png; do
+    size=$(basename "$png" .png)
+    mkdir -p "$icons/$size/apps" && cp "$png" "$icons/$size/apps/capy.png"
+  done
+  [ -f "$src/icons/capy.svg" ] && mkdir -p "$icons/scalable/apps" && cp "$src/icons/capy.svg" "$icons/scalable/apps/capy.svg"
+elif [ -f "$src/capy.png" ]; then
+  mkdir -p "$icons/128x128/apps" && cp "$src/capy.png" "$icons/128x128/apps/capy.png"
+fi
+touch "$icons" 2>/dev/null || true
+has gtk-update-icon-cache && gtk-update-icon-cache -f -t -q "$icons" >/dev/null 2>&1 || true
+
+mkdir -p "$DATA_DIR/applications"
+cat >"$DATA_DIR/applications/capy.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=capy
@@ -75,10 +87,10 @@ Comment=Terminal manager and editor
 Exec=$BIN_DIR/capy
 Icon=capy
 Terminal=false
+StartupWMClass=Capy
 Categories=Development;System;TerminalEmulator;
 DESKTOP
-  has update-desktop-database && update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
-fi
+has update-desktop-database && update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
 
 say "installed $(basename "$src") in $BIN_DIR"
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "add $BIN_DIR to your PATH" ;; esac

@@ -65,7 +65,12 @@ jobs:
           name="capy-${{ inputs.version || 'dev' }}-linux-x86_64"
           mkdir -p "dist/$name"
           cp target/release/capy target/release/capyd README.md "dist/$name/"
+          mkdir -p "dist/$name/icons"
           cp app/src-tauri/icons/128x128.png "dist/$name/capy.png"
+          cp assets/capy.svg "dist/$name/icons/capy.svg"
+          cp app/src-tauri/icons/32x32.png "dist/$name/icons/32x32.png"
+          cp app/src-tauri/icons/128x128.png "dist/$name/icons/128x128.png"
+          cp app/src-tauri/icons/icon.png "dist/$name/icons/512x512.png"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
