@@ -3,10 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 #
-# While the repository is private, either have `gh` logged in or pass a token:
-#
-#   curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-#     https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | GITHUB_TOKEN=$GITHUB_TOKEN sh
+# A private fork can authenticate with a logged-in `gh` or GITHUB_TOKEN.
 #
 # Environment: CAPY_VERSION (e.g. v0.2.0; default latest), CAPY_BIN_DIR (default ~/.local/bin).
 set -eu
@@ -41,7 +38,7 @@ download() {
   api="https://api.github.com/repos/$REPO/releases/latest"
   [ "$VERSION" = latest ] || api="https://api.github.com/repos/$REPO/releases/tags/$VERSION"
   curl -fsSL ${auth:+-H "$auth"} -H "Accept: application/vnd.github+json" "$api" -o "$TMP/release.json" \
-    || die "cannot read release $VERSION (private repository? set GITHUB_TOKEN or log in with gh)"
+    || die "cannot read release $VERSION (no such release, or a private fork without GITHUB_TOKEN)"
   # Pairs each asset's API url with its name; the API url serves the file with the token too.
   tr ',' '\n' <"$TMP/release.json" | sed -n 's/.*"url": *"\(https:[^"]*\/assets\/[0-9]*\)".*/\1/p' >"$TMP/urls"
   tr ',' '\n' <"$TMP/release.json" | sed -n 's/.*"name": *"\(capy-[^"]*linux-x86_64[^"]*\)".*/\1/p' >"$TMP/names"
