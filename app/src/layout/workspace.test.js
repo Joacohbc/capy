@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { panels } from "./model.js";
+import { findPanel, panels } from "./model.js";
 import {
   activeSpace, activeTab, addSpace, addTab, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, movePanelToTab, moveSpace, removeSpace, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
+  gotoTab, movePanel, movePanelToTab, moveSpace, removeSpace, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
 } from "./workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -93,6 +93,51 @@ describe("panels", () => {
     expect(activeTab(ws).id).toBe(target);
     expect(panels(activeTab(ws).tree).map((x) => x.id)).toContain(p.id);
     expect(panels(activeSpace(ws).tabs.find((t) => t.id === source).tree)).toHaveLength(1);
+  });
+});
+
+describe("drag and drop", () => {
+  it("moves a panel beside another one in the same tab", () => {
+    let ws = base();
+    const first = activeTab(ws).focus;
+    const p = terminalPanel("/x");
+    ws = splitFocused(ws, p, "row");
+    ws = movePanel(ws, p.id, { kind: "panel", panelId: first, side: "top" });
+    const tree = activeTab(ws).tree;
+    expect(tree.dir).toBe("column");
+    expect(tree.a.id).toBe(p.id);
+    expect(tree.b.id).toBe(first);
+    ws = movePanel(ws, p.id, { kind: "panel", panelId: first, side: "center" });
+    expect(activeTab(ws).tree.a.id).toBe(first);
+  });
+
+  it("moves a panel to a tab of another space and keeps its session", () => {
+    let ws = base();
+    const p = terminalPanel("/x", 42);
+    ws = splitFocused(ws, p, "row");
+    const sourceSpace = ws.activeSpace;
+    ws = addSpace(ws, "other", "/o");
+    const otherTab = activeTab(ws).id;
+    ws = { ...ws, activeSpace: sourceSpace };
+    ws = movePanel(ws, p.id, { kind: "tab", tabId: otherTab });
+    expect(activeTab(ws).id).toBe(otherTab);
+    expect(findPanel(activeTab(ws).tree, p.id).state.sessionId).toBe(42);
+    expect(panels(ws.spaces.find((s) => s.id === sourceSpace).tabs[0].tree)).toHaveLength(1);
+  });
+
+  it("opens a new tab for the panel and never leaves a space without tabs", () => {
+    let ws = base();
+    const only = activeTab(ws).focus;
+    const sourceSpace = ws.activeSpace;
+    ws = addSpace(ws, "other", "/o");
+    const target = ws.activeSpace;
+    ws = { ...ws, activeSpace: sourceSpace };
+    ws = movePanel(ws, only, { kind: "newTab", spaceId: target });
+    expect(ws.activeSpace).toBe(target);
+    expect(activeTab(ws).tree.id).toBe(only);
+    const left = ws.spaces.find((s) => s.id === sourceSpace);
+    expect(left.tabs).toHaveLength(1);
+    expect(left.tabs[0].tree.id).not.toBe(only);
   });
 });
 

@@ -153,7 +153,7 @@
   <div class="rail-spaces">
     {#each spaces as s (s.id)}
       {@const states = agentsOf(s.id)}
-      <button class="rail-space" class:active={s.id === activeSpace} title="{s.name}\n{home(s.cwd)}" onclick={() => onSelect(s.id)} oncontextmenu={(e) => openMenu(e, s)}>
+      <button class="rail-space" data-drop-space={s.id} class:active={s.id === activeSpace} title="{s.name}\n{home(s.cwd)}" onclick={() => onSelect(s.id)} oncontextmenu={(e) => openMenu(e, s)}>
         <SpaceBadge space={s} size={22} />
         {#if states.length}<span class="dot corner {states[0]}"></span>{/if}
       </button>
@@ -200,6 +200,7 @@
       {:else}
         <button
           class="space"
+          data-drop-space={s.id}
           class:active={s.id === activeSpace}
           title={s.cwd}
           draggable="true"

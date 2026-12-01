@@ -1,5 +1,5 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
-import { findPanel, newId, panel, panels, remove, sanitize, split } from "./model.js";
+import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split, swap } from "./model.js";
 
 export const WORKSPACE_VERSION = 1;
 export const MAX_CLOSED_TABS = 10;
@@ -184,6 +184,49 @@ export function movePanelToTab(ws, panelId, targetTabId, dir = "row") {
     .filter(Boolean);
   const moved = mapSpace(ws, space.id, (s) => ({ ...s, tabs, mru: s.mru.filter((id) => tabs.some((t) => t.id === id)) }));
   return selectTab(moved, targetTabId);
+}
+
+/**
+ * Moves a panel of the active tab by drag and drop. `target` is one of:
+ * { kind: "panel", panelId, side } (side: left/right/top/bottom, or "center" to swap),
+ * { kind: "tab", tabId } (any space), { kind: "newTab", spaceId } or { kind: "space", spaceId }
+ * (that space's active tab). A tab left empty disappears; a space left without tabs gets a new
+ * terminal tab. Panels keep their id and state, so a terminal keeps its session.
+ */
+export function movePanel(ws, panelId, target) {
+  const source = activeTab(ws);
+  const moving = findPanel(source.tree, panelId);
+  if (!moving) return ws;
+  const { [panelId]: _, ...floats } = source.floats ?? {};
+
+  if (target.kind === "panel") {
+    if (target.panelId === panelId || !findPanel(source.tree, target.panelId)) return ws;
+    if (target.side === "center") return mapActiveTab(ws, (t) => ({ ...t, tree: swap(t.tree, panelId, target.panelId), focus: panelId, zoom: false }));
+    const rest = remove(source.tree, panelId);
+    return mapActiveTab(ws, (t) => ({ ...t, tree: insertBeside(rest, target.panelId, moving, target.side), focus: panelId, zoom: false, floats }));
+  }
+
+  const destSpace = target.kind === "tab" ? ws.spaces.find((s) => s.tabs.some((t) => t.id === target.tabId)) : ws.spaces.find((s) => s.id === target.spaceId);
+  if (!destSpace) return ws;
+  const destTabId = target.kind === "tab" ? target.tabId : target.kind === "space" ? destSpace.activeTab : null;
+  if (destTabId === source.id) return ws;
+  const sourceSpace = activeSpace(ws);
+  const rest = remove(source.tree, panelId);
+
+  let next = mapSpace(ws, sourceSpace.id, (s) => {
+    let tabs = s.tabs.map((t) => (t.id !== source.id ? t : rest ? { ...t, tree: rest, focus: findPanel(rest, t.focus) ? t.focus : panels(rest)[0].id, zoom: false, floats } : null)).filter(Boolean);
+    if (!tabs.length) tabs = [newTab(s.cwd)];
+    const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
+    return { ...s, tabs, activeTab, mru: s.mru.filter((id) => tabs.some((t) => t.id === id)) };
+  });
+
+  if (destTabId) {
+    next = mapSpace(next, destSpace.id, (s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === destTabId ? { ...t, tree: split(t.tree, t.focus, moving, "row"), focus: moving.id, zoom: false } : t)) }));
+    return selectTab(next, destTabId);
+  }
+  const tab = { ...newTab(destSpace.cwd), tree: moving, focus: moving.id };
+  next = mapSpace(next, destSpace.id, (s) => ({ ...s, tabs: [...s.tabs, tab] }));
+  return selectTab(next, tab.id);
 }
 
 export function serialize(ws) {

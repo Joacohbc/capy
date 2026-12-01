@@ -6,9 +6,13 @@
 
   // Floating panels stay in the tree (so every lookup still finds them) and `floats` holds their
   // box; the tiled layout is computed from the tree without them.
-  let { tree, focus, zoom = false, floats = {}, onRatio = () => {}, onFloatBox = () => {}, panel } = $props();
+  let { tree, focus, zoom = false, floats = {}, onRatio = () => {}, onFloatBox = () => {}, onMovePanel = () => {}, panel } = $props();
 
   let host;
+  let dropZone = $state(null);
+
+  const DRAG_THRESHOLD_PX = 6;
+  const EDGE = 0.3;
 
   // One derivation from the tree keeps panels, rects and dividers consistent with each other.
   const geometry = $derived.by(() => {
@@ -106,6 +110,79 @@
     window.addEventListener("mouseup", up);
   }
 
+  /** Which half of `box` a drop on `side` fills; "center" swaps, so it highlights the whole box. */
+  function zoneOf(box, side) {
+    if (side === "left") return { ...box, w: box.w / 2 };
+    if (side === "right") return { ...box, x: box.x + box.w / 2, w: box.w / 2 };
+    if (side === "top") return { ...box, h: box.h / 2 };
+    if (side === "bottom") return { ...box, y: box.y + box.h / 2, h: box.h / 2 };
+    return box;
+  }
+
+  /** Drop target under the pointer: a docked panel (and the side), a tab, the new-tab button or a space. */
+  function dropTarget(ev, id) {
+    const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.("[data-drop-tab], [data-drop-newtab], [data-drop-space]");
+    if (el?.dataset.dropTab) return { kind: "tab", tabId: el.dataset.dropTab, el };
+    if (el && "dropNewtab" in el.dataset) return { kind: "newTab", spaceId: el.dataset.dropNewtab || null, el };
+    if (el?.dataset.dropSpace) return { kind: "space", spaceId: el.dataset.dropSpace, el };
+    const rect = host.getBoundingClientRect();
+    const px = (ev.clientX - rect.left) / rect.width;
+    const py = (ev.clientY - rect.top) / rect.height;
+    for (const [panelId, box] of boxes) {
+      if (panelId === id || panelId in live || px < box.x || px > box.x + box.w || py < box.y || py > box.y + box.h) continue;
+      const rx = (px - box.x) / box.w;
+      const ry = (py - box.y) / box.h;
+      const edges = [["left", rx], ["right", 1 - rx], ["top", ry], ["bottom", 1 - ry]].sort((a, b) => a[1] - b[1]);
+      const side = edges[0][1] < EDGE ? edges[0][0] : "center";
+      return { kind: "panel", panelId, side, zone: zoneOf(box, side) };
+    }
+    return null;
+  }
+
+  /**
+   * Drags a docked panel by its header: onto another panel (a side splits, the middle swaps), a
+   * tab, the "+" button or a space in the sidebar. A short move is still a plain click.
+   */
+  function startPanelDrag(e, id) {
+    if (e.button !== 0 || zoom) return;
+    const header = e.target.closest?.("header");
+    if (!header || e.target.closest("button, input, select, textarea, a, [contenteditable='true']")) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let dragging = false;
+    let target = null;
+    let marked = null;
+    const mark = (el) => {
+      if (marked === el) return;
+      marked?.classList.remove("drop-target");
+      marked = el;
+      marked?.classList.add("drop-target");
+    };
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_THRESHOLD_PX) return;
+        dragging = true;
+        document.body.classList.add("dragging-panel");
+      }
+      ev.preventDefault();
+      target = dropTarget(ev, id);
+      mark(target?.el ?? null);
+      dropZone = target?.zone ?? null;
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("dragging-panel");
+      mark(null);
+      dropZone = null;
+      if (!dragging || !target) return;
+      const { el: _, zone: __, ...where } = target;
+      onMovePanel(id, where);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
   /** Pixel rect of a panel, used to auto-tile along its longest side. */
   export function panelRect(id) {
     const box = boxes.get(id);
@@ -118,11 +195,12 @@
   {#each visible as p (p.id)}
     {@const floating = isFloating(p.id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="slot" class:focused={p.id === focus} class:floating style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : null}>
+    <div class="slot" class:focused={p.id === focus} class:floating style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : (e) => startPanelDrag(e, p.id)}>
       {@render panel(p)}
       {#if floating}<div class="grip" title={t("Redimensionar")} onmousedown={(e) => { e.stopPropagation(); startFloat(e, p.id, "resize"); }}></div>{/if}
     </div>
   {/each}
+  {#if dropZone}<div class="drop-zone" style={panelStyle(dropZone)}></div>{/if}
   {#each dividers as d (d.id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="divider {d.dir}" style={dividerStyle(d)} onmousedown={(e) => startDrag(e, d)}></div>
@@ -144,5 +222,8 @@
   .slot.floating { z-index: 20; box-shadow: var(--shadow-pop); }
   .slot.floating.focused { z-index: 21; }
   .slot.floating :global(header) { cursor: grab; }
+  .slot:not(.floating) :global(header) { cursor: grab; }
+  :global(body.dragging-panel), :global(body.dragging-panel *) { cursor: grabbing !important; user-select: none; }
+  .drop-zone { position: absolute; z-index: 30; pointer-events: none; border: 2px solid var(--accent); border-radius: var(--radius-card); background: color-mix(in srgb, var(--accent) 18%, transparent); transition: all 80ms ease-out; }
   .grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; z-index: 5; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--line-focus) 50%, var(--line-focus) 60%, transparent 60%, transparent 72%, var(--line-focus) 72%, var(--line-focus) 82%, transparent 82%); }
 </style>

@@ -149,6 +149,7 @@ sequenceDiagram
 - Modelo (TS, puro y testeable): `Space { id, name, root: path, tabs[] }` → `Tab { id, title, tree }` → `Node = Split { dir, ratio, a, b } | Panel { id, kind, state }`.
 - `kind` ∈ `terminal | editor | diff | markdown | image | csv | pdf | plugin:<id>/<panel>`.
 - **Auto-split:** `width >= height * 1.6` (en celdas lógicas) → derecha; si no, abajo. Las proporciones se guardan.
+- **Mover paneles:** arrastrar el header de un panel fijo (más de 6 px; menos es un clic) lo suelta sobre otro panel (el borde más cercano dentro del 30% divide de ese lado, el centro intercambia), sobre una pestaña, sobre «+» (pestaña nueva) o sobre un espacio (su pestaña activa). `workspace.movePanel` es puro: el panel conserva id y estado, así la terminal sigue enganchada a su sesión. Una pestaña vacía desaparece y un espacio sin pestañas recibe una terminal nueva.
 - Persistencia: `~/.local/state/capy/session.json`, escrito con debounce de 1 s y de forma atómica (tmp + rename). Las terminales guardan su `session_id` del daemon; si la sesión ya no existe, el panel ofrece "Reabrir en `<cwd>`".
 - Backups de buffers sin guardar: `~/.local/state/capy/backups/<hash>.json` (máximo 50 archivos y 20 MB, se descartan los más viejos). Se borran al guardar o al descartar.
 

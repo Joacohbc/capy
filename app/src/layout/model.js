@@ -43,6 +43,17 @@ export function split(node, targetId, newPanel, dir) {
   return { ...node, a: split(node.a, targetId, newPanel, dir), b: split(node.b, targetId, newPanel, dir) };
 }
 
+/** Splits `targetId` and puts `moving` on its `side` (left, right, top or bottom). */
+export function insertBeside(node, targetId, moving, side) {
+  if (node.type === "panel") {
+    if (node.id !== targetId) return node;
+    const first = side === "left" || side === "top";
+    const dir = side === "left" || side === "right" ? "row" : "column";
+    return { type: "split", id: newId("s"), dir, ratio: 0.5, a: first ? moving : node, b: first ? node : moving };
+  }
+  return { ...node, a: insertBeside(node.a, targetId, moving, side), b: insertBeside(node.b, targetId, moving, side) };
+}
+
 /** Removes a panel; its sibling takes the parent's place. Returns null when the tree becomes empty. */
 export function remove(node, id) {
   if (node.type === "panel") return node.id === id ? null : node;

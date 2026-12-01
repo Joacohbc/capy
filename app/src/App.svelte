@@ -1009,7 +1009,7 @@
     {/if}
     <main>
       {#key tab.id}
-        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))}>
+        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))} onMovePanel={(id, target) => setWs(W.movePanel(ws, id, target.kind === "newTab" && !target.spaceId ? { ...target, spaceId: space.id } : target))}>
           {#snippet panel(p)}
             {#if p.kind === "terminal"}
               {@const a = agentOfPanel(p)}

@@ -14,6 +14,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tab"
+        data-drop-tab={tab.id}
         class:active={tab.id === activeTab}
         role="tab"
         tabindex="-1"
@@ -31,7 +32,7 @@
         <button class="close" aria-label={t("Cerrar pestaña")} onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(tab.id)}><Icon name="close" size={12} /></button>
       </div>
     {/each}
-    <button class="new" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
+    <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
   </nav>
   <span class="fill" data-tauri-drag-region></span>
   {#if !editorMode}
