@@ -48,7 +48,8 @@ def frog_draw(sp, first, look):
         return f'<ellipse cx="-2" cy="4" rx="15" ry="11" fill="{fill}"/><ellipse cx="9" cy="15" rx="14" ry="4.6" fill="{fill}"/>'
 
     def front_leg(fill):
-        return f'<rect x="-3.5" y="-2" width="7" height="20" rx="3.5" fill="{fill}"/><ellipse cx="3" cy="17" rx="6.5" ry="3.2" fill="{fill}"/>'
+        # The shoulder sits well inside the body, so the arm stays attached when it swings out.
+        return f'<rect x="-3.5" y="-10" width="7" height="32" rx="3.5" fill="{fill}"/><ellipse cx="3" cy="21" rx="6.5" ry="3.2" fill="{fill}"/>'
     eyes = look.get("eyes", "open")
     mouth_open = look.get("mouth") == "open"
     mouth = (f'<path d="M-4 6 C2 18, 16 18, 22 6 Z" fill="#8a3b44"/><path d="M2 12 C6 15, 12 15, 16 12 C12 10, 6 10, 2 12 Z" fill="{PINK}"/>' if mouth_open else
@@ -70,7 +71,7 @@ def frog_draw(sp, first, look):
 
 def frog_pose(bob=0.0, tilt=-16.0, head=(0, 0, 0), back=0.0, front=0.0, air=0.0, throat=1.0, tongue=0.01, mouth=1.0):
     return {"rig": (-air, 1, 1), "body": (-6, -24 + bob, tilt), "head": (12 + head[0], -42 + bob + head[1], head[2]),
-            "leg-bn": (-14, -20, back), "leg-bf": (-6, -21, back * 0.9), "leg-fn": (14, -18, front), "leg-ff": (20, -18, front * 0.9),
+            "leg-bn": (-14, -20, back), "leg-bf": (-6, -21, back * 0.9), "leg-fn": (11, -22, front), "leg-ff": (17, -22, front * 0.9),
             "eyes": (0, 0), "mouth": (1, mouth), "tongue": (tongue, 1), "throat": (throat, throat)}
 
 

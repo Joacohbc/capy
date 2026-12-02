@@ -32,19 +32,19 @@ SPECIES = {
     "cat-cow": {**CAT, "name": {"es": "Gato vaca", "en": "Cow cat"}, "diet": ["fish", "meat", "milk"],
                 "fur": "#f6f2ec", "far": "#d9d1c6", "cream": "#ffffff", "marks": ("patches", "#3b3a44"), "collar": "#7fb8e6"},
     "dog": {**CAT, "name": {"es": "Perro", "en": "Dog"}, "diet": ["meat"], "speed": 30, "body": (76, 44), "legs": 38, "head": (33, 27),
-            "ears": "floppy", "tail": "wag", "muzzle": "snout", "whiskers": False, "eyes": ((0, -1), (21, -1)), "eye_r": 4.3,
-            "fur": "#E2A764", "far": "#B9824E", "ear": "#A8693F", "nose": INK, "collar": "#E8615A"},
+            "ears": "floppy", "tail": "wag", "muzzle": "dog", "whiskers": False, "eyes": ((0, -1), (21, -1)), "eye_r": 4.4,
+            "fur": "#E9B36F", "far": "#C08A52", "ear": "#9A5E36", "cream": "#FFF7EC", "nose": INK, "collar": "#E8615A", "marks": ("saddle", "#B8773F")},
     "fox": {**CAT, "name": {"es": "Zorro", "en": "Fox"}, "diet": ["meat", "bug"], "speed": 30, "body": (72, 40), "legs": 38, "head": (32, 25),
-            "ears": "fox", "tail": "bushy", "muzzle": "fox", "whiskers": True, "eyes": ((0, 0), (20, 0)), "eye_r": 3.9,
+            "ears": "fox", "tail": "bushy", "muzzle": "fox", "whiskers": True, "eyes": ((0, -1), (20, -1)), "eye_r": 4.3,
             "fur": "#F28B3C", "far": "#C66A2C", "cream": "#FFF6EA", "sock": "#5a3a33", "collar": None, "view": (-110, -156, 202, 162)},
     "rabbit": {**CAT, "name": {"es": "Conejo", "en": "Rabbit"}, "diet": ["plant"], "speed": 24, "body": (64, 46), "legs": 30, "head": (29, 25),
                "ears": "long", "tail": "puff", "muzzle": "rabbit", "whiskers": True, "eyes": ((0, 2), (21, 2)), "eye_r": 4.2,
                "fur": "#E6DCD3", "far": "#C6B9AE", "cream": "#ffffff", "inner": "#F7A8B4", "line": "#7a6560", "collar": None,
                "gait": "hop", "view": (-88, -182, 176, 188)},
     "capybara": {**CAT, "name": {"es": "Capibara", "en": "Capybara"}, "diet": ["plant"], "speed": 22, "swims": True, "body": (90, 52), "legs": 28,
-                 "head": (30, 25), "head_at": (10, 12), "ears": "round", "tail": None, "muzzle": "capybara", "whiskers": False,
-                 "eyes": ((0, -7), (20, -7)), "eye_r": 3.4, "fur": "#C38A5C", "far": "#9A6A45", "cream": "#D9A979", "ear": "#8a5c3c",
-                 "muzzle_fill": "#A9744F", "cheek": "#F08C86", "collar": None, "yuzu": True, "view": (-104, -152, 212, 158)},
+                 "head": (33, 28), "head_at": (8, 10), "ears": "round", "tail": None, "muzzle": "capybara", "whiskers": False,
+                 "eyes": ((0, -7), (20, -7)), "eye_r": 3.9, "fur": "#C88E5B", "far": "#9C6A43", "cream": "#E6BD8F", "ear": "#8a5a38",
+                 "muzzle_fill": "#E2B488", "cheek": "#F2928A", "collar": None, "yuzu": True, "view": (-104, -152, 212, 158)},
 }
 
 
@@ -85,7 +85,7 @@ def mouth_svg(sp, kind):
 
 
 # Where the mouth sits on each muzzle (head coordinates); the "mouth" part scales about (14, 10).
-MOUTH_AT = {"cat": (14, 10), "snout": (24, 12), "fox": (32, 12), "rabbit": (16, 12), "capybara": (32, 14)}
+MOUTH_AT = {"cat": (14, 10), "snout": (24, 12), "dog": (25, 12), "fox": (32, 12), "rabbit": (16, 12), "capybara": (32, 14)}
 
 
 def ears_svg(sp):
@@ -94,8 +94,9 @@ def ears_svg(sp):
         return {"r": f'<path d="M10 -18 L21 -44 C23 -49, 29 -48, 30 -42 L31 -12 Z" fill="{fur}"/><path d="M14 -20 L21 -37 C22 -40, 26 -39, 26 -35 L26 -17 Z" fill="{inner}"/>',
                 "l": f'<path d="M-24 -12 L-22 -43 C-22 -49, -16 -50, -12 -45 L5 -20 Z" fill="{fur}"/><path d="M-19 -16 L-18 -36 C-18 -39, -14 -40, -12 -37 L-2 -21 Z" fill="{inner}"/>'}
     if sp.ears == "floppy":
-        return {"r": f'<path d="M22 -24 C36 -26, 44 -8, 40 6 C37 14, 30 10, 28 2 C26 -6, 22 -12, 22 -24 Z" fill="{ear}"/>',
-                "l": f'<path d="M-14 -24 C-30 -26, -40 -8, -36 8 C-33 17, -24 13, -22 4 C-20 -6, -14 -12, -14 -24 Z" fill="{ear}"/>'}
+        return {"r": f'<path d="M20 -25 C34 -30, 47 -14, 45 4 C44 16, 34 18, 31 8 C28 -2, 22 -10, 20 -25 Z" fill="{ear}"/>',
+                "l": f'<path d="M-8 -26 C-24 -30, -38 -16, -37 4 C-36 18, -24 21, -20 10 C-17 1, -14 -8, -6 -14 Z" fill="{ear}"/>'
+                     f'<path d="M-14 -20 C-24 -20, -31 -10, -31 2 C-30 10, -26 12, -24 8" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="3" stroke-linecap="round"/>'}
     if sp.ears == "fox":
         return {"r": f'<path d="M12 -16 L25 -50 C27 -55, 33 -54, 33 -48 L34 -10 Z" fill="{fur}"/><path d="M17 -18 L26 -42 C27 -44, 30 -44, 30 -41 L30 -16 Z" fill="{sp.cream}"/>'
                      f'<path d="M25 -50 C27 -55, 33 -54, 33 -48 L33.4 -38 L23 -44 Z" fill="{sp.sock}"/>',
@@ -116,22 +117,31 @@ def head_svg(sp, look, g):
                  '<rect x="14.5" y="-25" width="4.5" height="12" rx="2.25" transform="rotate(8 16 -19)"/></g>')
     elif sp.marks and sp.marks[0] == "patches":
         marks = f'<g clip-path="url(#clip-head)"><path d="M-30 -30 C-10 -34, 4 -20, 0 -8 C-4 2, -20 6, -32 0 Z" fill="{sp.marks[1]}"/></g>'
+    elif sp.marks and sp.marks[0] == "saddle":
+        marks = f'<g clip-path="url(#clip-head)"><ellipse cx="28" cy="-12" rx="12" ry="10" fill="{sp.marks[1]}"/></g>'
     muzzle = {
         "cat": f'<path d="M14 -7 C20 -7, 30 6, 37 14 C30 22, 20 27, 9 27 C0 27, -9 23, -13 16 C-3 6, 7 -7, 14 -7 Z" fill="{sp.cream}"/>'
                f'<path d="M10.5 3.5 C10.5 2.5, 11.3 2, 12.5 2 L15.5 2 C16.7 2, 17.5 2.5, 17.5 3.5 L15 6.6 C14.4 7.3, 13.6 7.3, 13 6.6 Z" fill="{sp.nose}"/>',
         "snout": f'<ellipse cx="22" cy="12" rx="19" ry="13" fill="{sp.cream}"/><ellipse cx="24" cy="5" rx="6" ry="4.2" fill="{sp.nose}"/><ellipse cx="22.5" cy="3.8" rx="2" ry="1.1" fill="#fff" opacity=".5"/>',
-        "fox": f'<path d="M-30 6 C-18 26, 14 32, 46 14 C40 6, 28 2, 16 2 C2 2, -16 -4, -30 6 Z" fill="{sp.cream}"/><circle cx="44" cy="7" r="3.8" fill="{INK}"/>',
+        "fox": f'<path d="M-27 3 C-23 18, -7 26, 10 26 C24 26, 40 20, 48 11 C44 5, 35 3, 27 3 C21 -4, 11 -5, 5 0 C-3 -6, -16 -6, -27 3 Z" fill="{sp.cream}"/>'
+               f'<ellipse cx="46" cy="9" rx="4.2" ry="3.4" fill="{INK}"/><ellipse cx="45" cy="7.8" rx="1.5" ry=".9" fill="#fff" opacity=".5"/>',
         "rabbit": f'<ellipse cx="11" cy="13" rx="8" ry="6.5" fill="{sp.cream}"/><ellipse cx="21" cy="13" rx="8" ry="6.5" fill="{sp.cream}"/>'
                   f'<path d="M13 6 L19 6 L16 9.5 Z" fill="{sp.nose}" stroke="{sp.nose}" stroke-width="2" stroke-linejoin="round"/>',
-        "capybara": f'<rect x="8" y="-16" width="42" height="36" rx="17" fill="{sp.fur}"/><rect x="20" y="-6" width="30" height="27" rx="13" fill="{sp.muzzle_fill}"/>'
-                    f'<ellipse cx="38" cy="2" rx="2.2" ry="3" fill="{INK}"/><ellipse cx="46" cy="2" rx="2" ry="2.8" fill="{INK}"/>',
+        "capybara": f'<rect x="8" y="-16" width="42" height="36" rx="18" fill="{sp.fur}"/><rect x="18" y="-5" width="33" height="27" rx="13.5" fill="{sp.muzzle_fill}"/>'
+                    f'<ellipse cx="34" cy="-1" rx="9" ry="2.6" fill="#fff" opacity=".25"/>'
+                    f'<ellipse cx="38" cy="4" rx="1.7" ry="2.4" fill="{INK}"/><ellipse cx="46" cy="4" rx="1.6" ry="2.3" fill="{INK}"/>',
+        "dog": f'<path d="M10 -27 C14 -27, 15 -14, 17 -7 C29 -5, 43 3, 42 14 C41 24, 27 28, 14 27 C2 26, -7 22, -7 14 C-7 6, 1 -2, 5 -6 C7 -13, 6 -27, 10 -27 Z" fill="{sp.cream}"/>'
+               f'<ellipse cx="25" cy="6" rx="6.4" ry="4.5" fill="{sp.nose}"/><ellipse cx="23.5" cy="4.6" rx="2.2" ry="1.2" fill="#fff" opacity=".55"/>',
     }[sp.muzzle]
-    cheeks = f'<ellipse cx="-5" cy="9" rx="6" ry="3.8" fill="{sp.cheek}"/>' + ("" if sp.muzzle in ("fox", "capybara") else f'<ellipse cx="31" cy="9" rx="5.5" ry="3.6" fill="{sp.cheek}"/>')
+    cheeks = f'<ellipse cx="-5" cy="9" rx="6" ry="3.8" fill="{sp.cheek}"/>' + ("" if sp.muzzle == "capybara" else f'<ellipse cx="31" cy="9" rx="5.5" ry="3.6" fill="{sp.cheek}"/>')
     whiskers = (f'<g stroke="{sp.line}" stroke-width="2.2" stroke-linecap="round"><line x1="-22" y1="6" x2="-12" y2="7.5"/><line x1="-21" y1="13.5" x2="-11.5" y2="11.5"/>'
                 '<line x1="44" y1="6" x2="35" y2="7.5"/><line x1="43" y1="13.5" x2="34.5" y2="11.5"/></g>') if sp.whiskers else ""
     yuzu = (f'<g transform="translate(6 -27)"><circle r="7" fill="#f39a2c"/><circle cx="-2.4" cy="-2.4" r="2" fill="#fff" opacity=".45"/>'
             '<path d="M1 -6 C4 -12, 11 -12, 12 -9 C9 -5, 4 -5, 1 -6 Z" fill="#7cc35a"/></g>') if sp.yuzu else ""
-    return (g("ear-r", ears["r"]) + g("ear-l", ears["l"]) + f'<ellipse cx="6" cy="0" rx="{rx}" ry="{ry}" fill="{sp.fur}"/>' + marks + muzzle + cheeks
+    # Floppy ears hang over the side of the head; the others stand behind it.
+    front = sp.ears == "floppy"
+    return (g("ear-r", ears["r"]) + ("" if front else g("ear-l", ears["l"])) + f'<ellipse cx="6" cy="0" rx="{rx}" ry="{ry}" fill="{sp.fur}"/>' + marks + muzzle
+            + (g("ear-l", ears["l"]) if front else "") + cheeks
             + g("eyes", eyes_svg(sp, look.get("eyes", "open"))) + g("mouth", mouth_svg(sp, look.get("mouth", "closed"))) + whiskers + yuzu)
 
 
@@ -181,12 +191,17 @@ def body_svg(sp):
                   '<rect x="6" y="-26" width="7" height="18" rx="3.5" transform="rotate(6 9 -16)"/></g>')
     elif sp.marks and sp.marks[0] == "patches":
         inner += f'<g fill="{sp.marks[1]}"><ellipse cx="-16" cy="-10" rx="15" ry="11"/><ellipse cx="14" cy="-16" rx="9" ry="7"/></g>'
+    elif sp.marks and sp.marks[0] == "saddle":
+        inner += f'<ellipse cx="-6" cy="{-bh / 2 + 2}" rx="{bw * 0.36:.1f}" ry="{bh * 0.38:.1f}" fill="{sp.marks[1]}"/>'
     collar = ""
     if sp.collar:
         dx = bw / 2 - 36
         collar = (f'<g transform="translate({dx} 0)"><path d="M18 -16 C25 -6, 32 -1, 37 -1 C39 -1, 40 5, 35 7 C27 8, 18 0, 12 -10 C11 -13, 15 -18, 18 -16 Z" fill="{sp.collar}"/>'
-                  + (f'<circle cx="32" cy="8" r="3.6" fill="#f2c14b"/>' if sp.muzzle == "snout" else "") + "</g>")
-    return (f'<rect x="{x}" y="{y}" width="{bw}" height="{bh}" rx="{bh / 2}" fill="{sp.fur}"/>'
+                  + (f'<circle cx="32" cy="8" r="3.6" fill="#f2c14b"/>' if sp.muzzle in ("snout", "dog") else "") + "</g>")
+    # Shoulder and haunch under the rounded ends, where the legs join: without them the outer half
+    # of an end leg sticks out below the body's curve and looks detached when it swings.
+    joints = "".join(f'<ellipse cx="{cx * s:.1f}" cy="{bh / 2 - 9}" rx="{14 * s:.1f}" ry="11" fill="{sp.fur}"/>' for cx in (21, -25))
+    return (joints + f'<rect x="{x}" y="{y}" width="{bw}" height="{bh}" rx="{bh / 2}" fill="{sp.fur}"/>'
             f'<g clip-path="url(#clip-body)">{inner}</g>{collar}')
 
 
@@ -202,7 +217,10 @@ def make(key):
         tail_path, tail = tail_svg(sp)
         # Every leg goes behind the body, which hides its rounded top: drawn in front, the top of a
         # near leg showed as a seam across the belly. Far legs are darker, so the sides still read.
-        legs_body = g("leg-bl", leg_svg(sp, "leg-bl")) + g("leg-fl", leg_svg(sp, "leg-fl")) + g("leg-br", leg_svg(sp, "leg-br")) + g("leg-fr", leg_svg(sp, "leg-fr")) + g("body", body_svg(sp))
+        # Lying down the legs fold flat under the body, so the near ones go in front as tucked paws.
+        far = g("leg-bl", leg_svg(sp, "leg-bl")) + g("leg-fl", leg_svg(sp, "leg-fl"))
+        near = g("leg-br", leg_svg(sp, "leg-br")) + g("leg-fr", leg_svg(sp, "leg-fr"))
+        legs_body = far + g("body", body_svg(sp)) + near if look.get("legs_front") else far + near + g("body", body_svg(sp))
         tail = g("tail", tail)
         rx, ry = sp.head
         defs = (f'<defs><clipPath id="clip-body"><rect x="{-bw / 2}" y="{-bh / 2}" width="{bw}" height="{bh}" rx="{bh / 2}"/></clipPath>'
@@ -293,7 +311,9 @@ def lying(breath, head=(26, -31, 18), tail=(-32, -20, -72)):
     b = breath
     tx, ty, tr = tail
     return pose(body=(-4, -26 + b * 1.3, 4, 1.08 + b * 0.025, 0.86 - b * 0.025), head=(head[0], head[1] + b * 1.2, head[2]), tail=(tx, ty, tr + b * 4),
-                leg_fl=(14, -20, 74), leg_fr=(6, -19, 78), leg_bl=(-18, -20, -74), leg_br=(-24, -19, -78), ear_l=(8,), ear_r=(8,))
+                # Front paws stretched forward along the floor, out past the chin; back legs tucked
+                # along the belly with the feet showing behind.
+                leg_fl=(22, -9, -84), leg_fr=(12, -8, -88), leg_bl=(-14, -12, 72), leg_br=(-20, -10, 76), ear_l=(8,), ear_r=(8,))
 
 
 # --- States ----------------------------------------------------------------------------------------
@@ -331,10 +351,10 @@ def states(sp):
     else:
         s["walk"] = [S("walk", lambda t: F(walking(t, 0.66)), 1.32, w=3), S("trot", lambda t: F(running(t, 0.433)), 0.866, speed=2.2)]
     lie_tail = (-32, -24, -56) if sp.tail == "bushy" else (-32, -20, -72)
-    s["sleep"] = [S("sleep", lambda t: F(lying(wave(t, 4.2), tail=lie_tail), True), 4.2, look={"eyes": "closed"}, fx=(rig.zzz(lx + 22, ly - 30),))]
+    s["sleep"] = [S("sleep", lambda t: F(lying(wave(t, 4.2), tail=lie_tail), True), 4.2, look={"eyes": "closed", "legs_front": True}, fx=(rig.zzz(lx + 22, ly - 30),))]
     curled = lambda t: F(lying(wave(t, 4.6), head=(22, -34, 10), tail=(-30, -8, 108)), True) | {"ear-l": (12,), "ear-r": (12,)}  # noqa: E731
-    s["curl"] = [S("curl", curled, 4.6, look={"eyes": "closed", "tail_front": sp.tail in ("cat", "bushy")}, fx=(rig.zzz(lx + 18, ly - 32),))]
-    happy_mouth = "tongue" if sp.muzzle == "snout" else "closed"
+    s["curl"] = [S("curl", curled, 4.6, look={"eyes": "closed", "legs_front": True, "tail_front": sp.tail in ("cat", "bushy")}, fx=(rig.zzz(lx + 18, ly - 32),))]
+    happy_mouth = "tongue" if sp.muzzle in ("snout", "dog") else "closed"
     s["pet"] = [S("pet", lambda t: F(sitting(0, wave(t, 0.7, 2) * 22 * tail_wag, wave(t, 0.7, 2) * 10, (0, 0, wave(t, 0.7) * 6)))
                   | {"rig": (-abs(wave(t, 0.7)) * 8, 1, 1), "leg-fl": (22 * sp.body[0] / 72, -34 + 36 - sp.legs, -10), "leg-fr": (12 * sp.body[0] / 72, -33 + 36 - sp.legs, -14),
                      "ear-l": (-wave(t, 0.7, 2) * 10,)}, 0.7, look={"eyes": "happy", "mouth": happy_mouth}, fx=(rig.hearts(hx + 6, top - 4, sp.fur),))]

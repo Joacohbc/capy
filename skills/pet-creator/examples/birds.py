@@ -25,8 +25,9 @@ SPECIES = {
                  back="#FFD86B", far="#EDB84B", belly="#FFEBAD", wing="#F6C651", patch=None, head_fill="#FFD86B",
                  mask=None, beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=PINK, tuft=True),
     "penguin": dict(name={"es": "Pingüino", "en": "Penguin"}, diet=["fish"], speed=18, flies=False, swims=True,
-                    body=(24, 30), legs=4, head=18, view=(-58, -110, 116, 116), legs_kind="feet",
-                    back="#3E4152", far="#2C2E3B", belly="#FFFFFF", wing="#353847", patch=None, head_fill="#3E4152",
+                    body=(27, 30), legs=4, head=19, view=(-58, -110, 116, 116), legs_kind="feet",
+                    # Slate blue rather than black, so it reads on capy's dark background.
+                    back="#4B5878", far="#36405A", belly="#FFFFFF", wing="#5A6890", patch=None, head_fill="#4B5878",
                     mask="face", beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=PINK, flipper=True),
 }
 
@@ -59,7 +60,9 @@ def head_svg(sp, look, g):
     base = f'<circle cx="0" cy="0" r="{r}" fill="{sp.head_fill}"/>'
     mask = ""
     if sp.mask == "face":
-        mask = f'<g clip-path="url(#clip-head)"><ellipse cx="{r * 0.35:.1f}" cy="{r * 0.15:.1f}" rx="{r * 0.78:.1f}" ry="{r * 0.72:.1f}" fill="{sp.belly}"/></g>'
+        # A heart-shaped white face: one lobe round each eye, meeting under the beak.
+        mask = (f'<g clip-path="url(#clip-head)" fill="{sp.belly}"><circle cx="{-r * 0.05:.1f}" cy="{-r * 0.02:.1f}" r="{r * 0.5:.1f}"/>'
+                f'<circle cx="{r * 0.66:.1f}" cy="{-r * 0.02:.1f}" r="{r * 0.5:.1f}"/><ellipse cx="{r * 0.32:.1f}" cy="{r * 0.5:.1f}" rx="{r * 0.62:.1f}" ry="{r * 0.55:.1f}"/></g>')
     elif sp.mask:
         # A black cap over the forehead and a black bib under the beak, white cheeks between.
         mask = (f'<g clip-path="url(#clip-head)"><ellipse cx="{r * 0.25:.1f}" cy="{-r * 0.82:.1f}" rx="{r * 0.95:.1f}" ry="{r * 0.5:.1f}" fill="{sp.mask}"/>'
@@ -82,7 +85,7 @@ def head_svg(sp, look, g):
 def wing_svg(sp, far):
     fill = sp.far if far else sp.wing
     if getattr(sp, "flipper", False):
-        return f'<path d="M0 -2 C8 6, 9 26, 2 36 C-5 30, -8 12, -4 0 Z" fill="{fill}"/>'
+        return f'<path d="M0 -3 C11 4, 13 28, 4 40 C-5 34, -10 14, -5 -1 Z" fill="{fill}"/>'
     rx, ry = sp.body
     w = rx * 1.25
     patch = f'<path d="M0 0 C-6 -2, -14 -1, -16 4 C-10 7, -4 6, 0 4 Z" fill="{sp.patch}"/>' if sp.patch and not far else ""
