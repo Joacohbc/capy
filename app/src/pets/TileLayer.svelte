@@ -14,7 +14,7 @@
   /** onEdit: called once before each stroke or zone move, so App can record it for undo. */
   /** structures: prebuilt (plugins) and saved (`user: true`) ones, stamped with the stamp tool. */
   let {
-    tilesets, world, platforms = [], structures = [], building, paused = false, canUndo = false, canRedo = false,
+    tilesets, world, platforms = [], scale = 1, structures = [], building, paused = false, canUndo = false, canRedo = false,
     onPaint, onEdit = () => {}, onUndo = () => {}, onRedo = () => {}, onExit, onClear, onSaveStructure = () => {}, onDeleteStructure = () => {},
   } = $props();
 
@@ -53,13 +53,16 @@
       .filter((g) => g.tiles.length),
   );
 
+  /** Drawn size of a cell: GRID, times pets.size. */
+  const cellPx = $derived(GRID * scale);
+
   $effect(() => {
     if (!selected && palette.length) selected = palette[0].kind;
   });
 
   /** Rasterizes each sheet once at the drawn size (crisp SVG at any DPR), then slices it. */
   function atlasFor(set, dpr) {
-    const k = (GRID / set.size) * dpr;
+    const k = (cellPx / set.size) * dpr;
     const id = `${set.url}@${k}`;
     if (atlases[id]) return atlases[id].ready ? atlases[id] : null;
     const entry = (atlases[id] = { ready: false, k, canvas: document.createElement("canvas") });
@@ -91,11 +94,11 @@
   function drawGhost() {
     if (!ghost || !stamp) return;
     const dpr = window.devicePixelRatio || 1;
-    ghost.width = Math.round(stamp.w * GRID * dpr);
-    ghost.height = Math.round(stamp.h * GRID * dpr);
+    ghost.width = Math.round(stamp.w * cellPx * dpr);
+    ghost.height = Math.round(stamp.h * cellPx * dpr);
     // Drawn as it will look once placed (grass under a block turns into dirt, water under water is deep).
     const placed = { tiles: new Map(stamp.tiles.map(([c, r, kind]) => [`${c},${r}`, kind])) };
-    drawTiles(ghost.getContext("2d"), stamp.tiles.map(([c, r]) => [c, r, tileLook(placed, c, r, tileMap)]), GRID * dpr, dpr);
+    drawTiles(ghost.getContext("2d"), stamp.tiles.map(([c, r]) => [c, r, tileLook(placed, c, r, tileMap)]), cellPx * dpr, dpr);
   }
 
   $effect(() => {
@@ -116,8 +119,8 @@
     }
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const visible = cells(world).filter(({ c, r }) => c * GRID < w && r * GRID < h);
-    drawTiles(ctx, visible.map(({ c, r }) => [c, r, tileLook(world, c, r, tileMap)]), GRID * dpr, dpr);
+    const visible = cells(world).filter(({ c, r }) => c * cellPx < w && r * cellPx < h);
+    drawTiles(ctx, visible.map(({ c, r }) => [c, r, tileLook(world, c, r, tileMap)]), cellPx * dpr, dpr);
   }
 
   $effect(() => {
@@ -128,15 +131,15 @@
 
   function pointIn(e) {
     const origin = host.getBoundingClientRect();
-    return cellAt(e.clientX - origin.left, e.clientY - origin.top);
+    return cellAt((e.clientX - origin.left) / scale, (e.clientY - origin.top) / scale);
   }
 
   function apply(list) {
     const erasing = stroke?.erase;
     if (!erasing && !selected) return;
     // A brush at the window's edge would also paint cells off the window, which nobody can see.
-    const cols = Math.ceil(host.clientWidth / GRID);
-    const rows = Math.ceil(host.clientHeight / GRID);
+    const cols = Math.ceil(host.clientWidth / cellPx);
+    const rows = Math.ceil(host.clientHeight / cellPx);
     const area = list.flatMap((cell) => brushCells(cell, size)).filter(({ c, r }) => c < cols && r < rows);
     onPaint(erasing ? erase(world, area) : paint(world, area, selected));
   }
@@ -278,7 +281,7 @@
 
   const brushOrigin = (cell) => brushCells({ c: cell.c, r: cell.r }, size)[0] ?? cell;
   const zoneStyle = (rect, d = { dc: 0, dr: 0 }) =>
-    `left:${(rect.c1 + d.dc) * GRID}px;top:${(rect.r1 + d.dr) * GRID}px;width:${(rect.c2 - rect.c1 + 1) * GRID}px;height:${(rect.r2 - rect.r1 + 1) * GRID}px`;
+    `left:${(rect.c1 + d.dc) * cellPx}px;top:${(rect.r1 + d.dr) * cellPx}px;width:${(rect.c2 - rect.c1 + 1) * cellPx}px;height:${(rect.r2 - rect.r1 + 1) * cellPx}px`;
 
   function previewStyle(tile) {
     const sheet = sheets[tile.set.url];
@@ -307,7 +310,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="build"
-    style="--grid:{GRID}px"
+    style="--grid:{cellPx}px"
     onpointerdown={onDown}
     onpointermove={onMove}
     onpointerup={onUp}
@@ -323,11 +326,11 @@
     {/if}
     {#if hover && stamp}
       {@const o = stampOrigin(stamp, hover)}
-      <canvas class="ghost" bind:this={ghost} style="left:{o.c * GRID}px;top:{o.r * GRID}px;width:{stamp.w * GRID}px;height:{stamp.h * GRID}px"></canvas>
+      <canvas class="ghost" bind:this={ghost} style="left:{o.c * cellPx}px;top:{o.r * cellPx}px;width:{stamp.w * cellPx}px;height:{stamp.h * cellPx}px"></canvas>
     {/if}
     {#if hover && tool !== "select" && tool !== "stamp"}
       {@const at = brushOrigin(hover)}
-      <div class="cursor" class:erasing={tool === "eraser"} style="left:{at.c * GRID}px;top:{at.r * GRID}px;width:{size * GRID}px;height:{size * GRID}px"></div>
+      <div class="cursor" class:erasing={tool === "eraser"} style="left:{at.c * cellPx}px;top:{at.r * cellPx}px;width:{size * cellPx}px;height:{size * cellPx}px"></div>
     {/if}
   </div>
   <div class="toolbar" role="toolbar" aria-label={t("Construir para las mascotas")} title={t("Atajos: B lápiz, E goma, S selección, T estructuras, I tomar el tile, 1–4 pincel, [ ] tile anterior o siguiente")}>

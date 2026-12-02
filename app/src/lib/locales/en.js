@@ -510,7 +510,7 @@ export default {
   "Mascotas": "Pets",
   "Mostrar mascotas": "Show pets",
   "Tamaño de las mascotas": "Pet size",
-  "Multiplica el tamaño de todas las mascotas; se aplica al instante.": "Multiplies the size of every pet; applies right away.",
+  "Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.": "Multiplies the size of pets and tiles; applies right away.",
   "Mascotas que pasean sobre los paneles. Agrégalas desde la paleta («Mascotas: agregar…»), arrástralas o lánzalas con el mouse y haz clic para que salten. Animan a 30 fps mientras se mueven y nunca con la ventana oculta.": "Pets that wander over the panels. Add them from the palette (“Pets: add…”), drag or throw them with the mouse and click them to make them hop. They animate at 30 fps while moving and never while the window is hidden.",
   "plugin {id}: mascota inválida «{pet}»": "plugin {id}: invalid pet “{pet}”",
   "No hay mascotas: el plugin «pets» está desactivado": "No pets: the “pets” plugin is disabled",

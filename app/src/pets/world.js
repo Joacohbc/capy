@@ -13,6 +13,16 @@ const validCell = (c, r) => Number.isInteger(c) && Number.isInteger(r) && c >= 0
 
 export const cellAt = (x, y) => ({ c: Math.floor(x / GRID), r: Math.floor(y / GRID) });
 
+/**
+ * Floors and spots (px on the GRID) as drawn `scale` times bigger: the `pets.size` setting grows the
+ * tiles with the pets, so the world stays in cells and only its pixels change.
+ */
+export function scaleSpots(list, scale) {
+  if (scale === 1) return list;
+  const k = (v) => (v === undefined ? v : v * scale);
+  return list.map((s) => ({ ...s, x: k(s.x), y: k(s.y), x1: k(s.x1), x2: k(s.x2) }));
+}
+
 /** The tile kind at a cell, or undefined. */
 export const tileAt = (world, { c, r }) => world.tiles.get(key(c, r));
 

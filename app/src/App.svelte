@@ -23,7 +23,7 @@
   import { resizePets } from "@/pets/spec.js";
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
-  import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
+  import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { handlePetRequest } from "@/pets/control.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
@@ -614,21 +614,23 @@
   let windowEl = $state();
   let mainEl = $state();
   /** The world is re-projected only when the grid changes (a whole cell), not on every pixel of a resize. */
-  const gridCols = $derived(Math.floor(windowW / GRID));
-  const gridRows = $derived(Math.floor(windowH / GRID));
+  // pets.size grows the tiles too: the world keeps its cells, each drawn GRID × tileScale px.
+  const tileScale = $derived(settings["pets.size"]);
+  const gridCols = $derived(Math.floor(windowW / (GRID * tileScale)));
+  const gridRows = $derived(Math.floor(windowH / (GRID * tileScale)));
   const world = $derived(project(worldBase, { w: gridCols * GRID, h: gridRows * GRID }));
   let building = $state(false);
   let worldSaveTimer;
   const solidTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.solid).map((tile) => tile.kind))));
-  const platforms = $derived(tileFloors(world, (kind) => solidTiles.has(kind)));
+  const platforms = $derived(scaleSpots(tileFloors(world, (kind) => solidTiles.has(kind)), tileScale));
   /** Food tile kind → its category (null: any pet eats it). */
   const foodTiles = $derived(new Map(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.food).map((tile) => [tile.kind, tile.category]))));
-  const food = $derived(foodSpots(world, (kind) => foodTiles.get(kind)));
+  const food = $derived(scaleSpots(foodSpots(world, (kind) => foodTiles.get(kind)), tileScale));
   /** Water (its surface is a floor only swimmers go into) and resting tiles (cushions, baskets). */
   const liquidTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.liquid).map((tile) => tile.kind))));
   const restTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.rest).map((tile) => tile.kind))));
-  const petFloors = $derived([...platforms, ...liquidFloors(world, (kind) => liquidTiles.has(kind))]);
-  const rest = $derived(restSpots(world, (kind) => restTiles.has(kind)));
+  const petFloors = $derived([...platforms, ...scaleSpots(liquidFloors(world, (kind) => liquidTiles.has(kind)), tileScale)]);
+  const rest = $derived(scaleSpots(restSpots(world, (kind) => restTiles.has(kind)), tileScale));
   /** Petting mode: rubbing a pet pets it (`Esc` leaves). */
   let petting = $state(false);
 
@@ -1732,7 +1734,7 @@
     />
     </div>
     {#if settings["pets.enabled"] && tilesets.length}
-      <TileLayer {tilesets} {world} {platforms} {structures} onSaveStructure={saveStructure} onDeleteStructure={deleteStructure} building={building && settings["pets.enabled"]} paused={!!confirmDialog || !!palette} canUndo={worldHistory.past.length > 0} canRedo={worldHistory.future.length > 0} onPaint={setWorld} onEdit={recordWorld} onUndo={() => stepWorld(undo)} onRedo={() => stepWorld(redo)} onExit={() => { building = false; focusTick++; }} onClear={clearWorld} />
+      <TileLayer {tilesets} {world} {platforms} scale={tileScale} {structures} onSaveStructure={saveStructure} onDeleteStructure={deleteStructure} building={building && settings["pets.enabled"]} paused={!!confirmDialog || !!palette} canUndo={worldHistory.past.length > 0} canRedo={worldHistory.future.length > 0} onPaint={setWorld} onEdit={recordWorld} onUndo={() => stepWorld(undo)} onRedo={() => stepWorld(redo)} onExit={() => { building = false; focusTick++; }} onClear={clearWorld} />
     {/if}
     {#if settings["pets.enabled"] && petKinds.size}
       <PetLayer

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { frameOf, liveUrl, nextRun, parsePetSpec, resizePets, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
 import { drawY, drop, dragTo, emote, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
 import { petGesture } from "@/pets/petting.js";
-import { baseCell, brushCells, cellAt, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
+import { baseCell, brushCells, cellAt, scaleSpots, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
 import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
 import { addPet, linkedEntry, linkPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
 
@@ -60,6 +60,13 @@ describe("pet spec", () => {
     }
     expect(parsePetSpec({ ...live, sprite: "../x.svg" }, "pets")).toBeNull();
     expect(parsePetSpec({ ...live, animations: { idle: { svg: "a.svg", duration: 999 } } }, "pets").animations.idle[0].fps).toBeCloseTo(1 / PET_LIMITS.maxDuration);
+  });
+
+  it("grows tile floors and spots with pets.size, keeping their other fields", () => {
+    const floors = [{ y: 32, x1: 16, x2: 64, tile: true }];
+    expect(scaleSpots(floors, 1)).toBe(floors);
+    expect(scaleSpots(floors, 2)).toEqual([{ y: 64, x1: 32, x2: 128, tile: true, x: undefined }]);
+    expect(scaleSpots([{ c: 1, r: 2, x: 24, y: 48, category: "fish" }], 1.5)).toEqual([{ c: 1, r: 2, x: 36, y: 72, category: "fish", x1: undefined, x2: undefined }]);
   });
 
   it("draws every pet bigger with pets.size, with a stride to match", () => {
