@@ -13,15 +13,21 @@ description: Expose a new backend capability (filesystem, git, search, system, n
    - Named `const` caps for anything that can grow (entries, matches, bytes, watched dirs).
    - External tools via `Command` with `argv`, never `sh -c`; call `capy_core::env::scrub_agent_markers(&mut cmd)`.
    - Writes to user files: expected version + `state::write_atomic`; deletes go to the `trash` crate.
-2. **Adapter in `app/src-tauri/src/<area>.rs`:**
+2. **Workspace operation, if it must work in SSH spaces too** (explorer, editor, git, notes I/O, plugin data — almost always):
+   - Add one line to `workspace_ops!` in `crates/capy-rpc/src/ops.rs` (`Variant => fn name(args) -> Out;`) and its body in `LocalWorkspace` (`crates/capy-rpc/src/local.rs`), calling the `capy-core` function. The remote side, the typed `Call`/`Reply` wire format and the worker dispatch follow from it.
+   - Arguments and result must encode with `postcard`: no `#[serde(tag)]`, `untagged`, `flatten` or `skip_serializing_if` (mirror such types, like `RpcReadError`); derive `Clone, Serialize, Deserialize`.
+   - Bump `WORKSPACE_RPC_VERSION` in `crates/capy-rpc/src/lib.rs` (the probe reinstalls `capyd` on mismatch) and add a case to the `server.rs` tests.
+   - Periodic data for the sidebar is a `capy.watch` subscription (push, `capy_rpc::poll`), not a command polled from the UI; only read-style calls are `pollable`.
+3. **Adapter in `app/src-tauri/src/<area>.rs`:**
+   - Workspace operations are one line: `on(&ws, host, move |w| w.name(args)).await` with `ws: State<'_, Workspaces>` (`workspace.rs`); never `match host { local, remote }` by hand.
    - `#[tauri::command]` returning `Result<T, String>`; error text in **Spanish** (the UI shows it as-is).
    - Blocking work (disk walks, `/proc`, git, network) inside `tauri::async_runtime::spawn_blocking` from an `async` command.
    - Shared state through `app.manage(...)` in `main.rs` `setup`, read with `State<...>`.
    - Binary payloads: return/accept raw bytes (`tauri::ipc::Response`, raw request body) or stream with `Channel`; never base64 in JSON.
    - Validate every path or name from the UI (no `..`, names `[A-Za-z0-9_-]` where it is an identifier).
-3. **Register** the function in `tauri::generate_handler![...]` in `app/src-tauri/src/main.rs`.
-4. **Watchers/events:** if the UI must react to changes, emit an event (`fs-changed`, `file-changed`, `git-changed`, `config-changed` exist) from a capped `DirWatcher` instead of polling.
-5. **Frontend:** call it with `invoke("name", { camelCaseArgs })` from the `.svelte` view or a small JS module; visible messages through `t()`.
+4. **Register** the function in `tauri::generate_handler![...]` in `app/src-tauri/src/main.rs`.
+5. **Watchers/events:** if the UI must react to changes, emit an event (`fs-changed`, `file-changed`, `git-changed`, `config-changed` exist) from a capped `DirWatcher` instead of polling.
+6. **Frontend:** call it with `invoke("name", { camelCaseArgs })` from the `.svelte` view or a small JS module; visible messages through `t()`.
 
 ## Verification
 

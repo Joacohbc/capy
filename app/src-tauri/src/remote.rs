@@ -15,7 +15,7 @@ use capy_core::ssh::{
 };
 use capy_proto::PROTOCOL_VERSION;
 use capy_rpc::client::{ConnectError, Connection, Connector, EventSink, LinkState, RpcClient};
-use capy_rpc::{RpcId, RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
+use capy_rpc::{RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
@@ -124,6 +124,7 @@ impl EventSink for TauriSink {
             RpcResponse::SearchFile { id, file } => self.to_search(id, json!({ "kind": "file", "id": id, "file": file })),
             RpcResponse::SearchDone { id, summary } => self.to_search(id, json!({ "kind": "done", "id": id, "summary": summary })),
             RpcResponse::SearchError { id, message } => self.to_search(id, json!({ "kind": "error", "id": id, "message": message })),
+            RpcResponse::Polled { key, result } => crate::plugins::emit_poll(&self.app, Some(&self.host), &key, result),
             _ => {}
         }
     }
@@ -164,16 +165,16 @@ impl WorkspaceRpcClient {
         *lock(&self.search) = None;
     }
 
+    pub fn rpc(&self) -> Arc<RpcClient> {
+        self.rpc.clone()
+    }
+
     pub fn ensure_connected(&self) -> Result<(), String> {
         self.rpc.ensure_connected().map_err(|e| e.message)
     }
 
     pub fn send(&self, msg: RpcRequest) -> Result<(), String> {
         self.rpc.send(msg)
-    }
-
-    pub fn request(&self, build: impl FnOnce(RpcId) -> RpcRequest) -> Result<RpcResponse, String> {
-        self.rpc.request(build)
     }
 
     pub fn start_search(

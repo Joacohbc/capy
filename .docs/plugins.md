@@ -103,6 +103,7 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 | `terminal.open(...)` | Abre una terminal con `argv` citado para la shell (`shellQuote`). |
 | `openUrl`, `openWebLauncher` | Abrir links en el navegador o con el lanzador web. |
 | `notice`, `confirm` | Avisos y confirmaciones de la app. |
+| `watch(key, spec, cb)` | **Forma preferida para datos periódicos.** Suscribe a muestras que toma la máquina del espacio (o este equipo, según `runsOn`) y que llegan solo cuando cambian: `spec` es `{ exec: argv }` o `{ system: "snapshot" \| "ports" }`, más `every` (ms, mínimo 1000) y opcional `wake` (argv de larga duración cuyas líneas adelantan la muestra, p. ej. `docker events`). `cb({ value })` o `cb({ error })`. Cada ventana tiene su propia suscripción; se pausa con la ventana oculta y se da de baja al desmontar o al cerrar la ventana. Rust exige `exec:<programa>` para el comando y para `wake`, y `system` para las muestras de sistema. |
 | `every(ms, fn)` | Timer (mínimo 500 ms) que **no corre con la ventana oculta**, **salta el tick si la vuelta anterior sigue pendiente** (`nonOverlapping`) y se limpia solo al desmontar. |
 | `storage.get/set` | `localStorage` con prefijo del plugin, máximo 64 KB por clave. |
 | `events.on/emit` | Bus compartido entre plugins. |
@@ -112,7 +113,7 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 ## 4. Reglas de recursos
 
 - Todas las cachés tienen tope.
-- Sin timers mientras la sección está oculta: usar `capy.every`, nunca `setInterval` directo.
+- Sin timers mientras la sección está oculta: usar `capy.watch` para datos periódicos (los muestrea la máquina del espacio y empuja cambios) o `capy.every` para trabajo local, nunca `setInterval` directo.
 - Una sección se desmonta cuando la barra se oculta; la función devuelta por `mount` debe soltar todo.
 - El trabajo pesado va en un proceso aparte (ejemplo: `ai-usage` corre `collect.mjs` con `node` para que logs de cientos de MB nunca entren al heap de la UI).
 - Pedir solo los campos que se usan: `docker ps --format '{{json .}}'` hace que el daemon calcule el tamaño de cada contenedor (`size=1`) y puede tardar minutos; `docker-monitor` usa `PS_FORMAT` con los campos que parsea.
@@ -122,8 +123,8 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 
 | Plugin | Permisos | Fuente de datos |
 | --- | --- | --- |
-| `system-monitor` | `system` | `/proc` vía `capy-core::sysinfo` (PSS por app agrupada por proceso padre). |
-| `ports-monitor` | `system` | Sockets en escucha de `/proc/net` con su programa dueño. |
-| `docker-monitor` | `exec:docker`, `terminal` | `docker ps` (solo los campos parseados) y `docker stats` en JSON; si `stats` falla o tarda conserva la última muestra; logs y shell en una terminal. |
+| `system-monitor` | `system` | `capy.watch` de `/proc` vía `capy-core::sysinfo` cada 2 s (PSS por app agrupada por proceso padre). |
+| `ports-monitor` | `system` | `capy.watch` de los sockets en escucha de `/proc/net` con su programa dueño; solo llega cuando la lista cambia. |
+| `docker-monitor` | `exec:docker`, `terminal` | `capy.watch` de `docker ps` (solo los campos parseados) que despierta con `docker events` de ciclo de vida o cada 60 s, y de `docker stats` cada 10 s; si `stats` falla conserva la última muestra; logs y shell en una terminal. |
 | `ai-usage` | `exec:node`, `runsOn: local` | `claude -p /usage` y `agy -p /usage` (sin gastar tokens) más logs locales, cada 5 min. |
 | `pets` | — | Solo datos, generados por `skills/pet-creator/examples/`: la capibara (come plantas), tres gatos (negro, naranja y vaca; comen pescado, carne y leche) y el tero (vuela; come bichos y semillas), todos al estilo del logo con variantes de idle, caminar, sentarse, dormir, arrastre, caída, aterrizaje, comer, asomarse y subir escalones; el tileset «Pradera» (plataformas, decoraciones y comida: frutas y verduras, pescado, leche, atún, pollo, gusanos y semillas) y nueve estructuras (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato y comedero del tero). |

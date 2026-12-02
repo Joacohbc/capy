@@ -83,8 +83,10 @@ export function mount(_section, el, capy) {
 
   render();
   const offMode = capy.section.onMode(render);
-  const stop = capy.every(INTERVAL_MS, async () => {
-    ports = await capy.system.ports();
+  // Sampled by the machine of the space and pushed only when the list changes.
+  const stop = capy.watch("ports", { system: "ports", every: INTERVAL_MS }, ({ value, error }) => {
+    if (error) return console.warn(`[${capy.id}]`, error);
+    ports = value;
     render();
   });
   return () => { offMode(); stop(); };

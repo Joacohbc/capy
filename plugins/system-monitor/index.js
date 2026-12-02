@@ -68,8 +68,10 @@ export function mount(_section, el, capy) {
   actions();
   render();
   const offMode = capy.section.onMode(render);
-  const stop = capy.every(INTERVAL_MS, async () => {
-    last = await capy.system.snapshot();
+  // Sampled by the machine of the space and pushed when it changes.
+  const stop = capy.watch("snapshot", { system: "snapshot", every: INTERVAL_MS }, ({ value, error }) => {
+    if (error) return console.warn(`[${capy.id}]`, error);
+    last = value;
     render();
   });
   return () => { offMode(); stop(); };

@@ -1,0 +1,151 @@
+//! Workspace operations, declared once.
+//!
+//! `workspace_ops!` turns the list below into:
+//! - [`Call`]: the operation and its typed arguments, sent over the wire with `postcard`;
+//! - [`Reply`]: its typed result (one variant per operation, so a mismatch is caught);
+//! - [`Workspace`]: the trait the UI codes against, implemented by
+//!   [`crate::local::LocalWorkspace`] (this machine, also what the remote worker runs) and by
+//!   [`RemoteWorkspace`] (one round trip to `capyd --workspace-stdio`).
+//!
+//! Adding an operation is one line here plus its body in `LocalWorkspace`: the remote side, the
+//! wire format and the worker's dispatch follow from it.
+
+use std::sync::Arc;
+
+use capy_core::exec::ExecResult;
+use capy_core::files::{TextFile, Version};
+use capy_core::fs::Listing;
+use capy_core::gh::PullRequest;
+use capy_core::git::{CommitMode, Commit, CommitFile, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status};
+use capy_core::index::Results as IndexResults;
+use capy_core::sysinfo::{Port, Snapshot};
+use serde::{Deserialize, Serialize};
+
+use crate::client::RpcClient;
+use crate::{RpcReadError, RpcWriteOutcome};
+
+/// Prompt exported from a note for an agent to read (`/tmp/capy-prompts/<slug>-<time>/`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exported {
+    pub dir: String,
+    pub md_path: String,
+    pub markdown: String,
+}
+
+macro_rules! workspace_ops {
+    ($( $(#[doc = $doc:literal])* $variant:ident => fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $out:ty; )*) => {
+        /// One workspace operation with its arguments.
+        #[derive(Clone, Debug, Serialize, Deserialize)]
+        pub enum Call {
+            $( $variant { $($arg: $ty),* }, )*
+        }
+
+        /// The typed result of a [`Call`], same variant name.
+        #[derive(Clone, Debug, Serialize, Deserialize)]
+        pub enum Reply {
+            $( $variant($out), )*
+        }
+
+        /// Everything the UI can do in a space, wherever the space lives.
+        pub trait Workspace: Send + Sync {
+            $( $(#[doc = $doc])* fn $name(&self, $($arg: $ty),*) -> Result<$out, String>; )*
+        }
+
+        impl Call {
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $( Call::$variant { .. } => stringify!($name), )*
+                }
+            }
+
+            /// Runs this call on `ws` and wraps the result in the matching [`Reply`].
+            pub fn run(self, ws: &dyn Workspace) -> Result<Reply, String> {
+                match self {
+                    $( Call::$variant { $($arg),* } => ws.$name($($arg),*).map(Reply::$variant), )*
+                }
+            }
+        }
+
+        impl Reply {
+            /// The result alone, as the WebView receives it from a command.
+            pub fn to_json(&self) -> serde_json::Value {
+                match self {
+                    $( Reply::$variant(value) => serde_json::to_value(value).unwrap_or(serde_json::Value::Null), )*
+                }
+            }
+        }
+
+        impl Workspace for RemoteWorkspace {
+            $(
+                fn $name(&self, $($arg: $ty),*) -> Result<$out, String> {
+                    match self.0.call(Call::$variant { $($arg),* })? {
+                        Reply::$variant(value) => Ok(value),
+                        #[allow(unreachable_patterns)]
+                        other => Err(unexpected(stringify!($name), &other)),
+                    }
+                }
+            )*
+        }
+    };
+}
+
+/// A workspace on an SSH host, reached through its RPC client.
+pub struct RemoteWorkspace(pub Arc<RpcClient>);
+
+fn unexpected(op: &str, reply: &Reply) -> String {
+    format!("respuesta inesperada del servidor remoto a {op}: {reply:?}")
+}
+
+workspace_ops! {
+    // Explorer
+    FsList => fn fs_list(path: String) -> Listing;
+    FsCreate => fn fs_create(parent: String, relative: String, dir: bool) -> String;
+    FsRename => fn fs_rename(path: String, new_name: String) -> String;
+    /// Moves to the trash, never deletes.
+    FsTrash => fn fs_trash(path: String) -> ();
+
+    // Editor and viewers
+    FileRead => fn file_read(path: String) -> Result<TextFile, RpcReadError>;
+    /// Writes only if the file is still at `expected` (unless `force`), atomically.
+    FileWrite => fn file_write(path: String, text: String, expected: Option<Version>, force: bool) -> RpcWriteOutcome;
+    FileVersion => fn file_version(path: String) -> Option<Version>;
+    /// Raw bytes for viewers and note archives, capped at `MAX_BINARY_BYTES`.
+    FileBytes => fn file_bytes(path: String) -> Vec<u8>;
+    WriteBytesAtomic => fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> ();
+    IndexSearch => fn index_search(root: String, query: String) -> IndexResults;
+    IndexInvalidate => fn index_invalidate() -> ();
+
+    // Git
+    GitStatus => fn git_status(dir: String) -> Option<Status>;
+    GitDiff => fn git_diff(root: String, path: String, orig: Option<String>, staged: bool) -> Diff;
+    GitHunk => fn git_hunk(root: String, path: String, hunk: Hunk, action: HunkAction) -> ();
+    GitFiles => fn git_files(root: String, paths: Vec<String>, action: FileAction) -> ();
+    GitCommit => fn git_commit(root: String, message: String, mode: CommitMode) -> String;
+    GitHeadPushed => fn git_head_pushed(root: String) -> bool;
+    GitLastMessage => fn git_last_message(root: String) -> Option<String>;
+    GitPush => fn git_push(root: String) -> String;
+    GitPull => fn git_pull(root: String) -> String;
+    GitCommitDiff => fn git_commit_diff(root: String, commit: String, path: String, orig: Option<String>) -> Diff;
+    GitStashList => fn git_stash_list(root: String) -> Vec<Stash>;
+    GitStashPush => fn git_stash_push(root: String, mode: StashMode, message: String) -> ();
+    GitStashAction => fn git_stash_action(root: String, index: u32, action: StashAction) -> ();
+    GitStashClear => fn git_stash_clear(root: String) -> ();
+    GitLog => fn git_log(root: String, branch: String, query: String, skip: u32) -> Vec<Commit>;
+    GitBranches => fn git_branches(root: String) -> Vec<String>;
+    GitCommitFiles => fn git_commit_files(root: String, commit: String) -> Vec<CommitFile>;
+    GhAvailable => fn gh_available() -> bool;
+    /// `None` when `gh` is not installed.
+    GhPrs => fn gh_prs(root: String, state: String, query: String) -> Option<Vec<PullRequest>>;
+    GhPrCheckout => fn gh_pr_checkout(root: String, number: u32) -> ();
+
+    // Notes
+    /// Writes a prompt (and its assets, `(name, bytes)`) where agents on this machine can read it.
+    ExportPrompt => fn export_prompt(slug: String, markdown: String, assets: Vec<(String, Vec<u8>)>) -> Exported;
+
+    // Sidebar plugins
+    SysSnapshot => fn sys_snapshot() -> Snapshot;
+    SysPorts => fn sys_ports() -> Vec<Port>;
+    /// Runs `argv` without a shell (see `capy_core::exec`).
+    Exec => fn exec(argv: Vec<String>, cwd: Option<String>) -> ExecResult;
+}

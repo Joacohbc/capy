@@ -3,7 +3,10 @@
 // CPU is a share of the whole machine (docker reports it per core).
 import { NO_PROJECT, PS_FORMAT, groupContainers, parseLines } from "./parse.js";
 
-const INTERVAL_MS = 10_000;
+const LIST_MS = 60_000;
+const STATS_MS = 10_000;
+/** Lifecycle events only: healthchecks fire `exec_*` events every few seconds. */
+const EVENTS = ["docker", "events", "--format", "{{.Action}}", ...["create", "start", "stop", "die", "destroy", "pause", "unpause", "rename", "restart"].flatMap((e) => ["--filter", `event=${e}`])];
 const HISTORY = 30;
 const SHELL = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
 
@@ -56,8 +59,8 @@ export function mount(_section, el, capy) {
       capy.notice(String(e?.message ?? e));
     } finally {
       busy = "";
-      if (after) await refresh();
-      else render();
+      // Container changes arrive by themselves through the `docker events` wake of the ps watch.
+      render();
     }
   }
 
@@ -127,48 +130,47 @@ export function mount(_section, el, capy) {
     put(el, ...rows);
   }
 
-  async function refresh() {
-    try {
-      if (cores == null) {
-        const info = await capy.exec(["docker", "info", "--format", "{{.NCPU}}"]);
-        cores = Number(info.stdout.trim()) || 1;
-      }
-      const ps = await capy.exec(["docker", "ps", "-a", "--format", PS_FORMAT]);
-      if (ps.code !== 0) throw new Error(ps.stderr.trim().split("\n").pop() || L("docker ps falló", "docker ps failed"));
-      const containers = parseLines(ps.stdout);
-      // Paint the list before `docker stats`, which samples for ~2 s and is slower on small hosts.
-      if (groups === null) {
-        groups = groupContainers(containers, lastStats, cores);
-        error = "";
-        render();
-      }
-      const anyRunning = containers.some((c) => c.State === "running");
-      if (!anyRunning) lastStats = [];
-      else {
-        // A slow or failed sample keeps the previous numbers instead of blanking them to 0.
-        const stats = await capy.exec(["docker", "stats", "--no-stream", "--format", "{{json .}}"]).catch(() => null);
-        if (stats?.code === 0) lastStats = parseLines(stats.stdout);
-      }
-      groups = groupContainers(containers, lastStats, cores);
-      const alive = new Set();
-      for (const g of groups) for (const c of g.containers) {
-        alive.add(c.name);
-        if (!c.running) continue;
-        const values = [...(history.get(c.name) ?? []), c.cpu].slice(-HISTORY);
-        history.set(c.name, values);
-      }
-      for (const name of history.keys()) if (!alive.has(name)) history.delete(name);
-      if (selected && !alive.has(selected)) selected = null;
-      error = "";
-    } catch (e) {
-      error = /no se encontró|not found/i.test(String(e)) ? L("Docker no está instalado.", "Docker is not installed.") : `${L("Docker no responde", "Docker does not answer")}: ${e?.message ?? e}`;
-    }
+  let containers = null;
+
+  function regroup() {
+    if (containers === null) return;
+    groups = groupContainers(containers, containers.some((c) => c.State === "running") ? lastStats : [], cores ?? 1);
+    const alive = new Set(groups.flatMap((g) => g.containers.map((c) => c.name)));
+    for (const name of history.keys()) if (!alive.has(name)) history.delete(name);
+    if (selected && !alive.has(selected)) selected = null;
     render();
   }
+
+  function fail(e) {
+    error = /no se encontró|not found/i.test(String(e)) ? L("Docker no está instalado.", "Docker is not installed.") : `${L("Docker no responde", "Docker does not answer")}: ${e?.message ?? e}`;
+    render();
+  }
+
+  capy.exec(["docker", "info", "--format", "{{.NCPU}}"])
+    .then((info) => { cores = Number(info.stdout.trim()) || 1; regroup(); })
+    .catch(() => {});
+
+  // Sampled on the machine of the space: the list when a container changes (or every minute),
+  // stats on their own interval. Only changes travel back.
+  const stopPs = capy.watch("ps", { exec: ["docker", "ps", "-a", "--format", PS_FORMAT], every: LIST_MS, wake: EVENTS }, ({ value, error: err }) => {
+    if (err) return fail(err);
+    if (value.code !== 0) return fail(value.stderr.trim().split("\n").pop() || L("docker ps falló", "docker ps failed"));
+    error = "";
+    containers = parseLines(value.stdout);
+    regroup();
+  });
+  const stopStats = capy.watch("stats", { exec: ["docker", "stats", "--no-stream", "--format", "{{json .}}"], every: STATS_MS }, ({ value }) => {
+    // A slow or failed sample keeps the previous numbers instead of blanking them to 0.
+    if (value?.code !== 0) return;
+    lastStats = parseLines(value.stdout);
+    regroup();
+    for (const g of groups ?? []) for (const c of g.containers) {
+      if (c.running) history.set(c.name, [...(history.get(c.name) ?? []), c.cpu].slice(-HISTORY));
+    }
+  });
 
   actions();
   render();
   const offMode = capy.section.onMode(render);
-  const stop = capy.every(INTERVAL_MS, refresh);
-  return () => { offMode(); stop(); };
+  return () => { offMode(); stopPs(); stopStats(); };
 }

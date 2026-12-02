@@ -1,0 +1,271 @@
+//! The workspace on this machine: what the UI runs for local spaces and what
+//! `capyd --workspace-stdio` runs on an SSH host. One implementation for both.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use capy_core::exec::{self, ExecResult};
+use capy_core::files::{self, TextFile, Version};
+use capy_core::fs::{self, Listing};
+use capy_core::gh::{self, PullRequest};
+use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status};
+use capy_core::index::{FileIndex, Results as IndexResults};
+use capy_core::state::write_atomic;
+use capy_core::sysinfo::{Port, Sampler, Snapshot};
+
+use crate::ops::{Exported, Workspace};
+use crate::{RpcReadError, RpcWriteOutcome, MAX_BINARY_BYTES, MAX_NOTE_ARCHIVE_BYTES};
+
+pub const PROMPT_ROOT: &str = "/tmp/capy-prompts";
+const MAX_PROMPT_EXPORTS: usize = 20;
+const PROMPT_MAX_AGE_SECS: u64 = 24 * 60 * 60;
+const MAX_SLUG: usize = 48;
+
+pub struct LocalWorkspace {
+    index: Arc<FileIndex>,
+    sampler: Mutex<Sampler>,
+    exec_timeout: Duration,
+}
+
+impl LocalWorkspace {
+    /// `exec_timeout` bounds plugin commands: shorter on a remote worker, where the reply must
+    /// beat the client's RPC timeout.
+    pub fn new(exec_timeout: Duration) -> Self {
+        Self { index: Arc::new(FileIndex::default()), sampler: Mutex::new(Sampler::default()), exec_timeout }
+    }
+
+    /// Like [`Workspace::export_prompt`], but `write_assets` puts files into the assets folder
+    /// itself, so local notes can copy large media instead of loading it in memory.
+    pub fn export_prompt_with(&self, slug: &str, markdown: &str, write_assets: impl FnOnce(&Path)) -> Result<Exported, String> {
+        let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(MAX_SLUG).collect();
+        let root = Path::new(PROMPT_ROOT);
+        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
+        prune_prompts(root);
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let dir = root.join(format!("{}-{secs}", if slug.is_empty() { "note" } else { &slug }));
+        let assets = dir.join("assets");
+        std::fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        write_assets(&assets);
+        let markdown = markdown.replace("{{ASSETS}}/", &format!("{}/", assets.display()));
+        let md_path = dir.join("prompt.md");
+        std::fs::write(&md_path, &markdown).map_err(|e| e.to_string())?;
+        Ok(Exported { dir: dir.to_string_lossy().into_owned(), md_path: md_path.to_string_lossy().into_owned(), markdown })
+    }
+}
+
+/// A name usable as one path component (no separators, `.`/`..` or NUL).
+pub fn is_plain_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\\') && !name.contains('\0')
+}
+
+fn prune_prompts(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let now = std::time::SystemTime::now();
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    dirs.retain(|(at, path)| {
+        let old = now.duration_since(*at).map(|d| d.as_secs() > PROMPT_MAX_AGE_SECS).unwrap_or(false);
+        if old {
+            let _ = std::fs::remove_dir_all(path);
+        }
+        !old
+    });
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in dirs.iter().skip(MAX_PROMPT_EXPORTS - 1) {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+fn path_string(p: PathBuf) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+impl Workspace for LocalWorkspace {
+    fn fs_list(&self, path: String) -> Result<Listing, String> {
+        fs::list_dir(Path::new(&path)).map_err(|e| e.to_string())
+    }
+
+    fn fs_create(&self, parent: String, relative: String, dir: bool) -> Result<String, String> {
+        fs::create(Path::new(&parent), &relative, dir).map(path_string)
+    }
+
+    fn fs_rename(&self, path: String, new_name: String) -> Result<String, String> {
+        fs::rename(Path::new(&path), &new_name).map(path_string)
+    }
+
+    fn fs_trash(&self, path: String) -> Result<(), String> {
+        fs::trash(Path::new(&path))
+    }
+
+    fn file_read(&self, path: String) -> Result<Result<TextFile, RpcReadError>, String> {
+        Ok(files::read_text(Path::new(&path)).map_err(RpcReadError::from))
+    }
+
+    fn file_write(&self, path: String, text: String, expected: Option<Version>, force: bool) -> Result<RpcWriteOutcome, String> {
+        files::write_text(Path::new(&path), &text, expected, force).map(RpcWriteOutcome::from).map_err(|e| e.to_string())
+    }
+
+    fn file_version(&self, path: String) -> Result<Option<Version>, String> {
+        Ok(files::current_version(Path::new(&path)))
+    }
+
+    fn file_bytes(&self, path: String) -> Result<Vec<u8>, String> {
+        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        if size > MAX_BINARY_BYTES {
+            return Err(format!("archivo demasiado grande ({} MB)", size / 1024 / 1024));
+        }
+        std::fs::read(&path).map_err(|e| e.to_string())
+    }
+
+    fn write_bytes_atomic(&self, path: String, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.len() > MAX_NOTE_ARCHIVE_BYTES {
+            return Err("archivo demasiado grande".into());
+        }
+        let p = Path::new(&path);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        write_atomic(p, &bytes).map_err(|e| e.to_string())
+    }
+
+    fn index_search(&self, root: String, query: String) -> Result<IndexResults, String> {
+        Ok(self.index.search(Path::new(&root), &query))
+    }
+
+    fn index_invalidate(&self) -> Result<(), String> {
+        self.index.invalidate();
+        Ok(())
+    }
+
+    fn git_status(&self, dir: String) -> Result<Option<Status>, String> {
+        git::status(Path::new(&dir))
+    }
+
+    fn git_diff(&self, root: String, path: String, orig: Option<String>, staged: bool) -> Result<Diff, String> {
+        git::diff(Path::new(&root), &path, orig.as_deref(), staged)
+    }
+
+    fn git_hunk(&self, root: String, path: String, hunk: Hunk, action: HunkAction) -> Result<(), String> {
+        git::apply_hunk(Path::new(&root), &path, hunk, action)
+    }
+
+    fn git_files(&self, root: String, paths: Vec<String>, action: FileAction) -> Result<(), String> {
+        git::apply_files(Path::new(&root), &paths, action)
+    }
+
+    fn git_commit(&self, root: String, message: String, mode: CommitMode) -> Result<String, String> {
+        git::commit(Path::new(&root), &message, mode)
+    }
+
+    fn git_head_pushed(&self, root: String) -> Result<bool, String> {
+        Ok(git::head_pushed(Path::new(&root)))
+    }
+
+    fn git_last_message(&self, root: String) -> Result<Option<String>, String> {
+        Ok(git::last_message(Path::new(&root)))
+    }
+
+    fn git_push(&self, root: String) -> Result<String, String> {
+        git::push(Path::new(&root))
+    }
+
+    fn git_pull(&self, root: String) -> Result<String, String> {
+        git::pull(Path::new(&root))
+    }
+
+    fn git_commit_diff(&self, root: String, commit: String, path: String, orig: Option<String>) -> Result<Diff, String> {
+        git::commit_diff(Path::new(&root), &commit, &path, orig.as_deref())
+    }
+
+    fn git_stash_list(&self, root: String) -> Result<Vec<Stash>, String> {
+        git::stash_list(Path::new(&root))
+    }
+
+    fn git_stash_push(&self, root: String, mode: StashMode, message: String) -> Result<(), String> {
+        git::stash_push(Path::new(&root), mode, &message)
+    }
+
+    fn git_stash_action(&self, root: String, index: u32, action: StashAction) -> Result<(), String> {
+        git::stash_action(Path::new(&root), index, action)
+    }
+
+    fn git_stash_clear(&self, root: String) -> Result<(), String> {
+        git::stash_clear(Path::new(&root))
+    }
+
+    fn git_log(&self, root: String, branch: String, query: String, skip: u32) -> Result<Vec<Commit>, String> {
+        git::log(Path::new(&root), &branch, &query, skip)
+    }
+
+    fn git_branches(&self, root: String) -> Result<Vec<String>, String> {
+        git::branches(Path::new(&root))
+    }
+
+    fn git_commit_files(&self, root: String, commit: String) -> Result<Vec<CommitFile>, String> {
+        git::commit_files(Path::new(&root), &commit)
+    }
+
+    fn gh_available(&self) -> Result<bool, String> {
+        Ok(gh::available())
+    }
+
+    fn gh_prs(&self, root: String, state: String, query: String) -> Result<Option<Vec<PullRequest>>, String> {
+        gh::prs(Path::new(&root), &state, &query)
+    }
+
+    fn gh_pr_checkout(&self, root: String, number: u32) -> Result<(), String> {
+        gh::checkout(Path::new(&root), number)
+    }
+
+    fn export_prompt(&self, slug: String, markdown: String, assets: Vec<(String, Vec<u8>)>) -> Result<Exported, String> {
+        self.export_prompt_with(&slug, &markdown, |dir| {
+            for (name, bytes) in &assets {
+                if is_plain_name(name) {
+                    let _ = std::fs::write(dir.join(name), bytes);
+                }
+            }
+        })
+    }
+
+    fn sys_snapshot(&self) -> Result<Snapshot, String> {
+        Ok(self.sampler.lock().unwrap_or_else(|e| e.into_inner()).sample())
+    }
+
+    fn sys_ports(&self) -> Result<Vec<Port>, String> {
+        Ok(self.sampler.lock().unwrap_or_else(|e| e.into_inner()).ports())
+    }
+
+    fn exec(&self, argv: Vec<String>, cwd: Option<String>) -> Result<ExecResult, String> {
+        exec::run(&argv, cwd.as_deref(), self.exec_timeout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exported_prompts_keep_assets_inside_their_folder() {
+        let ws = LocalWorkspace::new(Duration::from_secs(5));
+        let out = ws
+            .export_prompt(
+                "my note!/../x".into(),
+                "see {{ASSETS}}/a.png".into(),
+                vec![("a.png".into(), vec![1, 2]), ("../evil".into(), vec![3])],
+            )
+            .unwrap();
+        let dir = PathBuf::from(&out.dir);
+        assert!(dir.file_name().unwrap().to_string_lossy().starts_with("mynotex-"));
+        assert_eq!(std::fs::read(dir.join("assets/a.png")).unwrap(), vec![1, 2]);
+        assert!(!dir.join("evil").exists() && !dir.parent().unwrap().join("evil").exists());
+        assert!(out.markdown.contains(&format!("{}/assets/a.png", out.dir)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

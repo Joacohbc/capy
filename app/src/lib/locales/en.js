@@ -594,4 +594,8 @@ export default {
   "local": "local",
   "Datos de {host}": "Data from {host}",
   "Datos de este equipo": "Data from this machine",
+  "watch: indica `exec` o `system`": "watch: give `exec` or `system`",
+  "watch: `exec` debe ser un argv": "watch: `exec` must be an argv",
+  "watch: `system` debe ser «snapshot» o «ports»": "watch: `system` must be \"snapshot\" or \"ports\"",
+  "watch: `wake` debe ser un argv": "watch: `wake` must be an argv",
 };

@@ -2,25 +2,24 @@
 //! enforced here. Built-in plugins ship inside the binary and are written to the state dir so
 //! they can carry helper scripts; user plugins in ~/.config/capy/plugins override them by id.
 
-use std::collections::BTreeMap;
-use std::io::Read;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
-use capy_rpc::{RpcRequest, RpcResponse};
+use capy_core::exec::ExecResult;
+use capy_core::sysinfo::{Port, Snapshot};
+use capy_rpc::poll::{Emit, PollResult, PollSpec, Poller};
+use capy_rpc::{Call, RpcRequest};
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use tauri::http::{Response, StatusCode};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::remote::RemotePool;
+use crate::workspace::{on, Workspaces};
 
 static BUILTIN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../plugins");
 
-const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct SidebarSection {
@@ -109,7 +108,6 @@ pub struct PluginInfo {
 pub struct Plugins {
     builtin_dir: PathBuf,
     user_dir: PathBuf,
-    sampler: Arc<Mutex<capy_core::sysinfo::Sampler>>,
     app_icons: Mutex<capy_core::appicons::AppIcons>,
 }
 
@@ -118,7 +116,7 @@ impl Plugins {
         if let Err(e) = install_builtins(&builtin_dir) {
             eprintln!("capy: cannot install built-in plugins: {e}");
         }
-        Self { builtin_dir, user_dir, sampler: Arc::new(Mutex::new(Default::default())), app_icons: Default::default() }
+        Self { builtin_dir, user_dir, app_icons: Default::default() }
     }
 
     fn all(&self) -> BTreeMap<String, PluginInfo> {
@@ -261,89 +259,13 @@ pub fn serve(plugins: &Plugins, request: &tauri::http::Request<Vec<u8>>) -> Resp
     }
 }
 
-/// Finds a program on PATH plus the places user-level installers put binaries, since a desktop
-/// launch often has a shorter PATH than the login shell.
-fn resolve_program(name: &str) -> Option<PathBuf> {
-    if name.contains('/') {
-        return Some(PathBuf::from(name));
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend([home.join(".local/bin"), home.join(".cargo/bin"), home.join(".bun/bin"), home.join(".volta/bin"), PathBuf::from("/usr/local/bin")]);
-    for managed in [home.join(".nvm/versions/node"), home.join(".local/share/fnm/node-versions")] {
-        if let Ok(entries) = std::fs::read_dir(&managed) {
-            let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-            versions.sort();
-            for v in versions.into_iter().rev() {
-                dirs.push(v.join("bin"));
-                dirs.push(v.join("installation/bin"));
-            }
-        }
-    }
-    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
-}
-
-#[derive(Serialize)]
-pub struct ExecResult {
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-fn run(argv: &[String], cwd: Option<&str>) -> Result<ExecResult, String> {
-    let program = resolve_program(&argv[0]).ok_or_else(|| format!("no se encontró «{}»", argv[0]))?;
-    let mut cmd = Command::new(&program);
-    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    if let Some(dir) = program.parent() {
-        // Scripts like `node` shebangs resolve their interpreter from PATH.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let joined = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path))).unwrap_or(path);
-        cmd.env("PATH", joined);
-    }
-    capy_core::env::scrub_agent_markers(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
-    let mut out = child.stdout.take().ok_or("sin stdout")?;
-    let mut err = child.stderr.take().ok_or("sin stderr")?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut out).take(MAX_OUTPUT as u64).read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut err).take(64 * 1024).read_to_end(&mut buf);
-        buf
-    });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break Some(status);
-        }
-        if start.elapsed() > EXEC_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let stdout = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).into_owned();
-    match status {
-        Some(s) => Ok(ExecResult { code: s.code(), stdout, stderr }),
-        None => Err(format!("{} tardó más de {} s", argv[0], EXEC_TIMEOUT.as_secs())),
-    }
-}
-
 #[tauri::command]
 pub fn plugins_list(plugins: State<Plugins>) -> Vec<PluginInfo> {
     plugins.all().into_values().collect()
 }
 
 /// Runs `argv` (never through a shell) if the plugin declared `exec:<program>`, locally or on
-/// `host` (see [`target_host`]).
+/// the space's host (see [`target_host`]).
 #[tauri::command]
 pub async fn plugin_exec(
     id: String,
@@ -351,67 +273,156 @@ pub async fn plugin_exec(
     cwd: Option<String>,
     host: Option<String>,
     plugins: State<'_, Plugins>,
-    remotes: State<'_, Arc<RemotePool>>,
-) -> Result<serde_json::Value, String> {
+    ws: State<'_, Workspaces>,
+) -> Result<ExecResult, String> {
     let program = argv.first().ok_or("argv vacío")?;
     let base = program.rsplit('/').next().unwrap_or(program);
     let info = plugins.require(&id, &format!("exec:{base}"))?;
-    let host = target_host(&info.manifest, host);
-    let remotes = remotes.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match host.as_deref() {
-        None => serde_json::to_value(run(&argv, cwd.as_deref())?).map_err(|e| e.to_string()),
-        Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::Exec { req, argv, cwd })? {
-            RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
-            other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
-        },
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    on(&ws, target_host(&info.manifest, host), move |w| w.exec(argv, cwd)).await
 }
 
 // Both walk /proc (and ports probe localhost), so they run off the async runtime threads.
 #[tauri::command]
-pub async fn sys_snapshot(
-    id: String,
-    host: Option<String>,
-    plugins: State<'_, Plugins>,
-    remotes: State<'_, Arc<RemotePool>>,
-) -> Result<serde_json::Value, String> {
+pub async fn sys_snapshot(id: String, host: Option<String>, plugins: State<'_, Plugins>, ws: State<'_, Workspaces>) -> Result<Snapshot, String> {
     let info = plugins.require(&id, "system")?;
-    let host = target_host(&info.manifest, host);
-    let sampler = plugins.sampler.clone();
-    let remotes = remotes.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match host.as_deref() {
-        None => serde_json::to_value(sampler.lock().unwrap_or_else(|e| e.into_inner()).sample()).map_err(|e| e.to_string()),
-        Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::SysSnapshot { req })? {
-            RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
-            other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
-        },
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    on(&ws, target_host(&info.manifest, host), |w| w.sys_snapshot()).await
 }
 
 #[tauri::command]
-pub async fn sys_ports(
-    id: String,
-    host: Option<String>,
-    plugins: State<'_, Plugins>,
-    remotes: State<'_, Arc<RemotePool>>,
-) -> Result<serde_json::Value, String> {
+pub async fn sys_ports(id: String, host: Option<String>, plugins: State<'_, Plugins>, ws: State<'_, Workspaces>) -> Result<Vec<Port>, String> {
     let info = plugins.require(&id, "system")?;
-    let host = target_host(&info.manifest, host);
-    let sampler = plugins.sampler.clone();
-    let remotes = remotes.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match host.as_deref() {
-        None => serde_json::to_value(sampler.lock().unwrap_or_else(|e| e.into_inner()).ports()).map_err(|e| e.to_string()),
-        Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::SysPorts { req })? {
-            RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
-            other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
-        },
+    on(&ws, target_host(&info.manifest, host), |w| w.sys_ports()).await
+}
+
+/// What a section wants sampled, as `capy.watch` sends it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WatchSpec {
+    #[serde(default)]
+    pub exec: Option<Vec<String>>,
+    /// `"snapshot"` or `"ports"`.
+    #[serde(default)]
+    pub system: Option<String>,
+    pub every: u32,
+    #[serde(default)]
+    pub wake: Option<Vec<String>>,
+}
+
+fn program_permission(argv: &[String]) -> Result<String, String> {
+    let program = argv.first().ok_or("argv vacío")?;
+    Ok(format!("exec:{}", program.rsplit('/').next().unwrap_or(program)))
+}
+
+/// Turns a section's request into a subscription, checking every program it would run (the
+/// sampled one and the wake command) against the plugin's declared permissions.
+fn poll_spec(key: String, spec: WatchSpec, has: impl Fn(&str) -> bool) -> Result<PollSpec, String> {
+    let need = |perm: String| if has(&perm) { Ok(()) } else { Err(format!("el plugin no declaró el permiso «{perm}»")) };
+    let call = match (spec.exec, spec.system.as_deref()) {
+        (Some(argv), None) => {
+            need(program_permission(&argv)?)?;
+            Call::Exec { argv, cwd: None }
+        }
+        (None, Some("snapshot")) => {
+            need("system".into())?;
+            Call::SysSnapshot {}
+        }
+        (None, Some("ports")) => {
+            need("system".into())?;
+            Call::SysPorts {}
+        }
+        _ => return Err("watch: indica `exec` o `system` («snapshot» o «ports»)".into()),
+    };
+    if let Some(wake) = &spec.wake {
+        need(program_permission(wake)?)?;
+    }
+    Ok(PollSpec { key, call, every_ms: spec.every, wake: spec.wake })
+}
+
+/// Subscriptions of every section, per machine. Local ones run in `local`; remote ones are sent
+/// whole to the host's worker, which samples next to the data and pushes changes.
+pub struct Polls {
+    local: Poller,
+    specs: Mutex<HashMap<Option<String>, BTreeMap<String, PollSpec>>>,
+    remotes: Arc<RemotePool>,
+}
+
+impl Polls {
+    pub fn new(workspaces: &Workspaces, remotes: Arc<RemotePool>, app: AppHandle) -> Self {
+        let emit: Emit = Arc::new(move |key, result| emit_poll(&app, None, key, result));
+        Self { local: Poller::new(workspaces.local.clone(), emit), specs: Mutex::default(), remotes }
+    }
+
+    fn update(&self, host: Option<String>, change: impl FnOnce(&mut BTreeMap<String, PollSpec>)) -> Result<(), String> {
+        let specs: Vec<PollSpec> = {
+            let mut all = self.specs.lock().unwrap_or_else(|e| e.into_inner());
+            let set = all.entry(host.clone()).or_default();
+            change(set);
+            set.values().cloned().collect()
+        };
+        match host {
+            None => {
+                self.local.set(specs);
+                Ok(())
+            }
+            Some(h) => self.remotes.worker(&h)?.send(RpcRequest::Poll { specs }),
+        }
+    }
+}
+
+/// Subscriptions are per window (`<window>|<plugin>/<key>`): each window gets its own first
+/// sample, and closing a section in one never stops it in another.
+fn poll_key(window: &str, id: &str, key: &str) -> String {
+    format!("{window}|{id}/{key}")
+}
+
+/// `plugin-poll` event to the window that subscribed: `{ host, key, value }` or `{ host, key, error }`.
+pub fn emit_poll(app: &AppHandle, host: Option<&str>, key: &str, result: PollResult) {
+    let Some((window, key)) = key.split_once('|') else { return };
+    let payload = match result {
+        Ok(reply) => serde_json::json!({ "host": host, "key": key, "value": reply.to_json() }),
+        Err(error) => serde_json::json!({ "host": host, "key": key, "error": error }),
+    };
+    let _ = app.emit_to(window, "plugin-poll", payload);
+}
+
+#[tauri::command]
+pub fn plugin_watch(
+    id: String,
+    key: String,
+    spec: WatchSpec,
+    host: Option<String>,
+    window: tauri::Window,
+    plugins: State<Plugins>,
+    polls: State<Polls>,
+) -> Result<(), String> {
+    let info = plugins.get(&id)?;
+    let spec = poll_spec(poll_key(window.label(), &id, &key), spec, |perm| info.manifest.permissions.iter().any(|p| p == perm))?;
+    polls.update(target_host(&info.manifest, host), |set| {
+        set.insert(spec.key.clone(), spec);
     })
-    .await
-    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn plugin_unwatch(
+    id: String,
+    key: String,
+    host: Option<String>,
+    window: tauri::Window,
+    plugins: State<Plugins>,
+    polls: State<Polls>,
+) -> Result<(), String> {
+    let info = plugins.get(&id)?;
+    polls.update(target_host(&info.manifest, host), |set| {
+        set.remove(&poll_key(window.label(), &id, &key));
+    })
+}
+
+/// A closed window cannot unsubscribe: drop its samplers here and on every host.
+pub fn forget_window(polls: &Polls, window: &str) {
+    let prefix = format!("{window}|");
+    let hosts: Vec<Option<String>> = polls.specs.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    for host in hosts {
+        let _ = polls.update(host, |set| set.retain(|k, _| !k.starts_with(&prefix)));
+    }
 }
 
 #[cfg(test)]
@@ -443,6 +454,30 @@ mod tests {
                 assert!(dir.get_file(dir.path().join(sprite)).is_some(), "{id}: sprite {sprite} missing");
             }
         }
+    }
+
+    fn watch(exec: Option<&[&str]>, system: Option<&str>, wake: Option<&[&str]>) -> WatchSpec {
+        let owned = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+        WatchSpec { exec: exec.map(owned), system: system.map(str::to_owned), every: 10_000, wake: wake.map(owned) }
+    }
+
+    #[test]
+    fn poll_keys_are_scoped_to_their_window() {
+        assert_eq!(poll_key("main", "docker-monitor", "ps"), "main|docker-monitor/ps");
+        assert_ne!(poll_key("main", "d", "ps"), poll_key("w2", "d", "ps"));
+    }
+
+    #[test]
+    fn watches_need_the_permission_of_every_program_they_run() {
+        let docker = |p: &str| p == "exec:docker";
+        let spec = poll_spec("d/ps".into(), watch(Some(&["docker", "ps"]), None, Some(&["docker", "events"])), docker).unwrap();
+        assert!(matches!(spec.call, Call::Exec { .. }) && spec.wake.is_some());
+        assert!(poll_spec("d/x".into(), watch(Some(&["/usr/bin/curl"]), None, None), docker).is_err());
+        assert!(poll_spec("d/x".into(), watch(Some(&["docker"]), None, Some(&["sh", "-c", "x"])), docker).is_err(), "wake programs are checked too");
+        assert!(poll_spec("s/x".into(), watch(None, Some("snapshot"), None), docker).is_err());
+        assert!(matches!(poll_spec("s/x".into(), watch(None, Some("ports"), None), |p| p == "system").unwrap().call, Call::SysPorts {}));
+        assert!(poll_spec("s/x".into(), watch(None, None, None), |_| true).is_err());
+        assert!(poll_spec("s/x".into(), watch(Some(&["docker"]), Some("ports"), None), |_| true).is_err());
     }
 
     #[test]

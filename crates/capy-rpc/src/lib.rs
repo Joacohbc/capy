@@ -6,13 +6,16 @@
 //! or restarts the persistent PTY daemon `capyd`.
 
 pub mod client;
+pub mod local;
+pub mod ops;
+pub mod poll;
 pub mod server;
+
+pub use ops::{Call, Reply, Workspace};
 
 use std::io::{self, Read, Write};
 
-use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
-use capy_core::fs::Listing;
-use capy_core::index::Results as IndexResults;
+use capy_core::files::{ReadError, Version, WriteOutcome};
 use capy_core::search::{FileMatches, Options as SearchOptions, Summary as SearchSummary};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -20,7 +23,9 @@ use serde::{Deserialize, Serialize};
 /// Bump on any wire change, and also when the worker's behavior must reach servers that already
 /// have a `capyd` installed: the probe reinstalls only on a version mismatch.
 /// v3: plugin `exec` children die with the worker (`PR_SET_PDEATHSIG`).
-pub const WORKSPACE_RPC_VERSION: u32 = 3;
+/// v4: typed `Call`/`Reply` operations replace per-operation messages and JSON payloads, and
+///     `Poll` subscriptions push samples instead of the UI polling.
+pub const WORKSPACE_RPC_VERSION: u32 = 4;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;
@@ -83,76 +88,33 @@ impl From<RpcWriteOutcome> for WriteOutcome {
     }
 }
 
+/// Client → worker. Operations go through [`ops::Call`]; the rest is connection state
+/// (subscriptions and streams) that does not fit a request/reply.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RpcRequest {
     Hello { version: u32 },
-    // Filesystem & editor
-    FsList { req: RpcId, path: String },
-    FsCreate { req: RpcId, parent: String, relative: String, dir: bool },
-    FsRename { req: RpcId, path: String, new_name: String },
-    FsTrash { req: RpcId, path: String },
+    Call { req: RpcId, call: Call },
+    // Subscriptions: the latest value replaces the previous one (see `client::Subscriptions`).
     FsWatch { dirs: Vec<String> },
-    FileRead { req: RpcId, path: String },
-    FileWrite { req: RpcId, path: String, text: String, expected: Option<Version>, force: bool },
-    FileVersion { req: RpcId, path: String },
     FileWatch { paths: Vec<String> },
-    FileBytes { req: RpcId, path: String },
-    WriteBytesAtomic { req: RpcId, path: String, bytes: Vec<u8> },
-    IndexSearch { req: RpcId, root: String, query: String },
-    IndexInvalidate,
+    GitWatch { root: Option<String> },
+    /// Samples the worker takes on its own and pushes as `Polled` when they change (`poll`).
+    Poll { specs: Vec<poll::PollSpec> },
+    // Streaming search: one at a time, results pushed as they are found.
     SearchStart { id: u64, root: String, query: String, options: SearchOptions },
     SearchCancel,
-    // Git & GitHub CLI
-    GitStatus { req: RpcId, dir: String },
-    GitWatch { root: Option<String> },
-    GitDiff { req: RpcId, root: String, path: String, orig: Option<String>, staged: bool },
-    GitHunk { req: RpcId, root: String, path: String, hunk_json: String, action_json: String },
-    GitFiles { req: RpcId, root: String, paths: Vec<String>, action: String },
-    GitCommit { req: RpcId, root: String, message: String, mode_json: String },
-    GitHeadPushed { req: RpcId, root: String },
-    GitLastMessage { req: RpcId, root: String },
-    GitPush { req: RpcId, root: String },
-    GitPull { req: RpcId, root: String },
-    GitCommitDiff { req: RpcId, root: String, commit: String, path: String, orig: Option<String> },
-    GitStashList { req: RpcId, root: String },
-    GitStashPush { req: RpcId, root: String, mode_json: String, message: String },
-    GitStashAction { req: RpcId, root: String, index: u32, action_json: String },
-    GitStashClear { req: RpcId, root: String },
-    GitLog { req: RpcId, root: String, branch: String, query: String, skip: u32 },
-    GitBranches { req: RpcId, root: String },
-    GitCommitFiles { req: RpcId, root: String, commit: String },
-    GhAvailable { req: RpcId },
-    GhPrs { req: RpcId, root: String, state: String, query: String },
-    GhPrCheckout { req: RpcId, root: String, number: u32 },
-    // Remote note prompt export
-    ExportPrompt { req: RpcId, slug: String, markdown: String, assets: Vec<(String, Vec<u8>)> },
-    // Sidebar plugins (system, ports, exec)
-    SysSnapshot { req: RpcId },
-    SysPorts { req: RpcId },
-    Exec { req: RpcId, argv: Vec<String>, cwd: Option<String> },
 }
 
+/// Worker → client: replies to `Call`s and pushed events.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RpcResponse {
     Welcome { version: u32 },
-    FsListing { req: RpcId, listing: Listing },
-    Path { req: RpcId, path: String },
-    Unit { req: RpcId },
-    Bool { req: RpcId, value: bool },
-    Text { req: RpcId, text: String },
-    OptText { req: RpcId, text: Option<String> },
-    Strings { req: RpcId, items: Vec<String> },
-    Json { req: RpcId, json: String },
-    FileReadOk { req: RpcId, file: TextFile },
-    FileReadErr { req: RpcId, error: RpcReadError },
-    FileWrite { req: RpcId, outcome: RpcWriteOutcome },
-    FileVersion { req: RpcId, version: Option<Version> },
-    FileBytes { req: RpcId, bytes: Vec<u8> },
-    IndexResults { req: RpcId, results: IndexResults },
+    Reply { req: RpcId, reply: Reply },
     Error { req: Option<RpcId>, message: String },
     FsChanged { dir: String },
     FileChanged { path: String },
     GitChanged,
+    Polled { key: String, result: Result<Reply, String> },
     SearchFile { id: u64, file: FileMatches },
     SearchDone { id: u64, summary: SearchSummary },
     SearchError { id: u64, message: String },
@@ -184,20 +146,7 @@ pub fn read_msg<R: Read, T: DeserializeOwned>(r: &mut R) -> io::Result<T> {
 
 pub fn request_id(msg: &RpcResponse) -> Option<RpcId> {
     match msg {
-        RpcResponse::FsListing { req, .. }
-        | RpcResponse::Path { req, .. }
-        | RpcResponse::Unit { req }
-        | RpcResponse::Bool { req, .. }
-        | RpcResponse::Text { req, .. }
-        | RpcResponse::OptText { req, .. }
-        | RpcResponse::Strings { req, .. }
-        | RpcResponse::Json { req, .. }
-        | RpcResponse::FileReadOk { req, .. }
-        | RpcResponse::FileReadErr { req, .. }
-        | RpcResponse::FileWrite { req, .. }
-        | RpcResponse::FileVersion { req, .. }
-        | RpcResponse::FileBytes { req, .. }
-        | RpcResponse::IndexResults { req, .. } => Some(*req),
+        RpcResponse::Reply { req, .. } => Some(*req),
         RpcResponse::Error { req, .. } => *req,
         _ => None,
     }

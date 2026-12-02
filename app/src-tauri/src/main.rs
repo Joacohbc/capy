@@ -13,6 +13,7 @@ mod search;
 mod terminal;
 mod update;
 mod web;
+mod workspace;
 
 use capy_core::config::{config_dir, ConfigStore};
 use capy_core::state::{state_dir, StateStore};
@@ -140,6 +141,12 @@ fn main() {
             use tauri::Manager;
             plugins::serve(&ctx.app_handle().state::<plugins::Plugins>(), &request)
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                use tauri::Manager;
+                plugins::forget_window(&window.state::<plugins::Polls>(), window.label());
+            }
+        })
         .setup(|app| {
             focus::listen(app.handle().clone());
             app.manage(StateStore::new(state_dir()));
@@ -168,7 +175,6 @@ fn main() {
             .ok();
             app.manage(editor::OpenFileWatcher(open_files));
             app.manage(capy_core::backups::Backups::new(state_dir().join("backups")));
-            app.manage(std::sync::Arc::new(capy_core::index::FileIndex::default()));
             app.manage(search::Searches::default());
             let git_handle = app.handle().clone();
             let repo_watcher = capy_core::fs::DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
@@ -182,7 +188,11 @@ fn main() {
             app.manage(config);
             let askpass_server = askpass::AskpassServer::start(app.handle().clone());
             app.manage(askpass_server.clone());
-            app.manage(remote::RemotePool::new(askpass_server, app.handle().clone()));
+            let remotes = remote::RemotePool::new(askpass_server, app.handle().clone());
+            let workspaces = workspace::Workspaces::new(remotes.clone());
+            app.manage(plugins::Polls::new(&workspaces, remotes.clone(), app.handle().clone()));
+            app.manage(workspaces);
+            app.manage(remotes);
             app.manage(daemon::DaemonPool::new());
             app.manage(plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins")));
             Ok(())
@@ -201,6 +211,8 @@ fn main() {
             config_dir_path,
             font_list,
             plugins::plugins_list,
+            plugins::plugin_watch,
+            plugins::plugin_unwatch,
             plugins::plugin_exec,
             plugins::sys_snapshot,
             plugins::sys_ports,

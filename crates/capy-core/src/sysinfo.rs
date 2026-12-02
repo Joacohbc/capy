@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_GROUPS: usize = 40;
 pub const MAX_PORTS: usize = 64;
@@ -38,7 +38,7 @@ pub struct ProcStat {
     pub rss_pages: u64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProcGroup {
     pub name: String,
     /// Process name of the group's root, used to find its desktop icon.
@@ -55,7 +55,7 @@ pub struct ProcGroup {
     pub pids: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub cores: usize,
     /// Whole-machine CPU use, 0–100.
@@ -67,13 +67,13 @@ pub struct Snapshot {
     pub groups: Vec<ProcGroup>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Port {
     pub port: u16,
     /// "tcp" or "udp".
-    pub proto: &'static str,
+    pub proto: String,
     /// "local" (loopback only), "any" (all interfaces) or "ip" (one specific address).
-    pub bind: &'static str,
+    pub bind: String,
     /// Bound address as text ("127.0.0.1", "0.0.0.0", "172.17.0.1", "::"), shown when `bind` is "ip".
     pub addr: String,
     /// None when the socket belongs to a process we may not inspect (root/system services).
@@ -158,7 +158,7 @@ impl Sampler {
             let program = pid.and_then(|pid| procs.get(&pid)).map(|p| group_root(p.pid, &procs)).unwrap_or_default();
             let name = if program.is_empty() { String::new() } else { app_label(&program) };
             if proto == "udp" {
-                out.push(Port { port, proto, bind, addr, pid, name, program, http: false });
+                out.push(Port { port, proto: proto.into(), bind: bind.into(), addr, pid, name, program, http: false });
                 continue;
             }
             let key = (port, pid);
@@ -173,7 +173,7 @@ impl Sampler {
                     found
                 }
             };
-            out.push(Port { port, proto, bind, addr, pid, name, program, http });
+            out.push(Port { port, proto: proto.into(), bind: bind.into(), addr, pid, name, program, http });
         }
         out
     }

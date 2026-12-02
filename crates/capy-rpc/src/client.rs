@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crate::{read_msg, request_id, write_msg, RpcId, RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
+use crate::{read_msg, request_id, write_msg, Call, Reply, RpcId, RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const RECONNECT_FIRST_DELAY: Duration = Duration::from_millis(200);
@@ -71,6 +71,7 @@ struct Subscriptions {
     dirs: Vec<String>,
     files: Vec<String>,
     git_root: Option<String>,
+    polls: Vec<crate::poll::PollSpec>,
 }
 
 impl Subscriptions {
@@ -80,6 +81,7 @@ impl Subscriptions {
             RpcRequest::FsWatch { dirs } => self.dirs = dirs.clone(),
             RpcRequest::FileWatch { paths } => self.files = paths.clone(),
             RpcRequest::GitWatch { root } => self.git_root = root.clone(),
+            RpcRequest::Poll { specs } => self.polls = specs.clone(),
             _ => return false,
         }
         true
@@ -96,6 +98,9 @@ impl Subscriptions {
         if self.git_root.is_some() {
             out.push(RpcRequest::GitWatch { root: self.git_root.clone() });
         }
+        if !self.polls.is_empty() {
+            out.push(RpcRequest::Poll { specs: self.polls.clone() });
+        }
         out
     }
 
@@ -110,7 +115,7 @@ impl Subscriptions {
     }
 
     fn is_empty(&self) -> bool {
-        self.dirs.is_empty() && self.files.is_empty() && self.git_root.is_none()
+        self.dirs.is_empty() && self.files.is_empty() && self.git_root.is_none() && self.polls.is_empty()
     }
 }
 
@@ -319,6 +324,15 @@ impl RpcClient {
         Ok(())
     }
 
+    /// Runs one workspace operation remotely (see `ops::RemoteWorkspace`).
+    pub fn call(self: &Arc<Self>, call: Call) -> Result<Reply, String> {
+        let name = call.name();
+        match self.request(|req| RpcRequest::Call { req, call })? {
+            RpcResponse::Reply { reply, .. } => Ok(reply),
+            other => Err(format!("respuesta inesperada del servidor remoto a {name}: {other:?}")),
+        }
+    }
+
     pub fn request(self: &Arc<Self>, build: impl FnOnce(RpcId) -> RpcRequest) -> Result<RpcResponse, String> {
         self.ensure_connected().map_err(|e| e.message)?;
         let req = self.next_req.fetch_add(1, Ordering::Relaxed);
@@ -434,7 +448,7 @@ mod tests {
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 let c = client.clone();
-                std::thread::spawn(move || c.request(|req| RpcRequest::GhAvailable { req }).map(|_| ()))
+                std::thread::spawn(move || c.call(Call::GhAvailable {}).map(|_| ()))
             })
             .collect();
         for h in handles {
@@ -453,7 +467,7 @@ mod tests {
 
         assert!(!client.drop_generation(first), "an old generation must not close the new link");
         assert!(client.is_connected());
-        client.request(|req| RpcRequest::GhAvailable { req }).unwrap();
+        client.call(Call::GhAvailable {}).unwrap();
     }
 
     #[test]
@@ -513,7 +527,7 @@ mod tests {
         assert!(subs.record(&RpcRequest::FsWatch { dirs: vec!["/a".into()] }));
         assert!(subs.record(&RpcRequest::FsWatch { dirs: vec!["/b".into()] }));
         assert!(subs.record(&RpcRequest::GitWatch { root: None }));
-        assert!(!subs.record(&RpcRequest::IndexInvalidate));
+        assert!(!subs.record(&RpcRequest::SearchCancel));
         let replay = subs.replay();
         assert_eq!(replay.len(), 1);
         assert!(matches!(&replay[0], RpcRequest::FsWatch { dirs } if dirs == &vec!["/b".to_owned()]));

@@ -1,11 +1,14 @@
 // Plugin host (.docs/plugins.md): loads trusted ES-module plugins and gives each one a `capy` API.
 // Sections mount only while visible, and their timers stop when unmounted or the window hides.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import * as kit from "@/plugins/kit.js";
 import { getLang, t } from "@/lib/i18n.js";
 import { parsePetSpec, parseStructure, parseTileset } from "@/pets/spec.js";
 
 export const MAX_STORAGE_BYTES = 64 * 1024;
+/** Same floor as `capy_rpc::poll::MIN_EVERY`: no watch samples faster. */
+export const MIN_WATCH_MS = 1000;
 const bus = new EventTarget();
 
 /**
@@ -50,6 +53,47 @@ export function pluginMountKey(info, activeHost, statuses = {}) {
   if (!host) return "local";
   return `${host}:${statuses[host] === "connected" ? "up" : "down"}`;
 }
+
+const isArgv = (v) => Array.isArray(v) && v.length > 0 && v.every((a) => typeof a === "string");
+
+/**
+ * Validates what a section asks `capy.watch` to sample: exactly one of `exec` (argv) or
+ * `system` ("snapshot" | "ports"), an interval, and an optional `wake` command whose output
+ * lines trigger an early sample (e.g. `docker events`).
+ */
+export function watchSpec(spec) {
+  const exec = spec?.exec;
+  const system = spec?.system;
+  if (Boolean(exec) === Boolean(system)) throw new Error(t("watch: indica `exec` o `system`"));
+  if (exec && !isArgv(exec)) throw new Error(t("watch: `exec` debe ser un argv"));
+  if (system && !["snapshot", "ports"].includes(system)) throw new Error(t("watch: `system` debe ser «snapshot» o «ports»"));
+  if (spec.wake != null && !isArgv(spec.wake)) throw new Error(t("watch: `wake` debe ser un argv"));
+  const every = Math.max(MIN_WATCH_MS, Math.round(Number(spec.every) || 0));
+  return { ...(exec ? { exec } : { system }), every, ...(spec.wake ? { wake: spec.wake } : {}) };
+}
+
+/** Where a pushed sample goes: one slot per host and subscription. */
+export const pollSlot = (host, id, key) => `${host ?? ""}|${id}/${key}`;
+
+/** Routes `plugin-poll` events to the section that subscribed. */
+export function createPollRouter() {
+  const slots = new Map();
+  return {
+    on(slot, cb) {
+      slots.set(slot, cb);
+      return () => { if (slots.get(slot) === cb) slots.delete(slot); };
+    },
+    dispatch(payload) {
+      const cb = slots.get(`${payload?.host ?? ""}|${payload?.key}`);
+      if (!cb) return;
+      cb(payload.error != null ? { error: payload.error } : { value: payload.value });
+    },
+  };
+}
+
+const pollRouter = createPollRouter();
+let pollListening = null;
+const ensurePollListener = () => (pollListening ??= listen("plugin-poll", (ev) => pollRouter.dispatch(ev.payload)));
 
 /** Quotes argv for a POSIX shell so terminals can run it without interpreting anything. */
 export const shellQuote = (argv) => argv.map((a) => `'${String(a).replace(/'/g, "'\\''")}'`).join(" ");
@@ -141,7 +185,44 @@ export function createApi(info, hooks, section) {
     return () => { clearInterval(timer.handle); timers.delete(timer); };
   }
 
-  const onVisible = () => { if (!document.hidden) for (const t of timers) t.run(); };
+  const watches = new Set();
+
+  /**
+   * Subscribes to samples taken by the machine of the space (or this one, per `runsOn`), which
+   * pushes them only when they change: `cb({ value })` or `cb({ error })`. Paused while the
+   * window is hidden. Returns the unsubscribe function.
+   */
+  function watch(key, spec, cb) {
+    const clean = watchSpec(spec);
+    const host = pluginTargetHost(info, hooks.activeHost?.());
+    const w = { active: false, off: null };
+    w.start = () => {
+      if (w.active || document.hidden) return;
+      w.active = true;
+      w.off = pollRouter.on(pollSlot(host, info.id, key), cb);
+      ensurePollListener()
+        .then(() => (w.active ? invoke("plugin_watch", { id: info.id, key, spec: clean, host }) : null))
+        .catch((e) => cb({ error: String(e) }));
+    };
+    w.stop = () => {
+      if (!w.active) return;
+      w.active = false;
+      w.off?.();
+      invoke("plugin_unwatch", { id: info.id, key, host }).catch(() => {});
+    };
+    watches.add(w);
+    w.start();
+    return () => { w.stop(); watches.delete(w); };
+  }
+
+  const onVisible = () => {
+    if (document.hidden) {
+      for (const w of watches) w.stop();
+      return;
+    }
+    for (const t of timers) t.run();
+    for (const w of watches) w.start();
+  };
   document.addEventListener("visibilitychange", onVisible);
 
   const api = {
@@ -170,6 +251,7 @@ export function createApi(info, hooks, section) {
     /** Asks the user; resolves true when they accept. */
     confirm: (request) => hooks.confirm(request),
     every,
+    watch,
     storage: {
       get(key, fallback = null) {
         try { const raw = localStorage.getItem(storageKey(key)); return raw == null ? fallback : JSON.parse(raw); } catch { return fallback; }
@@ -200,6 +282,8 @@ export function createApi(info, hooks, section) {
   function dispose() {
     for (const t of timers) clearInterval(t.handle);
     timers.clear();
+    for (const w of watches) w.stop();
+    watches.clear();
     document.removeEventListener("visibilitychange", onVisible);
   }
   return { api, dispose };

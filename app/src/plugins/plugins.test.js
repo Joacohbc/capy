@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
 import { setLang } from "@/lib/i18n.js";
-import { needsModule, nonOverlapping, pluginMountKey, pluginPets, pluginSource, pluginStructures, pluginTargetHost, pluginTilesets, shellQuote } from "@/plugins/host.js";
+import { createPollRouter, MIN_WATCH_MS, needsModule, nonOverlapping, pluginMountKey, pollSlot, watchSpec, pluginPets, pluginSource, pluginStructures, pluginTargetHost, pluginTilesets, shellQuote } from "@/plugins/host.js";
 import { PS_FIELDS, PS_FORMAT, groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
 
 describe("plugin kit", () => {
@@ -15,6 +15,29 @@ describe("plugin kit", () => {
 
   it("quotes argv so a shell runs it literally", () => {
     expect(shellQuote(["docker", "logs", "a b", "it's;rm -rf /"])).toBe("'docker' 'logs' 'a b' 'it'\\''s;rm -rf /'");
+  });
+});
+
+describe("plugin watches (push)", () => {
+  it("validates specs and enforces the minimum interval", () => {
+    expect(watchSpec({ exec: ["docker", "ps"], every: 10 })).toEqual({ exec: ["docker", "ps"], every: MIN_WATCH_MS });
+    expect(watchSpec({ system: "ports", every: 5000, wake: ["docker", "events"] })).toEqual({ system: "ports", every: 5000, wake: ["docker", "events"] });
+    for (const bad of [{}, { exec: ["a"], system: "ports" }, { exec: "docker ps" }, { exec: [] }, { system: "disk" }, { exec: ["a"], wake: "x" }]) {
+      expect(() => watchSpec(bad)).toThrow();
+    }
+  });
+
+  it("routes pushed samples to the subscriber of that host and key", () => {
+    const router = createPollRouter();
+    const got = [];
+    const off = router.on(pollSlot("rbpi", "docker-monitor", "ps"), (r) => got.push(["rbpi", r]));
+    router.on(pollSlot(null, "docker-monitor", "ps"), (r) => got.push(["local", r]));
+    router.dispatch({ host: "rbpi", key: "docker-monitor/ps", value: 1 });
+    router.dispatch({ host: null, key: "docker-monitor/ps", error: "boom" });
+    router.dispatch({ host: "other", key: "docker-monitor/ps", value: 3 });
+    off();
+    router.dispatch({ host: "rbpi", key: "docker-monitor/ps", value: 4 });
+    expect(got).toEqual([["rbpi", { value: 1 }], ["local", { error: "boom" }]]);
   });
 });
 

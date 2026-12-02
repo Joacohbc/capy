@@ -196,6 +196,14 @@ impl DirWatcher {
     }
 }
 
+/// Distinct parent folders of `paths`, which is what watching open files needs.
+pub fn parent_dirs(paths: &[String]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = paths.iter().filter_map(|p| Path::new(p).parent().map(Path::to_path_buf)).collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

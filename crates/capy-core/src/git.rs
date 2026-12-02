@@ -78,7 +78,7 @@ pub fn is_relevant_change(path: &Path) -> bool {
     !in_git || matches!(name, "index" | "HEAD" | "ORIG_HEAD" | "MERGE_HEAD" | "FETCH_HEAD")
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Entry {
     pub path: String,
     /// Source path of a rename or copy.
@@ -91,7 +91,7 @@ pub struct Entry {
     pub untracked: bool,
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Status {
     pub root: String,
     pub branch: Option<String>,
@@ -223,7 +223,7 @@ fn diff_patch(root: &Path, path: &str, staged: bool) -> Result<Patch, String> {
     Ok(parse_patch(&text(run(c)?)))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Diff {
     pub original: String,
     pub modified: String,
@@ -295,6 +295,25 @@ fn with_paths(root: &Path, args: &[&str], paths: &[String]) -> Result<(), String
     let mut c = git(root);
     c.args(args).arg("--").args(paths);
     run(c).map(|_| ())
+}
+
+/// What to do with whole files from the Changes list.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FileAction {
+    Stage,
+    Unstage,
+    Discard,
+    Delete,
+}
+
+pub fn apply_files(root: &Path, paths: &[String], action: FileAction) -> Result<(), String> {
+    match action {
+        FileAction::Stage => stage(root, paths),
+        FileAction::Unstage => unstage(root, paths),
+        FileAction::Discard => discard(root, paths),
+        FileAction::Delete => delete_untracked(root, paths),
+    }
 }
 
 pub fn stage(root: &Path, paths: &[String]) -> Result<(), String> {
@@ -429,7 +448,7 @@ pub fn pull(root: &Path) -> Result<String, String> {
 // ---------------------------------------------------------------------------------------------
 // Stash
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Stash {
     pub index: u32,
     pub message: String,
@@ -511,7 +530,7 @@ pub fn stash_clear(root: &Path) -> Result<(), String> {
 
 pub const LOG_PAGE: u32 = 300;
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Commit {
     pub hash: String,
     pub short: String,
@@ -577,7 +596,7 @@ pub fn branches(root: &Path) -> Result<Vec<String>, String> {
     Ok(text(out).lines().filter(|l| !l.ends_with("/HEAD") && !l.is_empty()).map(String::from).collect())
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CommitFile {
     pub status: char,
     pub path: String,
