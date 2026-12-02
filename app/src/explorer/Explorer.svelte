@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { onSshConnected } from "@/remote/status.js";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { iconUrl } from "@/icons/icons.js";
   import { collapse, expand, flatten, parentOf, prune, relativeTo } from "@/explorer/tree.js";
@@ -96,6 +97,8 @@
     const dir = event.payload;
     if (listings.has(dir)) load(dir);
   });
+  // A space restored before its host finished connecting loads as soon as it does.
+  $effect(() => onSshConnected(remoteHost, () => untrack(() => reloadAll().then(syncWatch))));
   onDestroy(() => {
     stopWatch.then((un) => un());
     invoke("fs_watch", { dirs: [], host: remoteHost });

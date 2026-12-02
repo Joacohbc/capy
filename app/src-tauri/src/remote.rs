@@ -2,20 +2,20 @@
 //! with offline stdin-upload fallback) and stateless `capyd --workspace-stdio` RPC client pool.
 
 use std::collections::HashMap;
-use std::io::{BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use capy_core::ssh::{
-    build_ssh_command, classify_ssh_failure, control_dir, ensure_control_dir, parse_probe_output, parse_ssh_config,
-    parse_target, RemoteProbe, SshConfigHost, SshFailureKind, SshTarget, PROBE_SCRIPT,
+    build_ssh_command, classify_ssh_failure, control_dir, ensure_control_dir, needs_install, parse_probe_output,
+    parse_ssh_config, parse_target, remote_capyd_path, verify_installed, RemoteProbe, SshConfigHost, SshFailureKind,
+    SshTarget, PROBE_SCRIPT,
 };
 use capy_proto::PROTOCOL_VERSION;
-use capy_rpc::{read_msg, request_id, write_msg, RpcId, RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
+use capy_rpc::client::{ConnectError, Connection, Connector, EventSink, LinkState, RpcClient};
+use capy_rpc::{RpcId, RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
@@ -24,124 +24,93 @@ use tauri::{AppHandle, Emitter, State};
 use crate::askpass::AskpassServer;
 use crate::daemon::{daemon_binary, DaemonPool};
 
-const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const REPO: &str = "Joacohbc/capy";
+const MAX_SSH_STDERR: u64 = 64 * 1024;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-struct ActiveRpc {
-    writer: Box<dyn Write + Send>,
-    child: Child,
-}
+/// Kills the `ssh` child when the RPC connection it carries is discarded.
+struct SshChild(Child);
 
-impl Drop for ActiveRpc {
+impl Drop for SshChild {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
-pub struct WorkspaceRpcClient {
-    host: String,
+/// Opens `ssh <host> capyd --workspace-stdio` over the shared ControlMaster.
+struct SshWorkerConnector {
     target: SshTarget,
     capyd_path: String,
     askpass: Arc<AskpassServer>,
-    app: AppHandle,
-    out: Mutex<Option<ActiveRpc>>,
-    pending: Mutex<HashMap<RpcId, Sender<RpcResponse>>>,
-    search_channel: Mutex<Option<(u64, Channel<Value>)>>,
-    next_req: AtomicU64,
-    closed: AtomicBool,
 }
 
-impl WorkspaceRpcClient {
-    pub fn new(
-        host: String,
-        target: SshTarget,
-        capyd_path: String,
-        askpass: Arc<AskpassServer>,
-        app: AppHandle,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            host,
-            target,
-            capyd_path,
-            askpass,
-            app,
-            out: Mutex::new(None),
-            pending: Mutex::new(HashMap::new()),
-            search_channel: Mutex::new(None),
-            next_req: AtomicU64::new(1),
-            closed: AtomicBool::new(false),
-        })
-    }
-
-    pub fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        *lock(&self.out) = None;
-        lock(&self.pending).clear();
-        *lock(&self.search_channel) = None;
-    }
-
-    pub fn ensure_connected(self: &Arc<Self>) -> Result<(), String> {
-        if self.closed.load(Ordering::Acquire) {
-            return Err("worker remoto cerrado".into());
-        }
-        if lock(&self.out).is_some() {
-            return Ok(());
-        }
+impl Connector for SshWorkerConnector {
+    fn connect(&self) -> Result<Connection, ConnectError> {
         let ctl = control_dir();
-        ensure_control_dir(&ctl).map_err(|e| format!("no se pudo preparar el directorio SSH: {e}"))?;
+        ensure_control_dir(&ctl).map_err(|e| ConnectError::retryable(format!("no se pudo preparar el directorio SSH: {e}")))?;
         let mut cmd = build_ssh_command(
             &self.target,
             &ctl,
             &[self.capyd_path.as_str(), "--workspace-stdio"],
             Some(self.askpass.env_pair()),
         );
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = cmd.spawn().map_err(|e| format!("no se pudo abrir el worker remoto: {e}"))?;
-        let mut stdin = child.stdin.take().ok_or("worker remoto sin stdin")?;
-        let stdout = child.stdout.take().ok_or("worker remoto sin stdout")?;
-        let mut reader = BufReader::new(stdout);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| ConnectError::retryable(format!("no se pudo abrir el worker remoto: {e}")))?;
+        let stdin = child.stdin.take().ok_or_else(|| ConnectError::retryable("worker remoto sin stdin"))?;
+        let stdout = child.stdout.take().ok_or_else(|| ConnectError::retryable("worker remoto sin stdout"))?;
+        let stderr = child.stderr.take().map(|err| {
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = err.take(MAX_SSH_STDERR).read_to_string(&mut text);
+                text
+            })
+        });
+        Ok(Connection {
+            reader: Box::new(stdout),
+            writer: Box::new(stdin),
+            guard: Some(Box::new(SshChild(child))),
+            diagnose: Some(Box::new(move |e: ConnectError| {
+                let text = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+                let text = text.trim();
+                if text.is_empty() {
+                    return e;
+                }
+                match classify_ssh_failure(text) {
+                    SshFailureKind::AuthFailed => ConnectError::fatal(format!("autenticación SSH rechazada: {text}")),
+                    SshFailureKind::HostKeyFailed => ConnectError::fatal(format!("verificación de clave de host fallida: {text}")),
+                    _ => ConnectError { message: format!("error SSH: {text}"), fatal: e.fatal },
+                }
+            })),
+        })
+    }
+}
 
-        write_msg(&mut stdin, &RpcRequest::Hello { version: WORKSPACE_RPC_VERSION })
-            .map_err(|e| format!("no se pudo saludar al worker remoto: {e}"))?;
-        match read_msg::<_, RpcResponse>(&mut reader)
-            .map_err(|e| format!("el worker remoto no respondió al saludo: {e}"))?
-        {
-            RpcResponse::Welcome { .. } => {}
-            RpcResponse::Error { message, .. } => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("el worker remoto rechazó la conexión: {message}"));
-            }
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("respuesta inesperada del worker remoto: {other:?}"));
+type SearchChannel = Arc<Mutex<Option<(u64, Channel<Value>)>>>;
+
+/// Routes worker push events to the WebView: watcher changes as app events, search results to
+/// the channel of the search that is still current.
+struct TauriSink {
+    host: String,
+    app: AppHandle,
+    search: SearchChannel,
+}
+
+impl TauriSink {
+    fn to_search(&self, id: u64, event: Value) {
+        if let Some((active_id, ch)) = lock(&self.search).as_ref() {
+            if *active_id == id {
+                let _ = ch.send(event);
             }
         }
-
-        *lock(&self.out) = Some(ActiveRpc { writer: Box::new(stdin), child });
-        let me = self.clone();
-        std::thread::Builder::new()
-            .name(format!("capy-rpc-{}", self.host))
-            .spawn(move || me.read_loop(reader))
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
+}
 
-    fn read_loop(self: Arc<Self>, mut input: BufReader<std::process::ChildStdout>) {
-        while let Ok(msg) = read_msg::<_, RpcResponse>(&mut input) {
-            self.dispatch(msg);
-        }
-        *lock(&self.out) = None;
-        lock(&self.pending).clear();
-    }
-
-    fn dispatch(&self, msg: RpcResponse) {
+impl EventSink for TauriSink {
+    fn event(&self, msg: RpcResponse) {
         match msg {
             RpcResponse::FsChanged { dir } => {
                 let _ = self.app.emit("fs-changed", dir);
@@ -152,80 +121,76 @@ impl WorkspaceRpcClient {
             RpcResponse::GitChanged => {
                 let _ = self.app.emit("git-changed", ());
             }
-            RpcResponse::SearchFile { id, file } => {
-                if let Some((active_id, ch)) = lock(&self.search_channel).as_ref() {
-                    if *active_id == id {
-                        let _ = ch.send(json!({ "kind": "file", "id": id, "file": file }));
-                    }
-                }
-            }
-            RpcResponse::SearchDone { id, summary } => {
-                if let Some((active_id, ch)) = lock(&self.search_channel).as_ref() {
-                    if *active_id == id {
-                        let _ = ch.send(json!({ "kind": "done", "id": id, "summary": summary }));
-                    }
-                }
-            }
-            RpcResponse::SearchError { id, message } => {
-                if let Some((active_id, ch)) = lock(&self.search_channel).as_ref() {
-                    if *active_id == id {
-                        let _ = ch.send(json!({ "kind": "error", "id": id, "message": message }));
-                    }
-                }
-            }
-            other => {
-                if let Some(req) = request_id(&other) {
-                    if let Some(tx) = lock(&self.pending).remove(&req) {
-                        let _ = tx.send(other);
-                    }
-                }
-            }
+            RpcResponse::SearchFile { id, file } => self.to_search(id, json!({ "kind": "file", "id": id, "file": file })),
+            RpcResponse::SearchDone { id, summary } => self.to_search(id, json!({ "kind": "done", "id": id, "summary": summary })),
+            RpcResponse::SearchError { id, message } => self.to_search(id, json!({ "kind": "error", "id": id, "message": message })),
+            _ => {}
         }
     }
 
-    pub fn send(self: &Arc<Self>, msg: RpcRequest) -> Result<(), String> {
-        self.ensure_connected()?;
-        let mut out = lock(&self.out);
-        let active = out.as_mut().ok_or("worker remoto desconectado")?;
-        write_msg(&mut active.writer, &msg).map_err(|e| {
-            *out = None;
-            format!("error enviando al worker remoto: {e}")
-        })
+    fn connection(&self, state: LinkState) {
+        // `Connected`/`Reconnecting` are reported by the PTY daemon link, which shares the same
+        // ControlMaster; only a worker that gave up needs its own signal.
+        if state == LinkState::Failed {
+            let _ = self.app.emit("ssh-status", json!({ "host": self.host, "status": "error", "message": null }));
+        }
+    }
+}
+
+/// Workspace RPC worker of one SSH host. Connection handling lives in `capy_rpc::client`.
+pub struct WorkspaceRpcClient {
+    rpc: Arc<RpcClient>,
+    search: SearchChannel,
+}
+
+impl WorkspaceRpcClient {
+    pub fn new(
+        host: String,
+        target: SshTarget,
+        capyd_path: String,
+        askpass: Arc<AskpassServer>,
+        app: AppHandle,
+    ) -> Arc<Self> {
+        let search: SearchChannel = Arc::new(Mutex::new(None));
+        let rpc = RpcClient::new(
+            SshWorkerConnector { target, capyd_path, askpass },
+            TauriSink { host, app, search: search.clone() },
+        );
+        Arc::new(Self { rpc, search })
     }
 
-    pub fn request(self: &Arc<Self>, build: impl FnOnce(RpcId) -> RpcRequest) -> Result<RpcResponse, String> {
-        let req = self.next_req.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel();
-        lock(&self.pending).insert(req, tx);
-        if let Err(e) = self.send(build(req)) {
-            lock(&self.pending).remove(&req);
-            return Err(e);
-        }
-        match rx.recv_timeout(RPC_TIMEOUT) {
-            Ok(RpcResponse::Error { message, .. }) => Err(message),
-            Ok(msg) => Ok(msg),
-            Err(_) => {
-                lock(&self.pending).remove(&req);
-                Err("el servidor remoto no respondió a tiempo".into())
-            }
-        }
+    pub fn close(&self) {
+        self.rpc.close();
+        *lock(&self.search) = None;
+    }
+
+    pub fn ensure_connected(&self) -> Result<(), String> {
+        self.rpc.ensure_connected().map_err(|e| e.message)
+    }
+
+    pub fn send(&self, msg: RpcRequest) -> Result<(), String> {
+        self.rpc.send(msg)
+    }
+
+    pub fn request(&self, build: impl FnOnce(RpcId) -> RpcRequest) -> Result<RpcResponse, String> {
+        self.rpc.request(build)
     }
 
     pub fn start_search(
-        self: &Arc<Self>,
+        &self,
         id: u64,
         root: String,
         query: String,
         options: capy_core::search::Options,
         events: Channel<Value>,
     ) -> Result<(), String> {
-        *lock(&self.search_channel) = Some((id, events));
-        self.send(RpcRequest::SearchStart { id, root, query, options })
+        *lock(&self.search) = Some((id, events));
+        self.rpc.send(RpcRequest::SearchStart { id, root, query, options })
     }
 
-    pub fn cancel_search(self: &Arc<Self>) {
-        *lock(&self.search_channel) = None;
-        let _ = self.send(RpcRequest::SearchCancel);
+    pub fn cancel_search(&self) {
+        *lock(&self.search) = None;
+        let _ = self.rpc.send(RpcRequest::SearchCancel);
     }
 }
 
@@ -301,41 +266,44 @@ impl RemotePool {
             std::thread::sleep(Duration::from_millis(400));
         }
 
-        let needs_install = probe.capyd_path.is_none()
-            || probe.protocol_version != Some(PROTOCOL_VERSION)
-            || probe.workspace_rpc_version != Some(WORKSPACE_RPC_VERSION);
-
         let mut installed = false;
-        let capyd_path = if needs_install {
+        let capyd_path = if needs_install(&probe, PROTOCOL_VERSION, WORKSPACE_RPC_VERSION) {
             self.emit_progress(&canonical, "installing");
             install_remote_capyd(&target, &ctl, &probe.arch, &self.askpass)?;
             installed = true;
-            format!("{}/.local/bin/capyd", probe.home.trim_end_matches('/'))
+            let after = run_probe(&target, &ctl, &self.askpass)?;
+            verify_installed(&after, PROTOCOL_VERSION, WORKSPACE_RPC_VERSION)?;
+            after.capyd_path.unwrap_or_else(|| remote_capyd_path(&probe.home))
         } else {
-            probe.capyd_path.unwrap_or_else(|| format!("{}/.local/bin/capyd", probe.home.trim_end_matches('/')))
+            probe.capyd_path.unwrap_or_else(|| remote_capyd_path(&probe.home))
         };
 
         self.emit_progress(&canonical, "connecting");
-        daemons.register_remote(
-            canonical.clone(),
-            target.clone(),
-            capyd_path.clone(),
-            self.askpass.clone(),
-            self.app.clone(),
-        )?;
-
+        // Connect and register the workspace RPC worker BEFORE `daemons.register_remote` emits
+        // `ssh-status: connected`, so Explorer, Git and sidebar plugins never race `RemotePool::worker`.
         if let Some(prev) = lock(&self.workers).remove(&canonical) {
             prev.close();
         }
         let worker = WorkspaceRpcClient::new(
             canonical.clone(),
-            target,
-            capyd_path,
+            target.clone(),
+            capyd_path.clone(),
             self.askpass.clone(),
             self.app.clone(),
         );
         worker.ensure_connected()?;
         lock(&self.workers).insert(canonical.clone(), worker);
+
+        if let Err(e) = daemons.register_remote(
+            canonical.clone(),
+            target,
+            capyd_path,
+            self.askpass.clone(),
+            self.app.clone(),
+        ) {
+            self.disconnect(&canonical);
+            return Err(e);
+        }
 
         self.emit_progress(&canonical, "ready");
         Ok(SshConnectResult {
@@ -439,12 +407,13 @@ fn install_remote_capyd(
         }
     }
 
-    // Fallback: stream a cached `capyd-linux-<arch>` or the local `capyd` binary over SSH stdin.
+    // Fallback: stream this build's own `capyd` when the architectures match (always the right
+    // version), else a cached `capyd-linux-<arch>`, which `verify_installed` checks afterwards.
     let cached = cached_remote_binary(norm_arch);
-    let bin_path = if cached.is_file() {
-        cached
-    } else if std::env::consts::ARCH == norm_arch {
+    let bin_path = if std::env::consts::ARCH == norm_arch {
         daemon_binary()
+    } else if cached.is_file() {
+        cached
     } else {
         return Err(format!(
             "no se pudo descargar capyd para {norm_arch} en el servidor remoto (puedes dejar el binario en {} o instalarlo en ~/.local/bin/capyd)",
@@ -454,9 +423,9 @@ fn install_remote_capyd(
     let bytes = std::fs::read(&bin_path)
         .map_err(|e| format!("no se pudo leer el binario local capyd ({}): {e}", bin_path.display()))?;
 
-    // Single-quoted for OpenSSH's remote shell invocation so stdin carries the raw binary payload.
-    let upload_cmd = "sh -c 'set -eu; mkdir -p \"$HOME/.local/bin\"; TMP=\"$HOME/.local/bin/.capyd.tmp.$$\"; cat > \"$TMP\"; chmod 755 \"$TMP\"; mv -f \"$TMP\" \"$HOME/.local/bin/capyd\"'";
-    let mut cmd = build_ssh_command(target, ctl, &[upload_cmd], Some(askpass.env_pair()));
+    // stdin carries the raw binary, so the script goes as an argument (quoted by `build_ssh_command`).
+    let upload_script = "set -eu; mkdir -p \"$HOME/.local/bin\"; TMP=\"$HOME/.local/bin/.capyd.tmp.$$\"; cat > \"$TMP\"; chmod 755 \"$TMP\"; mv -f \"$TMP\" \"$HOME/.local/bin/capyd\"";
+    let mut cmd = build_ssh_command(target, ctl, &["sh", "-c", upload_script], Some(askpass.env_pair()));
     cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("no se pudo iniciar la subida de capyd por SSH: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {

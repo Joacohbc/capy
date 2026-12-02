@@ -591,4 +591,7 @@ export default {
   "El espacio actual es local": "Current space is local",
   "Reconectado a {host}": "Reconnected to {host}",
   "Desconectado de {host}": "Disconnected from {host}",
+  "local": "local",
+  "Datos de {host}": "Data from {host}",
+  "Datos de este equipo": "Data from this machine",
 };

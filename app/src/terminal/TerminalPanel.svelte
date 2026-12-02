@@ -6,6 +6,7 @@
 <script>
   import { onMount, untrack } from "svelte";
   import { invoke, Channel } from "@tauri-apps/api/core";
+  import { onSshConnected } from "@/remote/status.js";
   import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { TerminalRenderer } from "@/terminal/renderer.js";
   import { decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE } from "@/terminal/frame.js";
@@ -423,8 +424,16 @@
       renderer.setPalette(palette());
       connect();
     });
+    // Restored before its SSH host finished connecting: attach once it does.
+    const stopSsh = onSshConnected(remoteHost, () => {
+      if (id !== null || disposed) return;
+      errorText = "";
+      status = "connecting";
+      connect();
+    });
     return () => {
       disposed = true;
+      stopSsh();
       observer.disconnect();
       clearTimeout(pullTimer);
       clearTimeout(resizeTimer);

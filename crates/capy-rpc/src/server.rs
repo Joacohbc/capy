@@ -22,7 +22,7 @@ use crate::{read_msg, write_msg, RpcRequest, RpcResponse, MAX_BINARY_BYTES, MAX_
 
 const PR_STATES: [&str; 4] = ["open", "closed", "merged", "all"];
 const PR_FIELDS: &str = "number,title,author,state,isDraft,headRefName,updatedAt,url";
-const EXEC_TIMEOUT: Duration = Duration::from_secs(60);
+const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_EXEC_OUTPUT: usize = 4 * 1024 * 1024;
 const PROMPT_ROOT: &str = "/tmp/capy-prompts";
 const MAX_PROMPT_EXPORTS: usize = 20;
@@ -567,15 +567,32 @@ fn resolve_program(name: &str) -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
+/// Plugin command that dies with the thread waiting on it. Without this, a worker that exits
+/// (window closed, link dropped, reconnect) orphans every in-flight command to PID 1, and slow
+/// ones such as `docker ps` pile up on the server poll after poll.
+fn exec_command(program: &Path, args: &[String]) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    capy_core::env::scrub_agent_markers(&mut cmd);
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    cmd
+}
+
 fn run_exec(argv: &[String], cwd: Option<&str>) -> Result<RemoteExecResult, String> {
     let program = argv.first().ok_or("argv vacío")?;
     let resolved = resolve_program(program).ok_or_else(|| format!("no se encontró «{program}»"))?;
-    let mut cmd = Command::new(&resolved);
-    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut cmd = exec_command(&resolved, &argv[1..]);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    capy_core::env::scrub_agent_markers(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let mut out = child.stdout.take().ok_or("sin stdout")?;
     let mut err = child.stderr.take().ok_or("sin stderr")?;
@@ -686,6 +703,22 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "external");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exec_children_die_with_their_worker() {
+        let pid = std::thread::spawn(|| {
+            let child = exec_command(Path::new("sleep"), &["30".to_owned()]).spawn().unwrap();
+            child.id() as i32
+        })
+        .join()
+        .unwrap();
+        let start = Instant::now();
+        // Reap if it is our zombie; `kill(pid, 0)` fails once it is gone.
+        while unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == 0 && unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(start.elapsed() < Duration::from_secs(5), "exec child outlived the thread that spawned it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

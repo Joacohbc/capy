@@ -5,6 +5,7 @@
 //! Kept separate from `capy-proto` so evolving workspace features never bumps `PROTOCOL_VERSION`
 //! or restarts the persistent PTY daemon `capyd`.
 
+pub mod client;
 pub mod server;
 
 use std::io::{self, Read, Write};
@@ -16,7 +17,10 @@ use capy_core::search::{FileMatches, Options as SearchOptions, Summary as Search
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const WORKSPACE_RPC_VERSION: u32 = 2;
+/// Bump on any wire change, and also when the worker's behavior must reach servers that already
+/// have a `capyd` installed: the probe reinstalls only on a version mismatch.
+/// v3: plugin `exec` children die with the worker (`PR_SET_PDEATHSIG`).
+pub const WORKSPACE_RPC_VERSION: u32 = 3;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;

@@ -18,7 +18,7 @@
   import Sidebar from "@/layout/Sidebar.svelte";
   import NavSidebar from "@/layout/NavSidebar.svelte";
   import PluginSection from "@/plugins/PluginSection.svelte";
-  import { loadPlugins, pluginPets, pluginSections, pluginStructures, pluginTilesets } from "@/plugins/host.js";
+  import { loadPlugins, pluginMountKey, pluginPets, pluginSections, pluginSource, pluginStructures, pluginTilesets } from "@/plugins/host.js";
   import PetLayer from "@/pets/PetLayer.svelte";
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
@@ -48,6 +48,7 @@
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import AskpassModal from "@/remote/AskpassModal.svelte";
   import { recordRecentRemote, sessionKey } from "@/remote/remote.js";
+  import { onSshStatus } from "@/remote/status.js";
   import { getLang, resolveLang, t, tn } from "@/lib/i18n.js";
 
   const SAVE_DEBOUNCE_MS = 400;
@@ -743,9 +744,15 @@
     }
     return headerHandles.get(key);
   }
+  const hasRemoteSpaces = $derived(Boolean(ws?.spaces.some((s) => s.host)));
   const navSections = $derived([
     { key: "agents", title: t("Agentes"), badge: `(${agentEntries.length})` },
-    ...pluginSections(loadedPlugins).map((s) => ({ ...s, badge: pluginHeaders[s.key]?.badge ?? "", actions: pluginHeaders[s.key]?.actions ?? [] })),
+    ...pluginSections(loadedPlugins).map((s) => ({
+      ...s,
+      badge: pluginHeaders[s.key]?.badge ?? "",
+      actions: pluginHeaders[s.key]?.actions ?? [],
+      source: pluginSource(s.plugin, space?.host, hasRemoteSpaces),
+    })),
   ]);
   function patchNavSection(key, patch) {
     const sections = ui.nav.sections ?? {};
@@ -1177,10 +1184,9 @@
     const stopAskpass = await listen("ssh-askpass", (ev) => {
       askpassRequest = ev.payload;
     });
-    const stopSshStatus = await listen("ssh-status", (ev) => {
-      if (ev.payload?.host) {
-        sshStatuses = { ...sshStatuses, [ev.payload.host]: ev.payload.status };
-      }
+    const stopSshStatus = onSshStatus((host, status) => {
+      sshStatuses = { ...sshStatuses, [host]: status };
+      if (status === "connected" && latestWs && W.activeSpace(latestWs)?.host === host) refreshGit(0);
     });
     stopSshEvents = () => { stopAskpass(); stopSshStatus(); };
     // Auto-connect any saved SSH spaces in the background so their terminals and explorers attach.
@@ -1266,7 +1272,9 @@
           {#if section.key === "agents"}
             {#if mode !== "compact"}<AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
           {:else}
-            <PluginSection {section} visible={ui.nav.open} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
+            {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
+              <PluginSection {section} visible={ui.nav.open} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
+            {/key}
           {/if}
         {/snippet}
       </NavSidebar>

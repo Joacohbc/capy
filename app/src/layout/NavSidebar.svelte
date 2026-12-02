@@ -243,6 +243,7 @@
         <div class="block-head">
           <button class="toggle" onclick={() => onSectionChange(section.key, { open: !open })}>
             <span class="block-title">{section.title}</span>
+            {#if section.source}<span class="block-source" class:remote={section.source.remote} title={section.source.remote ? t("Datos de {host}", { host: section.source.host }) : t("Datos de este equipo")}>{section.source.host ?? t("local")}</span>{/if}
             {#if section.badge}<span class="block-badge">{section.badge}</span>{/if}
             <span class="chevron" class:open><Icon name="chevronRight" size={11} /></span>
           </button>
@@ -365,4 +366,6 @@
   .ssh-dot.reconnecting { background: var(--warning); }
   .ssh-dot.auth_error, .ssh-dot.error { background: var(--danger); }
   .ssh-host { color: var(--accent); margin-right: 4px; font-weight: 600; }
+  .block-source { font-family: var(--font-mono); font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: var(--radius-chip); background: var(--bg-app); color: var(--fg-faint); border: 1px solid var(--line); white-space: nowrap; }
+  .block-source.remote { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 </style>

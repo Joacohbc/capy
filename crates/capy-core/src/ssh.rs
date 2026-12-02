@@ -212,6 +212,43 @@ pub fn ssh_base_args(target: &SshTarget, control_dir: &Path) -> Vec<String> {
     args
 }
 
+/// Quotes one remote argument for the login shell. OpenSSH joins remote arguments with spaces
+/// and hands the string to the remote shell, so a path such as `/home/a b/.local/bin/capyd`
+/// would otherwise split. Plain words are left as they are to keep `ps` output readable.
+pub fn quote_remote_arg(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-'));
+    if plain {
+        return arg.to_owned();
+    }
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
+/// Remote install location of `capyd` for a probed `$HOME`.
+pub fn remote_capyd_path(home: &str) -> String {
+    format!("{}/.local/bin/capyd", home.trim_end_matches('/'))
+}
+
+/// Whether the remote `capyd` is missing or speaks another protocol than this build.
+pub fn needs_install(probe: &RemoteProbe, protocol: u32, workspace_rpc: u32) -> bool {
+    probe.capyd_path.is_none() || probe.protocol_version != Some(protocol) || probe.workspace_rpc_version != Some(workspace_rpc)
+}
+
+/// Checks a probe taken right after installing: a stale cached binary would otherwise be
+/// "installed" on every connect and then rejected by the handshake.
+pub fn verify_installed(probe: &RemoteProbe, protocol: u32, workspace_rpc: u32) -> Result<(), String> {
+    if !needs_install(probe, protocol, workspace_rpc) {
+        return Ok(());
+    }
+    let shown = |v: Option<u32>| v.map_or_else(|| "?".to_owned(), |v| v.to_string());
+    Err(format!(
+        "el capyd instalado no coincide con esta versión de capy (protocolo {}/{protocol}, workspace {}/{workspace_rpc}); \
+         borra el binario en caché de ~/.cache/capy/remote-bin o recompílalo",
+        shown(probe.protocol_version),
+        shown(probe.workspace_rpc_version),
+    ))
+}
+
 /// Builds an `ssh` `Command` using `argv` only, scrubbing inherited agent markers and wiring
 /// `capy --askpass` when provided.
 pub fn build_ssh_command(
@@ -224,7 +261,7 @@ pub fn build_ssh_command(
     scrub_agent_markers(&mut cmd);
     cmd.args(ssh_base_args(target, control_dir));
     for arg in remote_cmd {
-        cmd.arg(arg);
+        cmd.arg(quote_remote_arg(arg));
     }
     if let Some((exe, token)) = askpass {
         cmd.env("SSH_ASKPASS", exe);
@@ -555,6 +592,40 @@ mod tests {
         assert_eq!(classify_ssh_failure("Permission denied (publickey,password)."), SshFailureKind::AuthFailed);
         assert_eq!(classify_ssh_failure("Host key verification failed."), SshFailureKind::HostKeyFailed);
         assert_eq!(classify_ssh_failure("ssh: connect to host x port 22: Connection timed out"), SshFailureKind::Unreachable);
+    }
+
+    #[test]
+    fn remote_args_survive_openssh_space_joining() {
+        let args = ["printf", "%s|", "/home/a b/.local/bin/capyd", "it's", "--stdio", ""];
+        // What OpenSSH does on the server: join with spaces and run through the login shell.
+        let joined = args.iter().map(|a| quote_remote_arg(a)).collect::<Vec<_>>().join(" ");
+        let out = Command::new("sh").arg("-c").arg(&joined).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "/home/a b/.local/bin/capyd|it's|--stdio||");
+        assert_eq!(quote_remote_arg("--workspace-stdio"), "--workspace-stdio");
+        assert_eq!(quote_remote_arg("/home/u/.local/bin/capyd"), "/home/u/.local/bin/capyd");
+    }
+
+    fn probe_with(proto: Option<u32>, wrpc: Option<u32>) -> RemoteProbe {
+        RemoteProbe {
+            os: "Linux".into(),
+            arch: "aarch64".into(),
+            home: "/home/pi/".into(),
+            capyd_path: Some("/home/pi/.local/bin/capyd".into()),
+            protocol_version: proto,
+            workspace_rpc_version: wrpc,
+        }
+    }
+
+    #[test]
+    fn install_is_verified_against_this_build() {
+        assert!(!needs_install(&probe_with(Some(4), Some(2)), 4, 2));
+        assert!(needs_install(&probe_with(Some(4), Some(1)), 4, 2));
+        assert!(needs_install(&RemoteProbe { capyd_path: None, ..probe_with(Some(4), Some(2)) }, 4, 2));
+
+        assert!(verify_installed(&probe_with(Some(4), Some(2)), 4, 2).is_ok());
+        let stale = verify_installed(&probe_with(Some(4), Some(1)), 4, 2).unwrap_err();
+        assert!(stale.contains("workspace 1/2"), "{stale}");
+        assert_eq!(remote_capyd_path("/home/pi/"), "/home/pi/.local/bin/capyd");
     }
 
     #[test]
