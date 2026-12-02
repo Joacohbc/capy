@@ -19,7 +19,7 @@ SPECIES = {
     "tero": dict(name={"es": "Tero", "en": "Southern lapwing"}, diet=["bug", "seed"], speed=30, flies=True, swims=False,
                  body=(27, 21), legs=26, head=17, view=(-64, -120, 128, 126), legs_kind="thin",
                  back="#A89A8C", far="#8C7F72", belly="#FFF8EE", wing="#958878", patch="#7E8E68", head_fill="#BDB3A8",
-                 mask="#3a3943", beak="#E2504C", tip=INK, foot="#E98A93", eye_ring="#E2504C", crest=True, cheek=None),
+                 mask="#3a3943", beak="#EC7468", tip=INK, foot="#E98A93", eye_ring="#EC7468", crest=True, cheek=PINK),
     "duck": dict(name={"es": "Patito", "en": "Duckling"}, diet=["plant", "seed", "bug"], speed=22, flies=False, swims=True,
                  body=(29, 23), legs=11, head=18, view=(-62, -104, 124, 110), legs_kind="webbed",
                  back="#FFD86B", far="#EDB84B", belly="#FFEBAD", wing="#F6C651", patch=None, head_fill="#FFD86B",
@@ -39,8 +39,11 @@ def eyes_svg(sp, kind):
     out = []
     for x, y in getattr(sp, "eyes_at", None) or ((-1, -2), (r * 0.62, -2)):
         if kind == "open":
-            ring = f'<circle cx="{x}" cy="{y}" r="4.3" fill="{sp.eye_ring}"/>' if sp.eye_ring else ""
-            out.append(f'<g class="blink">{ring}<circle cx="{x}" cy="{y}" r="{2.6 if sp.eye_ring else 3.6}" fill="{INK}"/></g>')
+            # A thin ring round a big pupil with a highlight: a thick red ring read as a red iris, and
+            # the tero looked fierce.
+            ring = f'<circle cx="{x}" cy="{y}" r="4.6" fill="{sp.eye_ring}"/>' if sp.eye_ring else ""
+            shine = f'<circle cx="{x + 1.2}" cy="{y - 1.3}" r="1.1" fill="#fff"/>' if sp.eye_ring else ""
+            out.append(f'<g class="blink">{ring}<circle cx="{x}" cy="{y}" r="{3.7 if sp.eye_ring else 3.6}" fill="{INK}"/>{shine}</g>')
         elif kind == "down":
             out.append(f'<circle cx="{x + 0.5}" cy="{y + 2}" r="3.6" fill="{INK}"/>')
         elif kind == "wide":
@@ -69,13 +72,13 @@ def head_svg(sp, look, g):
                 f'<ellipse cx="{r * 0.6:.1f}" cy="{r * 0.95:.1f}" rx="{r * 0.6:.1f}" ry="{r * 0.42:.1f}" fill="{sp.mask}"/>'
                 f'<ellipse cx="{-r * 0.55:.1f}" cy="{r * 0.35:.1f}" rx="{r * 0.4:.1f}" ry="{r * 0.3:.1f}" fill="#fff" opacity=".85"/></g>')
     (c1, _), (c2, _) = getattr(sp, "eyes_at", None) or ((-r * 0.45 + 4, 0), (r * 0.78 - 5, 0))
-    cheeks = (f'<ellipse cx="{c1 - 4:.1f}" cy="{r * 0.35:.1f}" rx="4.6" ry="3" fill="{sp.cheek}"/><ellipse cx="{c2 + 5:.1f}" cy="{r * 0.35:.1f}" rx="3.6" ry="2.6" fill="{sp.cheek}"/>') if sp.cheek else ""
+    cheeks = (f'<ellipse cx="{c1 - 4:.1f}" cy="{r * 0.35:.1f}" rx="4.6" ry="3" fill="{sp.cheek}"/>' + ("" if sp.crest else f'<ellipse cx="{c2 + 5:.1f}" cy="{r * 0.35:.1f}" rx="3.6" ry="2.6" fill="{sp.cheek}"/>')) if sp.cheek else ""
     bx = r * 0.78
     if sp.legs_kind == "webbed":
         upper = f'<path d="M{bx - 6:.1f} -1 C{bx + 4:.1f} -4, {bx + 15:.1f} -1, {bx + 13:.1f} 4 C{bx + 6:.1f} 6, {bx - 2:.1f} 6, {bx - 6:.1f} 4 Z" fill="{sp.beak}"/>'
         lower = f'<path d="M{bx - 5:.1f} 4 C{bx + 2:.1f} 5.5, {bx + 9:.1f} 6, {bx + 11:.1f} 5 C{bx + 6:.1f} 9.5, {bx - 1:.1f} 9.5, {bx - 5:.1f} 7 Z" fill="#E9852E"/>'
     else:
-        length = 14 if sp.crest else 9
+        length = 11 if sp.crest else 9
         upper = f'<path d="M{bx - 4:.1f} -2 L{bx + length:.1f} 2.5 L{bx - 4:.1f} 5 Z" fill="{sp.beak}" stroke="{sp.beak}" stroke-width="2" stroke-linejoin="round"/>'
         if sp.tip:
             upper += f'<path d="M{bx + length - 6:.1f} 0.6 L{bx + length:.1f} 2.5 L{bx + length - 6:.1f} 4 Z" fill="{sp.tip}" stroke="{sp.tip}" stroke-width="2" stroke-linejoin="round"/>'

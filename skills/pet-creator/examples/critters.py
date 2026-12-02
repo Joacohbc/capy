@@ -37,7 +37,7 @@ def eye_dots(spots, kind, r=3.8, line=INK):
 # --- Frog ------------------------------------------------------------------------------------------
 
 FROG_PARTS = {"rig": "rig", "leg-bf": "part", "leg-ff": "part", "body": "part", "leg-bn": "part", "leg-fn": "part",
-              "head": "part", "eyes": "offset", "mouth": ("scale", (8, 8)), "tongue": ("scale", (16, 8)), "throat": ("scale", (6, 14))}
+              "head": "part", "eyes": "offset", "mouth": ("scale", (3, 8)), "tongue": ("scale", (16, 8)), "throat": ("scale", (6, 14))}
 
 
 def frog_draw(sp, first, look):
@@ -52,13 +52,13 @@ def frog_draw(sp, first, look):
         return f'<rect x="-3.5" y="-10" width="7" height="32" rx="3.5" fill="{fill}"/><ellipse cx="3" cy="21" rx="6.5" ry="3.2" fill="{fill}"/>'
     eyes = look.get("eyes", "open")
     mouth_open = look.get("mouth") == "open"
-    mouth = (f'<path d="M-4 6 C2 18, 16 18, 22 6 Z" fill="#8a3b44"/><path d="M2 12 C6 15, 12 15, 16 12 C12 10, 6 10, 2 12 Z" fill="{PINK}"/>' if mouth_open else
-             f'<path d="M-6 6 C0 12, 14 12, 22 5" fill="none" stroke="{INK}" stroke-width="2.4" stroke-linecap="round"/>')
+    mouth = (f'<path d="M-8 6 C-2 18, 12 18, 16 6 Z" fill="#8a3b44"/><path d="M-2 12 C2 15, 8 15, 12 12 C8 10, 2 10, -2 12 Z" fill="{PINK}"/>' if mouth_open else
+             f'<path d="M-10 6 C-4 12, 8 12, 14 5" fill="none" stroke="{INK}" stroke-width="2.4" stroke-linecap="round"/>')
     head = (f'<circle cx="-9" cy="-13" r="10" fill="{sp.far}"/><circle cx="12" cy="-13" r="10" fill="{sp.skin}"/>'
             f'<ellipse cx="2" cy="0" rx="26" ry="17" fill="{sp.skin}"/><circle cx="-9" cy="-12" r="9" fill="{sp.skin}"/>'
             f'<ellipse cx="2" cy="9" rx="20" ry="8" fill="{sp.belly}" opacity=".55"/>'
             f'<ellipse cx="-15" cy="3" rx="5" ry="3.2" fill="{PINK}"/><ellipse cx="20" cy="3" rx="4.4" ry="3" fill="{PINK}"/>'
-            f'<circle cx="8" cy="-2" r="1.1" fill="{INK}"/><circle cx="13" cy="-2" r="1.1" fill="{INK}"/>'
+            f'<circle cx="-1" cy="-1" r="1.1" fill="{INK}"/><circle cx="4" cy="-1" r="1.1" fill="{INK}"/>'
             + g("tongue", f'<path d="M16 7 L44 7" stroke="{PINK}" stroke-width="4" stroke-linecap="round"/><circle cx="45" cy="7" r="4" fill="{PINK}"/>')
             + g("mouth", mouth) + g("eyes", eye_dots(((-9, -14), (12, -14)), eyes, 4)))
     body = (f'<ellipse cx="0" cy="0" rx="24" ry="19" fill="{sp.skin}"/><g clip-path="url(#clip-body)"><ellipse cx="10" cy="10" rx="18" ry="14" fill="{sp.belly}"/></g>'

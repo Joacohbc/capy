@@ -84,7 +84,7 @@ def mouth_svg(sp, kind):
     return w
 
 
-# Where the mouth sits on each muzzle (head coordinates); the "mouth" part scales about (14, 10).
+# Where the mouth sits on each muzzle (head coordinates); the "mouth" part scales about it.
 MOUTH_AT = {"cat": (14, 10), "snout": (24, 12), "dog": (25, 12), "fox": (26, 13), "rabbit": (16, 12), "capybara": (32, 14)}
 
 
@@ -208,7 +208,9 @@ def body_svg(sp):
 def make(key):
     """The species namespace rig.svg() needs: PARTS, VIEW, draw(first, look), plus its drawing data."""
     sp = SimpleNamespace(**{**SPECIES[key], "key": key})
-    sp.PARTS, sp.VIEW = PARTS, sp.view
+    # The mouth opens and closes about its own centre: about the cat's, a mouth further forward
+    # (dog, fox, capybara) slid back under the eye while it shrank.
+    sp.PARTS, sp.VIEW = PARTS | {"mouth": ("scale", MOUTH_AT[sp.muzzle])}, sp.view
 
     def draw(first, look):
         def g(part, inner):
