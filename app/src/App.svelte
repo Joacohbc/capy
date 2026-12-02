@@ -45,6 +45,9 @@
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
+  import SshConnectModal from "@/remote/SshConnectModal.svelte";
+  import AskpassModal from "@/remote/AskpassModal.svelte";
+  import { recordRecentRemote, sessionKey } from "@/remote/remote.js";
   import { getLang, resolveLang, t, tn } from "@/lib/i18n.js";
 
   const SAVE_DEBOUNCE_MS = 400;
@@ -96,6 +99,11 @@
   let editorRefs = {};
   let confirmDialog = $state(null);
   let webLauncher = $state(null);
+  let sshConnectOpen = $state(false);
+  let askpassRequest = $state(null);
+  let recentRemotes = $state([]);
+  let sshStatuses = $state({});
+  let stopSshEvents;
   // CodeMirror is loaded on first use so startup only pays for the terminal UI.
   let editorModule = null;
   const loadEditor = () => (editorModule ??= import("@/editor/EditorPanel.svelte"));
@@ -132,8 +140,8 @@
   }
 
   const setTab = (fn) => setWs(W.updateTab(latestWs, fn));
-  const killPanels = (tree) => {
-    for (const p of panels(tree)) if (p.kind === "terminal" && p.state.sessionId != null) invoke("term_kill", { id: p.state.sessionId });
+  const killPanels = (tree, host = null) => {
+    for (const p of panels(tree)) if (p.kind === "terminal" && p.state.sessionId != null) invoke("term_kill", { host, id: p.state.sessionId });
   };
 
   function patchPanelState(panelId, patch) {
@@ -158,7 +166,7 @@
     const p = findPanel(tab.tree, tab.focus);
     if (p?.kind !== "terminal") return space.cwd;
     if (p.state.sessionId == null) return p.state.cwd ?? space.cwd;
-    return (await invoke("term_cwd", { id: p.state.sessionId }).catch(() => null)) ?? p.state.cwd ?? space.cwd;
+    return (await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null)) ?? p.state.cwd ?? space.cwd;
   }
 
   async function openTerminal(cwd) {
@@ -259,8 +267,8 @@
   }
 
   /** Where a daemon session lives in the workspace, if any panel shows it. */
-  function locateSession(sessionId) {
-    return allPanels().find(({ panel: p }) => p.kind === "terminal" && p.state.sessionId === sessionId) ?? null;
+  function locateSession(host, sessionId) {
+    return allPanels().find(({ space: s, panel: p }) => (s.host ?? null) === (host ?? null) && p.kind === "terminal" && p.state.sessionId === sessionId) ?? null;
   }
 
   /** Icon of a tab in the switcher: its focused panel's agent, file type or kind. */
@@ -298,33 +306,35 @@
 
   /** Pastes a note's prompt into an agent terminal (the active tab's first, else any), after asking. */
   function sendToAgent(markdown) {
-    const candidates = allPanels().filter(({ panel: p }) => agentOfPanel(p));
+    const candidates = allPanels().filter(({ space: s, panel: p }) => agentOfPanel(p, s.host ?? null));
     if (!candidates.length) return (notice = t("No hay ninguna terminal con un agente"));
     const target = candidates.find(({ tab: t }) => t.id === tab.id) ?? candidates.find(({ space: s }) => s.id === space.id) ?? candidates[0];
-    const agent = agentOfPanel(target.panel).agent;
+    const agent = agentOfPanel(target.panel, target.space.host ?? null).agent;
     askConfirm({
       message: t("¿Enviar el prompt a {agent}?", { agent }),
       detail: t("Se pega en su terminal sin pulsar Enter; revísalo y envíalo desde ahí."),
       action: t("Pegar en el agente"),
-      run: () => invoke("term_input", { id: target.panel.state.sessionId, data: `\x1b[200~${markdown}\x1b[201~` }).catch((e) => (notice = String(e))),
+      run: () => invoke("term_input", { host: target.space.host ?? null, id: target.panel.state.sessionId, data: `\x1b[200~${markdown}\x1b[201~` }).catch((e) => (notice = String(e))),
     });
   }
 
-  function agentOfPanel(p) {
-    const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[p.state.sessionId] : null;
+  function agentOfPanel(p, host = space?.host ?? null) {
+    const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)] : null;
     return a && a.agent ? a : null;
   }
 
   function onAgentEvent(event) {
+    const host = event.host ?? null;
+    const key = sessionKey(host, event.id);
     const next = normalizeState(event.state);
-    const prev = agentStates[event.id]?.state ?? "idle";
-    agentStates = { ...agentStates, [event.id]: { agent: event.agent, state: next } };
-    const where = latestWs && locateSession(event.id);
+    const prev = agentStates[key]?.state ?? "idle";
+    agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
+    const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
     const visible = !!where && where.tab.id === activeTab?.id && (!activeTab.zoom || activeTab.focus === where.panel.id);
     const now = Date.now();
-    if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[event.id] ?? 0, now })) return;
-    lastNotified[event.id] = now;
+    if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[key] ?? 0, now })) return;
+    lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
     invoke("notify_desktop", { title: next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent }), body: place });
   }
@@ -346,8 +356,8 @@
     if (!ws) return [];
     const out = [];
     for (const { space: s, tab: t, panel: p } of allPanels()) {
-      const a = agentOfPanel(p);
-      if (a) out.push({ sessionId: p.state.sessionId, panelId: p.id, tabId: t.id, spaceId: s.id, agent: a.agent, state: a.state, space: s.name, label: labelFor(t), cwd: p.state.cwd ?? "" });
+      const a = agentOfPanel(p, s.host ?? null);
+      if (a) out.push({ key: sessionKey(s.host ?? null, p.state.sessionId), sessionId: p.state.sessionId, host: s.host ?? null, panelId: p.id, tabId: t.id, spaceId: s.id, agent: a.agent, state: a.state, space: s.name, label: labelFor(t), cwd: p.state.cwd ?? "" });
     }
     return out;
   });
@@ -493,7 +503,7 @@
       });
       return;
     }
-    killPanels(p);
+    killPanels(p, space.host ?? null);
     forgetEditor(p);
     setWs(W.closePanel(ws, panelId).ws);
   }
@@ -506,7 +516,7 @@
       confirmDiscard(dirty, () => closeTab(tabId, true));
       return;
     }
-    killPanels(tb.tree);
+    killPanels(tb.tree, space.host ?? null);
     panels(tb.tree).forEach(forgetEditor);
     setWs(W.closeTab(ws, tabId));
   }
@@ -548,8 +558,12 @@
         run: () => closeSpace(spaceId, true),
       });
     }
-    target.tabs.forEach((t) => { killPanels(t.tree); panels(t.tree).forEach(forgetEditor); });
-    setWs(W.removeSpace(latestWs, spaceId, home));
+    target.tabs.forEach((t) => { killPanels(t.tree, target.host ?? null); panels(t.tree).forEach(forgetEditor); });
+    const nextWs = W.removeSpace(latestWs, spaceId, home);
+    setWs(nextWs);
+    if (target.host && !nextWs.spaces.some((s) => s.host === target.host)) {
+      invoke("ssh_disconnect", { host: target.host }).catch(() => {});
+    }
   }
 
   function savePaletteState(next) {
@@ -978,6 +992,25 @@
     commands.register("tab.mruPrevious", t("Pestaña: anterior reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, -1)); });
     for (let n = 1; n <= 9; n++) commands.register(`tab.goto.${n}`, t("Pestaña: ir a {n}", { n }), () => setWs(W.gotoTab(ws, n)));
     commands.register("space.new", t("Espacio: nuevo desde carpeta…"), createSpace);
+    commands.register("space.connectSsh", t("Espacio: conectar por SSH…"), () => (sshConnectOpen = true));
+    commands.register("ssh.reconnect", t("SSH: reconectar espacio actual"), async () => {
+      if (!space?.host) return (notice = t("El espacio actual es local"));
+      sshStatuses = { ...sshStatuses, [space.host]: "reconnecting" };
+      try {
+        await invoke("ssh_reconnect", { host: space.host });
+        sshStatuses = { ...sshStatuses, [space.host]: "connected" };
+        notice = t("Reconectado a {host}", { host: space.host });
+      } catch (e) {
+        sshStatuses = { ...sshStatuses, [space.host]: "error" };
+        notice = String(e);
+      }
+    });
+    commands.register("ssh.disconnect", t("SSH: desconectar host actual"), () => {
+      if (!space?.host) return (notice = t("El espacio actual es local"));
+      invoke("ssh_disconnect", { host: space.host });
+      sshStatuses = { ...sshStatuses, [space.host]: "error" };
+      notice = t("Desconectado de {host}", { host: space.host });
+    });
     commands.register("space.changeFolder", t("Espacio: cambiar carpeta…"), () => changeSpaceFolder(space.id));
     commands.register("space.close", t("Espacio: cerrar"), () => closeSpace(space.id));
     commands.register("space.icon", t("Espacio: elegir ícono…"), () => pickSpaceIcon(space.id));
@@ -986,7 +1019,7 @@
     commands.register("terminal.togglePassthrough", t("Terminal: passthrough de teclas"), () => (passthrough = !passthrough));
     commands.register("terminal.clearRecovery", t("Terminal: limpiar historial guardado"), async () => {
       try {
-        const count = await invoke("term_clear_recovery");
+        const count = await invoke("term_clear_recovery", { host: space?.host ?? null });
         notice = count
           ? tn(count, "Se limpió 1 archivo de historial guardado", "Se limpiaron {n} archivos de historial guardado")
           : t("No había historial guardado para limpiar");
@@ -1060,9 +1093,13 @@
     return cwd.split("/").filter(Boolean).pop() ?? "~";
   }
 
-  const openPaths = $derived(ws ? [...new Set(allPanels().filter(({ panel: p }) => isFileKind(p.kind)).map(({ panel: p }) => p.state.path).filter(Boolean))].sort().join("\n") : "");
+  const openPaths = $derived(
+    ws && space
+      ? [...new Set(space.tabs.flatMap((t) => panels(t.tree)).filter((p) => isFileKind(p.kind)).map((p) => p.state.path).filter(Boolean))].sort().join("\n")
+      : "",
+  );
   $effect(() => {
-    invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [] });
+    invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [], host: space?.host ?? null });
   });
 
   const spaceCwd = $derived(space?.cwd ?? null);
@@ -1125,9 +1162,36 @@
     loadAgents();
     invoke("term_list").then((sessions) => {
       const states = {};
-      for (const s of sessions) if (s.agent) states[s.id] = { agent: s.agent, state: normalizeState(s.agent_state) };
+      for (const s of sessions) if (s.agent) states[sessionKey(null, s.id)] = { agent: s.agent, state: normalizeState(s.agent_state) };
       agentStates = { ...states, ...agentStates };
     }).catch(() => {});
+    invoke("state_load", { name: "remotes" }).then((text) => {
+      if (text) {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) recentRemotes = parsed;
+      }
+    }).catch(() => {});
+    const stopAskpass = await listen("ssh-askpass", (ev) => {
+      askpassRequest = ev.payload;
+    });
+    const stopSshStatus = await listen("ssh-status", (ev) => {
+      if (ev.payload?.host) {
+        sshStatuses = { ...sshStatuses, [ev.payload.host]: ev.payload.status };
+      }
+    });
+    stopSshEvents = () => { stopAskpass(); stopSshStatus(); };
+    // Auto-connect any saved SSH spaces in the background so their terminals and explorers attach.
+    const savedHosts = [...new Set(initial.spaces.map((s) => s.host).filter(Boolean))];
+    for (const h of savedHosts) {
+      sshStatuses = { ...sshStatuses, [h]: "connecting" };
+      invoke("ssh_connect", { host: h, forceRestartDaemon: false })
+        .then((res) => {
+          sshStatuses = { ...sshStatuses, [h]: res.protocol_mismatch != null ? "error" : "connected" };
+        })
+        .catch(() => {
+          sshStatuses = { ...sshStatuses, [h]: "error" };
+        });
+    }
     const stopGit = await listen("git-changed", () => refreshGit());
     const onWindowFocus = () => refreshGit(0);
     window.addEventListener("focus", onWindowFocus);
@@ -1144,7 +1208,7 @@
     mark("ready");
   });
 
-  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); clearTimeout(gitTimer); });
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); });
 </script>
 
 <svelte:window onkeydowncapture={(e) => { recordIntent(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={recordIntent} onclickcapture={recordIntent} />
@@ -1180,6 +1244,8 @@
         onSectionChange={patchNavSection}
         onSelect={(id) => setWs({ ...latestWs, activeSpace: id })}
         onCreate={createSpace}
+        onCreateSsh={() => (sshConnectOpen = true)}
+        {sshStatuses}
         onChangeFolder={changeSpaceFolder}
         onRename={(id, name) => setWs(W.updateSpace(latestWs, id, (s) => ({ ...s, name })))}
         onClose={(id) => closeSpace(id)}
@@ -1249,12 +1315,13 @@
           {/if}
         {/snippet}
         {#if ui.left.view === "search"}
-          <SearchView bind:this={searchView} root={space.cwd} model={searchModel} {iconsReady} onOpen={openFile} />
+          <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
         {#key space.id}
           <Explorer
             bind:this={explorer}
             root={space.cwd}
+            remoteHost={space.host ?? null}
             initialExpanded={space.explorer ?? []}
             showHidden={settings["explorer.showHidden"]}
             exclude={settings["explorer.exclude"]}
@@ -1288,6 +1355,7 @@
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               <TerminalPanel
                 sessionId={p.state.sessionId ?? null}
+                remoteHost={space.host ?? null}
                 cwd={p.state.cwd ?? space.cwd}
                 run={p.state.run ?? null}
                 keepOpen={p.state.keepOpen ?? true}
@@ -1321,6 +1389,7 @@
                 bind:this={editorRefs[p.id]}
                 panelId={p.id}
                 path={p.state.path}
+                remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
                 viewState={p.state.view ?? null}
                 goto={p.state.goto ?? null}
@@ -1346,6 +1415,7 @@
               {#await loadViewer(p.kind) then { default: Viewer }}
               <Viewer
                 path={p.state.path}
+                remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenText={() => reopenAs(p.id, "editor")}
@@ -1441,12 +1511,12 @@
             initial={palette.initial}
             picker={palette.picker ?? null}
             filesOnly={palette.filesOnly ?? false}
-            files={fileSource(space.cwd, home)}
+            files={fileSource(space.cwd, home, space.host ?? null)}
             onOpenFile={async (item) => {
               if (item.kind === "dir") return setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd: item.path, name: fileName(item.path), explorer: [] })));
               if (item.kind === "create") {
                 const { dir, prefix } = { dir: item.path.slice(0, item.path.lastIndexOf("/")) || "/", prefix: item.path.split("/").pop() };
-                try { await invoke("fs_create", { parent: dir, relative: prefix, dir: false }); } catch (e) { notice = String(e); return; }
+                try { await invoke("fs_create", { parent: dir, relative: prefix, dir: false, host: space.host ?? null }); } catch (e) { notice = String(e); return; }
               }
               openFile(item.path);
             }}
@@ -1477,6 +1547,23 @@
       {/if}
       {#if webLauncher}
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
+      {/if}
+      {#if sshConnectOpen}
+        <SshConnectModal
+          recents={recentRemotes}
+          onConnected={({ host, cwd, name }) => {
+            sshConnectOpen = false;
+            sshStatuses = { ...sshStatuses, [host]: "connected" };
+            recentRemotes = recordRecentRemote(recentRemotes, { host, cwd });
+            invoke("state_save", { name: "remotes", json: JSON.stringify(recentRemotes) }).catch(() => {});
+            setWs(W.addSpace(latestWs, name, cwd, host));
+            focusTick++;
+          }}
+          onClose={() => { sshConnectOpen = false; focusTick++; }}
+        />
+      {/if}
+      {#if askpassRequest}
+        <AskpassModal request={askpassRequest} onClose={() => (askpassRequest = null)} />
       {/if}
       {#if notice}
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>

@@ -9,7 +9,7 @@
   const ROW = 24;
   const GUTTER = 52;
 
-  let { path, relativePath, controls = null, onOpenText, onFocusRequest } = $props();
+  let { path, remoteHost = null, relativePath, controls = null, onOpenText, onFocusRequest } = $props();
 
   let table = $state.raw(null);
   let error = $state("");
@@ -28,7 +28,7 @@
 
   async function load() {
     try {
-      const file = await invoke("file_read", { path });
+      const file = await invoke("file_read", { path, host: remoteHost });
       table = parseDelimited(file.text, detectDelimiter(file.text, path));
       error = "";
     } catch (e) {

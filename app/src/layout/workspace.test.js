@@ -209,4 +209,47 @@ describe("spaces and persistence", () => {
     const titled = renameTab(ws, activeTab(ws).id, "  Docs  ");
     expect(activeTab(deserialize(serialize(titled), "/h")).title).toBe("Docs");
   });
+
+  it("blocks moving panels across spaces with different SSH hosts, but allows same host", () => {
+    let ws = base();
+    const localPanel = terminalPanel("/x", 10);
+    ws = splitFocused(ws, localPanel, "row");
+    const localSpaceId = ws.activeSpace;
+
+    ws = addSpace(ws, "prod-a", "/srv/a", "prod");
+    const prodASpaceId = ws.activeSpace;
+    const prodATabId = activeTab(ws).id;
+    const remotePanel = terminalPanel("/srv/a", 77);
+    ws = splitFocused(ws, remotePanel, "row");
+
+    ws = addSpace(ws, "prod-b", "/srv/b", "prod");
+    const prodBSpaceId = ws.activeSpace;
+    const prodBTabId = activeTab(ws).id;
+
+    // Cross-host local -> prod is rejected.
+    ws = { ...ws, activeSpace: localSpaceId };
+    const blocked = movePanel(ws, localPanel.id, { kind: "tab", tabId: prodATabId });
+    expect(blocked).toBe(ws);
+
+    // Same-host prod-a -> prod-b succeeds and keeps sessionId.
+    ws = { ...ws, activeSpace: prodASpaceId };
+    const moved = movePanel(ws, remotePanel.id, { kind: "tab", tabId: prodBTabId });
+    expect(moved.activeSpace).toBe(prodBSpaceId);
+    expect(findPanel(activeTab(moved).tree, remotePanel.id).state.sessionId).toBe(77);
+  });
+
+  it("keeps closed remote tabs from reopening into a local space and sanitizes host on deserialize", () => {
+    let ws = addSpace(base(), "prod", "/srv", "prod");
+    const prodSpaceId = ws.activeSpace;
+    ws = closeTab(ws, activeTab(ws).id);
+    // Simulate deleting the remote space manually while leaving its closedTab behind.
+    const localOnly = { ...ws, spaces: ws.spaces.filter((s) => s.id !== prodSpaceId), activeSpace: ws.spaces[0].id };
+    const after = reopenTab(localOnly);
+    expect(after.spaces[0].tabs).toHaveLength(1);
+
+    const saved = JSON.parse(serialize(addSpace(base(), "prod", "/srv", "prod")));
+    saved.spaces[1].host = "-oProxyCommand=sh";
+    const parsed = deserialize(JSON.stringify(saved), "/h");
+    expect(parsed.spaces[1].host).toBeUndefined();
+  });
 });

@@ -1,5 +1,6 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
 import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split, swap } from "@/layout/model.js";
+import { cleanSshHost } from "@/remote/remote.js";
 
 export const WORKSPACE_VERSION = 1;
 export const MAX_CLOSED_TABS = 10;
@@ -21,9 +22,19 @@ export function newTab(cwd, title = null) {
   return { id: newId("t"), title, tree: first, focus: first.id, zoom: false };
 }
 
-export function newSpace(name, cwd) {
+export function newSpace(name, cwd, host = null) {
   const tab = newTab(cwd);
-  return { id: newId("w"), name, cwd, tabs: [tab], activeTab: tab.id, mru: [tab.id], explorer: [] };
+  const cleanHost = cleanSshHost(host);
+  return {
+    id: newId("w"),
+    name,
+    cwd,
+    ...(cleanHost ? { host: cleanHost } : {}),
+    tabs: [tab],
+    activeTab: tab.id,
+    mru: [tab.id],
+    explorer: [],
+  };
 }
 
 export function emptyWorkspace(home) {
@@ -89,7 +100,7 @@ export function closeTab(ws, tabId) {
   const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
   if (!space) return ws;
   const tab = space.tabs.find((t) => t.id === tabId);
-  const closed = [{ spaceId: space.id, tab: forgetSessions(tab) }, ...ws.closedTabs].slice(0, MAX_CLOSED_TABS);
+  const closed = [{ spaceId: space.id, host: space.host ?? null, tab: forgetSessions(tab) }, ...ws.closedTabs].slice(0, MAX_CLOSED_TABS);
   const remaining = space.tabs.filter((t) => t.id !== tabId);
   if (remaining.length === 0) {
     const fresh = newTab(space.cwd);
@@ -104,8 +115,11 @@ export function closeTab(ws, tabId) {
 export function reopenTab(ws) {
   const [last, ...rest] = ws.closedTabs;
   if (!last) return ws;
-  const target = ws.spaces.some((s) => s.id === last.spaceId) ? last.spaceId : activeSpace(ws).id;
-  return addTab({ ...ws, activeSpace: target, closedTabs: rest }, last.tab);
+  const wantHost = last.host ?? null;
+  const exact = ws.spaces.find((s) => s.id === last.spaceId && (s.host ?? null) === wantHost);
+  const sameHost = exact ?? ws.spaces.find((s) => (s.host ?? null) === wantHost);
+  if (!sameHost) return { ...ws, closedTabs: rest };
+  return addTab({ ...ws, activeSpace: sameHost.id, closedTabs: rest }, last.tab);
 }
 
 function forgetSessions(tab) {
@@ -132,8 +146,8 @@ export function gotoTab(ws, n) {
   return tab ? selectTab(ws, tab.id) : ws;
 }
 
-export function addSpace(ws, name, cwd) {
-  const space = newSpace(name, cwd);
+export function addSpace(ws, name, cwd, host = null) {
+  const space = newSpace(name, cwd, host);
   return { ...ws, spaces: [...ws.spaces, space], activeSpace: space.id };
 }
 
@@ -231,6 +245,7 @@ export function movePanel(ws, panelId, target) {
   const destTabId = target.kind === "tab" ? target.tabId : target.kind === "space" ? destSpace.activeTab : null;
   if (destTabId === source.id) return ws;
   const sourceSpace = activeSpace(ws);
+  if ((sourceSpace.host ?? null) !== (destSpace.host ?? null)) return ws;
   const rest = remove(source.tree, panelId);
 
   let next = mapSpace(ws, sourceSpace.id, (s) => {
@@ -276,7 +291,8 @@ export function deserialize(json, home) {
       const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
       const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
       const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
-      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}), tabs, activeTab, mru, explorer };
+      const host = cleanSshHost(s.host);
+      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, ...(host ? { host } : {}), ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}), tabs, activeTab, mru, explorer };
     })
     .filter(Boolean);
   if (!spaces.length) return emptyWorkspace(home);

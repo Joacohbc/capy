@@ -16,6 +16,8 @@
     body,
     onSelect,
     onCreate,
+    onCreateSsh = () => {},
+    sshStatuses = {},
     onChangeFolder,
     onRename,
     onClose,
@@ -184,7 +186,10 @@
   <section class="spaces" bind:this={spacesHost} style={(liveSpaces ?? spacesHeight) != null ? `height:${liveSpaces ?? spacesHeight}px; max-height:none` : ""}>
     <div class="section-head">
       <span>{t("Espacios")}</span>
-      <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={14} /></button>
+      <span class="head-actions">
+        <button title={t("Conectar espacio por SSH")} onclick={onCreateSsh}><Icon name="terminal" size={13} /></button>
+        <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={14} /></button>
+      </span>
     </div>
     {#each spaces as s, i (s.id)}
       {@const states = agentsOf(s.id)}
@@ -215,7 +220,13 @@
           <SpaceBadge space={s} />
           <span class="label">
             <span class="title">{s.name}</span>
-            <span class="path">{home(s.cwd)}</span>
+            <span class="path">
+              {#if s.host}
+                <span class="ssh-dot {sshStatuses[s.host] ?? 'connecting'}"></span>
+                <span class="ssh-host">{s.host}</span>
+              {/if}
+              {home(s.cwd)}
+            </span>
           </span>
           {#each states.slice(0, 4) as state}<span class="dot {state}"></span>{/each}
         </button>
@@ -348,4 +359,10 @@
   .menu button { text-align: left; height: 28px; padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
   .menu button:hover { background: var(--bg-hover); }
   .menu button.danger:hover { color: var(--danger); }
+  .head-actions { display: flex; align-items: center; gap: 2px; }
+  .ssh-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: middle; background: var(--fg-muted); }
+  .ssh-dot.connected { background: var(--success, #73c991); }
+  .ssh-dot.reconnecting { background: var(--warning); }
+  .ssh-dot.auth_error, .ssh-dot.error { background: var(--danger); }
+  .ssh-host { color: var(--accent); margin-right: 4px; font-weight: 600; }
 </style>

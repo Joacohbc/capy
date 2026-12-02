@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_PATHS: usize = 200_000;
 pub const MAX_RESULTS: usize = 200;
 const STALE_AFTER: Duration = Duration::from_secs(20);
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hit {
     pub path: String,
     pub relative: String,
@@ -21,7 +21,7 @@ pub struct Hit {
     pub positions: Vec<u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Results {
     pub hits: Vec<Hit>,
     pub total: usize,

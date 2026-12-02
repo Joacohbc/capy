@@ -5,7 +5,7 @@
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { path, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
+  let { path, remoteHost = null, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
 
   let canvas;
   let stage;
@@ -27,7 +27,7 @@
   async function load() {
     try {
       const lib = await pdfjs();
-      const data = new Uint8Array(await invoke("file_bytes", { path }));
+      const data = new Uint8Array(await invoke("file_bytes", { path, host: remoteHost }));
       await doc?.destroy();
       doc = await lib.getDocument({ data, isEvalSupported: false }).promise;
       pages = doc.numPages;

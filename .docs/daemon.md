@@ -4,7 +4,7 @@
 
 ## 1. Ciclo de vida
 
-- **Arranque:** la UI (`app/src-tauri/src/daemon.rs`) lo lanza con `setsid` si el socket no responde. Flags: `--socket <ruta>`, `--state-dir <ruta>` (`$XDG_STATE_HOME/capy/terminals` por defecto), `--scrollback <líneas>` (10 000 por defecto), `--idle-exit-secs <s>` (60 por defecto) y `--protocol-version` (imprime `PROTOCOL_VERSION` y sale; lo usa el actualizador).
+- **Arranque:** la UI (`app/src-tauri/src/daemon.rs`) lo lanza con `setsid` si el socket no responde. Flags: `--socket <ruta>`, `--state-dir <ruta>` (`$XDG_STATE_HOME/capy/terminals` por defecto), `--scrollback <líneas>` (10 000 por defecto), `--idle-exit-secs <s>` (60 por defecto), `--protocol-version` (imprime `PROTOCOL_VERSION` y sale), `--workspace-rpc-version` (imprime `WORKSPACE_RPC_VERSION` y sale), `--stdio` (puente transparente `stdin`/`stdout` ↔ `capyd.sock`, auto-lanzando el daemon con `setsid` si no corre; usado sobre SSH) y `--workspace-stdio` (worker efímero de `capy-rpc` para explorador, editor, índice y búsqueda remotos sin tocar las PTYs).
 - **Exclusión:** `flock` sobre `capyd.lock`. Si otro daemon tiene el lock o el socket ya responde, el nuevo sale sin hacer nada.
 - **Socket:** carpeta `0700`, socket `0600`, y cada conexión se verifica con `SO_PEERCRED` (mismo uid). Ver [security.md §1](security.md#1-socket-del-daemon).
 - **Apagado y recuperación:** sale solo tras 60 s sin sesiones ni clientes (`Hub::is_idle_for`). Al recibir `SIGTERM`, `SIGINT` o `SIGHUP` (apagado o cierre de sesión del SO), congela la limpieza, guarda un volcado base en `$XDG_STATE_HOME/capy/terminals/` (`sessions.json` + `<id>.ansi`, modo `0600`), envía `Ctrl+C` (con segundo envío breve) a las sesiones con agente activo para capturar su comando de reanudación en la salida de la PTY (hasta ~1,2 s), guarda el volcado definitivo y cierra las PTY restantes. Cada 30 s también guarda un snapshot del scrollback de las sesiones vivas. Al crear una sesión con `CAPY_RESTORE_SESSION=<old_id>` en `SpawnSpec.env` (interceptada y eliminada antes de lanzar la shell), inyecta el `.ansi` guardado y lo borra.
@@ -19,7 +19,7 @@
 - Cada mensaje: longitud `u32` little-endian + payload `postcard`. Tope: `MAX_MESSAGE_BYTES` = 16 MB.
 - **Saludo:** el cliente manda `Hello { version, client }`. Si `version == PROTOCOL_VERSION`, el daemon responde `Welcome { version, daemon_version }`; si no, responde `Error` con `protocol mismatch` y cierra.
 - **Mensaje desconocido** (bien enmarcado pero que no decodifica, de un par más nuevo): el daemon responde `Error { req: None, "unsupported message" }` y la conexión sigue (`is_decode_error`).
-- **`PROTOCOL_VERSION` (hoy `3`) se incrementa en todo cambio incompatible:** agregar, quitar o reordenar variantes o campos de `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` o `AgentSpec` cambia la codificación de `postcard`. Consecuencias de subirla:
+- **`PROTOCOL_VERSION` (hoy `4`) se incrementa en todo cambio incompatible:** agregar, quitar o reordenar variantes o campos de `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` o `AgentSpec` cambia la codificación de `postcard`. Consecuencias de subirla:
   - La UI nueva no habla con el daemon viejo; el usuario tiene que cerrarlo (y pierde las terminales).
   - El actualizador detecta el cambio con `capyd --protocol-version` y pide confirmación antes de reiniciar ([releases.md §3](releases.md#3-auto-actualización)).
   - El README avisa del cambio en la sección de agentes.
@@ -44,6 +44,9 @@
 | `Kill { id }` | `Exited` | Cerrar la sesión. |
 | `Cwd { req, id }` | `Cwd { req, path }` | Carpeta actual de la shell. |
 | `SetAgents { agents }` | — | Reemplaza los agentes que se detectan (desde `agents.json`). |
+| `SavedSession { req, id }` | `SavedSession { req, session }` | Consulta metadatos y scrollback de recuperación para una sesión cerrada (local o remota). |
+| `ClearSavedSession { id }` | — | Borra los datos de recuperación de una sesión. |
+| `ClearRecovery { req }` | `ClearedRecovery { req, count }` | Borra todo el historial de recuperación guardado en el host del daemon. |
 
 **Daemon → cliente (eventos push)**
 

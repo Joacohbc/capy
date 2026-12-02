@@ -6,7 +6,7 @@
   import { extensionOf, MIME } from "@/viewers/kinds.js";
   import { t } from "@/lib/i18n.js";
 
-  let { path, relativePath, controls = null, onOpenText, onOpenExternal, onFocusRequest } = $props();
+  let { path, remoteHost = null, relativePath, controls = null, onOpenText, onOpenExternal, onFocusRequest } = $props();
 
   let url = $state(null);
   let error = $state("");
@@ -18,7 +18,7 @@
 
   async function load() {
     try {
-      const buffer = await invoke("file_bytes", { path });
+      const buffer = await invoke("file_bytes", { path, host: remoteHost });
       bytes = buffer.byteLength;
       const next = URL.createObjectURL(new Blob([buffer], { type: MIME[extensionOf(path)] ?? "application/octet-stream" }));
       if (url) URL.revokeObjectURL(url);

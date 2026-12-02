@@ -298,6 +298,17 @@ impl Hub {
                 let _ = tx.send(DaemonMsg::Cwd { req, path });
             }
             ClientMsg::SetAgents { agents } => *lock(&self.agents) = agents,
+            ClientMsg::SavedSession { req, id } => {
+                let session = self.recovery.get_session(id);
+                let _ = tx.send(DaemonMsg::SavedSession { req, session });
+            }
+            ClientMsg::ClearSavedSession { id } => {
+                self.recovery.remove_session(id);
+            }
+            ClientMsg::ClearRecovery { req } => {
+                let count = self.recovery.clear_all();
+                let _ = tx.send(DaemonMsg::ClearedRecovery { req, count });
+            }
             ClientMsg::Kill { id } => {
                 if let Some(session) = lock(&self.sessions).remove(&id) {
                     session.kill();

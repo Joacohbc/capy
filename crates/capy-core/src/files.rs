@@ -35,7 +35,7 @@ impl<'de> Deserialize<'de> for Hash {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TextFile {
     pub text: String,
     pub version: Version,

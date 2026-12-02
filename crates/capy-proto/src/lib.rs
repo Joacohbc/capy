@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Bumped on any incompatible change; the UI refuses to talk to a daemon with another value.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 pub type SessionId = u64;
@@ -75,6 +75,22 @@ pub enum ClientMsg {
     Cwd { req: RequestId, id: SessionId },
     /// Replaces the agents the daemon detects (defaults until a client sends this).
     SetAgents { agents: Vec<AgentSpec> },
+    /// Looks up saved recovery metadata/scrollback for a previous session on this daemon's host.
+    SavedSession { req: RequestId, id: SessionId },
+    /// Removes saved recovery metadata and scrollback for one session.
+    ClearSavedSession { id: SessionId },
+    /// Removes all saved recovery metadata and scrollback files on this daemon's host.
+    ClearRecovery { req: RequestId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSessionInfo {
+    pub session_id: SessionId,
+    pub cwd: Option<PathBuf>,
+    pub agent: Option<String>,
+    pub conversation_id: Option<String>,
+    pub saved_unix: u64,
+    pub has_scrollback: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +123,8 @@ pub enum DaemonMsg {
     Title { id: SessionId, title: Option<String> },
     Bell { id: SessionId },
     Agent { id: SessionId, agent: Option<String>, state: AgentState },
+    SavedSession { req: RequestId, session: Option<SavedSessionInfo> },
+    ClearedRecovery { req: RequestId, count: u64 },
 }
 
 pub fn write_msg<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {

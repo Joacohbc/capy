@@ -19,7 +19,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 - Un espacio siempre tiene al menos una pestaña: si pierde la última, recibe una terminal nueva en su `cwd`.
 - Una pestaña siempre tiene al menos un panel fijo: si se vacía, desaparece. Si se cierran todos los paneles fijos, los flotantes vuelven al layout.
 - `ratio` siempre está entre `MIN_RATIO` (0.1) y `MAX_RATIO` (0.9).
-- **Mover un panel conserva su `id` y su `state`** (`workspace.movePanel`). Así una terminal sigue enganchada a su `sessionId` y un editor a su buffer. Nunca recrear un panel para moverlo.
+- **Mover un panel conserva su `id` y su `state`** (`workspace.movePanel`). Así una terminal sigue enganchada a su `sessionId` y un editor a su buffer. Nunca recrear un panel para moverlo. Los paneles solo se mueven entre espacios con el **mismo `host`** (`null` para local o el mismo destino SSH); `reopenTab` respeta la misma regla.
 - Auto-tiling: `autoDir(rect)` → `row` si `w >= h`, si no `column`. Una dirección explícita lo reemplaza.
 - Cerrar una pestaña la guarda en `closedTabs` (máximo 10) para `Ctrl+Shift+T`, conservando su `title` personalizado si tenía.
 - `tab.title` (`renameTab`, máximo `MAX_TAB_TITLE = 80`) es el título personalizado de una pestaña; si está definido tiene prioridad sobre el título automático del panel enfocado (conservando ` ●` en editores/notas modificados). Dejarlo vacío lo restablece a `null` (automático).

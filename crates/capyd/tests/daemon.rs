@@ -328,3 +328,140 @@ fn sigterm_saves_agent_conversation_id_and_restores_scrollback() {
     assert!(!daemon2.state_dir.join(format!("{old_id}.ansi")).exists(), "scrollback file consumed on restore");
     let _ = std::fs::remove_dir_all(fake_dir);
 }
+
+#[test]
+fn stdio_bridge_spawns_daemon_and_session_survives_bridge_disconnect() {
+    let dir = std::env::temp_dir().join(format!("capyd-stdio-{}-{}", std::process::id(), rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _cleanup = TempDir(dir.clone());
+    let socket = dir.join("capyd.sock");
+    let state_dir = dir.join("terminals");
+
+    let spawn_bridge = || {
+        Command::new(env!("CARGO_BIN_EXE_capyd"))
+            .args([
+                "--stdio",
+                "--socket",
+                socket.to_str().unwrap(),
+                "--state-dir",
+                state_dir.to_str().unwrap(),
+                "--idle-exit-secs",
+                "2",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+
+    // Bridge 1 auto-spawns the detached capyd daemon and starts a session.
+    let session_id = {
+        let mut bridge = spawn_bridge();
+        let mut stdin = bridge.stdin.take().unwrap();
+        let mut stdout = BufReader::new(bridge.stdout.take().unwrap());
+        write_msg(&mut stdin, &ClientMsg::Hello { version: PROTOCOL_VERSION, client: "stdio-test".into() }).unwrap();
+        assert!(matches!(read_msg::<_, DaemonMsg>(&mut stdout).unwrap(), DaemonMsg::Welcome { .. }));
+        write_msg(&mut stdin, &ClientMsg::Spawn { req: 1, spec: spawn_spec("printf 'ssh bridge ok'; sleep 30") }).unwrap();
+        let id = loop {
+            if let DaemonMsg::Spawned { req: 1, info } = read_msg(&mut stdout).unwrap() {
+                break info.id;
+            }
+        };
+        // Poll Frame until output appears (Dirty may arrive before Spawned due to coalescing).
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut saw_output = false;
+        while Instant::now() < deadline {
+            write_msg(&mut stdin, &ClientMsg::Frame { req: 10, id, full: true }).unwrap();
+            let bytes = loop {
+                if let DaemonMsg::Frame { req: 10, bytes, .. } = read_msg(&mut stdout).unwrap() {
+                    break bytes;
+                }
+            };
+            let frame = Frame::decode(&bytes).unwrap();
+            if (0..frame.rows).filter_map(|r| frame.line_text(r)).any(|l| l.contains("ssh bridge ok")) {
+                saw_output = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(saw_output, "bridge 1 never observed shell output");
+        drop(stdin);
+        drop(stdout);
+        let _ = bridge.wait();
+        id
+    };
+
+    // Bridge 2 reconnects to the still-living detached daemon and reattaches to the session.
+    let mut bridge2 = spawn_bridge();
+    let mut stdin2 = bridge2.stdin.take().unwrap();
+    let mut stdout2 = BufReader::new(bridge2.stdout.take().unwrap());
+    write_msg(&mut stdin2, &ClientMsg::Hello { version: PROTOCOL_VERSION, client: "stdio-test-2".into() }).unwrap();
+    assert!(matches!(read_msg::<_, DaemonMsg>(&mut stdout2).unwrap(), DaemonMsg::Welcome { .. }));
+    write_msg(&mut stdin2, &ClientMsg::Attach { req: 2, id: session_id }).unwrap();
+    loop {
+        if let DaemonMsg::Attached { req: 2, info } = read_msg(&mut stdout2).unwrap() {
+            assert!(info.alive);
+            break;
+        }
+    }
+    write_msg(&mut stdin2, &ClientMsg::Frame { req: 3, id: session_id, full: true }).unwrap();
+    let bytes = loop {
+        if let DaemonMsg::Frame { req: 3, bytes, .. } = read_msg(&mut stdout2).unwrap() {
+            break bytes;
+        }
+    };
+    let frame = Frame::decode(&bytes).unwrap();
+    assert!((0..frame.rows).filter_map(|r| frame.line_text(r)).any(|l| l.contains("ssh bridge ok")));
+
+    write_msg(&mut stdin2, &ClientMsg::Kill { id: session_id }).unwrap();
+    drop(stdin2);
+    drop(stdout2);
+    let _ = bridge2.wait();
+
+    // Stop the detached test daemon cleanly via its pidfile.
+    if let Ok(pid_str) = std::fs::read_to_string(dir.join("capyd.pid")) {
+        if let Ok(pid) = pid_str.trim().parse::<libc::pid_t>() {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
+}
+
+#[test]
+fn recovery_queries_work_over_protocol_v4() {
+    let daemon = start_daemon(60);
+    std::fs::create_dir_all(&daemon.state_dir).unwrap();
+    std::fs::write(
+        daemon.state_dir.join("sessions.json"),
+        r#"[{"session_id":77,"cwd":"/tmp","agent":"claude","conversation_id":"conv-77","saved_unix":1000}]"#,
+    )
+    .unwrap();
+    std::fs::write(daemon.state_dir.join("77.ansi"), b"saved output").unwrap();
+    std::fs::write(daemon.state_dir.join("88.ansi"), b"solo scrollback").unwrap();
+
+    let mut c = Client::connect(&daemon.socket);
+    c.send(ClientMsg::SavedSession { req: 1, id: 77 });
+    let saved = c.recv_until(|m| match m {
+        DaemonMsg::SavedSession { req: 1, session } => Some(session),
+        _ => None,
+    });
+    let saved = saved.expect("saved session 77");
+    assert_eq!(saved.agent.as_deref(), Some("claude"));
+    assert_eq!(saved.conversation_id.as_deref(), Some("conv-77"));
+    assert!(saved.has_scrollback);
+
+    c.send(ClientMsg::ClearSavedSession { id: 77 });
+    c.send(ClientMsg::SavedSession { req: 2, id: 77 });
+    let cleared = c.recv_until(|m| match m {
+        DaemonMsg::SavedSession { req: 2, session } => Some(session),
+        _ => None,
+    });
+    assert!(cleared.is_none());
+
+    c.send(ClientMsg::ClearRecovery { req: 3 });
+    let count = c.recv_until(|m| match m {
+        DaemonMsg::ClearedRecovery { req: 3, count } => Some(count),
+        _ => None,
+    });
+    assert!(count >= 1);
+}

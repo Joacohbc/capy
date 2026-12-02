@@ -13,10 +13,10 @@ export function splitPath(path) {
   return { dir: i <= 0 ? "/" : path.slice(0, i), prefix: path.slice(i + 1) };
 }
 
-async function pathItems(raw, home) {
+async function pathItems(raw, home, host = null) {
   const full = expandHome(raw.trim(), home);
   const { dir, prefix } = splitPath(full);
-  const listing = await invoke("fs_list", { path: dir }).catch(() => null);
+  const listing = await invoke("fs_list", { path: dir, host }).catch(() => null);
   const lower = prefix.toLowerCase();
   const matches = (listing?.entries ?? []).filter((e) => e.name.toLowerCase().startsWith(lower)).slice(0, 100);
   const exact = matches.find((e) => e.name === prefix);
@@ -28,8 +28,8 @@ async function pathItems(raw, home) {
   return items;
 }
 
-async function indexItems(root, query) {
-  const results = await invoke("index_search", { root, query }).catch(() => ({ hits: [] }));
+async function indexItems(root, query, host = null) {
+  const results = await invoke("index_search", { root, query, host }).catch(() => ({ hits: [] }));
   return results.hits.map((hit) => {
     const name = hit.relative.split("/").pop();
     const offset = hit.relative.length - name.length;
@@ -41,6 +41,6 @@ async function indexItems(root, query) {
   });
 }
 
-export function fileSource(root, home) {
-  return (query) => (query.startsWith("/") || query.startsWith("~") ? pathItems(query, home) : indexItems(root, query));
+export function fileSource(root, home, host = null) {
+  return (query) => (query.startsWith("/") || query.startsWith("~") ? pathItems(query, home, host) : indexItems(root, query, host));
 }

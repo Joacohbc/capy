@@ -354,6 +354,7 @@ dependencies = [
  "capy-core",
  "capy-note",
  "capy-proto",
+ "capy-rpc",
  "include_dir",
  "libc",
  "notify",
@@ -401,6 +402,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "capy-rpc"
+version = "0.1.0"
+dependencies = [
+ "capy-core",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "capy-term"
 version = "0.1.0"
 dependencies = [
@@ -412,6 +422,7 @@ name = "capyd"
 version = "0.1.0"
 dependencies = [
  "capy-proto",
+ "capy-rpc",
  "capy-term",
  "libc",
  "portable-pty",

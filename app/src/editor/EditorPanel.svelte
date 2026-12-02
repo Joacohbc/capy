@@ -19,6 +19,7 @@
   let {
     panelId,
     path,
+    remoteHost = null,
     viewState = null,
     goto = null,
     focused = false,
@@ -193,7 +194,7 @@
     }
     const [backupText, file] = await Promise.all([
       invoke("backup_read", { key: panelId }).catch(() => null),
-      invoke("file_read", { path }).then((f) => ({ ok: f }), (e) => ({ err: e })),
+      invoke("file_read", { path, host: remoteHost }).then((f) => ({ ok: f }), (e) => ({ err: e })),
     ]);
     const backup = backupText ? JSON.parse(backupText) : null;
     if (file.err && !(backup && file.err.kind === "not_found")) {
@@ -223,7 +224,7 @@
     if (!view || meta.readOnly) return;
     const text = view.state.doc.toString();
     try {
-      const outcome = await invoke("file_write", { path, text, expected: version, force });
+      const outcome = await invoke("file_write", { path, text, expected: version, force, host: remoteHost });
       if (outcome.kind === "conflict") {
         conflict = { current: outcome.current };
         return;
@@ -243,7 +244,7 @@
     conflict = null;
     externalChange = false;
     try {
-      const disk = await invoke("file_read", { path });
+      const disk = await invoke("file_read", { path, host: remoteHost });
       const { anchor, head } = view.state.selection.main;
       const len = disk.text.length;
       view.dispatch({
@@ -263,7 +264,7 @@
 
   async function onFileChanged(event) {
     if (event.payload !== path || !view) return;
-    const current = await invoke("file_version", { path });
+    const current = await invoke("file_version", { path, host: remoteHost });
     if (!current || current.hash === version?.hash) return;
     if (dirty) externalChange = true;
     else reload();

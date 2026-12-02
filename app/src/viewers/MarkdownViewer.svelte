@@ -9,7 +9,7 @@
 
   const MAX_IMAGES = 50;
 
-  let { path, relativePath, controls = null, onOpenText, onOpenPath, onNotice, onFocusRequest } = $props();
+  let { path, remoteHost = null, relativePath, controls = null, onOpenText, onOpenPath, onNotice, onFocusRequest } = $props();
 
   let html = $state("");
   let error = $state("");
@@ -31,7 +31,7 @@
       if (/^https:/i.test(src)) { img.src = src; continue; }
       const local = resolveRelative(path, src);
       if (!local) continue;
-      invoke("file_bytes", { path: local }).then((buffer) => {
+      invoke("file_bytes", { path: local, host: remoteHost }).then((buffer) => {
         const url = URL.createObjectURL(new Blob([buffer], { type: MIME[extensionOf(local)] ?? "image/png" }));
         blobs.push(url);
         img.src = url;
@@ -41,7 +41,7 @@
 
   async function load() {
     try {
-      const file = await invoke("file_read", { path });
+      const file = await invoke("file_read", { path, host: remoteHost });
       html = renderMarkdown(file.text);
       error = "";
       await tick();

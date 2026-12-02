@@ -12,7 +12,7 @@
 {#if rail}
   <div class="rail" title={t("Agentes: {n}", { n: entries.length })}>
     <span class="rail-head"><Icon name="agents" size={16} /><span>{entries.length}</span></span>
-    {#each sorted.slice(0, 8) as e (e.sessionId)}
+    {#each sorted.slice(0, 8) as e (e.key ?? e.sessionId)}
       <button class="icon" title="{e.agent} · {LABELS[e.state] ?? e.state}\n{e.space} › {e.label}" onclick={(ev) => { ev.stopPropagation(); onSelect(e); }}>
         {#if iconFor(e.agent)}<img src={iconFor(e.agent)} alt="" width="18" height="18" />{/if}
         <span class="dot {e.state}"></span>
@@ -21,7 +21,7 @@
   </div>
 {:else}
 <div class="agents">
-  {#each sorted as e (e.sessionId)}
+  {#each sorted as e (e.key ?? e.sessionId)}
     <div class="row" role="button" tabindex="-1" title={e.cwd} onclick={() => onSelect(e)} onkeydown={() => {}}>
       <span class="icon">
         {#if iconFor(e.agent)}<img src={iconFor(e.agent)} alt="" width="18" height="18" />{/if}

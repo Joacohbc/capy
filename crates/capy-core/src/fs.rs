@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_ENTRIES: usize = 5000;
 pub const MAX_WATCHED_DIRS: usize = 256;
 const HIDDEN_ALWAYS: &[&str] = &[".git"];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
     pub path: String,
@@ -22,7 +22,7 @@ pub struct Entry {
     pub mtime_ms: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Listing {
     pub entries: Vec<Entry>,
     pub truncated: bool,

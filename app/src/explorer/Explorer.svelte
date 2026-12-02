@@ -13,7 +13,7 @@
   const ROW_HEIGHT = 26;
   const OVERSCAN = 10;
 
-  let { root, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, showHidden = true, exclude = [] } = $props();
+  let { root, remoteHost = null, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, showHidden = true, exclude = [] } = $props();
 
   let expanded = $state(new Set(initialExpanded));
   let listings = new Map();
@@ -39,7 +39,7 @@
 
   async function load(dir) {
     try {
-      const listing = await invoke("fs_list", { path: dir });
+      const listing = await invoke("fs_list", { path: dir, host: remoteHost });
       listings.set(dir, listing);
       if (listing.truncated) onNotice(t("{dir}: se muestran solo los primeros 5000 elementos", { dir: relativeTo(root, dir) }));
     } catch (e) {
@@ -50,7 +50,7 @@
   }
 
   function syncWatch() {
-    invoke("fs_watch", { dirs: [root, ...expanded] });
+    invoke("fs_watch", { dirs: [root, ...expanded], host: remoteHost });
     onExpandedChange([...expanded]);
   }
 
@@ -80,9 +80,11 @@
 
   // Props are getters over the parent's state; a derived stops re-runs when the path is unchanged.
   const rootDir = $derived(root);
+  const activeHost = $derived(remoteHost);
 
   $effect(() => {
     const dir = rootDir;
+    void activeHost;
     untrack(() => {
       listings = new Map();
       expanded = new Set(initialExpanded.filter((p) => p.startsWith(dir + "/")));
@@ -96,7 +98,7 @@
   });
   onDestroy(() => {
     stopWatch.then((un) => un());
-    invoke("fs_watch", { dirs: [] });
+    invoke("fs_watch", { dirs: [], host: remoteHost });
   });
 
   function openMenu(e, row) {
@@ -128,13 +130,13 @@
     if (!edit || !edit.value.trim()) return;
     try {
       if (edit.mode === "rename") {
-        if (edit.value !== edit.path.split("/").pop()) selected = await invoke("fs_rename", { path: edit.path, newName: edit.value.trim() });
+        if (edit.value !== edit.path.split("/").pop()) selected = await invoke("fs_rename", { path: edit.path, newName: edit.value.trim(), host: remoteHost });
         await load(parentOf(edit.path));
       } else {
         const name = edit.value.trim();
         const created = edit.mode === "note"
           ? await invoke("note_create", { path: `${edit.parent}/${/\.(capynote|hnote)$/i.test(name) ? name : `${name}.capynote`}` })
-          : await invoke("fs_create", { parent: edit.parent, relative: name, dir: edit.mode === "folder" });
+          : await invoke("fs_create", { parent: edit.parent, relative: name, dir: edit.mode === "folder", host: remoteHost });
         selected = created;
         await load(edit.parent);
         if (edit.mode !== "folder") onOpen(created);
@@ -151,7 +153,7 @@
       action: t("Mover a la papelera"),
       run: async () => {
         try {
-          await invoke("fs_trash", { path: row.path });
+          await invoke("fs_trash", { path: row.path, host: remoteHost });
           await load(parentOf(row.path));
         } catch (e) {
           onNotice(String(e));

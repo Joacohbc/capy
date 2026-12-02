@@ -41,3 +41,10 @@ Inyectar input en una terminal equivale a ejecutar código como el usuario.
 ## 6. Repositorio público
 
 El repo `Joacohbc/capy` es público. **Nunca** commitear datos personales, rutas del equipo del autor ni referencias a repos privados. `TODO.capynote`, `devcontainer.config.json`, `.dc_*/` y `bench/results/` están en `.gitignore`.
+
+## 7. Espacios remotos y transporte SSH
+
+- **Sin inyección de argumentos:** `capy_core::ssh::parse_target` rechaza destinos vacíos, de más de 256 caracteres, con prefijo `-` o con caracteres de control/shell; todo comando `ssh` se lanza por `argv` con `--` antes del destino y `scrub_agent_markers`.
+- **Askpass local:** `capy --askpass` habla con `$XDG_RUNTIME_DIR/capy/askpass.sock` (`0600`, verificado por `SO_PEERCRED` mismo `uid` y token aleatorio efímero `CAPY_ASKPASS_TOKEN`). Las contraseñas y frases de paso nunca se escriben en disco ni en logs.
+- **Protección contra `fail2ban`:** los errores de autenticación o clave de host detienen la reconexión automática hasta una acción manual del usuario.
+- **Auto-bootstrap:** las descargas desde GitHub Releases se verifican con `sha256sum -c` y se instalan de forma atómica (`tmp + mv -f`) en `~/.local/bin/capyd`.

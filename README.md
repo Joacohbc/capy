@@ -20,7 +20,7 @@ Gestor de terminales para agentes + editor estilo VSCode para Linux. Liviano en 
 | --- | --- |
 | `app/src` | Interfaz Svelte |
 | `app/src-tauri` | Proceso UI (binario `capy`) |
-| `crates/` | Crates del núcleo (`capy-term`, `capy-proto`, `capyd`, `capy-core`, `capy-note`) |
+| `crates/` | Crates del núcleo (`capy-term`, `capy-proto`, `capy-rpc`, `capyd`, `capy-core`, `capy-note`) |
 | `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage, Pets) |
 | `skills/` | Skills para usuarios de capy (`pet-creator`: crear mascotas con un agente de IA) |
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas (`shot.sh`) bajo Xvfb |
@@ -304,7 +304,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 ] }
 ```
 
-> Esta versión cambia el protocolo con `capyd` (v3). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
+> Esta versión cambia el protocolo con `capyd` (v4). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
 
 ## Visores
 

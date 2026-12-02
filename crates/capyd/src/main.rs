@@ -6,17 +6,22 @@ mod server;
 mod session;
 
 use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use server::Hub;
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
 const DEFAULT_IDLE_EXIT_SECS: u64 = 60;
+const STDIO_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -41,6 +46,7 @@ struct Args {
     state_dir: PathBuf,
     scrollback: usize,
     idle_exit: Duration,
+    stdio: bool,
 }
 
 fn parse_args() -> Args {
@@ -49,20 +55,31 @@ fn parse_args() -> Args {
         state_dir: recovery::default_recovery_dir(),
         scrollback: DEFAULT_SCROLLBACK,
         idle_exit: Duration::from_secs(DEFAULT_IDLE_EXIT_SECS),
+        stdio: false,
     };
     if std::env::args().any(|a| a == "--protocol-version") {
-        // The updater asks a downloaded capyd which protocol it speaks before installing it.
+        // The updater and SSH probe ask capyd which protocol it speaks before connecting.
         println!("{}", capy_proto::PROTOCOL_VERSION);
+        std::process::exit(0);
+    }
+    if std::env::args().any(|a| a == "--workspace-rpc-version") {
+        println!("{}", capy_rpc::WORKSPACE_RPC_VERSION);
+        std::process::exit(0);
+    }
+    if std::env::args().any(|a| a == "--workspace-stdio") {
+        capy_rpc::server::serve_stdio(io::stdin(), io::stdout());
         std::process::exit(0);
     }
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
-        let value = it.next().unwrap_or_default();
         match flag.as_str() {
-            "--socket" => args.socket = value.into(),
-            "--state-dir" => args.state_dir = value.into(),
-            "--scrollback" => args.scrollback = value.parse().unwrap_or(DEFAULT_SCROLLBACK),
-            "--idle-exit-secs" => args.idle_exit = Duration::from_secs(value.parse().unwrap_or(DEFAULT_IDLE_EXIT_SECS)),
+            "--stdio" => args.stdio = true,
+            "--socket" => args.socket = it.next().unwrap_or_default().into(),
+            "--state-dir" => args.state_dir = it.next().unwrap_or_default().into(),
+            "--scrollback" => args.scrollback = it.next().unwrap_or_default().parse().unwrap_or(DEFAULT_SCROLLBACK),
+            "--idle-exit-secs" => {
+                args.idle_exit = Duration::from_secs(it.next().unwrap_or_default().parse().unwrap_or(DEFAULT_IDLE_EXIT_SECS));
+            }
             other => eprintln!("capyd: ignoring unknown flag {other}"),
         }
     }
@@ -71,6 +88,13 @@ fn parse_args() -> Args {
 
 fn main() {
     let args = parse_args();
+    if args.stdio {
+        if let Err(e) = run_stdio_bridge(&args) {
+            eprintln!("capyd --stdio: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let Some(dir) = args.socket.parent().map(Path::to_path_buf) else {
         eprintln!("capyd: invalid socket path");
         std::process::exit(2);
@@ -169,4 +193,70 @@ fn same_user(stream: &UnixStream) -> bool {
         )
     } == 0;
     ok && cred.uid == unsafe { libc::getuid() }
+}
+
+/// Connects to the local `capyd` socket (spawning a detached daemon via `setsid` if absent) and
+/// proxies raw `capy-proto` bytes between stdin/stdout and the socket. Used over SSH tunnels.
+fn run_stdio_bridge(args: &Args) -> io::Result<()> {
+    let stream = connect_or_spawn_self(args)?;
+    let mut sock_read = stream.try_clone()?;
+    let mut sock_write = stream;
+    let to_sock = std::thread::spawn(move || {
+        let mut stdin = io::stdin().lock();
+        let mut buf = [0u8; 64 * 1024];
+        while let Ok(n) = stdin.read(&mut buf) {
+            if n == 0 || sock_write.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+        let _ = sock_write.shutdown(Shutdown::Write);
+    });
+    // Flush stdout after every chunk: Rust's `Stdout` is line-buffered, which would stall binary
+    // `postcard` frames that do not contain a `\n` byte.
+    let mut stdout = io::stdout().lock();
+    let mut buf = [0u8; 64 * 1024];
+    while let Ok(n) = sock_read.read(&mut buf) {
+        if n == 0 || stdout.write_all(&buf[..n]).is_err() || stdout.flush().is_err() {
+            break;
+        }
+    }
+    let _ = sock_read.shutdown(Shutdown::Both);
+    let _ = to_sock.join();
+    Ok(())
+}
+
+fn connect_or_spawn_self(args: &Args) -> io::Result<UnixStream> {
+    if let Ok(stream) = UnixStream::connect(&args.socket) {
+        return Ok(stream);
+    }
+    let exe = std::env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--socket")
+        .arg(&args.socket)
+        .arg("--state-dir")
+        .arg(&args.state_dir)
+        .arg("--scrollback")
+        .arg(args.scrollback.to_string())
+        .arg("--idle-exit-secs")
+        .arg(args.idle_exit.as_secs().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let _child = cmd.spawn()?;
+    let start = Instant::now();
+    loop {
+        match UnixStream::connect(&args.socket) {
+            Ok(stream) => return Ok(stream),
+            Err(e) if start.elapsed() > STDIO_CONNECT_TIMEOUT => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("cannot reach capyd: {e}")));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
 }

@@ -1,4 +1,5 @@
 mod app_icon;
+mod askpass;
 mod daemon;
 mod editor;
 mod files;
@@ -7,6 +8,7 @@ mod git;
 mod notes;
 mod plugins;
 mod platform;
+mod remote;
 mod search;
 mod terminal;
 mod update;
@@ -110,8 +112,12 @@ const USAGE: &str = "usage: capy [--focus]
   --help            show this help";
 
 fn main() {
+    if std::env::var_os("CAPY_ASKPASS").is_some() {
+        std::process::exit(askpass::run_helper());
+    }
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
+            "--askpass" => std::process::exit(askpass::run_helper()),
             "--focus" | "--resume" => {
                 if focus::focus_running() {
                     return;
@@ -174,7 +180,10 @@ fn main() {
             .ok();
             app.manage(git::RepoWatcher { watcher: repo_watcher, root: std::sync::Mutex::new(None) });
             app.manage(config);
-            app.manage(daemon::DaemonClient::new());
+            let askpass_server = askpass::AskpassServer::start(app.handle().clone());
+            app.manage(askpass_server.clone());
+            app.manage(remote::RemotePool::new(askpass_server, app.handle().clone()));
+            app.manage(daemon::DaemonPool::new());
             app.manage(plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins")));
             Ok(())
         })
@@ -272,6 +281,11 @@ fn main() {
             terminal::agents_listen,
             terminal::agents_set,
             terminal::notify_desktop,
+            remote::ssh_config_hosts,
+            remote::ssh_connect,
+            remote::ssh_disconnect,
+            remote::ssh_reconnect,
+            remote::ssh_askpass_reply,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run capy");

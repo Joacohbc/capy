@@ -368,6 +368,45 @@ impl RecoveryStore {
         }
     }
 
+    pub fn get_session(&self, session_id: u64) -> Option<capy_proto::SavedSessionInfo> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let has_scrollback = self.scrollback_path(session_id).is_file();
+        if let Some(entry) = self.read_map().remove(&session_id) {
+            return Some(capy_proto::SavedSessionInfo {
+                session_id: entry.session_id,
+                cwd: entry.cwd,
+                agent: entry.agent,
+                conversation_id: entry.conversation_id,
+                saved_unix: entry.saved_unix,
+                has_scrollback,
+            });
+        }
+        if has_scrollback {
+            return Some(capy_proto::SavedSessionInfo {
+                session_id,
+                cwd: None,
+                agent: None,
+                conversation_id: None,
+                saved_unix: 0,
+                has_scrollback: true,
+            });
+        }
+        None
+    }
+
+    pub fn clear_all(&self) -> u64 {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(entries) = fs::read_dir(&self.dir) else { return 0 };
+        let mut removed = 0u64;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     pub fn write_scrollback(&self, session_id: u64, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

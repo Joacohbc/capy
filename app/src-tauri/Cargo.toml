@@ -15,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 capy-proto = { path = "../../crates/capy-proto" }
+capy-rpc = { path = "../../crates/capy-rpc" }
 capy-core = { path = "../../crates/capy-core" }
 capy-note = { path = "../../crates/capy-note" }
 notify = "9"

@@ -15,7 +15,7 @@ pub const MAX_PER_FILE: usize = 200;
 const MAX_LINE_CHARS: usize = 400;
 const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
     pub case_sensitive: bool,
@@ -26,7 +26,7 @@ pub struct Options {
     pub exclude: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LineMatch {
     pub line: u64,
     pub text: String,
@@ -34,7 +34,7 @@ pub struct LineMatch {
     pub ranges: Vec<(u32, u32)>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileMatches {
     pub path: String,
     pub relative: String,
@@ -42,7 +42,7 @@ pub struct FileMatches {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Summary {
     pub files: usize,
     pub matches: usize,

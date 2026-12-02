@@ -21,6 +21,7 @@
 
   let {
     sessionId = null,
+    remoteHost = null,
     cwd = null,
     argv = null,
     run = null,
@@ -89,7 +90,7 @@
     }
   }
 
-  const send = (data) => id !== null && data && invoke("term_input", { id, data });
+  const send = (data) => id !== null && data && invoke("term_input", { host: remoteHost, id, data });
 
   async function pull() {
     if (id === null || disposed) return;
@@ -99,7 +100,7 @@
     const full = forceFull;
     forceFull = false;
     try {
-      const frame = decodeFrame(await invoke("term_frame", { id, full }));
+      const frame = decodeFrame(await invoke("term_frame", { host: remoteHost, id, full }));
       renderer.apply(frame);
       scrollOffset = frame.displayOffset;
       afterFrame();
@@ -127,7 +128,7 @@
     const { cols, rows } = gridSize();
     try {
       const effectiveArgv = spawnArgv ?? (run && !keepOpen ? ["bash", "-lc", run] : argv);
-      const info = await invoke("term_spawn", { cwd: spawnCwd, argv: effectiveArgv, restoreFrom, cols, rows, events: eventChannel() });
+      const info = await invoke("term_spawn", { host: remoteHost, cwd: spawnCwd, argv: effectiveArgv, restoreFrom, cols, rows, events: eventChannel() });
       id = info.id;
       status = "running";
       savedRecovery = null;
@@ -147,17 +148,17 @@
     let restoreFrom = null;
     if (sessionId !== null) {
       try {
-        const info = await invoke("term_attach", { id: sessionId, events: eventChannel() });
+        const info = await invoke("term_attach", { host: remoteHost, id: sessionId, events: eventChannel() });
         id = info.id;
         status = info.alive ? "running" : "exited";
         exitCode = info.exit_code;
-        if (info.cols !== cols || info.rows !== rows) await invoke("term_resize", { id, cols, rows });
+        if (info.cols !== cols || info.rows !== rows) await invoke("term_resize", { host: remoteHost, id, cols, rows });
         onSession(info);
         if (info.title) onTitle(info.title);
         forceFull = true;
         return pull();
       } catch {
-        const saved = await invoke("term_saved_session", { id: sessionId }).catch(() => null);
+        const saved = await invoke("term_saved_session", { host: remoteHost, id: sessionId }).catch(() => null);
         if (saved?.agent && resumeArgv(saved.agent, saved.conversation_id)) {
           savedRecovery = saved;
           status = "gone";
@@ -169,7 +170,7 @@
       }
     }
     const ok = await spawnFresh({ restoreFrom });
-    if (ok && restoreFrom !== null) invoke("term_clear_saved_session", { id: restoreFrom }).catch(() => {});
+    if (ok && restoreFrom !== null) invoke("term_clear_saved_session", { host: remoteHost, id: restoreFrom }).catch(() => {});
   }
 
   async function recoverSession(resumeAgent) {
@@ -182,7 +183,7 @@
     const restoreFrom = restoreScrollback && saved.has_scrollback ? saved.session_id : null;
     const ok = await spawnFresh({ spawnCwd: saved.cwd ?? cwd, spawnArgv, restoreFrom });
     if (ok) {
-      invoke("term_clear_saved_session", { id: saved.session_id }).catch(() => {});
+      invoke("term_clear_saved_session", { host: remoteHost, id: saved.session_id }).catch(() => {});
     } else {
       savedRecovery = saved;
       status = "gone";
@@ -196,14 +197,14 @@
       if (id === null) return;
       const { cols, rows } = gridSize();
       if (cols === renderer.cols && rows === renderer.rows) return;
-      await invoke("term_resize", { id, cols, rows });
+      await invoke("term_resize", { host: remoteHost, id, cols, rows });
       forceFull = true;
       schedulePull();
     }, RESIZE_DEBOUNCE_MS);
   }
 
   async function copySelection() {
-    const text = await invoke("term_selection_text", { id });
+    const text = await invoke("term_selection_text", { host: remoteHost, id });
     if (text) await writeText(text);
   }
 
@@ -225,7 +226,7 @@
   }
 
   function scrollToBottom() {
-    invoke("term_scroll", { id, lines: -scrollOffset });
+    invoke("term_scroll", { host: remoteHost, id, lines: -scrollOffset });
   }
 
   function onKeyDown(e) {
@@ -239,7 +240,7 @@
     if ((ctrlShift && e.code === "KeyV") || (e.shiftKey && e.key === "Insert")) { e.preventDefault(); return paste(); }
     if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown") && !(renderer.modes & MODE_ALT_SCREEN)) {
       e.preventDefault();
-      return invoke("term_scroll", { id, lines: (e.key === "PageUp" ? 1 : -1) * (renderer.rows - 1) });
+      return invoke("term_scroll", { host: remoteHost, id, lines: (e.key === "PageUp" ? 1 : -1) * (renderer.rows - 1) });
     }
     if (ctrlShift) return;
     const data = encodeKey(e, renderer.modes);
@@ -280,7 +281,7 @@
     const action = e.detail >= 3 ? "line" : e.detail === 2 ? "word" : "simple";
     selecting = true;
     selectionMoved = action !== "simple";
-    invoke("term_select", { id, action, ...cell });
+    invoke("term_select", { host: remoteHost, id, action, ...cell });
   }
 
   function onMouseMove(e) {
@@ -292,7 +293,7 @@
       return send(encodeMouse({ kind: "drag", button: 0, ...cell }, renderer.modes));
     }
     selectionMoved = true;
-    invoke("term_select", { id, action: "update", ...cell });
+    invoke("term_select", { host: remoteHost, id, action: "update", ...cell });
   }
 
   function onMouseUp(e) {
@@ -300,7 +301,7 @@
       mouseDragging = false;
       send(encodeMouse({ kind: "release", button: e.button, ...cellFromEvent(e) }, renderer.modes));
     }
-    if (selecting && !selectionMoved) invoke("term_select", { id, action: "clear", col: 0, row: 0 });
+    if (selecting && !selectionMoved) invoke("term_select", { host: remoteHost, id, action: "clear", col: 0, row: 0 });
     selecting = false;
     lastMouseCell = null;
   }
@@ -322,7 +323,7 @@
       const arrow = renderer.modes & MODE_APP_CURSOR ? (lines < 0 ? "\x1bOA" : "\x1bOB") : lines < 0 ? "\x1b[A" : "\x1b[B";
       return send(arrow.repeat(steps));
     }
-    invoke("term_scroll", { id, lines: -lines });
+    invoke("term_scroll", { host: remoteHost, id, lines: -lines });
   }
 
   function onFocusChange(focused) {
@@ -335,12 +336,12 @@
     id = null;
     status = "connecting";
     sessionId = null;
-    if (old !== null) await invoke("term_kill", { id: old });
+    if (old !== null) await invoke("term_kill", { host: remoteHost, id: old });
     connect();
   }
 
   async function close() {
-    if (id !== null) await invoke("term_kill", { id });
+    if (id !== null) await invoke("term_kill", { host: remoteHost, id });
     id = null;
     onClosed();
   }
@@ -427,7 +428,7 @@
       observer.disconnect();
       clearTimeout(pullTimer);
       clearTimeout(resizeTimer);
-      if (id !== null) invoke("term_detach", { id });
+      if (id !== null) invoke("term_detach", { host: remoteHost, id });
     };
   });
 </script>

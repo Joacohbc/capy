@@ -9,7 +9,7 @@
   const ROW_HEIGHT = 26;
   const DEBOUNCE_MS = 250;
 
-  let { root, model, iconsReady = false, onOpen } = $props();
+  let { root, remoteHost = null, model, iconsReady = false, onOpen } = $props();
 
   let input;
   let host;
@@ -34,7 +34,7 @@
     model.error = "";
     model.collapsed = new Set();
     if (!model.query) {
-      invoke("search_cancel");
+      invoke("search_cancel", { host: remoteHost });
       model.running = false;
       return;
     }
@@ -61,7 +61,7 @@
       }
     };
     const options = { case_sensitive: model.caseSensitive, whole_word: model.wholeWord, regex: model.regex, include: model.include, exclude: model.exclude };
-    invoke("search_start", { id, root, query: model.query, options, events });
+    invoke("search_start", { id, root, query: model.query, options, host: remoteHost, events });
   }
 
   function toggle(key) {
@@ -78,7 +78,7 @@
 
   function onKeyDown(e) {
     if (e.key === "Enter") { e.preventDefault(); clearTimeout(timer); run(); }
-    if (e.key === "Escape" && model.running) { e.preventDefault(); invoke("search_cancel"); model.running = false; }
+    if (e.key === "Escape" && model.running) { e.preventDefault(); invoke("search_cancel", { host: remoteHost }); model.running = false; }
   }
 
   export function focus() {
@@ -107,7 +107,7 @@
       {#if model.error}
         <span class="error">{model.error}</span>
       {:else if model.running}
-        {t("Buscando… {n} resultados", { n: totalMatches })} <button class="link" onclick={() => { invoke("search_cancel"); model.running = false; }}>{t("Detener")}</button>
+        {t("Buscando… {n} resultados", { n: totalMatches })} <button class="link" onclick={() => { invoke("search_cancel", { host: remoteHost }); model.running = false; }}>{t("Detener")}</button>
       {:else if model.summary}
         {t("{n} resultados en {files} archivos", { n: model.summary.matches, files: model.summary.files })}{model.summary.truncated ? " " + t("(tope alcanzado: afina la búsqueda)") : ""}{model.summary.cancelled ? " " + t("(detenida)") : ""}
       {/if}
