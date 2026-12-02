@@ -33,6 +33,16 @@ fn session_of(msg: &ClientMsg) -> Option<SessionId> {
     }
 }
 
+/// Set from the SIGTERM/SIGINT/SIGHUP handler. Read directly so a terminal that ends in the same
+/// instant as the daemon's own signal (an OS shutdown signals the whole session at once) is
+/// already treated as part of the shutdown.
+pub static SHUTDOWN_SIGNALED: AtomicBool = AtomicBool::new(false);
+
+/// How long a terminal whose agent or shell ended keeps its recovery entry. An OS shutdown kills
+/// agents and shells before (or while) capyd saves; forgetting them at once lost the
+/// conversation IDs exactly when they were needed.
+pub const FORGET_GRACE: Duration = Duration::from_secs(5);
+
 /// Shared daemon state: sessions and the outbound queue of every connected client.
 pub struct Hub {
     sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
@@ -45,6 +55,8 @@ pub struct Hub {
     pub recovery: RecoveryStore,
     shutting_down: AtomicBool,
     scrollback_ticks: AtomicU64,
+    /// Sessions whose agent or shell ended, with when: forgotten after [`FORGET_GRACE`].
+    forget: Mutex<HashMap<SessionId, Instant>>,
 }
 
 impl Hub {
@@ -64,11 +76,44 @@ impl Hub {
             recovery: RecoveryStore::new(recovery_dir),
             shutting_down: AtomicBool::new(false),
             scrollback_ticks: AtomicU64::new(0),
+            forget: Mutex::new(HashMap::new()),
         })
     }
 
     pub fn is_shutting_down(&self) -> bool {
-        self.shutting_down.load(Ordering::Acquire)
+        self.shutting_down.load(Ordering::Acquire) || SHUTDOWN_SIGNALED.load(Ordering::Acquire)
+    }
+
+    /// Schedules dropping the recovery entry of `id` (its agent or shell ended). Keeps the first
+    /// time it was asked, so a gone agent is not postponed forever by later ticks.
+    pub fn forget_later(&self, id: SessionId) {
+        lock(&self.forget).entry(id).or_insert_with(Instant::now);
+    }
+
+    /// The agent is back (or a new one started): keep its entry.
+    pub fn keep(&self, id: SessionId) {
+        lock(&self.forget).remove(&id);
+    }
+
+    /// Forgets the entries whose grace ran out; never while shutting down.
+    fn forget_expired(&self, now: Instant) {
+        if self.is_shutting_down() {
+            return;
+        }
+        let expired: Vec<SessionId> = {
+            let mut pending = lock(&self.forget);
+            let ids: Vec<SessionId> = pending.iter().filter(|(_, at)| now.duration_since(**at) >= FORGET_GRACE).map(|(id, _)| *id).collect();
+            for id in &ids {
+                pending.remove(id);
+            }
+            ids
+        };
+        for id in expired {
+            if let Some(session) = lock(&self.sessions).get(&id).cloned() {
+                session.reset_recovery();
+            }
+            self.recovery.remove_session(id);
+        }
     }
 
     pub fn send_to(&self, clients: &[ClientId], msg: DaemonMsg) {
@@ -97,6 +142,7 @@ impl Hub {
         for session in &sessions {
             session.agent_tick(&specs, self);
         }
+        self.forget_expired(Instant::now());
         let active_agents: Vec<SavedTerminalSession> = sessions
             .iter()
             .filter(|s| s.has_active_agent())

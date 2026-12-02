@@ -329,6 +329,56 @@ fn sigterm_saves_agent_conversation_id_and_restores_scrollback() {
     let _ = std::fs::remove_dir_all(fake_dir);
 }
 
+/// An OS shutdown signals every process of the session at once: shells and agents die while (or
+/// before) capyd saves. Their agent, conversation ID and scrollback must survive that, as with
+/// `pkill capyd`.
+#[test]
+fn shutdown_keeps_the_agent_of_a_terminal_that_died_first() {
+    let shared_dir = std::env::temp_dir().join(format!("capyd-osdown-{}-{}", std::process::id(), rand_suffix()));
+    let mut daemon = start_daemon_in(shared_dir.clone(), 60);
+    let fake_dir = std::env::temp_dir().join(format!("capyd-fakeagy-os-{}", rand_suffix()));
+    std::fs::create_dir_all(&fake_dir).unwrap();
+    let fake = fake_dir.join("agy");
+    std::fs::write(&fake, "#!/bin/sh\nprintf 'agent running\\n'\nsleep 5\n").unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let pid_file = fake_dir.join("shell.pid");
+    let id = "0b7a6f3e-5d1c-4c2b-9e8f-7a6b5c4d3e2f";
+
+    let mut c = Client::connect(&daemon.socket);
+    let argv = vec!["sh".into(), "-c".into(), format!("echo $$ > '{}'; exec sh", pid_file.display())];
+    c.send(ClientMsg::Spawn { req: 1, spec: SpawnSpec { cwd: None, argv, env: vec![], cols: 80, rows: 12 } });
+    let session = c.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    c.send(ClientMsg::Input { id: session, bytes: format!("{} --conversation={id}\r", fake.display()).into_bytes() });
+    assert!(c.screen_contains(session, "agent running"));
+
+    // Wait until the conversation ID was detected and saved by the regular tick.
+    let sessions_json = daemon.state_dir.join("sessions.json");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !std::fs::read_to_string(&sessions_json).unwrap_or_default().contains(id) {
+        assert!(std::time::Instant::now() < deadline, "conversation ID never detected");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    // The shell dies first, as in a shutdown; capyd gets its SIGTERM a moment later.
+    let shell: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    unsafe { libc::kill(shell, libc::SIGKILL) };
+    c.recv_until(|m| matches!(m, DaemonMsg::Exited { id, .. } if id == session).then_some(()));
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    unsafe { libc::kill(daemon.child.id() as libc::pid_t, libc::SIGTERM) };
+    assert!(daemon.child.wait().unwrap().success());
+    drop(c);
+
+    let saved = std::fs::read_to_string(&sessions_json).unwrap();
+    let scrollback = std::fs::read(daemon.state_dir.join(format!("{session}.ansi"))).unwrap_or_default();
+    std::mem::drop(daemon);
+    let _ = std::fs::remove_dir_all(&fake_dir);
+    assert!(saved.contains(id) && saved.contains("\"agy\""), "lost on shutdown: {saved}");
+    assert!(String::from_utf8_lossy(&scrollback).contains("agent running"), "scrollback lost on shutdown");
+}
+
 #[test]
 fn stdio_bridge_spawns_daemon_and_session_survives_bridge_disconnect() {
     let dir = std::env::temp_dir().join(format!("capyd-stdio-{}-{}", std::process::id(), rand_suffix()));

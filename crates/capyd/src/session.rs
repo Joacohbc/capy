@@ -176,9 +176,9 @@ impl Session {
         if lock(&self.tracker).on_exit() {
             self.publish_agent(&hub);
         }
+        // Not forgotten at once: in an OS shutdown the shell dies before capyd saves.
         if !hub.is_shutting_down() {
-            *lock(&self.recovery) = AgentRecovery::default();
-            hub.recovery.remove_session(self.id);
+            hub.forget_later(self.id);
         }
         hub.send_to(&self.subscribers(), DaemonMsg::Exited { id: self.id, code });
     }
@@ -221,6 +221,7 @@ impl Session {
             self.publish_agent(hub);
         }
         if let (Some(s), Some(pgid)) = (spec, pgid) {
+            hub.keep(self.id);
             let need_detect = {
                 let mut rec = lock(&self.recovery);
                 if rec.agent.as_deref() != Some(s.name.as_str()) {
@@ -243,13 +244,14 @@ impl Session {
                     }
                 }
             }
-        } else if !hub.is_shutting_down() {
-            let had_agent = lock(&self.recovery).agent.is_some();
-            if had_agent {
-                *lock(&self.recovery) = AgentRecovery::default();
-                hub.recovery.remove_session(self.id);
-            }
+        } else if !hub.is_shutting_down() && lock(&self.recovery).agent.is_some() {
+            hub.forget_later(self.id);
         }
+    }
+
+    /// Drops the agent and conversation remembered for this terminal (see `Hub::forget_later`).
+    pub fn reset_recovery(&self) {
+        *lock(&self.recovery) = AgentRecovery::default();
     }
 
     fn scan_output_for_resume(&self, bytes: &[u8]) {

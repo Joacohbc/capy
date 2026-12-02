@@ -27,6 +27,7 @@ static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_shutdown_signal(_sig: libc::c_int) {
     SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+    server::SHUTDOWN_SIGNALED.store(true, Ordering::SeqCst);
 }
 
 fn install_signal_handlers() {
