@@ -2,10 +2,50 @@
   import Icon from "@/lib/Icon.svelte";
   import logo from "@assets/capy.svg?url";
   import WindowControls from "@/layout/WindowControls.svelte";
+  import { MAX_TAB_TITLE } from "@/layout/workspace.js";
   import { t } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
+
+  let menu = $state(null);
+  let renaming = $state(null);
+
+  export function startRename(tabId) {
+    const target = tabs.find((tb) => tb.id === tabId);
+    if (!target) return;
+    menu = null;
+    const initial = target.title ?? labelFor(target).replace(/ ●$/, "");
+    renaming = { id: target.id, value: initial, initial };
+  }
+
+  function focusSelect(node) {
+    node.focus();
+    node.select();
+  }
+
+  function commitRename(restoreFocus = false) {
+    if (!renaming) return;
+    const { id, value, initial } = renaming;
+    renaming = null;
+    const trimmed = value.trim();
+    if (!trimmed) onRenameTab(id, null);
+    else if (value !== initial) onRenameTab(id, trimmed);
+    if (restoreFocus) onRenameDone();
+  }
+
+  function cancelRename(restoreFocus = false) {
+    if (!renaming) return;
+    renaming = null;
+    if (restoreFocus) onRenameDone();
+  }
+
+  function openMenu(e, tab) {
+    e.preventDefault();
+    menu = { x: Math.max(4, Math.min(e.clientX, window.innerWidth - 180)), y: e.clientY, tab };
+  }
 </script>
+
+<svelte:window onclick={() => (menu = null)} onkeydown={(e) => { if (e.key === "Escape" && menu) menu = null; }} />
 
 <header class="bar" data-tauri-drag-region>
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={logo} alt="capy" width="18" height="18" /></button>{/if}
@@ -19,7 +59,9 @@
         role="tab"
         tabindex="-1"
         aria-selected={tab.id === activeTab}
-        onmousedown={(e) => { if (e.button === 1) { e.preventDefault(); onCloseTab(tab.id); } else if (e.button === 0) onSelectTab(tab.id); }}
+        onmousedown={(e) => { if (e.button === 1) { e.preventDefault(); onCloseTab(tab.id); } else if (e.button === 0 && renaming?.id !== tab.id) onSelectTab(tab.id); }}
+        ondblclick={() => startRename(tab.id)}
+        oncontextmenu={(e) => openMenu(e, tab)}
       >
         {#if i < 9}<span class="index">{i + 1}</span>{/if}
         {#if agentOf(tab)}
@@ -28,8 +70,26 @@
         {:else if iconOf(tab)}
           <img class="kind" src={iconOf(tab)} alt="" width="14" height="14" />
         {/if}
-        <span class="label">{labelFor(tab)}</span>
-        <button class="close" aria-label={t("Cerrar pestaña")} onmousedown={(e) => e.stopPropagation()} onclick={() => onCloseTab(tab.id)}><Icon name="close" size={12} /></button>
+        {#if renaming?.id === tab.id}
+          <input
+            class="rename"
+            bind:value={renaming.value}
+            use:focusSelect
+            spellcheck="false"
+            maxlength={MAX_TAB_TITLE}
+            aria-label={t("Renombrar")}
+            onmousedown={(e) => e.stopPropagation()}
+            ondblclick={(e) => e.stopPropagation()}
+            onkeydown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitRename(true); }
+              else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelRename(true); }
+            }}
+            onblur={() => commitRename(false)}
+          />
+        {:else}
+          <span class="label">{labelFor(tab)}</span>
+        {/if}
+        <button class="close" aria-label={t("Cerrar pestaña")} onmousedown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onclick={() => onCloseTab(tab.id)}><Icon name="close" size={12} /></button>
       </div>
     {/each}
     <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
@@ -58,6 +118,16 @@
   <WindowControls />
 </header>
 
+{#if menu}
+  <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
+    <button role="menuitem" onclick={() => startRename(menu.tab.id)}>{t("Renombrar")}</button>
+    {#if menu.tab.title}
+      <button role="menuitem" onclick={() => { onRenameTab(menu.tab.id, null); menu = null; }}>{t("Restablecer nombre")}</button>
+    {/if}
+    <button role="menuitem" class="danger" onclick={() => { onCloseTab(menu.tab.id); menu = null; }}>{t("Cerrar pestaña")}</button>
+  </div>
+{/if}
+
 <style>
   .bar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 0 0 var(--gap); background: var(--bg-app); flex-shrink: 0; }
   .logo { display: grid; place-items: center; background: none; border: 0; height: 28px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer; }
@@ -78,6 +148,7 @@
   .agent.idle .state { display: none; }
   .kind { display: block; flex-shrink: 0; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rename { width: 120px; min-width: 60px; max-width: 160px; height: 20px; padding: 0 5px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-chip); font: inherit; outline: none; }
   .close { display: grid; place-items: center; flex-shrink: 0; background: none; border: 0; width: 18px; height: 18px; border-radius: var(--radius-chip); padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }
   .tab:hover .close, .tab.active .close { visibility: visible; }
   .close:hover { background: var(--bg-hover); color: var(--fg); }
@@ -85,4 +156,8 @@
   .new:hover { color: var(--fg); background: var(--bg-hover); }
   .fill { flex: 1; align-self: stretch; }
   .badge { min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-size: 10px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+  .menu { position: fixed; z-index: 60; min-width: 170px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
+  .menu button { background: none; border: 0; font: inherit; cursor: pointer; text-align: left; height: var(--row-h); padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); transition: background var(--ease), color var(--ease); }
+  .menu button:hover { background: var(--bg-hover); }
+  .menu button.danger:hover { color: var(--danger); }
 </style>

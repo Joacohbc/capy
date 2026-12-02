@@ -167,6 +167,8 @@ Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el
 
 El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
 
+En la barra de pestañas, doble clic o clic derecho sobre una pestaña (o paleta → **Pestaña: renombrar**) permite ponerle un nombre propio. Dejar el nombre vacío o elegir **Restablecer nombre** en el menú contextual vuelve al título automático.
+
 ### Módulos laterales (plugins)
 
 Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos (el plugin `pets` no tiene sección: aporta las [mascotas](#mascotas)). Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.

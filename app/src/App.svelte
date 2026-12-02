@@ -84,6 +84,7 @@
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
   let explorer = $state();
+  let tabBar = $state();
   let themeLabel = $state(null);
   let tokenColors = $state([]);
   let dirtyPanels = $state({});
@@ -842,7 +843,7 @@
       if (found) return setWs(W.updateTab(W.selectTab(latestWs, tb.id), (x) => ({ ...x, focus: found.id })));
     }
     const p = makePanel("settings", {});
-    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: p, focus: p.id, title: t("Ajustes") }));
+    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: p, focus: p.id }));
   }
 
   /** Opens a config file as JSON; from the settings panel it takes that panel's place. */
@@ -972,6 +973,7 @@
     commands.register("tab.new", t("Pestaña: nueva"), () => setWs(W.addTab(ws, W.newTab(space.cwd))));
     commands.register("tab.close", t("Pestaña: cerrar"), () => closeTab(tab.id));
     commands.register("tab.reopen", t("Pestaña: reabrir cerrada"), () => setWs(W.reopenTab(ws)));
+    commands.register("tab.rename", t("Pestaña: renombrar"), () => requestAnimationFrame(() => tabBar?.startRename(tab.id)));
     commands.register("tab.mruNext", t("Pestaña: siguiente reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, 1)); });
     commands.register("tab.mruPrevious", t("Pestaña: anterior reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, -1)); });
     for (let n = 1; n <= 9; n++) commands.register(`tab.goto.${n}`, t("Pestaña: ir a {n}", { n }), () => setWs(W.gotoTab(ws, n)));
@@ -1033,12 +1035,15 @@
 
   function labelFor(tb) {
     const focused = findPanel(tb.tree, tb.focus);
+    if (tb.title) {
+      const dirty = (focused?.kind === "editor" || focused?.kind === "note") && dirtyPanels[focused.id];
+      return dirty ? `${tb.title} ●` : tb.title;
+    }
     if (focused?.kind === "editor" || focused?.kind === "note") return `${nameOf(focused)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
     if (focused?.kind === "settings") return t("Ajustes");
     if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
     const title = focused && titles[focused.id];
-    if (tb.title) return tb.title;
     // Shells set "user@host:path"; the prefix is the same on every tab and hides the useful part.
     if (title) return title.replace(/^[^@\s]+@[^:\s]+:\s*/, "") || title;
     const cwd = focused?.state.cwd ?? "";
@@ -1189,6 +1194,7 @@
     {/if}
     <div class="column">
     <TabBar
+      bind:this={tabBar}
       tabs={space.tabs}
       activeTab={tab.id}
       {labelFor}
@@ -1202,6 +1208,8 @@
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
+      onRenameTab={(id, title) => setWs(W.renameTab(latestWs, id, title))}
+      onRenameDone={() => focusTick++}
       gitCount={changeCount(gitStatus)}
       gitBranch={gitStatus?.branch ?? null}
       gitOpen={ui.right.open}

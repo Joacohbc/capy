@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addTab, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, movePanel, movePanelToTab, moveSpace, removeSpace, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
+  gotoTab, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, renameTab, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -51,6 +51,32 @@ describe("tabs", () => {
     expect(activeTab(cycleMru(ws, 1)).id).toBe(b);
     expect(activeTab(gotoTab(ws, 1)).id).toBe(a);
     expect(activeTab(gotoTab(ws, 9)).id).toBe(activeSpace(ws).tabs[2].id);
+  });
+
+  it("renames a tab, sanitizes/caps the title, resets on blank, and preserves it across close/reopen", () => {
+    let ws = base();
+    const first = activeTab(ws).id;
+    ws = addSpace(ws, "other", "/o");
+    const otherTab = activeTab(ws).id;
+
+    // Renames a tab in another space without mutating focus or active space.
+    const renamed = renameTab(ws, first, "  Backend\n\tAPI  ");
+    expect(renamed.spaces[0].tabs[0].title).toBe("Backend API");
+    expect(ws.spaces[0].tabs[0].title).toBeNull();
+    expect(activeTab(renamed).id).toBe(otherTab);
+
+    // Caps title length and resets to null when blank or null.
+    const capped = renameTab(renamed, otherTab, "x".repeat(MAX_TAB_TITLE + 25));
+    expect(activeTab(capped).title).toHaveLength(MAX_TAB_TITLE);
+    expect(activeTab(renameTab(capped, otherTab, "   ")).title).toBeNull();
+    expect(activeTab(renameTab(capped, otherTab, null)).title).toBeNull();
+
+    // Unknown tab id is a no-op.
+    expect(renameTab(capped, "missing-tab", "Nope")).toBe(capped);
+
+    // Closing and reopening preserves the custom title.
+    const reopened = reopenTab(closeTab(capped, otherTab));
+    expect(activeTab(reopened).title).toBe("x".repeat(MAX_TAB_TITLE));
   });
 });
 
@@ -174,8 +200,13 @@ describe("spaces and persistence", () => {
     const broken = JSON.parse(serialize(ws));
     broken.spaces[0].tabs[0].tree.b = { type: "weird" };
     broken.spaces[0].tabs[0].focus = "missing";
+    broken.spaces[0].tabs[0].title = 12345;
     const fixed = deserialize(JSON.stringify(broken), "/h");
     expect(activeTab(fixed).tree.type).toBe("panel");
     expect(activeTab(fixed).focus).toBe(activeTab(fixed).tree.id);
+    expect(activeTab(fixed).title).toBeNull();
+
+    const titled = renameTab(ws, activeTab(ws).id, "  Docs  ");
+    expect(activeTab(deserialize(serialize(titled), "/h")).title).toBe("Docs");
   });
 });

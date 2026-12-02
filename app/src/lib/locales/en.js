@@ -357,6 +357,8 @@ export default {
   "Pestaña: nueva": "Tab: new",
   "Pestaña: cerrar": "Tab: close",
   "Pestaña: reabrir cerrada": "Tab: reopen closed",
+  "Pestaña: renombrar": "Tab: rename",
+  "Restablecer nombre": "Reset name",
   "Pestaña: siguiente reciente": "Tab: next recent",
   "Pestaña: anterior reciente": "Tab: previous recent",
   "Espacio: nuevo desde carpeta…": "Space: new from folder…",

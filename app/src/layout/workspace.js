@@ -4,6 +4,13 @@ import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split,
 export const WORKSPACE_VERSION = 1;
 export const MAX_CLOSED_TABS = 10;
 export const MAX_MRU = 20;
+export const MAX_TAB_TITLE = 80;
+
+function cleanTabTitle(title) {
+  if (typeof title !== "string") return null;
+  const cleaned = title.replace(/[\r\n\t]+/g, " ").trim().slice(0, MAX_TAB_TITLE).trim();
+  return cleaned || null;
+}
 
 export function terminalPanel(cwd, sessionId = null) {
   return panel("terminal", { cwd, sessionId });
@@ -45,6 +52,19 @@ function touchMru(mru, tabId) {
 
 export function updateTab(ws, fn) {
   return mapActiveTab(ws, fn);
+}
+
+/** Sets a custom title on a tab (trimmed and capped), or resets to automatic when blank/null. */
+export function renameTab(ws, tabId, title) {
+  const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
+  if (!space) return ws;
+  const next = cleanTabTitle(title);
+  const current = space.tabs.find((t) => t.id === tabId);
+  if (current.title === next) return ws;
+  return mapSpace(ws, space.id, (s) => ({
+    ...s,
+    tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, title: next } : t)),
+  }));
 }
 
 export function selectTab(ws, tabId) {
@@ -249,7 +269,7 @@ export function deserialize(json, home) {
           const tree = sanitize(t.tree);
           if (!tree) return null;
           const focus = findPanel(tree, t.focus) ? t.focus : panels(tree)[0].id;
-          return { id: String(t.id ?? newId("t")), title: t.title ?? null, tree, focus, zoom: Boolean(t.zoom) };
+          return { id: String(t.id ?? newId("t")), title: cleanTabTitle(t.title), tree, focus, zoom: Boolean(t.zoom) };
         })
         .filter(Boolean);
       if (!tabs.length) return null;

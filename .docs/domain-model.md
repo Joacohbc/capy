@@ -21,7 +21,8 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 - `ratio` siempre está entre `MIN_RATIO` (0.1) y `MAX_RATIO` (0.9).
 - **Mover un panel conserva su `id` y su `state`** (`workspace.movePanel`). Así una terminal sigue enganchada a su `sessionId` y un editor a su buffer. Nunca recrear un panel para moverlo.
 - Auto-tiling: `autoDir(rect)` → `row` si `w >= h`, si no `column`. Una dirección explícita lo reemplaza.
-- Cerrar una pestaña la guarda en `closedTabs` (máximo 10) para `Ctrl+Shift+T`.
+- Cerrar una pestaña la guarda en `closedTabs` (máximo 10) para `Ctrl+Shift+T`, conservando su `title` personalizado si tenía.
+- `tab.title` (`renameTab`, máximo `MAX_TAB_TITLE = 80`) es el título personalizado de una pestaña; si está definido tiene prioridad sobre el título automático del panel enfocado (conservando ` ●` en editores/notas modificados). Dejarlo vacío lo restablece a `null` (automático).
 - `sanitize()` valida el JSON restaurado: un nodo inválido se descarta en vez de romper el arranque.
 - El workspace se guarda como `workspace.json` en el estado ([architecture.md §3](architecture.md#3-persistencia-y-configuración)), con debounce de 400 ms.
 
