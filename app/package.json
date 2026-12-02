@@ -25,6 +25,7 @@
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "codemirror": "6.0.2",
     "marked": "15.0.12",
+    "mermaid": "^12.4.0",
     "pdfjs-dist": "4.10.38"
   },
   "devDependencies": {

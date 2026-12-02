@@ -61,6 +61,7 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | CodeMirror 6 (`codemirror`, `@codemirror/*`, `@lezer/highlight`) | MIT | Editor y diff (`@codemirror/merge`) |
 | `@replit/codemirror-vim` | MIT | Modo vim opcional |
 | `marked` | MIT | Visor de Markdown |
+| `mermaid` | MIT | Diagramas Mermaid en el visor de Markdown (cargado bajo demanda) |
 | `pdfjs-dist` | Apache-2.0 | Visor de PDF (cargado bajo demanda) |
 | `alacritty_terminal` | Apache-2.0 | Emulación de terminal (D2) |
 | `portable-pty` | MIT | PTY en `capyd` |

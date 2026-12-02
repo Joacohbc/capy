@@ -2,20 +2,56 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
-  import { renderMarkdown, resolveRelative } from "@/viewers/markdown.js";
+  import {
+    hasSelection,
+    MAX_MERMAID,
+    MAX_MERMAID_CHARS,
+    mermaidConfig,
+    renderMarkdown,
+    resolveRelative,
+    selectAllContents,
+    slugifyHeading,
+  } from "@/viewers/markdown.js";
+  import { highlightCode } from "@/viewers/codeHighlight.js";
   import { extensionOf, MIME } from "@/viewers/kinds.js";
   import { t } from "@/lib/i18n.js";
 
   const MAX_IMAGES = 50;
+  let mermaidSeq = 0;
 
-  let { path, remoteHost = null, relativePath, controls = null, onOpenText, onOpenPath, onNotice, onFocusRequest } = $props();
+  let {
+    path,
+    remoteHost = null,
+    relativePath,
+    zoom = 1,
+    onZoom = () => {},
+    themeTick = 0,
+    tokenColors = null,
+    controls = null,
+    onOpenText,
+    onOpenPath,
+    onNotice,
+    onFocusRequest,
+  } = $props();
 
   let html = $state("");
   let error = $state("");
   let article;
   let blobs = [];
   let stopWatch;
+  let renderGen = 0;
+
+  function alertLabels() {
+    return {
+      note: t("Nota"),
+      tip: t("Consejo"),
+      important: t("Importante"),
+      warning: t("Advertencia"),
+      caution: t("Precaución"),
+    };
+  }
 
   function releaseImages() {
     for (const url of blobs) URL.revokeObjectURL(url);
@@ -24,6 +60,7 @@
 
   /** Local images become blob URLs (the webview cannot read files); remote ones load directly. */
   async function loadImages() {
+    if (!article) return;
     releaseImages();
     const images = [...article.querySelectorAll("img[data-src]")].slice(0, MAX_IMAGES);
     for (const img of images) {
@@ -39,26 +76,175 @@
     }
   }
 
+  /** Adds a language badge + copy button to code blocks and highlights them on demand. */
+  async function enhanceCodeBlocks(gen) {
+    if (!article) return;
+    const blocks = [...article.querySelectorAll(".code-block")];
+    for (const block of blocks) {
+      const codeEl = block.querySelector("code");
+      if (!codeEl) continue;
+      const raw = block.dataset.source ?? codeEl.textContent ?? "";
+      block.dataset.source = raw;
+
+      if (!block.querySelector(".code-toolbar")) {
+        const bar = document.createElement("div");
+        bar.className = "code-toolbar";
+        const lang = block.dataset.lang || "";
+        if (lang) {
+          const badge = document.createElement("span");
+          badge.className = "code-lang";
+          badge.textContent = lang;
+          bar.appendChild(badge);
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "copy-btn";
+        btn.textContent = t("Copiar");
+        bar.appendChild(btn);
+        block.prepend(bar);
+      }
+
+      const lang = codeEl.dataset.lang;
+      if (!lang) continue;
+      const highlighted = await highlightCode(raw, lang, tokenColors);
+      if (gen !== renderGen || !highlighted) continue;
+      codeEl.innerHTML = highlighted;
+    }
+  }
+
+  function readThemeTokens() {
+    const style = getComputedStyle(document.documentElement);
+    const get = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+    return {
+      bg: get("--bg-card", "#18181b"),
+      raised: get("--bg-raised", "#202024"),
+      fg: get("--fg", "#e4e4e7"),
+      muted: get("--fg-muted", "#8b8b93"),
+      border: get("--border", "#ffffff17"),
+      accent: get("--accent", "#7aa2f7"),
+      font: get("--font-ui", "sans-serif"),
+    };
+  }
+
+  /** Lazy-loads Mermaid only when the document has mermaid blocks; never calls bindFunctions. */
+  async function renderMermaid(gen) {
+    if (!article) return;
+    const blocks = [...article.querySelectorAll(".mermaid-block")].slice(0, MAX_MERMAID);
+    if (!blocks.length) return;
+    let mermaid;
+    try {
+      ({ default: mermaid } = await import("mermaid"));
+    } catch {
+      return;
+    }
+    if (gen !== renderGen) return;
+
+    const isLight = document.documentElement.dataset.light === "1";
+    mermaid.initialize(mermaidConfig(readThemeTokens(), isLight));
+
+    for (const block of blocks) {
+      if (gen !== renderGen) return;
+      const raw = block.dataset.source ?? block.querySelector("code")?.textContent ?? "";
+      block.dataset.source = raw;
+      block.querySelector(".mermaid-err")?.remove();
+
+      if (raw.length > MAX_MERMAID_CHARS) {
+        const note = document.createElement("p");
+        note.className = "mermaid-err";
+        note.textContent = t("Diagrama demasiado grande para renderizar");
+        block.appendChild(note);
+        continue;
+      }
+
+      const id = `capy-mmd-${++mermaidSeq}`;
+      try {
+        const { svg } = await mermaid.render(id, raw);
+        if (gen !== renderGen) return;
+        const wrap = document.createElement("div");
+        wrap.className = "mermaid-svg";
+        wrap.innerHTML = svg;
+        block.replaceChildren(wrap);
+      } catch {
+        document.getElementById(id)?.remove();
+        document.getElementById(`d${id}`)?.remove();
+        const note = document.createElement("p");
+        note.className = "mermaid-err";
+        note.textContent = t("No se pudo renderizar el diagrama Mermaid");
+        block.appendChild(note);
+      }
+    }
+  }
+
+  async function enhance() {
+    const gen = ++renderGen;
+    await tick();
+    if (gen !== renderGen) return;
+    loadImages();
+    enhanceCodeBlocks(gen);
+    renderMermaid(gen);
+  }
+
   async function load() {
     try {
       const file = await invoke("file_read", { path, host: remoteHost });
-      html = renderMarkdown(file.text);
+      html = renderMarkdown(file.text, { alertLabels: alertLabels(), backLabel: t("Volver") });
       error = "";
-      await tick();
-      loadImages();
+      await enhance();
     } catch (e) {
       error = String(e?.message ?? e?.kind ?? e);
     }
   }
 
+  $effect(() => {
+    void themeTick;
+    void tokenColors;
+    if (!html || !article) return;
+    const gen = ++renderGen;
+    enhanceCodeBlocks(gen);
+    renderMermaid(gen);
+  });
+
+  async function copyCode(btn) {
+    const block = btn.closest(".code-block");
+    const text = block?.dataset.source ?? block?.querySelector("code")?.textContent ?? "";
+    if (!text) return;
+    try {
+      await writeText(text);
+    } catch {
+      await navigator.clipboard?.writeText(text).catch(() => {});
+    }
+    btn.textContent = t("Copiado");
+    btn.classList.add("copied");
+    setTimeout(() => {
+      btn.textContent = t("Copiar");
+      btn.classList.remove("copied");
+    }, 1500);
+  }
+
+  function scrollToAnchor(rawId) {
+    const id = decodeURIComponent(rawId);
+    const lower = id.toLowerCase();
+    const byId = article.querySelector(`[id="${CSS.escape(id)}"], [id="${CSS.escape(lower)}"]`);
+    if (byId) { byId.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    const slug = slugifyHeading(id);
+    const heading = [...article.querySelectorAll("h1,h2,h3,h4,h5,h6")].find((h) => slugifyHeading(h.textContent) === slug);
+    heading?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function onClick(e) {
+    const copyBtn = e.target.closest("button.copy-btn");
+    if (copyBtn) {
+      e.preventDefault();
+      copyCode(copyBtn);
+      return;
+    }
     const link = e.target.closest("a[href]");
     if (!link) return;
+    if (hasSelection(window.getSelection())) return;
     e.preventDefault();
     const href = link.getAttribute("href");
     if (href.startsWith("#")) {
-      const id = decodeURIComponent(href.slice(1)).toLowerCase();
-      [...article.querySelectorAll("h1,h2,h3,h4,h5,h6")].find((h) => h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-") === id)?.scrollIntoView();
+      scrollToAnchor(href.slice(1));
       return;
     }
     if (/^https?:/i.test(href)) {
@@ -69,42 +255,212 @@
     if (local) onOpenPath(local);
   }
 
+  function onKeyDown(e) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyA") {
+      e.preventDefault();
+      selectAllContents(article);
+    }
+  }
+
   onMount(async () => {
     load();
     stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
   });
 
   onDestroy(() => {
+    renderGen++;
     stopWatch?.();
     releaseImages();
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={t("vista previa")}>
+<ViewerShell {path} {relativePath} {zoom} {onZoom} {onFocusRequest} {controls} info={t("vista previa")}>
   {#snippet actions()}
   {/snippet}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scroll" onclick={onClick}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
+  <div class="scroll" style="--md-zoom:{zoom}" tabindex="-1" onclick={onClick} onkeydown={onKeyDown}>
     {#if error}<p class="error">{error}</p>{/if}
     <article class="md" bind:this={article}>{@html html}</article>
   </div>
 </ViewerShell>
 
 <style>
-  .scroll { position: absolute; inset: 0; overflow: auto; }
-  .md { max-width: 860px; margin: 0 auto; padding: 16px 32px 48px; line-height: 1.6; font-size: 14px; }
+  .scroll { position: absolute; inset: 0; overflow: auto; outline: none; }
+  .md {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 16px 32px 48px;
+    line-height: 1.65;
+    font-size: calc(14px * var(--md-zoom, 1));
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+  .md :global(::selection) { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+  /* Headings */
+  .md :global(h1), .md :global(h2), .md :global(h3), .md :global(h4), .md :global(h5), .md :global(h6) {
+    margin: 1.35em 0 0.55em;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--fg);
+  }
+  .md :global(h1:first-child), .md :global(h2:first-child) { margin-top: 0.2em; }
   .md :global(h1), .md :global(h2) { border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
-  .md :global(h1) { font-size: 1.9em; }
-  .md :global(h2) { font-size: 1.45em; margin-top: 1.4em; }
-  .md :global(a) { color: var(--accent-text, var(--accent)); text-decoration: none; }
+  .md :global(h1) { font-size: 1.85em; }
+  .md :global(h2) { font-size: 1.4em; }
+  .md :global(h3) { font-size: 1.18em; }
+  .md :global(h4) { font-size: 1em; }
+  .md :global(h5) { font-size: 0.9em; color: var(--fg-muted); }
+  .md :global(h6) { font-size: 0.85em; color: var(--fg-muted); }
+
+  /* Paragraphs, lists, quotes, rules */
+  .md :global(p) { margin: 0.75em 0; }
+  .md :global(ul), .md :global(ol) { margin: 0.65em 0; padding-left: 1.6em; }
+  .md :global(li) { margin: 0.25em 0; }
+  .md :global(li > p) { margin: 0.3em 0; }
+  .md :global(ul.task-list) { list-style: none; padding-left: 0.4em; }
+  .md :global(li.task-item) { display: flex; align-items: baseline; gap: 0.55em; }
+  .md :global(li.task-item > input[type="checkbox"]) { accent-color: var(--accent); margin: 0; flex-shrink: 0; transform: translateY(1px); }
+  .md :global(a) { color: var(--accent-text, var(--accent)); text-decoration: none; cursor: pointer; }
   .md :global(a:hover) { text-decoration: underline; }
-  .md :global(code) { font-family: var(--font-mono); font-size: 0.9em; padding: 0.1em 0.35em; border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--fg) 9%, transparent); }
-  .md :global(pre) { padding: 12px; border-radius: var(--radius-card); background: color-mix(in srgb, var(--fg) 6%, var(--bg)); overflow: auto; }
-  .md :global(pre code) { padding: 0; background: none; }
-  .md :global(blockquote) { margin: 0; padding: 0 1em; border-left: 3px solid var(--border); color: var(--fg-muted); }
-  .md :global(table) { border-collapse: collapse; }
-  .md :global(th), .md :global(td) { border: 1px solid var(--border); padding: 4px 10px; }
-  .md :global(img) { max-width: 100%; }
-  .md :global(hr) { border: 0; border-top: 1px solid var(--border); }
+  .md :global(blockquote) {
+    margin: 0.9em 0;
+    padding: 0.35em 1em;
+    border-left: 3px solid var(--border);
+    color: var(--fg-muted);
+    background: color-mix(in srgb, var(--fg) 3%, transparent);
+    border-radius: 0 var(--radius-ctl) var(--radius-ctl) 0;
+  }
+  .md :global(blockquote > :first-child) { margin-top: 0; }
+  .md :global(blockquote > :last-child) { margin-bottom: 0; }
+  .md :global(hr) { border: 0; border-top: 1px solid var(--border); margin: 1.5em 0; }
+
+  /* GitHub-style alerts */
+  .md :global(.md-alert) {
+    margin: 1em 0;
+    padding: 0.75em 1em;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 var(--radius-ctl) var(--radius-ctl) 0;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .md :global(.md-alert > :last-child) { margin-bottom: 0; }
+  .md :global(.md-alert-title) { margin: 0 0 0.4em; font-weight: 600; font-size: 0.9em; color: var(--accent); }
+  .md :global(.md-alert-tip) { border-left-color: var(--success); background: color-mix(in srgb, var(--success) 8%, transparent); }
+  .md :global(.md-alert-tip .md-alert-title) { color: var(--success); }
+  .md :global(.md-alert-warning) { border-left-color: var(--warning); background: color-mix(in srgb, var(--warning) 9%, transparent); }
+  .md :global(.md-alert-warning .md-alert-title) { color: var(--warning); }
+  .md :global(.md-alert-caution) { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); }
+  .md :global(.md-alert-caution .md-alert-title) { color: var(--danger); }
+
+  /* Inline code & code blocks */
+  .md :global(code) {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    padding: 0.12em 0.35em;
+    border-radius: var(--radius-chip);
+    background: color-mix(in srgb, var(--fg) 9%, transparent);
+  }
+  .md :global(.code-block) { position: relative; margin: 0.9em 0; }
+  .md :global(.code-toolbar) {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    opacity: 0;
+    transition: opacity var(--ease);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .md :global(.code-block:hover .code-toolbar),
+  .md :global(.code-block:focus-within .code-toolbar) { opacity: 1; }
+  .md :global(.code-lang) {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-faint);
+    text-transform: lowercase;
+    padding: 1px 4px;
+  }
+  .md :global(.copy-btn) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+    background: var(--bg-raised);
+    color: var(--fg-muted);
+    font-size: 11px;
+    padding: 2px 8px;
+    cursor: pointer;
+    transition: background var(--ease), color var(--ease), border-color var(--ease);
+  }
+  .md :global(.copy-btn:hover) { background: var(--bg-selected); color: var(--fg); }
+  .md :global(.copy-btn.copied) { color: var(--success); border-color: var(--success); }
+  .md :global(pre) {
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+    overflow: auto;
+    line-height: 1.5;
+  }
+  .md :global(pre code) { padding: 0; background: none; font-size: 0.88em; }
+
+  /* Mermaid diagrams */
+  .md :global(.mermaid-block) {
+    margin: 1em 0;
+    padding: 12px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--fg) 4%, var(--bg));
+    overflow: auto;
+  }
+  .md :global(.mermaid-block pre) { border: 0; background: none; padding: 0; }
+  .md :global(.mermaid-svg) { display: flex; justify-content: center; }
+  .md :global(.mermaid-svg svg) { max-width: none; height: auto; }
+  .md :global(.mermaid-err) { margin: 8px 0 0; font-size: 0.85em; color: var(--warning); }
+
+  /* Tables */
+  .md :global(.table-wrap) { margin: 1em 0; overflow-x: auto; }
+  .md :global(table) { border-collapse: collapse; width: max-content; min-width: 100%; }
+  .md :global(th), .md :global(td) { border: 1px solid var(--border); padding: 6px 10px; }
+  .md :global(thead th) { background: color-mix(in srgb, var(--fg) 6%, transparent); font-weight: 600; text-align: left; }
+  .md :global(tbody tr:nth-child(2n)) { background: color-mix(in srgb, var(--fg) 2.5%, transparent); }
+
+  /* Safe HTML elements (kbd, mark, details, images) */
+  .md :global(kbd) {
+    display: inline-block;
+    padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: 0.82em;
+    line-height: 1.4;
+    color: var(--fg);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-chip);
+  }
+  .md :global(mark) {
+    background: color-mix(in srgb, var(--warning) 28%, transparent);
+    color: var(--fg);
+    padding: 0.05em 0.25em;
+    border-radius: var(--radius-chip);
+  }
+  .md :global(details) {
+    margin: 0.8em 0;
+    padding: 0.5em 0.85em;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-ctl);
+    background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+  }
+  .md :global(summary) { cursor: pointer; font-weight: 600; color: var(--fg); }
+  .md :global(img) { max-width: 100%; border-radius: var(--radius-ctl); }
+
+  /* Footnotes */
+  .md :global(.fn-ref) { font-size: 0.8em; }
+  .md :global(.footnotes) { margin-top: 2em; font-size: 0.88em; color: var(--fg-muted); }
+  .md :global(.footnotes ol) { padding-left: 1.4em; }
+  .md :global(.fn-back) { margin-left: 4px; text-decoration: none; }
+
   .error { color: var(--danger); padding: 12px; }
 </style>
