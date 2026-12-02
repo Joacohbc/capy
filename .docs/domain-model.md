@@ -91,6 +91,7 @@ Lógica en `crates/capy-core/src/git.rs`, siempre con el CLI de `git` (D11) y `-
 
 - Crear acepta rutas intermedias (`a/b/c.txt`). Borrar manda a la papelera (`trash`), nunca `rm`.
 - El explorador lista hasta 5000 entradas por carpeta; `.git` siempre oculto.
+- **Carpetas compactas** (`explorer.compactFolders`, activado por defecto): una carpeta abierta cuyo único contenido visible es otra carpeta se une a ella en una fila (`java/com/acme`). Abrir la fila abre toda la cadena; cerrarla cierra solo la carpeta más profunda, así la fila sigue compacta. Las acciones (renombrar, nuevo archivo, terminal) actúan sobre la carpeta más profunda. Lógica pura en `flatten` (`app/src/explorer/tree.js`).
 - Índice difuso: hasta 200 000 rutas, 200 resultados, respeta `.gitignore`, se invalida a los 20 s o por cambios.
 - Búsqueda: hasta 5000 coincidencias (200 por archivo); omite binarios y archivos de más de 20 MB; cancelable.
 

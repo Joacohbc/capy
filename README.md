@@ -192,6 +192,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 ## Explorador, iconos y temas
 
 - `Ctrl+Shift+E` muestra u oculta el explorador del espacio (carga perezosa, se actualiza solo al cambiar archivos). Clic derecho: nuevo archivo o carpeta (acepta `a/b/c.txt`), renombrar (`F2`), mover a la papelera (`Supr`, con confirmación), copiar ruta y abrir una terminal ahí.
+- **Carpetas compactas:** las carpetas cuyo único contenido es otra carpeta se muestran en una sola fila (`src/main/java/com`), como en VS Code. Abrirla abre toda la cadena; cerrarla deja la fila compacta. Se desactiva con `"explorer.compactFolders": false`.
 - Paleta → **Espacio: usar la carpeta de la terminal como raíz** fija la raíz del espacio en la carpeta donde está la shell enfocada.
 - Iconos: **Material Icon Theme** (MIT), mismo mapeo que la extensión de VS Code; los SVG se cargan solo cuando se ven.
 - Temas: paleta → **Tema: elegir tema de color** lista los temas de tus extensiones de VS Code (`~/.vscode/extensions`, también VSCodium, Cursor y Windsurf) y los JSON de `~/.config/capy/themes/`. El tema pinta la UI y la paleta ANSI de la terminal.
@@ -282,6 +283,7 @@ Acepta comentarios y se recarga al guardar:
   "editor.bracketColors": true,     // colorea (), [] y {} por nivel de anidamiento
   "editor.indentColors": true,      // fondo de color por nivel de sangría
   "explorer.showHidden": true,      // también con el ojo del explorador
+  "explorer.compactFolders": true,  // une src/main/java/com en una fila, como VS Code
   "explorer.exclude": ["node_modules", "*.pyc", "target"],
   "pets.enabled": false,            // mascotas que pasean sobre los paneles
   "pets.size": 1                    // tamaño de las mascotas y los tiles, 0.5–3×

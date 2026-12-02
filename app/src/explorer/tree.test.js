@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, flatten, MAX_EXPANDED, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
+import { collapse, expand, flatten, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });
@@ -68,5 +68,44 @@ describe("folder picker paths", () => {
     expect(tildify("/home/u/x", "/home/u")).toBe("~/x");
     expect(tildify("/home/uu", "/home/u")).toBe("/home/uu");
     expect(tildify("/etc", "/")).toBe("/etc");
+  });
+});
+
+describe("compact folders", () => {
+  const listings = new Map([
+    ["/r", { entries: [dir("/r/src"), file("/r/a.txt")] }],
+    ["/r/src", { entries: [dir("/r/src/main")] }],
+    ["/r/src/main", { entries: [dir("/r/src/main/java"), dir("/r/src/main/res")] }],
+    ["/r/src/main/java", { entries: [dir("/r/src/main/java/com")] }],
+    ["/r/src/main/java/com", { entries: [dir("/r/src/main/java/com/acme")] }],
+    ["/r/src/main/java/com/acme", { entries: [file("/r/src/main/java/com/acme/App.java")] }],
+  ]);
+  const all = new Set(["/r/src", "/r/src/main", "/r/src/main/java", "/r/src/main/java/com", "/r/src/main/java/com/acme"]);
+
+  it("joins folders whose only entry is a folder into one row", () => {
+    const rows = flatten("/r", all, listings, () => true, true);
+    expect(rows.map((r) => [r.name, r.depth])).toEqual([
+      ["src/main", 0], ["java/com/acme", 1], ["App.java", 2], ["res", 1], ["a.txt", 0],
+    ]);
+    expect(rows[1]).toMatchObject({ path: "/r/src/main/java/com/acme", baseName: "acme", parent: "/r/src/main", expanded: true });
+    expect(rows[1].chain).toEqual(["/r/src/main/java", "/r/src/main/java/com", "/r/src/main/java/com/acme"]);
+  });
+
+  it("keeps a compacted row collapsed when only its deepest folder is collapsed", () => {
+    const open = new Set([...all].filter((p) => p !== "/r/src/main/java/com/acme"));
+    const row = flatten("/r", open, listings, () => true, true).find((r) => r.name === "java/com/acme");
+    expect(row.expanded).toBe(false);
+  });
+
+  it("shows every folder on its own row when compacting is off", () => {
+    expect(flatten("/r", all, listings).map((r) => r.name)).toEqual(["src", "main", "java", "com", "acme", "App.java", "res", "a.txt"]);
+  });
+
+  it("ignores hidden entries when deciding a folder has a single child", () => {
+    const withHidden = new Map(listings);
+    withHidden.set("/r/src", { entries: [dir("/r/src/main"), file("/r/src/.DS_Store")] });
+    const visible = (e) => !e.name.startsWith(".");
+    expect(flatten("/r", all, withHidden, visible, true)[0].name).toBe("src/main");
+    expect(singleChildDir(withHidden.get("/r/src"))).toBe(null);
   });
 });

@@ -1451,6 +1451,7 @@
             initialExpanded={space.explorer ?? []}
             showHidden={settings["explorer.showHidden"]}
             exclude={settings["explorer.exclude"]}
+            compact={settings["explorer.compactFolders"]}
             decorations={(path) => gitColors.get(path)}
             {iconsReady}
             onExpandedChange={(paths) => setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}

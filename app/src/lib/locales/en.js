@@ -70,6 +70,8 @@ export default {
   "Fondo de un color distinto para cada nivel de sangría.": "A different background color for each indentation level.",
   "Explorador": "Explorer",
   "Mostrar archivos ocultos": "Show hidden files",
+  "Compactar carpetas": "Compact folders",
+  "Une en una sola fila las carpetas cuyo único contenido es otra carpeta, como src/main/java/com.": "Shows folders whose only content is another folder on a single row, like src/main/java/com.",
   "Archivos y carpetas que empiezan con «.».": "Files and folders that start with “.”.",
   "Plugins desactivados": "Disabled plugins",
   "Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage, pets. Se aplica al reiniciar.": "Ids of plugins not to load: system-monitor, ports-monitor, docker-monitor, ai-usage, pets. Applies after a restart.",

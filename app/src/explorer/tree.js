@@ -2,15 +2,49 @@
 
 export const MAX_EXPANDED = 256;
 
-/** Flattens loaded listings into visible rows, depth-first, honoring the expanded set. */
-export function flatten(root, expanded, listings, visible = () => true) {
+/** Deepest folders a compacted row can chain through, so a pathological tree never loops long. */
+export const MAX_COMPACT = 32;
+
+/** The only visible entry of a loaded listing when it is a folder, else null. */
+export function singleChildDir(listing, visible = () => true) {
+  let only = null;
+  for (const entry of listing?.entries ?? []) {
+    if (!visible(entry)) continue;
+    if (only || !entry.is_dir) return null;
+    only = entry;
+  }
+  return only;
+}
+
+/**
+ * Flattens loaded listings into visible rows, depth-first, honoring the expanded set. With
+ * `compact`, an expanded folder whose only visible entry is a folder joins it in one row
+ * (`java/com/acme`, like VS Code's compact folders): the row's `path` is the deepest folder,
+ * `chain` lists every folder in it and `parent` is the folder that lists the row.
+ */
+export function flatten(root, expanded, listings, visible = () => true, compact = false) {
   const rows = [];
   const walk = (dir, depth) => {
     for (const entry of listings.get(dir)?.entries ?? []) {
       if (!visible(entry)) continue;
-      const open = entry.is_dir && expanded.has(entry.path);
-      rows.push({ ...entry, depth, expanded: open, loading: open && !listings.has(entry.path) });
-      if (open) walk(entry.path, depth + 1);
+      let row = entry;
+      const chain = [entry];
+      for (let next; compact && row.is_dir && chain.length < MAX_COMPACT && expanded.has(row.path) && (next = singleChildDir(listings.get(row.path), visible));) {
+        row = next;
+        chain.push(next);
+      }
+      const open = row.is_dir && expanded.has(row.path);
+      rows.push({
+        ...row,
+        name: chain.map((e) => e.name).join("/"),
+        baseName: row.name,
+        chain: chain.map((e) => e.path),
+        parent: dir,
+        depth,
+        expanded: open,
+        loading: open && !listings.has(row.path),
+      });
+      if (open) walk(row.path, depth + 1);
     }
   };
   walk(root, 0);
