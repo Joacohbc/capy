@@ -38,19 +38,24 @@ pub struct Opened {
 #[tauri::command]
 pub async fn note_create(path: String, host: Option<String>, ws: State<'_, Workspaces>) -> Result<String, String> {
     let ws = ws.get(host.as_deref())?;
-    blocking(move || {
-        if ws.file_version(path.clone())?.is_some() {
-            return Err(format!("ya existe: {path}"));
-        }
-        let tmp = root().join(format!(".new-{}.capynote", std::process::id()));
-        let _ = fs::remove_file(&tmp);
-        archive::create(&tmp, &root())?;
-        let bytes = fs::read(&tmp).map_err(|e| e.to_string());
-        let _ = fs::remove_file(&tmp);
-        ws.write_bytes_atomic(path.clone(), bytes?)?;
-        Ok(path)
-    })
-    .await
+    blocking(move || create_note(&*ws, path, &root())).await
+}
+
+/// Packs an empty archive in `scratch` and writes it to `path` on `ws`, unless `path` exists.
+fn create_note(ws: &dyn capy_rpc::Workspace, path: String, scratch: &Path) -> Result<String, String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if ws.file_version(path.clone())?.is_some() {
+        return Err(format!("ya existe: {path}"));
+    }
+    fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = scratch.join(format!(".new-{}-{n}.capynote", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    archive::create(&tmp, scratch)?;
+    let bytes = fs::read(&tmp).map_err(|e| e.to_string());
+    let _ = fs::remove_file(&tmp);
+    ws.write_bytes_atomic(path.clone(), bytes?)?;
+    Ok(path)
 }
 
 /// Opens `path` into the panel's local staging folder (downloading remote archives via `capy-rpc`),
@@ -297,4 +302,26 @@ pub async fn note_export_prompt(
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use capy_rpc::local::LocalWorkspace;
+
+    #[test]
+    fn creating_a_note_never_replaces_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!("capy-note-create-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ws = LocalWorkspace::new(std::time::Duration::from_secs(5));
+        let path = dir.join("a.capynote").to_string_lossy().into_owned();
+        create_note(&ws, path.clone(), &dir.join("scratch")).unwrap();
+        let first = fs::read(&path).unwrap();
+        assert!(!first.is_empty());
+        fs::write(&path, b"user data").unwrap();
+        assert!(create_note(&ws, path.clone(), &dir.join("scratch")).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"user data");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
