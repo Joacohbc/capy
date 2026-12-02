@@ -31,20 +31,20 @@ SPECIES = {
                   "line": "#e6e3ee", "iris": "#f2d14b", "collar": "#ff8b7a", "eye_r": 4.6},
     "cat-cow": {**CAT, "name": {"es": "Gato vaca", "en": "Cow cat"}, "diet": ["fish", "meat", "milk"],
                 "fur": "#f6f2ec", "far": "#d9d1c6", "cream": "#ffffff", "marks": ("patches", "#3b3a44"), "collar": "#7fb8e6"},
-    "dog": {**CAT, "name": {"es": "Perro", "en": "Dog"}, "diet": ["meat"], "speed": 30, "body": (76, 44), "legs": 38, "head": (33, 27),
+    "dog": {**CAT, "cheek": None, "name": {"es": "Perro", "en": "Dog"}, "diet": ["meat"], "speed": 30, "body": (76, 44), "legs": 38, "head": (33, 27),
             "ears": "floppy", "tail": "wag", "muzzle": "dog", "whiskers": False, "eyes": ((0, -1), (21, -1)), "eye_r": 4.4,
             "fur": "#E9B36F", "far": "#C08A52", "ear": "#9A5E36", "cream": "#FFF7EC", "nose": INK, "collar": "#E8615A", "marks": ("saddle", "#B8773F")},
-    "fox": {**CAT, "name": {"es": "Zorro", "en": "Fox"}, "diet": ["meat", "bug"], "speed": 30, "body": (72, 40), "legs": 38, "head": (32, 25),
+    "fox": {**CAT, "cheek": None, "name": {"es": "Zorro", "en": "Fox"}, "diet": ["meat", "bug"], "speed": 30, "body": (72, 40), "legs": 38, "head": (32, 25),
             "ears": "fox", "tail": "bushy", "muzzle": "fox", "whiskers": True, "eyes": ((0, -1), (20, -1)), "eye_r": 4.3,
             "fur": "#F28B3C", "far": "#C66A2C", "cream": "#FFF6EA", "sock": "#5a3a33", "collar": None, "view": (-110, -156, 202, 162)},
     "rabbit": {**CAT, "name": {"es": "Conejo", "en": "Rabbit"}, "diet": ["plant"], "speed": 24, "body": (64, 46), "legs": 30, "head": (29, 25),
                "ears": "long", "tail": "puff", "muzzle": "rabbit", "whiskers": True, "eyes": ((0, 2), (21, 2)), "eye_r": 4.2,
                "fur": "#E6DCD3", "far": "#C6B9AE", "cream": "#ffffff", "inner": "#F7A8B4", "line": "#7a6560", "collar": None,
                "gait": "hop", "view": (-88, -182, 176, 188)},
-    "capybara": {**CAT, "name": {"es": "Capibara", "en": "Capybara"}, "diet": ["plant"], "speed": 22, "swims": True, "body": (90, 52), "legs": 28,
+    "capybara": {**CAT, "cheek": None, "name": {"es": "Capibara", "en": "Capybara"}, "diet": ["plant"], "speed": 22, "swims": True, "body": (90, 52), "legs": 28,
                  "head": (33, 28), "head_at": (8, 10), "ears": "round", "tail": None, "muzzle": "capybara", "whiskers": False,
                  "eyes": ((0, -7), (20, -7)), "eye_r": 3.9, "fur": "#C88E5B", "far": "#9C6A43", "cream": "#E6BD8F", "ear": "#8a5a38",
-                 "muzzle_fill": "#E2B488", "cheek": "#F2928A", "collar": None, "yuzu": True, "view": (-104, -152, 212, 158)},
+                 "muzzle_fill": "#E2B488", "collar": None, "yuzu": True, "view": (-104, -152, 212, 158)},
 }
 
 
@@ -138,7 +138,7 @@ def head_svg(sp, look, g):
         "dog": f'<path d="M10 -27 C14 -27, 15 -14, 17 -7 C29 -5, 43 3, 42 14 C41 24, 27 28, 14 27 C2 26, -7 22, -7 14 C-7 6, 1 -2, 5 -6 C7 -13, 6 -27, 10 -27 Z" fill="{sp.cream}"/>'
                f'<ellipse cx="25" cy="6" rx="6.4" ry="4.5" fill="{sp.nose}"/><ellipse cx="23.5" cy="4.6" rx="2.2" ry="1.2" fill="#fff" opacity=".55"/>',
     }[sp.muzzle]
-    cheeks = "".join(f'<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{rx * 0.65:.1f}" fill="{sp.cheek}"/>' for x, y, rx in CHEEKS[sp.muzzle])
+    cheeks = "".join(f'<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{rx * 0.65:.1f}" fill="{sp.cheek}"/>' for x, y, rx in CHEEKS[sp.muzzle]) if sp.cheek else ""
     whiskers = (f'<g stroke="{sp.line}" stroke-width="2.2" stroke-linecap="round"><line x1="-22" y1="6" x2="-12" y2="7.5"/><line x1="-21" y1="13.5" x2="-11.5" y2="11.5"/>'
                 + ("" if sp.muzzle == "fox" else '<line x1="44" y1="6" x2="35" y2="7.5"/><line x1="43" y1="13.5" x2="34.5" y2="11.5"/>') + '</g>') if sp.whiskers else ""
     yuzu = (f'<g transform="translate(6 -27)"><circle r="7" fill="#f39a2c"/><circle cx="-2.4" cy="-2.4" r="2" fill="#fff" opacity=".45"/>'

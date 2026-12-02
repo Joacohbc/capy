@@ -19,16 +19,16 @@ SPECIES = {
     "tero": dict(name={"es": "Tero", "en": "Southern lapwing"}, diet=["bug", "seed"], speed=30, flies=True, swims=False,
                  body=(27, 21), legs=26, head=17, view=(-64, -120, 128, 126), legs_kind="thin",
                  back="#A89A8C", far="#8C7F72", belly="#FFF8EE", wing="#958878", patch="#7E8E68", head_fill="#BDB3A8",
-                 mask="#3a3943", beak="#EC7468", tip=INK, foot="#E98A93", eye_ring="#EC7468", crest=True, cheek=PINK),
+                 mask="#3a3943", beak="#EC7468", tip=INK, foot="#E98A93", eye_ring="#EC7468", crest=True, cheek=None),
     "duck": dict(name={"es": "Patito", "en": "Duckling"}, diet=["plant", "seed", "bug"], speed=22, flies=False, swims=True,
                  body=(29, 23), legs=11, head=18, view=(-62, -104, 124, 110), legs_kind="webbed",
                  back="#FFD86B", far="#EDB84B", belly="#FFEBAD", wing="#F6C651", patch=None, head_fill="#FFD86B",
-                 mask=None, beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=PINK, tuft=True),
+                 mask=None, beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=None, tuft=True),
     "penguin": dict(name={"es": "Pingüino", "en": "Penguin"}, diet=["fish"], speed=18, flies=False, swims=True,
                     body=(27, 30), legs=4, head=19, view=(-58, -110, 116, 116), legs_kind="feet",
                     # Slate blue rather than black, so it reads on capy's dark background.
                     back="#4B5878", far="#36405A", belly="#FFFFFF", wing="#5A6890", patch=None, head_fill="#4B5878",
-                    mask="face", eyes_at=((-4, -1), (9, -1)), beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=PINK, flipper=True),
+                    mask="face", eyes_at=((-4, -1), (9, -1)), beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=None, flipper=True),
 }
 
 
