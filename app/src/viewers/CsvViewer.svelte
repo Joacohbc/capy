@@ -73,8 +73,9 @@
   .row { position: absolute; left: 0; height: 24px; }
   .row.odd { background: color-mix(in srgb, var(--fg) 3%, transparent); }
   .row:hover { background: var(--bg-hover); }
-  .cell { position: absolute; top: 0; height: 100%; display: flex; align-items: center; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); box-sizing: border-box; }
+  .cell { position: absolute; top: 0; height: 100%; display: flex; align-items: center; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent); box-sizing: border-box; user-select: text; -webkit-user-select: text; }
+  .cell::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
   .head .cell { height: 26px; }
-  .num { left: 0; position: sticky; justify-content: flex-end; color: var(--fg-muted); background: var(--bg-panel); z-index: 1; font-weight: normal; }
+  .num { left: 0; position: sticky; justify-content: flex-end; color: var(--fg-muted); background: var(--bg-panel); z-index: 1; font-weight: normal; user-select: none; -webkit-user-select: none; }
   .error { color: var(--danger); padding: 12px; }
 </style>

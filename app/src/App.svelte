@@ -1073,7 +1073,7 @@
     commands.register("pane.duplicate", t("Panel: duplicar"), async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", t("Panel: cerrar"), () => closePanel(tab.focus));
     commands.register("pane.zoom", t("Panel: zoom"), () => setTab((t) => ({ ...t, zoom: !t.zoom })));
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note"].includes(p.kind)) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
     commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
@@ -1514,6 +1514,10 @@
                 path={p.state.path}
                 remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
+                zoom={p.kind === "markdown" ? (p.state.zoom ?? 1) : null}
+                onZoom={(steps) => zoomPanel(p, steps)}
+                {themeTick}
+                {tokenColors}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenText={() => reopenAs(p.id, "editor")}
                 onOpenPath={(path) => openFile(path)}
