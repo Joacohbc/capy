@@ -48,7 +48,11 @@ export function mount(_section, el, capy) {
   const SHORT = { "5h": "5h", week: "wk", day: L("día", "day") };
   const pctText = (q) => (q ? fmtPct(q.pct) : "—");
 
-  /** Gemini's windows for the summary ({"wk": q, "5h": q}); other groups only when there is no Gemini group. */
+  /** Summary order, the same for every provider so each column means the same window. */
+  const SUMMARY_ORDER = ["5h", "wk"];
+  const rank = (k) => (SUMMARY_ORDER.includes(k) ? SUMMARY_ORDER.indexOf(k) : SUMMARY_ORDER.length);
+
+  /** Gemini's windows for the summary ({"5h": q, "wk": q}); other groups only when there is no Gemini group. */
   function agyWindows(a) {
     const out = {};
     const groups = a?.quota?.groups ?? [];
@@ -57,7 +61,7 @@ export function mount(_section, el, capy) {
       const key = SHORT[WINDOW_IDS[w.window] ?? w.window] ?? w.window;
       if (!out[key] || w.pct > out[key].pct) out[key] = w;
     }
-    return Object.fromEntries(Object.entries(out).sort(([k1], [k2]) => (k1 === "wk" ? -1 : k2 === "wk" ? 1 : 0)));
+    return Object.fromEntries(Object.entries(out).sort(([k1], [k2]) => rank(k1) - rank(k2)));
   }
 
   function summary(mode) {
