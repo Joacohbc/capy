@@ -85,7 +85,7 @@ def mouth_svg(sp, kind):
 
 
 # Where the mouth sits on each muzzle (head coordinates); the "mouth" part scales about (14, 10).
-MOUTH_AT = {"cat": (14, 10), "snout": (24, 12), "dog": (25, 12), "fox": (32, 12), "rabbit": (16, 12), "capybara": (32, 14)}
+MOUTH_AT = {"cat": (14, 10), "snout": (24, 12), "dog": (25, 12), "fox": (26, 13), "rabbit": (16, 12), "capybara": (32, 14)}
 
 
 def ears_svg(sp):
@@ -95,8 +95,8 @@ def ears_svg(sp):
                 "l": f'<path d="M-24 -12 L-22 -43 C-22 -49, -16 -50, -12 -45 L5 -20 Z" fill="{fur}"/><path d="M-19 -16 L-18 -36 C-18 -39, -14 -40, -12 -37 L-2 -21 Z" fill="{inner}"/>'}
     if sp.ears == "floppy":
         return {"r": f'<path d="M20 -25 C34 -30, 47 -14, 45 4 C44 16, 34 18, 31 8 C28 -2, 22 -10, 20 -25 Z" fill="{ear}"/>',
-                "l": f'<path d="M-8 -26 C-24 -30, -38 -16, -37 4 C-36 18, -24 21, -20 10 C-17 1, -14 -8, -6 -14 Z" fill="{ear}"/>'
-                     f'<path d="M-14 -20 C-24 -20, -31 -10, -31 2 C-30 10, -26 12, -24 8" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="3" stroke-linecap="round"/>'}
+                "l": f'<path d="M-14 -25 C-29 -28, -42 -14, -41 5 C-40 18, -30 20, -27 10 C-25 2, -21 -8, -12 -15 Z" fill="{ear}"/>'
+                     f'<path d="M-20 -20 C-29 -19, -35 -9, -35 2 C-34 9, -31 11, -29 8" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="3" stroke-linecap="round"/>'}
     if sp.ears == "fox":
         return {"r": f'<path d="M12 -16 L25 -50 C27 -55, 33 -54, 33 -48 L34 -10 Z" fill="{fur}"/><path d="M17 -18 L26 -42 C27 -44, 30 -44, 30 -41 L30 -16 Z" fill="{sp.cream}"/>'
                      f'<path d="M25 -50 C27 -55, 33 -54, 33 -48 L33.4 -38 L23 -44 Z" fill="{sp.sock}"/>',
@@ -123,8 +123,8 @@ def head_svg(sp, look, g):
         "cat": f'<path d="M14 -7 C20 -7, 30 6, 37 14 C30 22, 20 27, 9 27 C0 27, -9 23, -13 16 C-3 6, 7 -7, 14 -7 Z" fill="{sp.cream}"/>'
                f'<path d="M10.5 3.5 C10.5 2.5, 11.3 2, 12.5 2 L15.5 2 C16.7 2, 17.5 2.5, 17.5 3.5 L15 6.6 C14.4 7.3, 13.6 7.3, 13 6.6 Z" fill="{sp.nose}"/>',
         "snout": f'<ellipse cx="22" cy="12" rx="19" ry="13" fill="{sp.cream}"/><ellipse cx="24" cy="5" rx="6" ry="4.2" fill="{sp.nose}"/><ellipse cx="22.5" cy="3.8" rx="2" ry="1.1" fill="#fff" opacity=".5"/>',
-        "fox": f'<path d="M-27 3 C-23 18, -7 26, 10 26 C24 26, 40 20, 48 11 C44 5, 35 3, 27 3 C21 -4, 11 -5, 5 0 C-3 -6, -16 -6, -27 3 Z" fill="{sp.cream}"/>'
-               f'<ellipse cx="46" cy="9" rx="4.2" ry="3.4" fill="{INK}"/><ellipse cx="45" cy="7.8" rx="1.5" ry=".9" fill="#fff" opacity=".5"/>',
+        "fox": f'<g clip-path="url(#clip-head)"><path d="M-27 4 C-22 18, -6 26, 9 26 C22 26, 34 20, 40 12 C37 6, 30 4, 24 4 C19 -3, 11 -4, 5 1 C-3 -5, -16 -5, -27 4 Z" fill="{sp.cream}"/></g>'
+               f'<ellipse cx="33" cy="9" rx="3.8" ry="3" fill="{INK}"/><ellipse cx="32" cy="8" rx="1.4" ry=".8" fill="#fff" opacity=".5"/>',
         "rabbit": f'<ellipse cx="11" cy="13" rx="8" ry="6.5" fill="{sp.cream}"/><ellipse cx="21" cy="13" rx="8" ry="6.5" fill="{sp.cream}"/>'
                   f'<path d="M13 6 L19 6 L16 9.5 Z" fill="{sp.nose}" stroke="{sp.nose}" stroke-width="2" stroke-linejoin="round"/>',
         "capybara": f'<rect x="8" y="-16" width="42" height="36" rx="18" fill="{sp.fur}"/><rect x="18" y="-5" width="33" height="27" rx="13.5" fill="{sp.muzzle_fill}"/>'

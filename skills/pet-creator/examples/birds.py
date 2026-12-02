@@ -28,7 +28,7 @@ SPECIES = {
                     body=(27, 30), legs=4, head=19, view=(-58, -110, 116, 116), legs_kind="feet",
                     # Slate blue rather than black, so it reads on capy's dark background.
                     back="#4B5878", far="#36405A", belly="#FFFFFF", wing="#5A6890", patch=None, head_fill="#4B5878",
-                    mask="face", beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=PINK, flipper=True),
+                    mask="face", eyes_at=((-4, -1), (9, -1)), beak="#FF9A3C", tip=None, foot="#FF9A3C", eye_ring=None, crest=False, cheek=PINK, flipper=True),
 }
 
 
@@ -37,7 +37,7 @@ SPECIES = {
 def eyes_svg(sp, kind):
     r = sp.head
     out = []
-    for x, y in ((-1, -2), (r * 0.62, -2)):
+    for x, y in getattr(sp, "eyes_at", None) or ((-1, -2), (r * 0.62, -2)):
         if kind == "open":
             ring = f'<circle cx="{x}" cy="{y}" r="4.3" fill="{sp.eye_ring}"/>' if sp.eye_ring else ""
             out.append(f'<g class="blink">{ring}<circle cx="{x}" cy="{y}" r="{2.6 if sp.eye_ring else 3.6}" fill="{INK}"/></g>')
@@ -61,14 +61,15 @@ def head_svg(sp, look, g):
     mask = ""
     if sp.mask == "face":
         # A heart-shaped white face: one lobe round each eye, meeting under the beak.
-        mask = (f'<g clip-path="url(#clip-head)" fill="{sp.belly}"><circle cx="{-r * 0.05:.1f}" cy="{-r * 0.02:.1f}" r="{r * 0.5:.1f}"/>'
-                f'<circle cx="{r * 0.66:.1f}" cy="{-r * 0.02:.1f}" r="{r * 0.5:.1f}"/><ellipse cx="{r * 0.32:.1f}" cy="{r * 0.5:.1f}" rx="{r * 0.62:.1f}" ry="{r * 0.55:.1f}"/></g>')
+        mask = (f'<g clip-path="url(#clip-head)" fill="{sp.belly}"><circle cx="{-r * 0.18:.1f}" cy="{r * 0.02:.1f}" r="{r * 0.44:.1f}"/>'
+                f'<circle cx="{r * 0.46:.1f}" cy="{r * 0.02:.1f}" r="{r * 0.44:.1f}"/><ellipse cx="{r * 0.14:.1f}" cy="{r * 0.5:.1f}" rx="{r * 0.58:.1f}" ry="{r * 0.5:.1f}"/></g>')
     elif sp.mask:
         # A black cap over the forehead and a black bib under the beak, white cheeks between.
         mask = (f'<g clip-path="url(#clip-head)"><ellipse cx="{r * 0.25:.1f}" cy="{-r * 0.82:.1f}" rx="{r * 0.95:.1f}" ry="{r * 0.5:.1f}" fill="{sp.mask}"/>'
                 f'<ellipse cx="{r * 0.6:.1f}" cy="{r * 0.95:.1f}" rx="{r * 0.6:.1f}" ry="{r * 0.42:.1f}" fill="{sp.mask}"/>'
                 f'<ellipse cx="{-r * 0.55:.1f}" cy="{r * 0.35:.1f}" rx="{r * 0.4:.1f}" ry="{r * 0.3:.1f}" fill="#fff" opacity=".85"/></g>')
-    cheeks = (f'<ellipse cx="{-r * 0.45:.1f}" cy="{r * 0.35:.1f}" rx="4.6" ry="3" fill="{sp.cheek}"/><ellipse cx="{r * 0.78:.1f}" cy="{r * 0.35:.1f}" rx="3.6" ry="2.6" fill="{sp.cheek}"/>') if sp.cheek else ""
+    (c1, _), (c2, _) = getattr(sp, "eyes_at", None) or ((-r * 0.45 + 4, 0), (r * 0.78 - 5, 0))
+    cheeks = (f'<ellipse cx="{c1 - 4:.1f}" cy="{r * 0.35:.1f}" rx="4.6" ry="3" fill="{sp.cheek}"/><ellipse cx="{c2 + 5:.1f}" cy="{r * 0.35:.1f}" rx="3.6" ry="2.6" fill="{sp.cheek}"/>') if sp.cheek else ""
     bx = r * 0.78
     if sp.legs_kind == "webbed":
         upper = f'<path d="M{bx - 6:.1f} -1 C{bx + 4:.1f} -4, {bx + 15:.1f} -1, {bx + 13:.1f} 4 C{bx + 6:.1f} 6, {bx - 2:.1f} 6, {bx - 6:.1f} 4 Z" fill="{sp.beak}"/>'
