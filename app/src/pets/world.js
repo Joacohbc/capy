@@ -14,6 +14,13 @@ const validCell = (c, r) => Number.isInteger(c) && Number.isInteger(r) && c >= 0
 export const cellAt = (x, y) => ({ c: Math.floor(x / GRID), r: Math.floor(y / GRID) });
 
 /**
+ * The window as the world sees it at `scale` (pets.size): whole cells of GRID px, so a world laid out,
+ * edited and stored at one size keeps its reference. Edits must store this as `ref`, not the real
+ * window: storing the real size at 2× made every edit move the whole build.
+ */
+export const worldArea = (w, h, scale = 1) => ({ w: Math.floor(w / (GRID * scale)) * GRID, h: Math.floor(h / (GRID * scale)) * GRID });
+
+/**
  * Floors and spots (px on the GRID) as drawn `scale` times bigger: the `pets.size` setting grows the
  * tiles with the pets, so the world stays in cells and only its pixels change.
  */

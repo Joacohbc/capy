@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { frameOf, liveUrl, nextRun, parsePetSpec, resizePets, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
 import { drawY, drop, dragTo, emote, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
 import { petGesture } from "@/pets/petting.js";
-import { baseCell, brushCells, cellAt, scaleSpots, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
+import { baseCell, brushCells, cellAt, scaleSpots, worldArea, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
 import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
 import { addPet, linkedEntry, linkPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
 
@@ -60,6 +60,19 @@ describe("pet spec", () => {
     }
     expect(parsePetSpec({ ...live, sprite: "../x.svg" }, "pets")).toBeNull();
     expect(parsePetSpec({ ...live, animations: { idle: { svg: "a.svg", duration: 999 } } }, "pets").animations.idle[0].fps).toBeCloseTo(1 / PET_LIMITS.maxDuration);
+  });
+
+  it("keeps a build in place when it is edited with pets.size above 1", () => {
+    // Bug: at 2× an edit stored the real window as ref, so the next projection moved every tile.
+    const area = worldArea(1600, 1000, 2);
+    expect(area).toEqual({ w: 800, h: 496 });
+    const base = { tiles: new Map([["40,25", "grass"], ["41,25", "grass"]]), ref: { w: 1600, h: 1000 } };
+    const shown = project(base, area);
+    const edited = { tiles: paint(shown, [{ c: 2, r: 2 }], "grass").tiles, ref: area };
+    const again = project(edited, area);
+    for (const [k, kind] of shown.tiles) expect(again.tiles.get(k)).toBe(kind);
+    expect(again.tiles.get("2,2")).toBe("grass");
+    expect(worldArea(1600, 1000)).toEqual({ w: 1600, h: 992 });
   });
 
   it("grows tile floors and spots with pets.size, keeping their other fields", () => {

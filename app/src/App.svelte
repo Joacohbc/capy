@@ -23,7 +23,7 @@
   import { resizePets } from "@/pets/spec.js";
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
-  import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
+  import { emptyWorld, eraseDrawn, foodSpots, liquidFloors, worldArea, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { handlePetRequest } from "@/pets/control.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
@@ -616,9 +616,8 @@
   /** The world is re-projected only when the grid changes (a whole cell), not on every pixel of a resize. */
   // pets.size grows the tiles too: the world keeps its cells, each drawn GRID × tileScale px.
   const tileScale = $derived(settings["pets.size"]);
-  const gridCols = $derived(Math.floor(windowW / (GRID * tileScale)));
-  const gridRows = $derived(Math.floor(windowH / (GRID * tileScale)));
-  const world = $derived(project(worldBase, { w: gridCols * GRID, h: gridRows * GRID }));
+  const area = $derived(worldArea(windowW, windowH, tileScale));
+  const world = $derived(project(worldBase, area));
   let building = $state(false);
   let worldSaveTimer;
   const solidTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.solid).map((tile) => tile.kind))));
@@ -698,7 +697,7 @@
   /** A pet finished eating: the food tile goes away, unless it was repainted meanwhile. */
   function eatFood({ c, r }) {
     if (!foodTiles.has(world.tiles.get(`${c},${r}`))) return;
-    storeWorld(eraseDrawn(worldBase, { w: gridCols * GRID, h: gridRows * GRID }, { c, r }));
+    storeWorld(eraseDrawn(worldBase, area, { c, r }));
   }
 
   let worldHistory = $state.raw(emptyHistory());
@@ -739,7 +738,7 @@
   }
 
   /** An edit is made on the world as drawn now, so it becomes the stored layout for this size. */
-  const setWorld = (next) => storeWorld({ tiles: next.tiles, ref: windowW && windowH ? { w: windowW, h: windowH } : null });
+  const setWorld = (next) => storeWorld({ tiles: next.tiles, ref: windowW && windowH ? area : null });
 
   function storeWorld(base) {
     worldBase = base;
@@ -752,7 +751,7 @@
     if (worldBase.ref || !worldBase.tiles.size || !mainEl || !windowEl || !windowW || !windowH) return;
     const main = mainEl.getBoundingClientRect();
     const root = windowEl.getBoundingClientRect();
-    storeWorld(migrateWorld(worldBase, { x: main.left - root.left, y: main.top - root.top }, { w: windowW, h: windowH }));
+    storeWorld(migrateWorld(worldBase, { x: (main.left - root.left) / tileScale, y: (main.top - root.top) / tileScale }, area));
   });
 
   function toggleBuild() {
