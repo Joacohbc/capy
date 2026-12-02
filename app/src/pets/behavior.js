@@ -237,6 +237,20 @@ export function petted(pet, rng, anims = {}) {
   return { ...happy, left: Math.max(happy.left, PET_TIME) };
 }
 
+/**
+ * `capy pet emote <name>`: happy purrs as if petted, jump hops, sit and sleep settle the pet where it
+ * stands (not while held, falling, flying or swimming), wake gets it up.
+ */
+export function emote(pet, name, rng, anims = {}) {
+  if (name === "happy") return petted(pet, rng, anims);
+  if (name === "jump") return tap(pet);
+  if (name === "wake") return rouse(pet, rng, anims);
+  if ((name === "sit" || name === "sleep") && !["drag", "fall", "fly", "climb", "swim", "land"].includes(pet.state)) {
+    return enter({ ...pet, goal: null, leaving: false }, name, rng, anims);
+  }
+  return pet;
+}
+
 /** Center x where the pet stands to eat `goal` with its snout over it, kept on the floor. */
 function eatingSpot(pet, floor) {
   return clampCenter(pet.goal.x - pet.goal.dir * SNOUT * pet.w, floor, pet.w);

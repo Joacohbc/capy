@@ -4,7 +4,7 @@
   // the next sprite frame or state change, and never with the window hidden.
   import { onDestroy, onMount, untrack } from "svelte";
   import { t } from "@/lib/i18n.js";
-  import { dragTo, drawY, drop, enter, floorBelow, floorsFrom, isMoving, moodChange, petted, pick, step, tap } from "@/pets/behavior.js";
+  import { dragTo, drawY, drop, enter, floorBelow, floorsFrom, emote, isMoving, moodChange, petted, pick, step, tap } from "@/pets/behavior.js";
   import { addSample, petGesture } from "@/pets/petting.js";
   import { frameOf, nextFrameIn } from "@/pets/spec.js";
 
@@ -13,7 +13,7 @@
   /** petting: petting mode (rubbing a pet pets it; no dragging); onPettingEnd leaves it (Esc); paused: a dialog owns the keyboard. */
   /** moods: pet id → its linked agent's state (working, waiting, done, idle); agents: pet id → that agent's name. */
   /** onLink(id) picks an agent to follow, onUnlink(id) stops, onOpenAgent(id) focuses the agent's terminal. */
-  let { kinds, pets, tileFloors = [], food = [], rest = [], petting = false, paused = false, moods = {}, agents = {}, onLink = () => {}, onUnlink = () => {}, onOpenAgent = () => {}, onMove, onRename, onRemove, onEat = () => {}, onPettingEnd = () => {} } = $props();
+  let { kinds, pets, tileFloors = [], food = [], rest = [], petting = false, paused = false, moods = {}, agents = {}, onLink = () => {}, onUnlink = () => {}, onOpenAgent = () => {}, cue = null, onMove, onRename, onRemove, onEat = () => {}, onPettingEnd = () => {} } = $props();
 
   const FLOORS_EVERY_MS = 250;
   /** Moving pets redraw at most at 30 fps: smooth for a small sprite at a fraction of 60 fps' cost. */
@@ -47,6 +47,37 @@
   let floorsAt = 0;
   let press = null;
   let heartSeq = 0;
+  /** What each pet is saying (`capy pet say`): pet id → text; each new one restarts its pet's timer. */
+  let says = $state.raw({});
+  const sayTimers = new Map();
+  const SAY_MS = 4000;
+  onDestroy(() => sayTimers.forEach((timer) => clearTimeout(timer)));
+
+  // A `capy pet` request for a pet ({ id, say } or { id, emote, n }): show it once.
+  $effect(() => {
+    const c = cue;
+    if (!c) return;
+    untrack(() => {
+      if (!live[c.id]) return;
+      if (c.say) {
+        says = { ...says, [c.id]: c.say };
+        clearTimeout(sayTimers.get(c.id));
+        sayTimers.set(c.id, setTimeout(() => {
+          sayTimers.delete(c.id);
+          says = Object.fromEntries(Object.entries(says).filter(([id]) => id !== c.id));
+        }, SAY_MS));
+      } else if (c.emote) {
+        const before = live[c.id];
+        live[c.id] = emote(before, c.emote, Math.random, kinds.get(pets.find((p) => p.id === c.id)?.kind)?.animations);
+        if (c.emote === "happy" && live[c.id] !== before && !reducedMotion.matches) addHeart(live[c.id]);
+      }
+      if (host) {
+        render();
+        wake();
+      }
+    });
+  });
+
   /** The last mood each pet saw, to react once when its agent changes state. */
   let seenMoods = {};
   /** Pointer samples over each pet in petting mode, and when each last showed a heart. */
@@ -367,6 +398,11 @@
       <span class="alert" style="left:{item.pet.x + item.pet.w / 2}px;top:{drawY(item.pet) - item.pet.h - 6}px">!</span>
     {/if}
   {/each}
+  {#each view as item (item.id)}
+    {#if says[item.id]}
+      <span class="say" style="left:{Math.min(Math.max(item.pet.x + item.pet.w / 2, 90), (host?.clientWidth ?? 0) - 90)}px;top:{drawY(item.pet) - item.pet.h - 8}px">{says[item.id]}</span>
+    {/if}
+  {/each}
   {#each hearts as heart (heart.id)}
     <span class="heart" style="left:{heart.x}px;top:{heart.y}px">♥</span>
   {/each}
@@ -410,6 +446,8 @@
   .shadow { position: absolute; left: 0; top: 0; height: 6px; border-radius: 50%; pointer-events: none; transform-origin: center; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg-app) 85%, transparent), transparent); }
   /* Its agent waits for the user: a small badge over its head. */
   .alert { position: absolute; transform: translate(-50%, -100%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: var(--radius-chip); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--fg); box-shadow: var(--shadow-pop); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }
+  /* What a pet says (`capy pet say`): plain text, at most 140 characters, wraps at 180 px. */
+  .say { position: absolute; transform: translate(-50%, -100%); max-width: 180px; width: max-content; padding: 4px 8px; box-sizing: border-box; border-radius: var(--radius-card); background: var(--bg-raised); border: 1px solid var(--border); color: var(--fg); box-shadow: var(--shadow-pop); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; pointer-events: none; }
   .heart { position: absolute; transform: translate(-50%, 0); color: var(--danger); font-size: 14px; pointer-events: none; animation: heart 900ms ease-out forwards; }
   @keyframes heart { from { opacity: 1; transform: translate(-50%, 0) scale(0.6); } 30% { transform: translate(-50%, -10px) scale(1.1); } to { opacity: 0; transform: translate(-50%, -34px) scale(1); } }
   .rename { position: absolute; transform: translateX(-50%); width: 160px; height: 24px; padding: 0 8px; pointer-events: auto; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); font: inherit; outline: none; }

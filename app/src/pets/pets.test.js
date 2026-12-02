@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { frameOf, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
-import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
+import { drawY, drop, dragTo, emote, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
 import { petGesture } from "@/pets/petting.js";
 import { baseCell, brushCells, cellAt, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
 import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
@@ -881,6 +881,10 @@ describe("pets that follow an agent", () => {
     for (const r of [0.3, 0.6, 0.9]) expect(["sit", "sleep", "walk"]).not.toContain(after(pet({ state: "sit" }), "waiting", r).state);
   });
 
+  it("strips control characters from a pet's name", () => {
+    expect(renamePet([{ id: "a", kind: "k", name: null }], "a", "Lo\u001b]0;x\u0007la")[0].name).toBe("Lo ]0;x la");
+  });
+
   it("links one pet per terminal and keeps the link in pets.json", () => {
     const list = [addPet([], { id: "a", kind: "k" })[0], addPet([], { id: "b", kind: "k" })[0]];
     const first = linkPet(list, "a", { host: null, sessionId: 4 });
@@ -913,6 +917,16 @@ describe("pets that follow an agent", () => {
     const held = pet({ state: "drag" });
     expect(moodChange(held, "working", "done", Math.random, anims)).toEqual({ pet: held, cheer: false });
     expect(moodChange(sleeping, "waiting", "idle", Math.random, anims).pet).toBe(sleeping);
+  });
+
+  it("acts out emotes from capy pet: purrs, hops, settles down and gets up", () => {
+    expect(emote(pet(), "happy", Math.random, anims).state).toBe("pet");
+    expect(emote(pet(), "jump", Math.random, anims).state).toBe("fall");
+    expect(emote(pet({ goal: { kind: "food" } }), "sleep", Math.random, anims)).toMatchObject({ state: "sleep", goal: null });
+    expect(emote(pet(), "sit", Math.random, anims).state).toBe("sit");
+    expect(emote(pet({ state: "sleep", left: 9 }), "wake", Math.random, anims).state).toBe("idle");
+    const held = pet({ state: "drag" });
+    expect(emote(held, "sleep", Math.random, anims)).toBe(held);
   });
 
   it("finds a pet's terminal by panel after the session id changes (recovered terminal, new shell)", () => {

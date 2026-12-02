@@ -10,6 +10,7 @@ pub mod gh;
 pub mod git;
 pub mod fs;
 pub mod index;
+pub mod petctl;
 pub mod recovery;
 pub mod search;
 pub mod ssh;

@@ -6,7 +6,11 @@ export const MAX_PETS = 20;
 const MAX_NAME = 40;
 
 const num = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
-const cleanName = (name) => (typeof name === "string" && name.trim() ? name.trim().slice(0, MAX_NAME) : null);
+/** A pet's name: no control characters (it is printed by `capy pet list`), trimmed and capped. */
+const cleanName = (name) => {
+  const text = typeof name === "string" ? name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim() : "";
+  return text ? text.slice(0, MAX_NAME) : null;
+};
 
 export function addPet(list, { id, kind, name = null, x = 0, y = 0 }) {
   if (list.length >= MAX_PETS) return list;

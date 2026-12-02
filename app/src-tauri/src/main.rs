@@ -105,10 +105,11 @@ fn config_dir_path(store: State<ConfigStore>) -> String {
 /// Keeps the file watcher alive for the whole app lifetime.
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
-const USAGE: &str = "usage: capy [--focus]
+const USAGE: &str = "usage: capy [--focus] | capy pet <command>
 
   (no flags)        open a new capy window
   --focus, --resume raise the capy window that is already open; open one if there is none
+  pet <command>     talk to the pets of the open window (capy pet --help)
   --version         print the version
   --help            show this help";
 
@@ -116,7 +117,14 @@ fn main() {
     if std::env::var_os("CAPY_ASKPASS").is_some() {
         std::process::exit(askpass::run_helper());
     }
-    for arg in std::env::args().skip(1) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("pet") {
+        if matches!(args.get(1).map(String::as_str), Some("--help" | "-h") | None) {
+            return println!("{}", capy_core::petctl::USAGE);
+        }
+        std::process::exit(focus::pet_cli(&args[1..]));
+    }
+    for arg in args {
         match arg.as_str() {
             "--askpass" => std::process::exit(askpass::run_helper()),
             "--focus" | "--resume" => {
@@ -148,6 +156,7 @@ fn main() {
             }
         })
         .setup(|app| {
+            app.manage(std::sync::Arc::new(focus::PetReplies::default()));
             focus::listen(app.handle().clone());
             app.manage(StateStore::new(state_dir()));
             app.manage(std::sync::Arc::new(capy_core::recovery::TerminalRecoveryStore::new(state_dir().join("terminals"))));
@@ -198,6 +207,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            focus::pet_control_reply,
             app_info,
             bench_config,
             bench_mark,

@@ -48,6 +48,8 @@ Código en `app/src-tauri/src/update.rs`.
 
 `capy --focus` (alias `--resume`) se conecta a `ui.sock` y pide traer la ventana al frente; si nadie responde, abre una ventana normal (un socket huérfano se reemplaza). En X11 el foco se pide al gestor de ventanas con `_NET_ACTIVE_WINDOW`, porque Cinnamon/GNOME/KDE ignoran el pedido de foco de una app en segundo plano.
 
+`capy pet …` usa el mismo socket para hablar con las mascotas de la ventana abierta (sale con 0 si salió bien, 1 si capy no está abierto, no respondió o rechazó el pedido, y 2 si el comando es inválido; [domain-model.md §6](domain-model.md#6-mascotas)).
+
 ## 6. Ícono de la app
 
 `ui.appIcon`: Asoma (`peek`, por defecto), Onsen o Yuzu. `app_icon_apply` cambia el ícono de la ventana y reescribe los de `~/.local/share/icons/hicolor/*/apps/capy.*` **solo si `install.sh` los puso ahí**, y refresca la caché de íconos. CI empaqueta los de Asoma, y son también los íconos de `tauri.conf.json`.

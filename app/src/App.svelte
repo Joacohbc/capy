@@ -23,6 +23,7 @@
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
   import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
+  import { handlePetRequest } from "@/pets/control.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -635,6 +636,29 @@
   })));
   const petMoods = $derived(Object.fromEntries(Object.entries(petAgents).map(([id, e]) => [id, e.state])));
   const petAgentNames = $derived(Object.fromEntries(Object.entries(petAgents).map(([id, e]) => [id, e.agent])));
+
+  /** The last `capy pet` effect for the pet layer; `n` makes a repeated one count again. */
+  let petCue = $state.raw(null);
+  let petCueSeq = 0;
+
+  /** The local terminal panel running `sessionId`, so a link made from the CLI survives a new session id. */
+  function localPanelOf(sessionId) {
+    for (const { space: s, panel: p } of allPanels()) if (!s.host && p.kind === "terminal" && p.state.sessionId === sessionId) return p.id;
+    return null;
+  }
+
+  /** `capy pet …` from ui.sock (.docs/domain-model.md §6): runs it and sends the reply back to the CLI. */
+  function onPetControl({ id, request }) {
+    const kindName = (kind) => petKinds.get(kind)?.name ?? kind;
+    const usable = settings["pets.enabled"] && petKinds.size;
+    const here = request?.session != null ? { ...request, panelId: localPanelOf(request.session) } : request;
+    const result = usable ? handlePetRequest(pets, kindName, here) : { reply: { ok: false, message: "pets are turned off in capy", pets: [] } };
+    if (result.pets) {
+      setPets(result.pets);
+    }
+    if (result.effect) petCue = { ...result.effect, n: ++petCueSeq };
+    invoke("pet_control_reply", { id, reply: result.reply }).catch(() => {});
+  }
 
   /** Picks the agent terminal a pet follows: it walks while the agent works and calls you when it waits. */
   function pickAgentFor(id) {
@@ -1288,9 +1312,10 @@
         });
     }
     const stopGit = await listen("git-changed", () => refreshGit());
+    const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
     const onWindowFocus = () => refreshGit(0);
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopPetControl(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -1720,6 +1745,7 @@
         onLink={pickAgentFor}
         onUnlink={(id) => setPets(linkPet(pets, id, null))}
         onOpenAgent={(id) => petAgents[id] && selectAgent(petAgents[id])}
+        cue={petCue}
         onPettingEnd={() => { petting = false; focusTick++; }}
         onEat={eatFood}
         onMove={(id, x, y) => setPets(movePet(pets, id, x, y))}

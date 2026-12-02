@@ -82,7 +82,13 @@ sh ~/.local/share/capy/uninstall.sh --remote mi-servidor --stop --purge
 capy            # abre una ventana nueva
 capy --focus    # trae al frente la ventana de capy abierta (aunque esté minimizada); si no hay ninguna, abre una
 capy --version
+capy pet list                  # mascotas de la ventana abierta (* la vinculada a esta terminal)
+capy pet say "listo el build"  # globo de texto sobre la mascota
+capy pet emote happy           # happy | jump | sit | sleep | wake
+capy pet link --pet Lola       # Lola sigue al agente de esta terminal (unlink la suelta)
 ```
+
+`capy pet` sirve para que un agente avise algo a través de su mascota. Sin `--pet`, usa la mascota vinculada a la terminal o la única que hay. Solo funciona en terminales locales.
 
 `--resume` es sinónimo de `--focus`. Para dos atajos de teclado (en Cinnamon: Configuración → Teclado → Atajos → Atajos personalizados), uno con `~/.local/bin/capy` para abrir otra ventana y otro con `~/.local/bin/capy --focus` para volver a la que ya estaba.
 
