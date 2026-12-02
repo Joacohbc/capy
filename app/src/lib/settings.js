@@ -40,9 +40,10 @@ export const DEFAULT_SETTINGS = {
   "explorer.exclude": [],
   "plugins.disabled": [],
   "pets.enabled": false,
+  "pets.size": 1,
 };
 
-const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8] };
+const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8], "pets.size": [0.5, 3] };
 
 /** Parses settings text (JSON with optional comments already stripped server-side is not assumed). */
 /** Explicit values that name the default, read as null so the settings panel shows the default. */
@@ -132,6 +133,7 @@ export const settingsSchema = () => [
   { section: t("Explorador"), key: "explorer.showHidden", label: t("Mostrar archivos ocultos"), type: "boolean", description: t("Archivos y carpetas que empiezan con «.».") },
   { section: "Plugins", key: "plugins.disabled", label: t("Plugins desactivados"), type: "list", description: t("Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage, pets. Se aplica al reiniciar.") },
   { section: t("Mascotas"), key: "pets.enabled", label: t("Mostrar mascotas"), type: "boolean", description: t("Mascotas que pasean sobre los paneles. Agrégalas desde la paleta («Mascotas: agregar…»), arrástralas o lánzalas con el mouse y haz clic para que salten. Animan a 30 fps mientras se mueven y nunca con la ventana oculta.") },
+  { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de todas las mascotas; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
 ];
 

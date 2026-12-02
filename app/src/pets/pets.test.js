@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { frameOf, liveUrl, nextRun, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
+import { frameOf, liveUrl, nextRun, parsePetSpec, resizePets, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
 import { drawY, drop, dragTo, emote, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
 import { petGesture } from "@/pets/petting.js";
 import { baseCell, brushCells, cellAt, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
@@ -60,6 +60,14 @@ describe("pet spec", () => {
     }
     expect(parsePetSpec({ ...live, sprite: "../x.svg" }, "pets")).toBeNull();
     expect(parsePetSpec({ ...live, animations: { idle: { svg: "a.svg", duration: 999 } } }, "pets").animations.idle[0].fps).toBeCloseTo(1 / PET_LIMITS.maxDuration);
+  });
+
+  it("draws every pet bigger with pets.size, with a stride to match", () => {
+    const kinds = new Map([["p/a", { kind: "p/a", scale: 1.5, speed: 20, w: 40 }]]);
+    expect(resizePets(kinds, 1)).toBe(kinds);
+    const big = resizePets(kinds, 2).get("p/a");
+    expect([big.scale, big.speed, big.w]).toEqual([3, 40, 40]);
+    expect(kinds.get("p/a").scale).toBe(1.5);
   });
 
   it("restarts a live SVG each time its state is entered, even with the same file", () => {

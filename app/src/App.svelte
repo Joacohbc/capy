@@ -20,6 +20,7 @@
   import PluginSection from "@/plugins/PluginSection.svelte";
   import { loadPlugins, pluginMountKey, pluginPets, pluginSections, pluginSource, pluginStructures, pluginTilesets } from "@/plugins/host.js";
   import PetLayer from "@/pets/PetLayer.svelte";
+  import { resizePets } from "@/pets/spec.js";
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
   import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
@@ -600,6 +601,8 @@
   let loadedPlugins = $state.raw([]);
   /** Pet kinds from plugins (kind → spec) and the user's pets (.docs/domain-model.md §6). */
   let petKinds = $state.raw(new Map());
+  /** The kinds as drawn: `pets.size` makes every pet bigger or smaller. */
+  const drawnKinds = $derived(resizePets(petKinds, settings["pets.size"]));
   let pets = $state.raw([]);
   let petsSaveTimer;
   /** Tilesets from plugins, the tile world (one grid over the whole window, for every space) and build mode. */
@@ -1733,7 +1736,7 @@
     {/if}
     {#if settings["pets.enabled"] && petKinds.size}
       <PetLayer
-        kinds={petKinds}
+        kinds={drawnKinds}
         {pets}
         tileFloors={petFloors}
         {food}

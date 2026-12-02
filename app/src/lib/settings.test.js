@@ -16,6 +16,13 @@ describe("settings", () => {
     expect(s["editor.vim"]).toBe(false);
   });
 
+  it("sizes pets 0.5–3×, 1 by default, ignoring other values", () => {
+    expect(DEFAULT_SETTINGS["pets.size"]).toBe(1);
+    expect(parseSettings('{"pets.size": 2}')["pets.size"]).toBe(2);
+    expect(parseSettings('{"pets.size": 9}')["pets.size"]).toBe(1);
+    expect(parseSettings('{"pets.size": "2"}')["pets.size"]).toBe(1);
+  });
+
   it("keeps pets off by default and accepts only booleans", () => {
     expect(DEFAULT_SETTINGS["pets.enabled"]).toBe(false);
     expect(parseSettings('{"pets.enabled": "yes"}')["pets.enabled"]).toBe(false);

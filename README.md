@@ -226,6 +226,7 @@ Capibaras, gatos (naranja, negro y vaca), perros, zorros, conejos, teros (que vu
 - **Acariciar:** «Mascotas: acariciar» en la paleta y pasa el mouse de un lado a otro sobre una mascota; `Esc` sale.
 - **Agua y descanso:** las que nadan se meten al agua; las demás la evitan y, si caen, nadan a la orilla. En un almohadón, una canasta o una alfombra se acurrucan.
 - **Mostrar u ocultar todas:** «Mascotas: mostrar u ocultar» en la paleta, o `"pets.enabled"` en `settings.json`.
+- **Tamaño:** Ajustes → Mascotas → «Tamaño de las mascotas» (`"pets.size"`, de 0.5× a 3×) agranda o achica todas al instante.
 - **Quitar:** «Mascotas: quitar una…» elige cuál, «Mascotas: quitar todas» las borra y «Mascotas: quitar todas y borrar las construcciones» además borra los tiles (pide confirmación; las estructuras guardadas se conservan).
 
 Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema solo se sientan.
@@ -279,7 +280,8 @@ Acepta comentarios y se recarga al guardar:
   "editor.vim": false,
   "explorer.showHidden": true,      // también con el ojo del explorador
   "explorer.exclude": ["node_modules", "*.pyc", "target"],
-  "pets.enabled": false             // mascotas que pasean sobre los paneles
+  "pets.enabled": false,            // mascotas que pasean sobre los paneles
+  "pets.size": 1                    // tamaño de las mascotas, 0.5–3×
 }
 ```
 

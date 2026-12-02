@@ -113,6 +113,15 @@ export function parsePetSpec(raw, pluginId, lang = "es") {
 }
 
 /**
+ * The pets drawn `size` times bigger (the `pets.size` setting): scale and walking speed grow
+ * together, so a bigger pet keeps its stride. Size 1 returns the same map.
+ */
+export function resizePets(kinds, size) {
+  if (size === 1) return kinds;
+  return new Map([...kinds].map(([kind, spec]) => [kind, { ...spec, scale: spec.scale * size, speed: spec.speed * size }]));
+}
+
+/**
  * Counts the times a pet entered a state, from its previous `{ state, v, t, run }`: a new state or
  * variant, or a clock that went back (the same state entered again), starts a new run.
  */
