@@ -1,7 +1,7 @@
 {
   "id": "pets",
   "name": "Pets",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "permissions": [],
   "contributes": {
     "pets": [
@@ -14,297 +14,106 @@
         "diet": [
           "plant"
         ],
-        "swims": true,
-        "sprite": "capybara.svg",
         "frame": [
-          32,
-          24
+          71,
+          53
         ],
-        "scale": 2,
         "speed": 22,
+        "swims": true,
+        "scale": 1,
         "animations": {
           "idle": [
             {
-              "row": 0,
-              "frames": 16,
-              "fps": 10,
+              "svg": "capybara/idle.svg",
+              "duration": 4.8,
               "weight": 5
             },
             {
-              "row": 1,
-              "frames": 16,
-              "fps": 12,
-              "weight": 2,
-              "loop": false
+              "svg": "capybara/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
             },
             {
-              "row": 2,
-              "frames": 12,
-              "fps": 12,
-              "weight": 2,
+              "svg": "capybara/yawn.svg",
+              "duration": 2.4,
               "loop": false
+            }
+          ],
+          "sit": [
+            {
+              "svg": "capybara/sit.svg",
+              "duration": 6.0,
+              "weight": 3
             },
             {
-              "row": 3,
-              "frames": 16,
-              "fps": 12,
-              "loop": false
-            },
-            {
-              "row": 4,
-              "frames": 12,
-              "fps": 16,
+              "svg": "capybara/meow.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
           "walk": [
             {
-              "row": 5,
-              "frames": 8,
-              "fps": 12,
+              "svg": "capybara/walk.svg",
+              "duration": 1.32,
               "weight": 3
             },
             {
-              "row": 6,
-              "frames": 8,
-              "fps": 18,
+              "svg": "capybara/trot.svg",
+              "duration": 0.866,
               "speed": 2.2
             }
           ],
-          "sit": [
-            {
-              "row": 7,
-              "frames": 16,
-              "fps": 8,
-              "weight": 3
-            },
-            {
-              "row": 8,
-              "frames": 16,
-              "fps": 8
-            }
-          ],
           "sleep": {
-            "row": 9,
-            "frames": 16,
-            "fps": 6
+            "svg": "capybara/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "capybara/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "capybara/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "capybara/eat.svg",
+            "duration": 0.9
           },
           "drag": {
-            "row": 10,
-            "frames": 8,
-            "fps": 14
+            "svg": "capybara/drag.svg",
+            "duration": 0.9
           },
           "fall": {
-            "row": 11,
-            "frames": 4,
-            "fps": 14
+            "svg": "capybara/fall.svg",
+            "duration": 0.4
           },
           "land": {
-            "row": 12,
-            "frames": 6,
-            "fps": 20,
+            "svg": "capybara/land.svg",
+            "duration": 0.35,
             "loop": false
           },
-          "eat": [
+          "climb": {
+            "svg": "capybara/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
             {
-              "row": 13,
-              "frames": 12,
-              "fps": 10,
+              "svg": "capybara/peek.svg",
+              "duration": 1.6,
+              "loop": false,
               "weight": 2
             },
             {
-              "row": 14,
-              "frames": 12,
-              "fps": 10
-            }
-          ],
-          "peek": [
-            {
-              "row": 15,
-              "frames": 16,
-              "fps": 10,
-              "weight": 2,
-              "loop": false
-            },
-            {
-              "row": 16,
-              "frames": 16,
-              "fps": 10,
+              "svg": "capybara/peek-scared.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
-          "climb": {
-            "row": 17,
-            "frames": 5,
-            "fps": 18,
-            "loop": false
-          },
           "swim": {
-            "row": 18,
-            "frames": 8,
-            "fps": 10
-          },
-          "curl": {
-            "row": 19,
-            "frames": 16,
-            "fps": 6
-          },
-          "pet": {
-            "row": 20,
-            "frames": 12,
-            "fps": 10
-          }
-        }
-      },
-      {
-        "id": "cat-black",
-        "name": {
-          "es": "Gato negro",
-          "en": "Black cat"
-        },
-        "diet": [
-          "fish",
-          "meat",
-          "milk"
-        ],
-        "sprite": "cat-black.svg",
-        "frame": [
-          32,
-          24
-        ],
-        "scale": 2,
-        "speed": 26,
-        "animations": {
-          "idle": [
-            {
-              "row": 0,
-              "frames": 16,
-              "fps": 10,
-              "weight": 5
-            },
-            {
-              "row": 1,
-              "frames": 16,
-              "fps": 12,
-              "weight": 2,
-              "loop": false
-            },
-            {
-              "row": 2,
-              "frames": 12,
-              "fps": 12,
-              "weight": 2,
-              "loop": false
-            },
-            {
-              "row": 3,
-              "frames": 16,
-              "fps": 12,
-              "loop": false
-            },
-            {
-              "row": 4,
-              "frames": 12,
-              "fps": 16,
-              "loop": false
-            }
-          ],
-          "walk": [
-            {
-              "row": 5,
-              "frames": 8,
-              "fps": 12,
-              "weight": 3
-            },
-            {
-              "row": 6,
-              "frames": 8,
-              "fps": 18,
-              "speed": 2.2
-            }
-          ],
-          "sit": [
-            {
-              "row": 7,
-              "frames": 16,
-              "fps": 8,
-              "weight": 3
-            },
-            {
-              "row": 8,
-              "frames": 16,
-              "fps": 8
-            }
-          ],
-          "sleep": {
-            "row": 9,
-            "frames": 16,
-            "fps": 6
-          },
-          "drag": {
-            "row": 10,
-            "frames": 8,
-            "fps": 14
-          },
-          "fall": {
-            "row": 11,
-            "frames": 4,
-            "fps": 14
-          },
-          "land": {
-            "row": 12,
-            "frames": 6,
-            "fps": 20,
-            "loop": false
-          },
-          "eat": [
-            {
-              "row": 13,
-              "frames": 12,
-              "fps": 10,
-              "weight": 2
-            },
-            {
-              "row": 14,
-              "frames": 12,
-              "fps": 10
-            }
-          ],
-          "peek": [
-            {
-              "row": 15,
-              "frames": 16,
-              "fps": 10,
-              "weight": 2,
-              "loop": false
-            },
-            {
-              "row": 16,
-              "frames": 16,
-              "fps": 10,
-              "loop": false
-            }
-          ],
-          "climb": {
-            "row": 17,
-            "frames": 5,
-            "fps": 18,
-            "loop": false
-          },
-          "swim": {
-            "row": 18,
-            "frames": 8,
-            "fps": 10
-          },
-          "curl": {
-            "row": 19,
-            "frames": 16,
-            "fps": 6
-          },
-          "pet": {
-            "row": 20,
-            "frames": 12,
-            "fps": 10
+            "svg": "capybara/swim.svg",
+            "duration": 1.4
           }
         }
       },
@@ -319,144 +128,218 @@
           "meat",
           "milk"
         ],
-        "sprite": "cat-orange.svg",
         "frame": [
-          32,
-          24
+          62,
+          55
         ],
-        "scale": 2,
         "speed": 26,
+        "scale": 1,
         "animations": {
           "idle": [
             {
-              "row": 0,
-              "frames": 16,
-              "fps": 10,
+              "svg": "cat-orange/idle.svg",
+              "duration": 4.8,
               "weight": 5
             },
             {
-              "row": 1,
-              "frames": 16,
-              "fps": 12,
-              "weight": 2,
-              "loop": false
+              "svg": "cat-orange/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
             },
             {
-              "row": 2,
-              "frames": 12,
-              "fps": 12,
-              "weight": 2,
+              "svg": "cat-orange/yawn.svg",
+              "duration": 2.4,
               "loop": false
+            }
+          ],
+          "sit": [
+            {
+              "svg": "cat-orange/sit.svg",
+              "duration": 6.0,
+              "weight": 3
             },
             {
-              "row": 3,
-              "frames": 16,
-              "fps": 12,
-              "loop": false
-            },
-            {
-              "row": 4,
-              "frames": 12,
-              "fps": 16,
+              "svg": "cat-orange/meow.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
           "walk": [
             {
-              "row": 5,
-              "frames": 8,
-              "fps": 12,
+              "svg": "cat-orange/walk.svg",
+              "duration": 1.32,
               "weight": 3
             },
             {
-              "row": 6,
-              "frames": 8,
-              "fps": 18,
+              "svg": "cat-orange/trot.svg",
+              "duration": 0.866,
               "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "cat-orange/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "cat-orange/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "cat-orange/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "cat-orange/eat.svg",
+            "duration": 0.9
+          },
+          "drag": {
+            "svg": "cat-orange/drag.svg",
+            "duration": 0.9
+          },
+          "fall": {
+            "svg": "cat-orange/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "cat-orange/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "cat-orange/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "cat-orange/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "cat-orange/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "cat-orange/swim.svg",
+            "duration": 1.4
+          }
+        }
+      },
+      {
+        "id": "cat-black",
+        "name": {
+          "es": "Gato negro",
+          "en": "Black cat"
+        },
+        "diet": [
+          "fish",
+          "meat",
+          "milk"
+        ],
+        "frame": [
+          62,
+          55
+        ],
+        "speed": 26,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "cat-black/idle.svg",
+              "duration": 4.8,
+              "weight": 5
+            },
+            {
+              "svg": "cat-black/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "cat-black/yawn.svg",
+              "duration": 2.4,
+              "loop": false
             }
           ],
           "sit": [
             {
-              "row": 7,
-              "frames": 16,
-              "fps": 8,
+              "svg": "cat-black/sit.svg",
+              "duration": 6.0,
               "weight": 3
             },
             {
-              "row": 8,
-              "frames": 16,
-              "fps": 8
+              "svg": "cat-black/meow.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "cat-black/walk.svg",
+              "duration": 1.32,
+              "weight": 3
+            },
+            {
+              "svg": "cat-black/trot.svg",
+              "duration": 0.866,
+              "speed": 2.2
             }
           ],
           "sleep": {
-            "row": 9,
-            "frames": 16,
-            "fps": 6
+            "svg": "cat-black/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "cat-black/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "cat-black/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "cat-black/eat.svg",
+            "duration": 0.9
           },
           "drag": {
-            "row": 10,
-            "frames": 8,
-            "fps": 14
+            "svg": "cat-black/drag.svg",
+            "duration": 0.9
           },
           "fall": {
-            "row": 11,
-            "frames": 4,
-            "fps": 14
+            "svg": "cat-black/fall.svg",
+            "duration": 0.4
           },
           "land": {
-            "row": 12,
-            "frames": 6,
-            "fps": 20,
+            "svg": "cat-black/land.svg",
+            "duration": 0.35,
             "loop": false
           },
-          "eat": [
+          "climb": {
+            "svg": "cat-black/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
             {
-              "row": 13,
-              "frames": 12,
-              "fps": 10,
+              "svg": "cat-black/peek.svg",
+              "duration": 1.6,
+              "loop": false,
               "weight": 2
             },
             {
-              "row": 14,
-              "frames": 12,
-              "fps": 10
-            }
-          ],
-          "peek": [
-            {
-              "row": 15,
-              "frames": 16,
-              "fps": 10,
-              "weight": 2,
-              "loop": false
-            },
-            {
-              "row": 16,
-              "frames": 16,
-              "fps": 10,
+              "svg": "cat-black/peek-scared.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
-          "climb": {
-            "row": 17,
-            "frames": 5,
-            "fps": 18,
-            "loop": false
-          },
           "swim": {
-            "row": 18,
-            "frames": 8,
-            "fps": 10
-          },
-          "curl": {
-            "row": 19,
-            "frames": 16,
-            "fps": 6
-          },
-          "pet": {
-            "row": 20,
-            "frames": 12,
-            "fps": 10
+            "svg": "cat-black/swim.svg",
+            "duration": 1.4
           }
         }
       },
@@ -471,144 +354,439 @@
           "meat",
           "milk"
         ],
-        "sprite": "cat-cow.svg",
         "frame": [
-          32,
-          24
+          62,
+          55
         ],
-        "scale": 2,
         "speed": 26,
+        "scale": 1,
         "animations": {
           "idle": [
             {
-              "row": 0,
-              "frames": 16,
-              "fps": 10,
+              "svg": "cat-cow/idle.svg",
+              "duration": 4.8,
               "weight": 5
             },
             {
-              "row": 1,
-              "frames": 16,
-              "fps": 12,
-              "weight": 2,
-              "loop": false
+              "svg": "cat-cow/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
             },
             {
-              "row": 2,
-              "frames": 12,
-              "fps": 12,
-              "weight": 2,
+              "svg": "cat-cow/yawn.svg",
+              "duration": 2.4,
               "loop": false
+            }
+          ],
+          "sit": [
+            {
+              "svg": "cat-cow/sit.svg",
+              "duration": 6.0,
+              "weight": 3
             },
             {
-              "row": 3,
-              "frames": 16,
-              "fps": 12,
-              "loop": false
-            },
-            {
-              "row": 4,
-              "frames": 12,
-              "fps": 16,
+              "svg": "cat-cow/meow.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
           "walk": [
             {
-              "row": 5,
-              "frames": 8,
-              "fps": 12,
+              "svg": "cat-cow/walk.svg",
+              "duration": 1.32,
               "weight": 3
             },
             {
-              "row": 6,
-              "frames": 8,
-              "fps": 18,
+              "svg": "cat-cow/trot.svg",
+              "duration": 0.866,
               "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "cat-cow/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "cat-cow/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "cat-cow/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "cat-cow/eat.svg",
+            "duration": 0.9
+          },
+          "drag": {
+            "svg": "cat-cow/drag.svg",
+            "duration": 0.9
+          },
+          "fall": {
+            "svg": "cat-cow/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "cat-cow/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "cat-cow/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "cat-cow/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "cat-cow/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "cat-cow/swim.svg",
+            "duration": 1.4
+          }
+        }
+      },
+      {
+        "id": "dog",
+        "name": {
+          "es": "Perro",
+          "en": "Dog"
+        },
+        "diet": [
+          "meat"
+        ],
+        "frame": [
+          62,
+          55
+        ],
+        "speed": 30,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "dog/idle.svg",
+              "duration": 4.8,
+              "weight": 5
+            },
+            {
+              "svg": "dog/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "dog/yawn.svg",
+              "duration": 2.4,
+              "loop": false
             }
           ],
           "sit": [
             {
-              "row": 7,
-              "frames": 16,
-              "fps": 8,
+              "svg": "dog/sit.svg",
+              "duration": 6.0,
               "weight": 3
             },
             {
-              "row": 8,
-              "frames": 16,
-              "fps": 8
+              "svg": "dog/meow.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "dog/walk.svg",
+              "duration": 1.32,
+              "weight": 3
+            },
+            {
+              "svg": "dog/trot.svg",
+              "duration": 0.866,
+              "speed": 2.2
             }
           ],
           "sleep": {
-            "row": 9,
-            "frames": 16,
-            "fps": 6
+            "svg": "dog/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "dog/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "dog/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "dog/eat.svg",
+            "duration": 0.9
           },
           "drag": {
-            "row": 10,
-            "frames": 8,
-            "fps": 14
+            "svg": "dog/drag.svg",
+            "duration": 0.9
           },
           "fall": {
-            "row": 11,
-            "frames": 4,
-            "fps": 14
+            "svg": "dog/fall.svg",
+            "duration": 0.4
           },
           "land": {
-            "row": 12,
-            "frames": 6,
-            "fps": 20,
+            "svg": "dog/land.svg",
+            "duration": 0.35,
             "loop": false
           },
-          "eat": [
+          "climb": {
+            "svg": "dog/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
             {
-              "row": 13,
-              "frames": 12,
-              "fps": 10,
+              "svg": "dog/peek.svg",
+              "duration": 1.6,
+              "loop": false,
               "weight": 2
             },
             {
-              "row": 14,
-              "frames": 12,
-              "fps": 10
+              "svg": "dog/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
             }
           ],
-          "peek": [
+          "swim": {
+            "svg": "dog/swim.svg",
+            "duration": 1.4
+          }
+        }
+      },
+      {
+        "id": "fox",
+        "name": {
+          "es": "Zorro",
+          "en": "Fox"
+        },
+        "diet": [
+          "meat",
+          "bug"
+        ],
+        "frame": [
+          68,
+          55
+        ],
+        "speed": 30,
+        "scale": 1,
+        "animations": {
+          "idle": [
             {
-              "row": 15,
-              "frames": 16,
-              "fps": 10,
-              "weight": 2,
-              "loop": false
+              "svg": "fox/idle.svg",
+              "duration": 4.8,
+              "weight": 5
             },
             {
-              "row": 16,
-              "frames": 16,
-              "fps": 10,
+              "svg": "fox/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "fox/yawn.svg",
+              "duration": 2.4,
               "loop": false
             }
           ],
-          "climb": {
-            "row": 17,
-            "frames": 5,
-            "fps": 18,
-            "loop": false
-          },
-          "swim": {
-            "row": 18,
-            "frames": 8,
-            "fps": 10
+          "sit": [
+            {
+              "svg": "fox/sit.svg",
+              "duration": 6.0,
+              "weight": 3
+            },
+            {
+              "svg": "fox/meow.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "fox/walk.svg",
+              "duration": 1.32,
+              "weight": 3
+            },
+            {
+              "svg": "fox/trot.svg",
+              "duration": 0.866,
+              "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "fox/sleep.svg",
+            "duration": 4.2
           },
           "curl": {
-            "row": 19,
-            "frames": 16,
-            "fps": 6
+            "svg": "fox/curl.svg",
+            "duration": 4.6
           },
           "pet": {
-            "row": 20,
-            "frames": 12,
-            "fps": 10
+            "svg": "fox/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "fox/eat.svg",
+            "duration": 0.9
+          },
+          "drag": {
+            "svg": "fox/drag.svg",
+            "duration": 0.9
+          },
+          "fall": {
+            "svg": "fox/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "fox/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "fox/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "fox/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "fox/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "fox/swim.svg",
+            "duration": 1.4
+          }
+        }
+      },
+      {
+        "id": "rabbit",
+        "name": {
+          "es": "Conejo",
+          "en": "Rabbit"
+        },
+        "diet": [
+          "plant"
+        ],
+        "frame": [
+          59,
+          63
+        ],
+        "speed": 24,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "rabbit/idle.svg",
+              "duration": 4.8,
+              "weight": 5
+            },
+            {
+              "svg": "rabbit/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "rabbit/yawn.svg",
+              "duration": 2.4,
+              "loop": false
+            }
+          ],
+          "sit": [
+            {
+              "svg": "rabbit/sit.svg",
+              "duration": 6.0,
+              "weight": 3
+            },
+            {
+              "svg": "rabbit/meow.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "rabbit/walk.svg",
+              "duration": 0.55,
+              "weight": 3
+            },
+            {
+              "svg": "rabbit/trot.svg",
+              "duration": 0.42,
+              "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "rabbit/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "rabbit/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "rabbit/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "rabbit/eat.svg",
+            "duration": 0.9
+          },
+          "drag": {
+            "svg": "rabbit/drag.svg",
+            "duration": 0.9
+          },
+          "fall": {
+            "svg": "rabbit/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "rabbit/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "rabbit/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "rabbit/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "rabbit/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "rabbit/swim.svg",
+            "duration": 1.4
           }
         }
       },
@@ -622,133 +800,546 @@
           "bug",
           "seed"
         ],
-        "sprite": "tero.svg",
         "frame": [
-          32,
-          24
+          43,
+          42
         ],
-        "scale": 2,
         "speed": 30,
         "flies": true,
+        "scale": 1,
         "animations": {
           "idle": [
             {
-              "row": 0,
-              "frames": 16,
-              "fps": 10,
+              "svg": "tero/idle.svg",
+              "duration": 3.2,
               "weight": 5
             },
             {
-              "row": 1,
-              "frames": 16,
-              "fps": 12,
-              "weight": 2,
-              "loop": false
+              "svg": "tero/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
             },
             {
-              "row": 2,
-              "frames": 12,
-              "fps": 12,
-              "weight": 2,
+              "svg": "tero/stretch.svg",
+              "duration": 1.8,
               "loop": false
+            }
+          ],
+          "sit": [
+            {
+              "svg": "tero/sit.svg",
+              "duration": 8.0,
+              "weight": 3
             },
             {
-              "row": 3,
-              "frames": 12,
-              "fps": 12,
+              "svg": "tero/chirp.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
           "walk": [
             {
-              "row": 4,
-              "frames": 8,
-              "fps": 12,
+              "svg": "tero/walk.svg",
+              "duration": 0.5,
               "weight": 3
             },
             {
-              "row": 5,
-              "frames": 8,
-              "fps": 18,
-              "speed": 2
+              "svg": "tero/trot.svg",
+              "duration": 0.32,
+              "speed": 2.2
             }
           ],
-          "sit": {
-            "row": 6,
-            "frames": 16,
-            "fps": 8
-          },
           "sleep": {
-            "row": 7,
-            "frames": 16,
-            "fps": 6
+            "svg": "tero/sleep.svg",
+            "duration": 4.2
           },
-          "drag": {
-            "row": 8,
-            "frames": 8,
-            "fps": 16
+          "curl": {
+            "svg": "tero/curl.svg",
+            "duration": 4.6
           },
-          "fall": {
-            "row": 9,
-            "frames": 4,
-            "fps": 16
-          },
-          "land": {
-            "row": 10,
-            "frames": 6,
-            "fps": 20,
-            "loop": false
+          "pet": {
+            "svg": "tero/pet.svg",
+            "duration": 0.7
           },
           "eat": {
-            "row": 11,
-            "frames": 12,
-            "fps": 10
+            "svg": "tero/eat.svg",
+            "duration": 0.8
+          },
+          "drag": {
+            "svg": "tero/drag.svg",
+            "duration": 0.48
+          },
+          "fall": {
+            "svg": "tero/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "tero/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "tero/climb.svg",
+            "duration": 0.35,
+            "loop": false
           },
           "peek": [
             {
-              "row": 12,
-              "frames": 16,
-              "fps": 10,
-              "weight": 2,
-              "loop": false
+              "svg": "tero/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
             },
             {
-              "row": 13,
-              "frames": 16,
-              "fps": 10,
+              "svg": "tero/peek-scared.svg",
+              "duration": 1.6,
               "loop": false
             }
           ],
+          "swim": {
+            "svg": "tero/swim.svg",
+            "duration": 0.6
+          },
           "fly": [
             {
-              "row": 14,
-              "frames": 8,
-              "fps": 14,
+              "svg": "tero/fly.svg",
+              "duration": 0.3,
               "weight": 3
             },
             {
-              "row": 15,
-              "frames": 8,
-              "fps": 8,
-              "speed": 1.2
+              "svg": "tero/glide.svg",
+              "duration": 1.2
+            }
+          ]
+        }
+      },
+      {
+        "id": "duck",
+        "name": {
+          "es": "Patito",
+          "en": "Duckling"
+        },
+        "diet": [
+          "plant",
+          "seed",
+          "bug"
+        ],
+        "frame": [
+          42,
+          37
+        ],
+        "speed": 22,
+        "swims": true,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "duck/idle.svg",
+              "duration": 3.2,
+              "weight": 5
+            },
+            {
+              "svg": "duck/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "duck/stretch.svg",
+              "duration": 1.8,
+              "loop": false
             }
           ],
-          "climb": {
-            "row": 16,
-            "frames": 5,
-            "fps": 18,
-            "loop": false
+          "sit": [
+            {
+              "svg": "duck/sit.svg",
+              "duration": 8.0,
+              "weight": 3
+            },
+            {
+              "svg": "duck/chirp.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "duck/walk.svg",
+              "duration": 0.5,
+              "weight": 3
+            },
+            {
+              "svg": "duck/trot.svg",
+              "duration": 0.32,
+              "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "duck/sleep.svg",
+            "duration": 4.2
           },
           "curl": {
-            "row": 17,
-            "frames": 16,
-            "fps": 6
+            "svg": "duck/curl.svg",
+            "duration": 4.6
           },
           "pet": {
-            "row": 18,
-            "frames": 12,
-            "fps": 10
+            "svg": "duck/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "duck/eat.svg",
+            "duration": 0.8
+          },
+          "drag": {
+            "svg": "duck/drag.svg",
+            "duration": 0.48
+          },
+          "fall": {
+            "svg": "duck/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "duck/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "duck/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "duck/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "duck/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "duck/swim.svg",
+            "duration": 1.4
           }
+        }
+      },
+      {
+        "id": "penguin",
+        "name": {
+          "es": "Ping\u00fcino",
+          "en": "Penguin"
+        },
+        "diet": [
+          "fish"
+        ],
+        "frame": [
+          39,
+          39
+        ],
+        "speed": 18,
+        "swims": true,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "penguin/idle.svg",
+              "duration": 3.2,
+              "weight": 5
+            },
+            {
+              "svg": "penguin/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "penguin/stretch.svg",
+              "duration": 1.8,
+              "loop": false
+            }
+          ],
+          "sit": [
+            {
+              "svg": "penguin/sit.svg",
+              "duration": 8.0,
+              "weight": 3
+            },
+            {
+              "svg": "penguin/chirp.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "penguin/walk.svg",
+              "duration": 0.5,
+              "weight": 3
+            },
+            {
+              "svg": "penguin/trot.svg",
+              "duration": 0.32,
+              "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "penguin/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "penguin/curl.svg",
+            "duration": 4.6
+          },
+          "pet": {
+            "svg": "penguin/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "penguin/eat.svg",
+            "duration": 0.8
+          },
+          "drag": {
+            "svg": "penguin/drag.svg",
+            "duration": 0.48
+          },
+          "fall": {
+            "svg": "penguin/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "penguin/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "penguin/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "penguin/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "penguin/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "penguin/swim.svg",
+            "duration": 1.4
+          }
+        }
+      },
+      {
+        "id": "frog",
+        "name": {
+          "es": "Rana",
+          "en": "Frog"
+        },
+        "diet": [
+          "bug"
+        ],
+        "frame": [
+          40,
+          36
+        ],
+        "speed": 20,
+        "swims": true,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "frog/idle.svg",
+              "duration": 3.0,
+              "weight": 5
+            },
+            {
+              "svg": "frog/look.svg",
+              "duration": 2.6,
+              "loop": false,
+              "weight": 2
+            }
+          ],
+          "sit": [
+            {
+              "svg": "frog/sit.svg",
+              "duration": 4.0,
+              "weight": 3
+            },
+            {
+              "svg": "frog/croak.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "walk": [
+            {
+              "svg": "frog/walk.svg",
+              "duration": 0.6,
+              "weight": 3
+            },
+            {
+              "svg": "frog/trot.svg",
+              "duration": 0.42,
+              "speed": 2.2
+            }
+          ],
+          "sleep": {
+            "svg": "frog/sleep.svg",
+            "duration": 4.2
+          },
+          "pet": {
+            "svg": "frog/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "frog/eat.svg",
+            "duration": 0.9
+          },
+          "drag": {
+            "svg": "frog/drag.svg",
+            "duration": 0.9
+          },
+          "fall": {
+            "svg": "frog/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "frog/land.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "climb": {
+            "svg": "frog/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "frog/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "frog/peek-scared.svg",
+              "duration": 1.6,
+              "loop": false
+            }
+          ],
+          "swim": {
+            "svg": "frog/swim.svg",
+            "duration": 1.6
+          },
+          "curl": {
+            "svg": "frog/sleep.svg",
+            "duration": 4.2
+          }
+        }
+      },
+      {
+        "id": "snail",
+        "name": {
+          "es": "Caracol",
+          "en": "Snail"
+        },
+        "diet": [
+          "plant"
+        ],
+        "frame": [
+          42,
+          33
+        ],
+        "speed": 8,
+        "scale": 1,
+        "animations": {
+          "idle": [
+            {
+              "svg": "snail/idle.svg",
+              "duration": 3.2,
+              "weight": 5
+            },
+            {
+              "svg": "snail/look.svg",
+              "duration": 3.0,
+              "loop": false,
+              "weight": 2
+            }
+          ],
+          "sit": {
+            "svg": "snail/sit.svg",
+            "duration": 5.0,
+            "weight": 3
+          },
+          "walk": [
+            {
+              "svg": "snail/walk.svg",
+              "duration": 1.4,
+              "weight": 3
+            },
+            {
+              "svg": "snail/trot.svg",
+              "duration": 0.9,
+              "speed": 1.8
+            }
+          ],
+          "sleep": {
+            "svg": "snail/sleep.svg",
+            "duration": 4.2
+          },
+          "curl": {
+            "svg": "snail/sleep.svg",
+            "duration": 4.2
+          },
+          "pet": {
+            "svg": "snail/pet.svg",
+            "duration": 0.7
+          },
+          "eat": {
+            "svg": "snail/eat.svg",
+            "duration": 0.9
+          },
+          "drag": {
+            "svg": "snail/drag.svg",
+            "duration": 0.9
+          },
+          "fall": {
+            "svg": "snail/fall.svg",
+            "duration": 0.4
+          },
+          "land": {
+            "svg": "snail/land.svg",
+            "duration": 0.6,
+            "loop": false
+          },
+          "climb": {
+            "svg": "snail/climb.svg",
+            "duration": 0.35,
+            "loop": false
+          },
+          "peek": [
+            {
+              "svg": "snail/peek.svg",
+              "duration": 1.6,
+              "loop": false,
+              "weight": 2
+            },
+            {
+              "svg": "snail/peek-scared.svg",
+              "duration": 1.8,
+              "loop": false
+            }
+          ]
         }
       }
     ],

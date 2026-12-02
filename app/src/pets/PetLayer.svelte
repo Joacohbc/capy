@@ -6,7 +6,7 @@
   import { t } from "@/lib/i18n.js";
   import { dragTo, drawY, drop, enter, floorBelow, floorsFrom, emote, isMoving, moodChange, petted, pick, step, tap } from "@/pets/behavior.js";
   import { addSample, petGesture } from "@/pets/petting.js";
-  import { frameOf, nextFrameIn } from "@/pets/spec.js";
+  import { frameOf, liveUrl, nextFrameIn, nextRun } from "@/pets/spec.js";
 
   /** kinds: Map kind → spec (pluginPets); pets: the user's list (instances.js); tileFloors: world.js platforms. */
   /** food: world.js foodSpots; onEat(cell) removes a food tile a pet finished. rest: world.js restSpots. */
@@ -153,6 +153,9 @@
     return floorsCache;
   }
 
+  /** Per pet: its state, variant, clock and run when last drawn (see nextRun). Not reactive. */
+  const runs = {};
+
   function render() {
     view = pets.flatMap((p) => {
       const pet = live[p.id];
@@ -161,7 +164,9 @@
       const anim = variantOf(spec, pet);
       const floorY = floorsCache ? floorBelow(floorsCache, pet).y : pet.y;
       const near = Math.max(0, 1 - Math.max(0, floorY - pet.y) / 240);
-      return [{ id: p.id, name: p.name ?? spec.name, spec, pet, frame: frameOf(anim, pet.t), row: anim.row, floorY, near, waiting: moods[p.id] === "waiting" }];
+      const run = nextRun(runs[p.id], pet);
+      runs[p.id] = { state: pet.state, v: pet.v, t: pet.t, run };
+      return [{ id: p.id, name: p.name ?? spec.name, spec, pet, live: anim.svg ? liveUrl(anim.svg, run) : null, frame: frameOf(anim, pet.t), row: anim.row, floorY, near, waiting: moods[p.id] === "waiting" }];
     });
   }
 
@@ -389,7 +394,12 @@
       oncontextmenu={(e) => openMenu(e, item)}
     >
       <div class="sprite" style={spriteStyle(item)}>
-        <img src={item.spec.url} alt="" draggable="false" style={sheetStyle(item)} onload={(e) => onSheet(e, item.spec.url)} />
+        {#if item.live}
+          <!-- A live SVG animates itself (CSS inside it); each entry into a state gets a new URL, which restarts it. -->
+          <img class="live" src={item.live} alt="" draggable="false" />
+        {:else}
+          <img src={item.spec.url} alt="" draggable="false" style={sheetStyle(item)} onload={(e) => onSheet(e, item.spec.url)} />
+        {/if}
       </div>
     </div>
   {/each}
@@ -443,6 +453,7 @@
   .petting .pet { cursor: pointer; }
   .sprite { position: absolute; left: 0; top: 0; overflow: hidden; }
   .sprite img { position: absolute; max-width: none; image-rendering: pixelated; user-select: none; pointer-events: none; }
+  .sprite img.live { inset: 0; width: 100%; height: 100%; image-rendering: auto; }
   .shadow { position: absolute; left: 0; top: 0; height: 6px; border-radius: 50%; pointer-events: none; transform-origin: center; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg-app) 85%, transparent), transparent); }
   /* Its agent waits for the user: a small badge over its head. */
   .alert { position: absolute; transform: translate(-50%, -100%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: var(--radius-chip); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--fg); box-shadow: var(--shadow-pop); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }

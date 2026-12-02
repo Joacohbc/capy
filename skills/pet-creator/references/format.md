@@ -41,6 +41,29 @@ Source of truth in capy: `app/src/pets/spec.js` (validation), `app/src/pets/beha
 }
 ```
 
+A pet drawn with live SVGs has no `sprite`; each variant names its own file (this is how capy's built-in pets are made):
+
+```json
+{
+  "id": "frog",
+  "name": { "es": "Rana", "en": "Frog" },
+  "frame": [40, 36],
+  "scale": 1,
+  "speed": 20,
+  "animations": {
+    "idle": [
+      { "svg": "frog/idle.svg", "duration": 3.0, "weight": 5 },
+      { "svg": "frog/look.svg", "duration": 2.6, "loop": false, "weight": 2 }
+    ],
+    "walk": [
+      { "svg": "frog/walk.svg", "duration": 0.6, "weight": 3 },
+      { "svg": "frog/trot.svg", "duration": 0.42, "speed": 2.2 }
+    ],
+    "land": { "svg": "frog/land.svg", "duration": 0.35, "loop": false }
+  }
+}
+```
+
 One plugin can contribute several pets. Each pet shows up in the picker as `name`, and its kind is `<plugin-id>/<pet-id>`.
 
 ## Fields and limits
@@ -49,19 +72,31 @@ One plugin can contribute several pets. Each pet shows up in the picker as `name
 | --- | --- | --- |
 | `id` | `[a-z0-9-]{1,64}` | required |
 | `name` | Text, trimmed to 40 characters | the `id` |
-| `sprite` | Relative path to a `.png` or `.svg` inside the plugin folder: no `..`, no leading `/`, no URL; segments use `[A-Za-z0-9._-]` | required |
+| `sprite` | Relative path to a `.png` or `.svg` inside the plugin folder: no `..`, no leading `/`, no URL; segments use `[A-Za-z0-9._-]` | required by sheet-row variants; without it they are ignored |
 | `frame` | `[width, height]` in sheet pixels, integers from 8 to 128 | required |
 | `scale` | 1–4: on-screen size = frame × scale. The sheet is drawn at its final size, so an SVG stays crisp at any scale | 2 |
 | `speed` | Walking speed in screen px/s, 5–80 | 24 |
 | `animations.<name>` | One variant, or a list of up to 8 variants that capy picks at random | — |
-| variant `row` | Row of the sheet (0 = top), integer 0–63 | required |
-| variant `frames` | Frames in that row from the left, 1–16 | required |
+| variant `svg` | Live SVG: relative path to a `.svg` inside the plugin folder, same path rules as `sprite`. Replaces `row`, `frames` and `fps` | — |
+| variant `duration` | Live SVG: seconds the animation lasts, 0.1–30 (clamped). A `"loop": false` variant ends its state after it | 1 |
+| variant `row` | Row of the sheet (0 = top), integer 0–63 | required (sheet) |
+| variant `frames` | Frames in that row from the left, 1–16 | required (sheet) |
 | variant `fps` | 1–24 (out-of-range values are clamped) | 4 |
 | variant `weight` | Relative chance among the variants, 0.01–100 | 1 |
 | variant `loop` | `false`: play once, then the state ends (a yawn, a shake, a landing) | `true` |
 | variant `speed` | Walking speed multiplier for `walk` variants (a trot), 0.25–4 | 1 |
 
 An invalid variant is dropped, and an animation without a valid variant falls back to `idle`. A pet without a valid `idle` is skipped.
+
+## Live SVGs
+
+- One file per variant, animated by CSS `@keyframes` inside a `<style>` in the SVG. capy shows it as an `<img>` filling `frame × scale`, so no script runs and nothing external loads.
+- Each entry into a state loads the file again, which restarts its animation (even when the same file plays twice in a row). Make loops seamless over `duration`.
+- Animate in **steps**, like a sprite: sampled keyframes with `steps(1, end)` (or `steps(n, end)` between a few keyframes). WebKit repaints an image whose animation eases continuously on every display frame, which costs about three times the CPU of a sprite sheet; stepped, a dozen pets stay close to sheets.
+- Give the root `width`/`height` equal to `frame` and use `"scale": 1`, so capy shows it 1:1.
+- Self-contained: no `<script>`, no `on…=` attributes, no `href`/`src`/`url()` pointing anywhere but `#id`, no `@import`. `validate.mjs` rejects files that break this and files that do not exist.
+- Add `@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }` and put each moving part's first pose in its `transform` attribute, so a still pet stands in place.
+- `examples/rig.py` writes files that follow all of this from a rig and pose functions.
 
 ## Sheet layout
 
@@ -70,8 +105,8 @@ An invalid variant is dropped, and an animation without a valid variant falls ba
 - The art faces **right**. Walking left mirrors it horizontally.
 - The feet touch the **bottom edge** of the cell, since that line rests on the floor.
 - Transparent background.
-- Keep every shape inside its cell. Anything that crosses the edge shows up in the neighboring frame. In an SVG sheet, also clip each frame to its cell (`<clipPath id="cell"><rect width="W" height="H"/></clipPath>` and `clip-path="url(#cell)"` on each frame group), as `examples/capybara.py` does, so a pose that pokes out (a lowered snout) is cut instead of bleeding.
-- capy draws pets over terminals and code, under a soft floor shadow. Pick fills that contrast with dark and light backgrounds (the built-in capybara uses the logo's mid browns); an outline is optional.
+- Keep every shape inside its cell. Anything that crosses the edge shows up in the neighboring frame. In an SVG sheet, also clip each frame to its cell (`<clipPath id="cell"><rect width="W" height="H"/></clipPath>` and `clip-path="url(#cell)"` on each frame group), so a pose that pokes out (a lowered snout) is cut instead of bleeding.
+- capy draws pets over terminals and code, under a soft floor shadow. Pick fills that contrast with dark and light backgrounds (the built-in black cat is charcoal, not black); an outline is optional.
 
 ## Animations (states)
 
@@ -147,7 +182,7 @@ Prebuilt builds the user places from the «Estructuras» menu in build mode. `ti
 
 ## Diets and food categories
 
-A food tile may name a category: `"food": "fish"` (`[a-z0-9-]`); `"food": true` is food for every pet. A pet's `"diet": ["fish", "milk"]` lists the categories it eats; a pet without `diet` eats anything. capy's set uses `plant` (capybara), `fish`, `meat`, `milk` (cats) and `bug`, `seed` (tero).
+A food tile may name a category: `"food": "fish"` (`[a-z0-9-]`); `"food": true` is food for every pet. A pet's `"diet": ["fish", "milk"]` lists the categories it eats; a pet without `diet` eats anything. capy's set uses `plant` (capybara, rabbit, snail), `fish`, `meat`, `milk` (cats), `meat` (dog), `fish` (penguin), `bug` (frog), `meat`, `bug` (fox), `bug`, `seed` (tero) and `plant`, `seed`, `bug` (duckling).
 
 ## Localized names
 
@@ -155,4 +190,4 @@ Any `name` (pet, tileset, tile, structure) may be `{ "es": "Gato negro", "en": "
 
 ## Checking that frames stay in their cell
 
-Frames are clipped to their cell, so a pose that pokes out shows as a cut ear or tail. `PET_AUDIT=<dir> python3 examples/capybara.py` also writes unclipped copies of every sheet with padding around each cell; render them (`rsvg-convert -z 4`) and look for anything in the padding.
+capy clips each pet to its frame, so a pose that pokes out shows as a cut ear or tail. Render a sheet (`rsvg-convert -z 4`) and look for cut shapes; open a live SVG in a browser and watch every state play, since its `viewBox` is the frame.

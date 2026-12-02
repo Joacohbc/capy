@@ -167,8 +167,12 @@ describe("plugin pets", () => {
     for (const s of structures) expect(s.tiles.every(([, , kind]) => kinds.has(kind))).toBe(true);
     // Every built-in pet kind is valid, the tero flies and the others do not.
     const pets = pluginPets([{ info: manifest }]);
-    expect([...pets.keys()]).toEqual(expect.arrayContaining(["pets/capybara", "pets/cat-black", "pets/cat-orange", "pets/cat-cow", "pets/tero"]));
+    const all = ["capybara", "cat-orange", "cat-black", "cat-cow", "dog", "fox", "rabbit", "tero", "duck", "penguin", "frog", "snail"];
+    expect([...pets.keys()]).toEqual(all.map((id) => `pets/${id}`));
     expect([...pets.values()].filter((p) => p.flies).map((p) => p.kind)).toEqual(["pets/tero"]);
+    expect([...pets.values()].filter((p) => p.swims).map((p) => p.kind)).toEqual(["pets/capybara", "pets/duck", "pets/penguin", "pets/frog"]);
+    // All of them are live SVGs: every state has its own animated file.
+    for (const p of pets.values()) expect(Object.values(p.animations).flat().every((v) => v.svg?.startsWith(`capy-plugin://pets/${p.kind.slice(5)}/`))).toBe(true);
     // Every pet has food it eats, and every food has a pet that eats it.
     const categories = new Set(meadow.tiles.filter((t) => t.food).map((t) => t.category));
     for (const p of pets.values()) expect(p.diet?.some((d) => categories.has(d))).toBe(true);

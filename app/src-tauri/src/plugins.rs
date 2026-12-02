@@ -32,7 +32,7 @@ pub struct Contributes {
     #[serde(default)]
     pub sidebar: Vec<SidebarSection>,
     /// Pet kinds (.docs/plugins.md §2). Passed through untouched: the UI validates them
-    /// (`app/src/pets/spec.js`) and serves the sprite through `capy-plugin://`, which `inside()` guards.
+    /// (`app/src/pets/spec.js`) and serves the sprite sheet or live SVGs through `capy-plugin://`, which `inside()` guards.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pets: Vec<serde_json::Value>,
     /// Tilesets pets walk on, passed through like `pets` (`parseTileset` validates them).
@@ -449,9 +449,15 @@ mod tests {
             if !manifest.contributes.sidebar.is_empty() {
                 assert!(dir.get_file(dir.path().join(&manifest.main)).is_some(), "{id}: main missing");
             }
+            // Every image a pet or tileset names ships with it: a sheet (`sprite`) or a live SVG per variant.
             for entry in manifest.contributes.pets.iter().chain(&manifest.contributes.tiles) {
-                let sprite = entry["sprite"].as_str().unwrap_or_else(|| panic!("{id}: pet or tileset without sprite"));
-                assert!(dir.get_file(dir.path().join(sprite)).is_some(), "{id}: sprite {sprite} missing");
+                let variants = entry["animations"].as_object().into_iter().flat_map(|a| a.values()).flat_map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]));
+                let mut images: Vec<String> = variants.filter_map(|v| v["svg"].as_str().map(str::to_owned)).collect();
+                images.extend(entry["sprite"].as_str().map(str::to_owned));
+                assert!(!images.is_empty(), "{id}: pet or tileset without images");
+                for image in images {
+                    assert!(dir.get_file(dir.path().join(&image)).is_some(), "{id}: {image} missing");
+                }
             }
         }
     }

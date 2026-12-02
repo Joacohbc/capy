@@ -5,7 +5,7 @@
 drawn edge to edge so runs tile seamlessly; decorations (`"solid": false`) and food
 (`"food": true`, eaten by pets) stand alone. `under` is the tile drawn instead when a solid tile sits on top (grass → dirt).
 
-Used by capybara.py, which writes plugin.json; it can also run alone to rewrite the SVG.
+Used by pets.py, which writes plugin.json; it can also run alone to rewrite the SVG.
 """
 import sys
 from pathlib import Path

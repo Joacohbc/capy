@@ -61,7 +61,9 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | --- | --- | --- |
 | Plugin | `plugin.json` + `index.js` | Módulo ES de confianza con manifiesto y permisos aplicados en Rust. Aporta secciones del sidebar y tipos de mascota (estos sin código). Ver [plugins.md](plugins.md). |
 | Mascota | `pets.json`, `app/src/pets/` | Animación que pasea sobre el borde inferior de las tarjetas y se arrastra con el mouse. Opt-in con `pets.enabled`; máximo 20. Ver [domain-model.md §6](domain-model.md#6-mascotas). |
-| Tipo de mascota | `contributes.pets`, `<plugin>/<mascota>` | Sprite sheet + animaciones que aporta un plugin. El capibara viene en el plugin `pets`; la skill `skills/pet-creator` crea más. |
+| Tipo de mascota | `contributes.pets`, `<plugin>/<mascota>` | Animaciones (filas de un sprite sheet o SVG vivos) que aporta un plugin. Doce vienen en el plugin `pets`; la skill `skills/pet-creator` crea más. |
+| SVG vivo | variante `{ svg, duration }`, `img.live` en `PetLayer.svelte` | Variante de una animación de mascota hecha con un SVG que se anima solo con `@keyframes` de CSS y se muestra como `<img>` (D36). |
+| Rig | `skills/pet-creator/examples/rig.py` | Partes de una mascota (cuerpo, cabeza, patas, cola…) dibujadas una vez y movidas por poses que se muestrean en los `@keyframes` de un SVG vivo. |
 | Tile | `contributes.tiles`, `<plugin>/<tileset>/<tile>` | Bloque de 16 px que el usuario dibuja para que las mascotas caminen encima: sólido (plataforma de un solo sentido), decorativo o comida (`food`: las mascotas la comen y desaparece). |
 | Dieta | `"diet"` de la mascota, `food: "<categoría>"` del tile | Categorías de comida que come una mascota: la capibara plantas, los gatos pescado, carne y leche, el tero bichos y semillas. |
 | Estructura | `contributes.structures`, `pets-structures.json` | Conjunto de tiles con nombre que se coloca de una vez en el modo construcción: viene en un plugin o la guarda el usuario desde una selección. |

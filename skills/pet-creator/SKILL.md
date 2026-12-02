@@ -1,15 +1,19 @@
 ---
 name: pet-creator
-description: Create or adapt an animated desktop pet, or a tileset for pets to walk on, for capy and package it as a capy plugin (plugin.json + sprite sheets in ~/.config/capy/plugins/<id>/). Use when the user wants a new pet (capybara, cat, dragon, their own character…), wants to turn their own images, frames or GIF into a capy pet, or wants to fix a pet that does not show up or animates wrong.
+description: Create or adapt an animated desktop pet, or a tileset for pets to walk on, for capy and package it as a capy plugin (plugin.json + live SVGs or sprite sheets in ~/.config/capy/plugins/<id>/). Use when the user wants a new pet (capybara, cat, dragon, their own character…), wants to turn their own images, frames or GIF into a capy pet, or wants to fix a pet that does not show up or animates wrong.
 ---
 
 # pet-creator
 
-capy draws pets that wander over its panels. A pet is **data, not code**: a plugin folder with a `plugin.json` that declares `contributes.pets` and a sprite sheet (PNG or SVG). No `index.js` is needed.
+capy draws pets that wander over its panels. A pet is **data, not code**: a plugin folder with a `plugin.json` that declares `contributes.pets` and the art. No `index.js` is needed. Each animation variant is drawn one of two ways:
+
+- **Live SVG** (`"svg"`, `"duration"`): one `.svg` per variant, animated by CSS `@keyframes` inside the file. capy shows it as an `<img>`, so no script runs and nothing external loads; each entry into a state reloads the file and restarts it. Animate in steps (see references/format.md) to keep CPU low. capy's built-in pets are all live SVGs.
+- **Sprite-sheet row** (`"row"`, `"frames"`, `"fps"`): one PNG or SVG sheet (`"sprite"`), one row per variant, frames left to right. Best for existing frames or a GIF.
 
 ```
 ~/.config/capy/plugins/<plugin-id>/
 ├── plugin.json      # manifest with contributes.pets
+├── <pet>/<state>.svg  # live SVGs, one per variant (or:)
 ├── <pet>.svg|png    # sprite sheet: one row per animation, frames left to right
 └── LICENSE          # only when the art comes from someone else
 ```
@@ -21,14 +25,16 @@ The full format, limits and animation semantics are in [references/format.md](re
 1. **Ask what the user wants** when the request leaves it open:
    - The character, and whether there is source art (their own drawing, frames, a GIF, a sprite sheet). If there is none, draw an original one (step 3a).
    - The plugin id (`[a-z0-9-]`, it must equal the folder name), plus the pet id and display name.
-   - Size on screen. The default is a 32×24 frame at scale 2.
+   - Size on screen. Live SVGs use `"scale": 1` with `frame` equal to the SVG's `width`/`height` (the built-in cats are 62×55); a sheet defaults to scale 2.
 2. **Check the art's origin.** Use only art the user made, art with a license that allows it (record it in `LICENSE` and the plugin's `README`), or art you draw now. Do not recreate characters, sprites or mascots from existing games, films or brands, even renamed.
-3. **Make the sprite sheet.** It faces **right** (capy mirrors it to walk left), and the feet touch the **bottom edge** of each frame.
-   - **a. Draw it (SVG).** Copy [examples/capybara.py](examples/capybara.py), the generator of capy's own capybara, and change the shapes and colors. It shows the technique:
-     - **Pose function.** One `pose(params)` function builds a frame from reusable parts (body, head, ears, legs, eyes, mouth), and each animation samples it over time, which is what makes frames fluid.
-     - **Logo style.** capy's capybara reuses the head of the logo (`assets/capy.svg`): flat geometric shapes, no outlines, a few shades of one color, a dot eye. Match that style unless the user asks for another one.
-     - **Output.** It writes both the sheet and `plugin.json`, with variants, weights and one-shots.
-     - **Style.** Use flat shapes with 4–8 colors and keep every shape, including its outline, inside its cell.
+3. **Make the art.** It faces **right** (capy mirrors it to walk left), and the feet touch the **bottom edge** of each frame.
+   - **a. Draw it (live SVGs).** Start from capy's own generators in [examples/](examples/): [rig.py](examples/rig.py) is the engine and [four_legs.py](examples/four_legs.py) (cats, dog, fox, rabbit, capybara), [birds.py](examples/birds.py) (tero, duckling, penguin) and [critters.py](examples/critters.py) (frog, snail) are species modules; [pets.py](examples/pets.py) writes them all plus `plugin.json`. Copy the closest species and change its shapes, palette and poses. The technique:
+     - **Rig.** The pet is drawn once as nested groups, one per moving part (tail, legs, body, head, ears, eyes, mouth), around a ground point under its feet.
+     - **Pose functions.** A pose maps each part to a few numbers (position, rotation, scale); a pose function gives the pose at time `t`. `rig.svg()` samples it into one `@keyframes` per moving part, with the same transform functions in every keyframe so the browser interpolates smoothly.
+     - **Still frame.** Each part also carries its first pose as its `transform` attribute, and `@media (prefers-reduced-motion: reduce)` stops every animation, so a still pet still stands in place.
+     - **Output.** `rig.build()` writes `<pet>/<state>.svg` per variant and returns the `contributes.pets` entry with `svg`, `duration`, `loop`, `weight` and `speed`.
+     - **Style.** Flat geometric kawaii: profile facing right with the head turned three-quarters toward the viewer, rounded shapes, no outlines, a few shades per color, blush and round ink strokes. Match it unless the user asks for another one.
+     - **Self-contained.** No `<script>`, no `on…=` handlers, no external `href`/`src`/`url()`/`@import` (only `#id` references): `validate.mjs` rejects them.
    - **b. Adapt existing frames.** Get one image per frame, all the same size (split a GIF with `magick in.gif -coalesce frame_%02d.png` if ImageMagick is installed). Then assemble them with `scripts/compose.mjs`, which writes an SVG sheet and prints the `animations` block:
      ```bash
      node scripts/compose.mjs --frame 32x32 --out ~/.config/capy/plugins/my-pets/cat.svg \
@@ -40,21 +46,23 @@ The full format, limits and animation semantics are in [references/format.md](re
    - Full set: `idle`, `walk`, `sit`, `sleep`, `drag` (legs paddling), `fall`, `land` (squash), `eat` (head down, chewing) and `peek` (leaning over an edge to look down).
    - Give `idle` several **variants**: a weighted breathing loop plus one-shot (`"loop": false`) variants such as look around, sniff, yawn or shake.
    - `walk` can have a faster trot variant (`"speed": 2`).
-   - Use 8–16 frames per loop at 8–12 fps (up to 24), not 2 frames at 1 fps.
+   - A live SVG variant's `duration` (0.1–30 s) is its loop length; a `"loop": false` variant ends its state after `duration`.
+   - In a sheet, use 8–16 frames per loop at 8–12 fps (up to 24), not 2 frames at 1 fps.
 5. **Validate.**
    ```bash
    node scripts/validate.mjs ~/.config/capy/plugins/<plugin-id>
    ```
    It applies the same rules as capy (`app/src/pets/spec.js`):
-   - sprite path inside the folder;
+   - `sprite` and `svg` paths inside the folder (`svg` ends in `.svg`);
    - frame size 8–128 px;
    - at most 16 frames and 8 variants per animation;
    - fps 1–24;
+   - live SVG `duration` 0.1–30 s;
    - scale 1–4;
    - speed 5–80.
 
-   It also checks that every variant fits inside the sheet. Fix every error, because capy skips an invalid pet and shows a notice.
-6. **Preview** (optional, useful for drawn art). Render the sheet at 6× and look at it. With `rsvg-convert -z 6 pet.svg -o /tmp/pet.png` or any browser, check for clipped shapes, frames that jitter between columns, and feet that do not sit on the bottom edge.
+   It also checks that every sheet variant fits inside the sheet, and that every live SVG exists and has no script or external reference. Fix every error, because capy skips an invalid pet and shows a notice.
+6. **Preview** (optional, useful for drawn art). Open each live SVG in a browser to watch it play. Render a sheet at 6× (`rsvg-convert -z 6 pet.svg -o /tmp/pet.png` or any browser) and check for clipped shapes, frames that jitter between columns, and feet that do not sit on the bottom edge.
 7. **Try it in capy.**
    - Restart capy: plugins load at startup, and terminals survive the restart.
    - Run **«Mascotas: agregar…»** (Pets: add…) from the palette (`Ctrl+Shift+P`) and pick the pet.
@@ -75,12 +83,13 @@ A plugin adds tiles with `contributes.tiles`: a sprite sheet of square cells plu
 
 ## More examples
 
-- [examples/cat.py](examples/cat.py): one animal in several coats (black, orange, cow) reusing the capybara's poses: only the drawing changes.
-- [examples/tero.py](examples/tero.py): a bird with its own anatomy and poses that flies (`"flies": true`, `fly` animation).
+- [examples/four_legs.py](examples/four_legs.py): one rig and one set of poses fitted to seven bodies; the three cats differ only in palette and markings, and the rabbit hops instead of walking.
+- [examples/birds.py](examples/birds.py): the tero flies (`"flies": true`, `fly` animation); the duckling and the penguin swim (`"swims": true`).
+- [examples/critters.py](examples/critters.py): a frog that hops and catches food with its tongue, and a snail that hides in its shell.
 
 ## Adapting a built-in pet
 
-To change capy's capybara, copy `plugins/pets/` from the repo to `~/.config/capy/plugins/pets/` and edit it. A user plugin with the same id replaces the built-in one. To keep both, give the copy another plugin id (folder name and `id`).
+To change one of capy's pets, edit its species module and run `python3 examples/pets.py <dest>`, or copy `plugins/pets/` from the repo to `~/.config/capy/plugins/pets/` and edit it. A user plugin with the same id replaces the built-in one. To keep both, give the copy another plugin id (folder name and `id`).
 
 ## Troubleshooting
 
@@ -93,4 +102,6 @@ To change capy's capybara, copy `plugins/pets/` from the repo to `~/.config/capy
 | It moonwalks | The art faces left; capy expects it to face right. |
 | Blurry PNG | That is expected only with a non-integer `scale`; use 1, 2, 3 or 4, or switch to SVG. |
 | Choppy animation | Too few frames: sample a pose function into 8–16 frames per loop. |
+| A live SVG is rejected | It has a `<script>`, an `on…=` handler or an external `href`/`src`/`url()`/`@import`. Keep only `#id` references. |
+| A live SVG stands still | The system asks for reduced motion (by design), or its CSS has no `@keyframes` running on the parts. |
 | Hard to see over text | The colors are too close to the background; use a darker shade for legs and the far side, or add a soft outline. |

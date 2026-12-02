@@ -27,8 +27,8 @@ Todo se compila y prueba **dentro del devcontainer**; nada se instala en el host
 | Notas | `crates/capy-note/src/tests.rs`, `app/src/notes/notes.test.js` | Ida y vuelta del zip, límites, bundles de Herdr, markdown idéntico al de Herdr |
 | i18n | `app/src/lib/i18n.test.js` | Cada `t("…")` tiene traducción y los placeholders coinciden |
 | Imports | `app/src/imports.test.js` | Ningún import relativo en `app/src` (solo alias `@/`, `@assets/`, `@plugins/`) |
-| Plugins | `app/src-tauri/src/plugins.rs` (tests), `app/src/plugins/plugins.test.js` | Rutas que no escapan de la carpeta; manifiestos incluidos válidos (con sus sprites); parsers; `pluginPets` |
-| Mascotas | `app/src/pets/pets.test.js` | Validación de `contributes.pets` y `contributes.tiles`, máquina de estados con `rng` fijo, pisos, caídas, saltos, escalones, vuelo y plataformas, comida, mundo de tiles, estructuras, deshacer, instancias. Además, que `skills/pet-creator` valide con los mismos límites y que `compose.mjs` genere un sheet válido |
+| Plugins | `app/src-tauri/src/plugins.rs` (tests), `app/src/plugins/plugins.test.js` | Rutas que no escapan de la carpeta; manifiestos incluidos válidos (con sus sprites y SVG vivos); parsers; `pluginPets` |
+| Mascotas | `app/src/pets/pets.test.js` | Validación de `contributes.pets` y `contributes.tiles`, máquina de estados con `rng` fijo, pisos, caídas, saltos, escalones, vuelo y plataformas, comida, mundo de tiles, estructuras, deshacer, instancias. Además, que `skills/pet-creator` valide con los mismos límites, que `compose.mjs` genere un sheet válido y que los SVG vivos incluidos tengan el tamaño del frame, sin scripts ni referencias externas y con la primera pose en cada parte |
 
 **Reglas**
 

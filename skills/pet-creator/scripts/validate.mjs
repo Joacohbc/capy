@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Validates a capy pet plugin folder: node validate.mjs <plugin-dir>
 // Mirrors app/src/pets/spec.js (capy's test suite checks that LIMITS stay in sync) and also
-// checks that each animation fits inside the sprite sheet. No dependencies.
+// checks that each animation fits inside the sprite sheet and that every live SVG exists and
+// carries no script or external reference. No dependencies.
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
@@ -9,6 +10,7 @@ export const LIMITS = {
   minFrame: 8, maxFrame: 128, maxFrames: 16, minFps: 1, maxFps: 24, maxVariants: 8,
   minWeight: 0.01, maxWeight: 100, minVariantSpeed: 0.25, maxVariantSpeed: 4,
   minScale: 1, maxScale: 4, minSpeed: 5, maxSpeed: 80,
+  minDuration: 0.1, maxDuration: 30,
 };
 export const ANIMATIONS = ["idle", "walk", "sit", "sleep", "drag", "fall", "land", "eat", "peek", "fly", "climb", "swim", "curl", "pet"];
 /** What a missing animation plays instead (else idle), as in spec.js. */
@@ -47,7 +49,7 @@ export function checkPet(pet, dir) {
   const where = `pet «${pet?.id ?? "?"}»`;
   if (!pet || typeof pet !== "object") return { errors: ["entry is not an object"], warnings };
   if (!ID.test(pet.id ?? "")) errors.push(`${where}: id must match [a-z0-9-]{1,64}`);
-  if (!validSprite(pet.sprite)) errors.push(`${where}: sprite must be a relative .png/.svg path inside the plugin folder`);
+  if (pet.sprite !== undefined && !validSprite(pet.sprite)) errors.push(`${where}: sprite must be a relative .png/.svg path inside the plugin folder`);
   const [w, h] = Array.isArray(pet.frame) ? pet.frame : [];
   if (!isInt(w, LIMITS.minFrame, LIMITS.maxFrame) || !isInt(h, LIMITS.minFrame, LIMITS.maxFrame)) errors.push(`${where}: frame must be [w, h] integers from ${LIMITS.minFrame} to ${LIMITS.maxFrame}`);
   if (pet.scale !== undefined && !inRange(pet.scale, LIMITS.minScale, LIMITS.maxScale)) warnings.push(`${where}: scale is clamped to ${LIMITS.minScale}–${LIMITS.maxScale}`);
@@ -61,6 +63,7 @@ export function checkPet(pet, dir) {
   const anims = pet.animations ?? {};
   for (const name of Object.keys(anims)) if (!ANIMATIONS.includes(name)) warnings.push(`${where}: unknown animation «${name}» is ignored`);
   const valid = [];
+  const live = [];
   for (const name of ANIMATIONS) {
     if (anims[name] === undefined) {
       if (name === "idle") errors.push(`${where}: animation «idle» is required`);
@@ -74,14 +77,35 @@ export function checkPet(pet, dir) {
     let good = 0;
     list.slice(0, LIMITS.maxVariants).forEach((a, i) => {
       const label = list.length > 1 ? `«${name}»[${i}]` : `«${name}»`;
+      // Shared by both kinds of variant, clamped the same way by spec.js.
+      const common = () => {
+        if (a.weight !== undefined && !inRange(a.weight, LIMITS.minWeight, LIMITS.maxWeight)) warnings.push(`${where}: ${label} weight is clamped to ${LIMITS.minWeight}–${LIMITS.maxWeight}`);
+        if (a.speed !== undefined && !inRange(a.speed, LIMITS.minVariantSpeed, LIMITS.maxVariantSpeed)) warnings.push(`${where}: ${label} speed is clamped to ${LIMITS.minVariantSpeed}–${LIMITS.maxVariantSpeed}`);
+        if (a.loop !== undefined && typeof a.loop !== "boolean") warnings.push(`${where}: ${label} loop must be true or false`);
+      };
+      if (typeof a?.svg === "string") {
+        if (!validSprite(a.svg) || !a.svg.endsWith(".svg")) {
+          warnings.push(`${where}: ${label} svg must be a relative .svg path inside the plugin folder; it is ignored`);
+          return;
+        }
+        if (a.duration !== undefined && typeof a.duration !== "number") warnings.push(`${where}: ${label} duration is not a number; it lasts 1 s`);
+        else if (a.duration !== undefined && !inRange(a.duration, LIMITS.minDuration, LIMITS.maxDuration)) warnings.push(`${where}: ${label} duration is clamped to ${LIMITS.minDuration}–${LIMITS.maxDuration} s`);
+        if (a.loop === false && a.duration === undefined) warnings.push(`${where}: ${label} plays once but has no duration; it lasts 1 s`);
+        common();
+        good++;
+        live.push([label, a]);
+        return;
+      }
+      if (pet.sprite === undefined) {
+        warnings.push(`${where}: ${label} is a sheet row but the pet has no sprite; it is ignored`);
+        return;
+      }
       if (!isInt(a?.row, 0, 63) || !isInt(a?.frames, 1, LIMITS.maxFrames)) {
         warnings.push(`${where}: ${label} needs integer row 0–63 and frames 1–${LIMITS.maxFrames}; it is ignored`);
         return;
       }
       if (a.fps !== undefined && !inRange(a.fps, LIMITS.minFps, LIMITS.maxFps)) warnings.push(`${where}: ${label} fps is clamped to ${LIMITS.minFps}–${LIMITS.maxFps}`);
-      if (a.weight !== undefined && !inRange(a.weight, LIMITS.minWeight, LIMITS.maxWeight)) warnings.push(`${where}: ${label} weight is clamped to ${LIMITS.minWeight}–${LIMITS.maxWeight}`);
-      if (a.speed !== undefined && !inRange(a.speed, LIMITS.minVariantSpeed, LIMITS.maxVariantSpeed)) warnings.push(`${where}: ${label} speed is clamped to ${LIMITS.minVariantSpeed}–${LIMITS.maxVariantSpeed}`);
-      if (a.loop !== undefined && typeof a.loop !== "boolean") warnings.push(`${where}: ${label} loop must be true or false`);
+      common();
       good++;
       valid.push([label, a]);
     });
@@ -89,6 +113,19 @@ export function checkPet(pet, dir) {
   }
 
   if (errors.length || !dir) return { errors, warnings };
+  for (const [label, a] of live) {
+    const file = join(dir, a.svg);
+    if (!existsSync(file)) {
+      errors.push(`${where}: ${label} ${a.svg} does not exist`);
+      continue;
+    }
+    const text = readFileSync(file, "utf8");
+    // A lint, not a security boundary: shown as an image, capy runs no script and loads nothing else
+    // anyway, but a pet that needs them would look broken there.
+    if (/<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|\son[a-z]+\s*=|(?:xlink:)?(?:href|src)\s*=\s*["'](?!#)|url\(\s*['"]?(?!#)|@import/i.test(text))
+      errors.push(`${where}: ${label} ${a.svg} has a script, embedded content or an external reference, which capy does not run or load`);
+  }
+  if (pet.sprite === undefined) return { errors, warnings };
   const file = join(dir, pet.sprite);
   if (!existsSync(file)) return { errors: [...errors, `${where}: sprite ${pet.sprite} does not exist`], warnings };
   const size = sheetSize(readFileSync(file), pet.sprite);

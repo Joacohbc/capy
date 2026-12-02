@@ -6,6 +6,7 @@ export const PET_LIMITS = {
   minFrame: 8, maxFrame: 128, maxFrames: 16, minFps: 1, maxFps: 24, maxVariants: 8,
   minWeight: 0.01, maxWeight: 100, minVariantSpeed: 0.25, maxVariantSpeed: 4,
   minScale: 1, maxScale: 4, minSpeed: 5, maxSpeed: 80,
+  minDuration: 0.1, maxDuration: 30,
 };
 export const PET_ANIMATIONS = ["idle", "walk", "sit", "sleep", "drag", "fall", "land", "eat", "peek", "fly", "climb", "swim", "curl", "pet"];
 /** What a missing animation plays instead (else idle): a hop or a swim keeps the walk cycle, curling up sleeps, being petted sits. */
@@ -15,6 +16,7 @@ export const STRUCTURE_LIMITS = { maxSize: 128, maxTiles: 2000, maxStructures: 5
 
 const ID = /^[a-z0-9-]{1,64}$/;
 const SPRITE_EXT = /\.(png|svg)$/;
+const LIVE_EXT = /\.svg$/;
 const SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 const clamp = (value, min, max, fallback) => (typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback);
@@ -37,7 +39,26 @@ function validSprite(path) {
   return path.split("/").every((s) => SEGMENT.test(s) && s !== "." && s !== "..");
 }
 
-function parseVariant(raw) {
+/**
+ * A variant is a sprite-sheet row (`row`, `frames`, `fps`) or a live SVG (`svg`, `duration`): an
+ * animated SVG (CSS keyframes inside it) shown as an image, so it runs no script and loads nothing
+ * else. A live variant has one "frame" lasting `duration` seconds, which is what the behavior uses
+ * to end a variant that does not loop.
+ */
+function parseVariant(raw, pluginId) {
+  if (raw && typeof raw.svg === "string") {
+    if (!pluginId || !validSprite(raw.svg) || !LIVE_EXT.test(raw.svg)) return null;
+    const duration = clamp(raw.duration, PET_LIMITS.minDuration, PET_LIMITS.maxDuration, 1);
+    return {
+      svg: `capy-plugin://${pluginId}/${raw.svg}`,
+      row: 0,
+      frames: 1,
+      fps: 1 / duration,
+      weight: clamp(raw.weight, PET_LIMITS.minWeight, PET_LIMITS.maxWeight, 1),
+      loop: raw.loop !== false,
+      speed: clamp(raw.speed, PET_LIMITS.minVariantSpeed, PET_LIMITS.maxVariantSpeed, 1),
+    };
+  }
   if (!raw || !isInt(raw.row, 0, 63) || !isInt(raw.frames, 1, PET_LIMITS.maxFrames)) return null;
   return {
     row: raw.row,
@@ -52,27 +73,31 @@ function parseVariant(raw) {
 }
 
 /** An animation is one variant or a list of them; invalid variants are dropped. */
-function parseAnimation(raw) {
+function parseAnimation(raw, pluginId) {
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  return list.slice(0, PET_LIMITS.maxVariants).map(parseVariant).filter(Boolean);
+  return list.slice(0, PET_LIMITS.maxVariants).map((v) => parseVariant(v, pluginId)).filter(Boolean);
 }
 
 /** One `contributes.pets` entry → a pet kind, or null when it is unusable. */
 export function parsePetSpec(raw, pluginId, lang = "es") {
-  if (!raw || typeof raw !== "object" || !ID.test(raw.id ?? "") || !validSprite(raw.sprite)) return null;
+  if (!raw || typeof raw !== "object" || !ID.test(raw.id ?? "")) return null;
+  // The sheet is needed only by sprite variants: a pet drawn with live SVGs alone has none.
+  const sheet = raw.sprite === undefined ? null : validSprite(raw.sprite) ? raw.sprite : false;
+  if (sheet === false) return null;
   const [w, h] = Array.isArray(raw.frame) ? raw.frame : [];
   if (!isInt(w, PET_LIMITS.minFrame, PET_LIMITS.maxFrame) || !isInt(h, PET_LIMITS.minFrame, PET_LIMITS.maxFrame)) return null;
-  const idle = parseAnimation(raw.animations?.idle);
+  const usable = (variants) => (sheet ? variants : variants.filter((v) => v.svg));
+  const idle = usable(parseAnimation(raw.animations?.idle, pluginId));
   if (!idle.length) return null;
   const animations = Object.fromEntries(PET_ANIMATIONS.map((name) => {
-    const variants = parseAnimation(raw.animations?.[name]);
-    const fallback = FALLBACK[name] ? parseAnimation(raw.animations?.[FALLBACK[name]]) : [];
+    const variants = usable(parseAnimation(raw.animations?.[name], pluginId));
+    const fallback = FALLBACK[name] ? usable(parseAnimation(raw.animations?.[FALLBACK[name]], pluginId)) : [];
     return [name, variants.length ? variants : fallback.length ? fallback : idle];
   }));
   return {
     kind: `${pluginId}/${raw.id}`,
     name: localName(raw.name, lang, raw.id),
-    url: `capy-plugin://${pluginId}/${raw.sprite}`,
+    url: sheet ? `capy-plugin://${pluginId}/${sheet}` : null,
     w,
     h,
     scale: clamp(raw.scale, PET_LIMITS.minScale, PET_LIMITS.maxScale, 2),
@@ -86,6 +111,21 @@ export function parsePetSpec(raw, pluginId, lang = "es") {
     animations,
   };
 }
+
+/**
+ * Counts the times a pet entered a state, from its previous `{ state, v, t, run }`: a new state or
+ * variant, or a clock that went back (the same state entered again), starts a new run.
+ */
+export function nextRun(prev, pet) {
+  if (!prev) return 0;
+  return prev.state !== pet.state || prev.v !== pet.v || pet.t < prev.t ? prev.run + 1 : prev.run;
+}
+
+/**
+ * The URL that plays a live SVG from its start: each run gets its own, so the image reloads and its
+ * CSS animation restarts even when the same file plays again. capy-plugin:// ignores the query.
+ */
+export const liveUrl = (svg, run) => `${svg}?run=${run}`;
 
 /** Frame index of a variant after `t` seconds in its state; one that does not loop holds its last frame. */
 export function frameOf(anim, t) {

@@ -158,3 +158,4 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
   - Con la ventana oculta no avanza.
   - Los pisos se recalculan cada 250 ms o cuando cambia el tamaño de la capa.
   - El sprite sheet se dibuja a su tamaño final (sin `transform: scale`), así un SVG queda nítido.
+  - Un SVG vivo (D36) se anima solo dentro de su `<img>`: la capa no avanza sus frames, solo lo carga de nuevo cada vez que la mascota entra en un estado (`nextRun`/`liveUrl` en `spec.js`, URL con `?run=N`), así una variante que no se repite vuelve a empezar aunque sea el mismo archivo. Sus partes se mueven por pasos, como un sprite, para no repintar en cada frame. Con `prefers-reduced-motion` su CSS detiene la animación y cada parte queda en su primera pose.

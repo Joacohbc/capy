@@ -39,7 +39,20 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 }] }
 ```
 
-- **Sprite sheet** PNG o SVG dentro de la carpeta del plugin: una fila por variante y los frames de izquierda a derecha. Mira a la derecha (para caminar a la izquierda se espeja) y tiene los pies en el borde inferior del frame. Se sirve por `capy-plugin://<id>/<sprite>`.
+```json
+"contributes": { "pets": [{
+  "id": "frog", "name": "Rana", "frame": [40, 36], "scale": 1, "speed": 20,
+  "animations": {
+    "idle": [{ "svg": "frog/idle.svg", "duration": 3, "weight": 5 }, { "svg": "frog/look.svg", "duration": 2.6, "loop": false }],
+    "walk": { "svg": "frog/walk.svg", "duration": 0.6 }
+  }
+}] }
+```
+
+- Cada variante se dibuja de una de dos formas:
+  - **Fila de un sprite sheet** (`row`, `frames`, `fps`): un PNG o SVG en `sprite`, dentro de la carpeta del plugin, con una fila por variante y los frames de izquierda a derecha. Se sirve por `capy-plugin://<id>/<sprite>`.
+  - **SVG vivo** (`svg`, `duration`): un `.svg` por variante, animado con `@keyframes` de CSS dentro del archivo, que capy muestra como `<img>` del tamaño del frame (D36): no corre ningún script ni carga nada externo. Cada vez que la mascota entra en un estado el archivo se carga de nuevo y la animación vuelve a empezar; conviene animar por pasos (`steps()`), porque una animación continua se repinta en cada frame y cuesta mucha más CPU; una variante con `loop: false` termina su estado a los `duration` segundos. Una mascota sin `sprite` solo usa sus SVG vivos e ignora las variantes de filas.
+- El dibujo mira a la derecha (para caminar a la izquierda se espeja) y tiene los pies en el borde inferior del frame.
 - **Animaciones:** `idle` (obligatoria), `walk`, `sit`, `sleep`, `drag`, `fall`, `land`, `eat`, `peek`, `climb` (salto de un escalón), `fly`, `swim` (nadar), `curl` (acurrucada en un almohadón) y `pet` (mientras la acarician). Las que faltan usan `idle`, salvo `climb` y `swim`, que usan `walk`, `curl`, que usa `sleep`, y `pet`, que usa `sit`.
 - **Vuelo:** `"flies": true` hace que la mascota despegue seguido (`fly`), cruce la pantalla por 2–5 puntos ondulando y aterrice en otro piso.
 - **Nado:** `"swims": true` hace que la mascota se meta al agua (`swim`) y nade ida y vuelta; sin él la evita y, si cae, nada a la orilla y sale. Dibuja `swim` con la línea del agua a un 40 % de la altura desde abajo: esa parte queda recortada.
@@ -53,11 +66,12 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
   - frame de 8 a 128 px;
   - como máximo 16 frames y 8 variantes por animación;
   - `fps` de 1 a 24;
+  - `duration` de un SVG vivo de 0,1 a 30 s;
   - `weight` de 0,01 a 100;
   - `speed` de la variante de 0,25 a 4;
   - `scale` de 1 a 4;
   - `speed` de la mascota de 5 a 80 px/s;
-  - `sprite` sin `..`, sin ruta absoluta y sin URL.
+  - `sprite` y `svg` sin `..`, sin ruta absoluta y sin URL; `svg` termina en `.svg`.
 - **Validación:** Rust pasa las entradas sin tocarlas (`serde_json::Value`). La UI descarta las inválidas y lo avisa.
 ### Tiles (`contributes.tiles`)
 
@@ -92,7 +106,7 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 - `tiles`: `[columna, fila, tipo]` desde la esquina superior izquierda. El tipo es `<tileset>/<tile>` del mismo plugin o un tipo completo `<plugin>/<tileset>/<tile>`.
 - Límites (`STRUCTURE_LIMITS`): hasta 128 × 128 celdas y 2000 tiles. Validación en `parseStructure`.
 
-- **Skill de usuario:** [`skills/pet-creator`](../skills/pet-creator/SKILL.md) crea o adapta mascotas y tilesets. Su `validate.mjs` repite estos límites, y `app/src/pets/pets.test.js` comprueba que coincidan. Las mascotas, la pradera y las estructuras incluidas se generan con `skills/pet-creator/examples/capybara.py` (que usa `cat.py`, `tero.py` y `tiles.py`).
+- **Skill de usuario:** [`skills/pet-creator`](../skills/pet-creator/SKILL.md) crea o adapta mascotas y tilesets. Su `validate.mjs` repite estos límites, y `app/src/pets/pets.test.js` comprueba que coincidan; además comprueba que cada SVG vivo exista y no tenga scripts ni referencias externas. Las mascotas, la pradera y las estructuras incluidas se generan con `skills/pet-creator/examples/pets.py`, que escribe `plugin.json` y usa `rig.py` (motor: un rig de partes cuyas poses se muestrean en `@keyframes`), `four_legs.py`, `birds.py`, `critters.py` y `tiles.py`.
 
 ## 3. API `capy`
 
@@ -130,4 +144,4 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 | `ports-monitor` | `system` | `capy.watch` de los sockets en escucha de `/proc/net` con su programa dueño; solo llega cuando la lista cambia. |
 | `docker-monitor` | `exec:docker`, `terminal` | `capy.watch` de `docker ps` (solo los campos parseados) que despierta con `docker events` de ciclo de vida o cada 60 s, y de `docker stats` cada 10 s; si `stats` falla conserva la última muestra; logs y shell en una terminal. |
 | `ai-usage` | `exec:node`, `runsOn: local` | `claude -p /usage` y `agy -p /usage` (sin gastar tokens) más logs locales, cada 5 min. |
-| `pets` | — | Solo datos, generados por `skills/pet-creator/examples/`: la capibara (come plantas), tres gatos (negro, naranja y vaca; comen pescado, carne y leche) y el tero (vuela; come bichos y semillas), todos al estilo del logo con variantes de idle, caminar, sentarse, dormir, arrastre, caída, aterrizaje, comer, asomarse, subir escalones, nadar, acurrucarse y ser acariciada; el tileset «Pradera» (plataformas, agua, tiles de descanso, decoraciones y comida: frutas y verduras, pescado, leche, atún, pollo, hueso, gusanos, moscas y semillas) y nueve estructuras (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato y comedero del tero). |
+| `pets` | — | Solo datos, generados por `skills/pet-creator/examples/`: doce mascotas dibujadas como SVG vivos, una carpeta cada una, en estilo geométrico plano kawaii (de perfil mirando a la derecha, con la cabeza girada tres cuartos), diseño propio del autor del proyecto: la capibara (nada; come plantas), tres gatos (naranja, negro y vaca; comen pescado, carne y leche), el perro (carne), el zorro (carne y bichos), el conejo (plantas; salta), el tero (vuela; bichos y semillas), el patito (nada; plantas, semillas y bichos), el pingüino (nada; pescado), la rana (nada; bichos; salta y atrapa con la lengua) y el caracol (plantas; se esconde en su caparazón). Tienen variantes de idle, caminar, sentarse, dormir, arrastre, caída, aterrizaje, comer, asomarse, subir escalones, nadar (salvo el caracol), acurrucarse y ser acariciadas. Además, el tileset «Pradera» (plataformas, agua, tiles de descanso, decoraciones y comida: frutas y verduras, pescado, leche, atún, pollo, hueso, gusanos, moscas y semillas) y once estructuras (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, estanque, rincón para dormir y comedero del tero). |

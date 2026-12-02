@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { frameOf, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
+import { frameOf, liveUrl, nextRun, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
 import { drawY, drop, dragTo, emote, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
 import { petGesture } from "@/pets/petting.js";
 import { baseCell, brushCells, cellAt, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
@@ -42,6 +42,37 @@ describe("pet spec", () => {
       expect(parsePetSpec({ ...SPEC, sprite }, "pets")).toBeNull();
     }
     expect(parsePetSpec({ ...SPEC, sprite: "sprites/capy.png" }, "pets").url).toBe("capy-plugin://pets/sprites/capy.png");
+  });
+
+  it("draws a pet with live SVGs (CSS-animated, shown as images) and no sheet", () => {
+    const live = { id: "cat", frame: [58, 58], scale: 1, animations: { idle: { svg: "cat/idle.svg", duration: 3.2 }, land: { svg: "cat/land.svg", duration: 0.35, loop: false }, walk: { row: 1, frames: 4 } } };
+    const spec = parsePetSpec(live, "pets");
+    expect(spec.url).toBeNull();
+    expect(spec.animations.idle[0]).toMatchObject({ svg: "capy-plugin://pets/cat/idle.svg", frames: 1, loop: true });
+    // A variant that does not loop ends its state after `duration` seconds, as frames / fps does for a sheet.
+    const land = spec.animations.land[0];
+    expect(land.frames / land.fps).toBeCloseTo(0.35);
+    expect([frameOf(land, 0), frameOf(land, 5)]).toEqual([0, 0]);
+    // Without a sheet a sprite-row variant cannot be drawn: walk falls back to idle.
+    expect(spec.animations.walk).toEqual(spec.animations.idle);
+    for (const svg of ["../x.svg", "/abs.svg", "cat/idle.png", "https://x.y/a.svg"]) {
+      expect(parsePetSpec({ ...live, animations: { idle: { svg } } }, "pets")).toBeNull();
+    }
+    expect(parsePetSpec({ ...live, sprite: "../x.svg" }, "pets")).toBeNull();
+    expect(parsePetSpec({ ...live, animations: { idle: { svg: "a.svg", duration: 999 } } }, "pets").animations.idle[0].fps).toBeCloseTo(1 / PET_LIMITS.maxDuration);
+  });
+
+  it("restarts a live SVG each time its state is entered, even with the same file", () => {
+    let prev = null;
+    const runs = [];
+    // idle (t grows) → idle again (clock back to 0) → walk → walk variant 1 → still walking.
+    for (const pet of [{ state: "idle", v: 0, t: 0 }, { state: "idle", v: 0, t: 2.3 }, { state: "idle", v: 0, t: 0 }, { state: "walk", v: 0, t: 0.1 }, { state: "walk", v: 1, t: 0.1 }, { state: "walk", v: 1, t: 0.5 }]) {
+      const run = nextRun(prev, pet);
+      runs.push(run);
+      prev = { ...pet, run };
+    }
+    expect(runs).toEqual([0, 0, 1, 2, 3, 3]);
+    expect(liveUrl("capy-plugin://pets/cat/yawn.svg", 3)).toBe("capy-plugin://pets/cat/yawn.svg?run=3");
   });
 
   it("rejects out-of-range frames, ids and a missing idle animation", () => {
@@ -624,13 +655,18 @@ describe("pet-creator skill", () => {
   const SCRIPTS = join(ROOT, "skills/pet-creator/scripts");
   const load = () => import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, "validate.mjs")).href);
 
-  it("clips every frame of the built-in capybara to its cell, so no pose bleeds into a neighbor", () => {
+  it("draws every built-in pet as self-contained live SVGs that fit their frame", () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, "plugins/pets/plugin.json"), "utf8"));
-    const frames = Object.values(manifest.contributes.pets[0].animations).flat().reduce((sum, v) => sum + v.frames, 0);
-    const svg = readFileSync(join(ROOT, "plugins/pets/capybara.svg"), "utf8");
-    const [w, h] = manifest.contributes.pets[0].frame;
-    expect(svg).toContain(`<clipPath id="cell"><rect width="${w}" height="${h}"/></clipPath>`);
-    expect(svg.match(/clip-path="url\(#cell\)"/g)).toHaveLength(frames);
+    for (const pet of manifest.contributes.pets) {
+      for (const v of Object.values(pet.animations).flat()) {
+        const svg = readFileSync(join(ROOT, "plugins/pets", v.svg), "utf8");
+        // The image is the frame: same size, so capy shows it 1:1.
+        expect(svg, v.svg).toContain(`width="${pet.frame[0]}" height="${pet.frame[1]}"`);
+        expect(svg, v.svg).not.toMatch(/<script|\son\w+=|href="(?!#)|url\((?!#)/);
+        // Still frames (reduced motion) show the pet posed: every moving part carries its first pose.
+        for (const [, part] of svg.matchAll(/#([\w-]+) \{ animation: k-/g)) expect(svg, `${v.svg} #${part}`).toMatch(new RegExp(`<g id="${part}" transform="`));
+      }
+    }
   });
 
   it("validates with the same limits, animations and sprite rules as capy", async () => {
@@ -646,11 +682,19 @@ describe("pet-creator skill", () => {
     }
   });
 
-  it("accepts the built-in capybara and catches animations that overflow the sheet", async () => {
+  it("accepts the built-in pets and catches animations that overflow the sheet or miss their file", async () => {
     const v = await load();
     expect(v.checkPlugin(join(ROOT, "plugins/pets")).errors).toEqual([]);
-    const { errors } = v.checkPet({ ...SPEC, sprite: "capybara.svg", animations: { idle: { row: 40, frames: 2, fps: 1 } } }, join(ROOT, "plugins/pets"));
+    const { errors } = v.checkPet({ ...SPEC, sprite: "tiles.svg", animations: { idle: { row: 40, frames: 2, fps: 1 } } }, join(ROOT, "plugins/pets"));
     expect(errors.join()).toMatch(/does not fit/);
+    const missing = v.checkPet({ id: "x", frame: [60, 60], animations: { idle: { svg: "nope/idle.svg" } } }, join(ROOT, "plugins/pets"));
+    expect(missing.errors.join()).toMatch(/does not exist/);
+    const dir = mkdtempSync(join(tmpdir(), "pet-"));
+    const live = { id: "x", frame: [60, 60], animations: { idle: { svg: "idle.svg" } } };
+    for (const [body, ok] of [['<rect width="4" height="4" fill="url(#g)"/>', true], ["<image xlink:href='https://x.y/a.png'/>", false], ["<foreignObject/>", false], ['<g onload="x()"/>', false]]) {
+      writeFileSync(join(dir, "idle.svg"), `<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`);
+      expect(v.checkPet(live, dir).errors.length === 0, body).toBe(ok);
+    }
     const bad = v.checkTileset({ id: "t", sprite: "tiles.svg", size: 16, tiles: [{ id: "far", col: 40, row: 0 }] }, join(ROOT, "plugins/pets"));
     expect(bad.errors.join()).toMatch(/does not fit/);
   });
