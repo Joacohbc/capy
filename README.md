@@ -216,6 +216,7 @@ Capibaras, gatos (negro, naranja y vaca) y teros (que vuelan), o cualquier otra 
 - **Agregar:** «Mascotas: agregar…» en la paleta: eliges el animal y le das un nombre (Enter con el campo vacío la deja sin nombre). Puedes tener hasta 20, y agregar la primera las activa.
 - **Mover:** arrástralas con el mouse. Se balancean y patalean al moverlas, y si las sueltas con impulso salen lanzadas, rebotan en los bordes y caen al panel de abajo. Un clic las hace saltar.
 - **Renombrar o quitar:** clic derecho sobre la mascota.
+- **Seguir a un agente:** clic derecho → «Seguir a un agente…». La mascota camina mientras el agente trabaja, salta con un «!» cuando te espera (un clic en ella te lleva a su terminal) y festeja cuando termina.
 - **Acariciar:** «Mascotas: acariciar» en la paleta y pasa el mouse de un lado a otro sobre una mascota; `Esc` sale.
 - **Agua y descanso:** las que nadan se meten al agua; las demás la evitan y, si caen, nadan a la orilla. En un almohadón, una canasta o una alfombra se acurrucan.
 - **Mostrar u ocultar todas:** «Mascotas: mostrar u ocultar» en la paleta, o `"pets.enabled"` en `settings.json`.

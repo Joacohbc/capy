@@ -1,7 +1,8 @@
 // Pet state machine (.docs/domain-model.md §6): idle ⇄ walk | sit → sleep, walk → eat (food),
 // walk → curl (a resting tile), walk → peek (an edge with a drop) → walk back, drag → fall → land →
 // idle; flyers: → fly → land; on water: swim (swimmers go in, the others swim back to the shore);
-// petted: → pet → idle.
+// petted: → pet → idle. A pet linked to an agent's terminal follows its `mood`: walks around while
+// the agent works, hops in place while it waits for the user.
 // Pure: every function returns a new pet. Coordinates are layer pixels; `y` is the feet line.
 // `anims` is a spec's animations (state → variants, see spec.js); `v` is the playing variant.
 
@@ -202,6 +203,30 @@ function restOn(floor, rest, pet) {
     if (!best || Math.abs(f.x - center(pet)) < Math.abs(best.x - center(pet))) best = f;
   }
   return best;
+}
+
+/** While its agent works it walks more; while the agent waits it hops in place this often. */
+const WORKING_WALK = 0.75;
+const WAITING_HOP = 0.4;
+
+/** Its agent started working or waits for the user: a resting pet gets up, and one on its way to a cushion lets it be. */
+export function rouse(pet, rng, anims = {}) {
+  if (["sleep", "curl", "sit"].includes(pet.state)) return { ...enter(pet, "idle", rng, anims), goal: null };
+  if (pet.goal?.kind === "rest") return { ...pet, goal: null };
+  return pet;
+}
+
+/**
+ * How a pet reacts when its agent's state changes from `before` to `mood`: it gets up when the agent
+ * starts working or waits, and hops (`cheer: true`, for a heart) when the agent finishes its turn.
+ */
+export function moodChange(pet, before, mood, rng, anims = {}) {
+  if (mood === "working" || mood === "waiting") return { pet: rouse(pet, rng, anims), cheer: false };
+  if (mood === "done" && before === "working") {
+    const hop = tap(pet);
+    return { pet: hop, cheer: hop !== pet };
+  }
+  return { pet, cheer: false };
 }
 
 /** A rub in petting mode: the pet purrs (`pet`) for a while, or longer if it already was. Not while held, falling, flying, hopping or swimming. */
@@ -405,10 +430,11 @@ function swimming(pet, dt, floor, speed, rng, floors, anims, swims) {
   return { ...p, x: (c < lo ? lo : Math.max(lo, hi)) - p.w / 2, dir: c < lo ? 1 : -1, t: p.t + dt };
 }
 
-function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = []) {
+function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = [], mood = null) {
   if (pet.state === "eat") return { ...enter(pet, "idle", rng, anims), ate: { c: pet.goal.c, r: pet.goal.r }, goal: null };
   if (pet.state === "peek") return { ...enter(pet, "walk", rng, anims), dir: -pet.dir };
-  if (pet.state === "curl") return { ...enter(pet, rng() < 0.4 ? "sleep" : "idle", rng, anims), goal: null };
+  const busy = mood === "working" || mood === "waiting";
+  if (pet.state === "curl") return { ...enter(pet, !busy && rng() < 0.4 ? "sleep" : "idle", rng, anims), goal: null };
   if (flies && pet.state !== "sleep" && pet.state !== "land" && rng() < FLY_CHANCE) return takeOff(pet, floors, rng, anims, swims);
   const active = pet.state === "idle" || pet.state === "walk";
   const looking = (active || pet.state === "sit") && (food.length || rest.length) ? floorOf(floors, pet) : null;
@@ -418,7 +444,9 @@ function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = 
     const dir = meal.x >= center(pet) ? 1 : -1;
     return { ...enter(pet, "walk", rng, anims), dir, goal: { c: meal.c, r: meal.r, x: meal.x, dir, kind: "food" } };
   }
-  const bed = floor && rest.length && rng() < REST_CHANCE ? restOn(floor, rest, pet) : null;
+  if (mood === "working") return rng() < WORKING_WALK ? { ...enter(pet, "walk", rng, anims), dir: rng() < 0.5 ? -1 : 1 } : enter(pet, "idle", rng, anims);
+  if (mood === "waiting") return rng() < WAITING_HOP ? { ...pet, state: "fall", t: 0, v: 0, vx: 0, vy: -HOP_SPEED * 0.8 } : enter(pet, "idle", rng, anims);
+  const bed = !busy && floor && rest.length && rng() < REST_CHANCE ? restOn(floor, rest, pet) : null;
   if (bed) {
     const dir = bed.x >= center(pet) ? 1 : -1;
     return { ...enter(pet, "walk", rng, anims), dir, goal: { c: bed.c, r: bed.r, x: bed.x, dir, kind: "rest" } };
@@ -438,10 +466,10 @@ function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = 
 
 /**
  * Advances a pet by `dt` seconds. `ctx`: { floors, rng, speed (px/s), still (reduced motion), anims,
- * food, flies, diet, swims, rest (resting tiles) }.
+ * food, flies, diet, swims, rest (resting tiles), mood (its agent's state: working, waiting…) }.
  */
 export function step(pet, dt, ctx) {
-  const { floors, rng, speed, still, anims = {}, food = [], flies = false, diet = null, swims = false, rest = [] } = ctx;
+  const { floors, rng, speed, still, anims = {}, food = [], flies = false, diet = null, swims = false, rest = [], mood = null } = ctx;
   const targets = pet.goal?.kind === "rest" ? rest : food;
   if (pet.goal && (pet.state === "drag" || pet.state === "fall" || !targets.some((f) => sameCell(f, pet.goal)))) {
     // Picked up, fell, or the food (or cushion) is gone (eaten by another pet, erased): forget it.
@@ -466,5 +494,5 @@ export function step(pet, dt, ctx) {
   if (moved.leaving) return { ...moved, t: moved.t + dt };
   if (moved.state === "climb") return moved;
   const aged = { ...moved, t: moved.t + dt, left: moved.left - dt };
-  return aged.left > 0 ? aged : next(aged, rng, anims, floors, food, flies, diet, swims, rest);
+  return aged.left > 0 ? aged : next(aged, rng, anims, floors, food, flies, diet, swims, rest, mood);
 }

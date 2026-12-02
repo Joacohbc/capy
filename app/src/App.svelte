@@ -23,7 +23,7 @@
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
   import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
-  import { addPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
+  import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
   import PanelControls from "@/layout/PanelControls.svelte";
@@ -627,6 +627,30 @@
   const rest = $derived(restSpots(world, (kind) => restTiles.has(kind)));
   /** Petting mode: rubbing a pet pets it (`Esc` leaves). */
   let petting = $state(false);
+
+  /** The agent each linked pet follows (its terminal must still be open), and that agent's state. */
+  const petAgents = $derived(Object.fromEntries(pets.flatMap((p) => {
+    const entry = linkedEntry(p.link, agentEntries);
+    return entry ? [[p.id, entry]] : [];
+  })));
+  const petMoods = $derived(Object.fromEntries(Object.entries(petAgents).map(([id, e]) => [id, e.state])));
+  const petAgentNames = $derived(Object.fromEntries(Object.entries(petAgents).map(([id, e]) => [id, e.agent])));
+
+  /** Picks the agent terminal a pet follows: it walks while the agent works and calls you when it waits. */
+  function pickAgentFor(id) {
+    if (!agentEntries.length) return (notice = t("No hay ninguna terminal con un agente"));
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Elige el agente que va a seguir la mascota"),
+        items: agentEntries.map((e) => ({ label: `${e.agent} — ${e.label}`, detail: e.space, key: e.key })),
+        onPick: (item) => {
+          const entry = agentEntries.find((e) => e.key === item.key);
+          if (entry) setPets(linkPet(pets, id, { host: entry.host, sessionId: entry.sessionId, panelId: entry.panelId }));
+        },
+      },
+    };
+  }
 
   // Petting mode lives in the pet layer: when the layer goes away (pets hidden, plugin off), so does the mode.
   $effect(() => {
@@ -1687,6 +1711,11 @@
         {rest}
         {petting}
         paused={!!confirmDialog || !!palette}
+        moods={petMoods}
+        agents={petAgentNames}
+        onLink={pickAgentFor}
+        onUnlink={(id) => setPets(linkPet(pets, id, null))}
+        onOpenAgent={(id) => petAgents[id] && selectAgent(petAgents[id])}
         onPettingEnd={() => { petting = false; focusTick++; }}
         onEat={eatFood}
         onMove={(id, x, y) => setPets(movePet(pets, id, x, y))}

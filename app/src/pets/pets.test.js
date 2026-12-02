@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { frameOf, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
-import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, onFloor, petted, pick, step, swimSink, tap } from "@/pets/behavior.js";
+import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, moodChange, onFloor, petted, pick, rouse, step, swimSink, tap } from "@/pets/behavior.js";
 import { petGesture } from "@/pets/petting.js";
 import { baseCell, brushCells, cellAt, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
 import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
-import { addPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
+import { addPet, linkedEntry, linkPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
 
 const SPEC = { id: "capybara", name: "Capibara", sprite: "capybara.svg", frame: [32, 24], animations: { idle: { row: 0, frames: 2, fps: 2 }, walk: { row: 1, frames: 4, fps: 8 } } };
 const V = (row, frames, fps, extra = {}) => ({ row, frames, fps, weight: 1, loop: true, speed: 1, ...extra });
@@ -858,5 +858,73 @@ describe("water, resting and petting", () => {
     const tiles = new Map([["w", { liquid: true, under: "deep" }]]);
     expect(tileLook(w, 2, 6, tiles)).toBe("deep");
     expect(tileLook(w, 2, 5, tiles)).toBe("w");
+  });
+});
+
+describe("pets that follow an agent", () => {
+  const floors = floorsFrom([], { w: 800, h: 600 });
+  const anims = parsePetSpec(SPEC, "p").animations;
+  const pet = (over = {}) => ({ id: "a", x: 100, y: 600, w: 64, h: 48, dir: 1, state: "idle", t: 0, v: 0, left: 0.001, vx: 0, vy: 0, angle: 0, av: 0, ...over });
+  const after = (p, mood, r) => step(p, 0.01, { floors, rng: () => r, speed: 60, still: false, anims, mood });
+
+  it("keeps moving while its agent works: never sits or sleeps", () => {
+    for (const r of [0.05, 0.3, 0.6, 0.9]) {
+      for (const state of ["idle", "walk", "sit", "sleep"]) expect(["sit", "sleep"]).not.toContain(after(pet({ state }), "working", r).state);
+    }
+    expect(after(pet(), "working", 0.1).state).toBe("walk");
+  });
+
+  it("hops in place to call the user while its agent waits", () => {
+    const hop = after(pet(), "waiting", 0.1);
+    expect(hop.state).toBe("fall");
+    expect(hop.vy).toBeLessThan(0);
+    for (const r of [0.3, 0.6, 0.9]) expect(["sit", "sleep", "walk"]).not.toContain(after(pet({ state: "sit" }), "waiting", r).state);
+  });
+
+  it("links one pet per terminal and keeps the link in pets.json", () => {
+    const list = [addPet([], { id: "a", kind: "k" })[0], addPet([], { id: "b", kind: "k" })[0]];
+    const first = linkPet(list, "a", { host: null, sessionId: 4 });
+    const moved = linkPet(first, "b", { host: null, sessionId: 4 });
+    expect(moved.map((p) => p.link?.sessionId ?? null)).toEqual([null, 4]);
+    expect(linkPet(first, "b", { host: "srv", sessionId: 4 }).map((p) => p.link?.host ?? null)).toEqual([null, "srv"]);
+    expect(parsePets(serializePets(first))[0].link).toEqual({ host: null, sessionId: 4, panelId: null });
+    expect(linkPet(first, "a", null)[0].link).toBeNull();
+  });
+
+  it("wakes up when its agent starts working or asks for the user", () => {
+    expect(rouse(pet({ state: "sleep", left: 10 }), Math.random, anims).state).toBe("idle");
+    expect(rouse(pet({ state: "curl", goal: { kind: "rest" } }), Math.random, anims).goal).toBeNull();
+    const walking = pet({ state: "walk" });
+    expect(rouse(walking, Math.random, anims)).toBe(walking);
+  });
+
+  it("never curls up or naps while its agent works, even on its way to a cushion", () => {
+    const going = pet({ state: "walk", left: 100, goal: { c: 6, r: 37, x: 104, dir: 1, kind: "rest" } });
+    expect(rouse(going, Math.random, anims).goal).toBeNull();
+    for (const r of [0.05, 0.3, 0.6]) expect(after(pet({ state: "curl" }), "working", r).state).not.toBe("sleep");
+    expect(after(pet({ state: "curl" }), null, 0.1).state).toBe("sleep");
+  });
+
+  it("reacts once to its agent's state: gets up when it works or waits, hops when it is done", () => {
+    const sleeping = pet({ state: "sleep", left: 10 });
+    expect(moodChange(sleeping, null, "working", Math.random, anims).pet.state).toBe("idle");
+    const done = moodChange(pet(), "working", "done", Math.random, anims);
+    expect([done.pet.state, done.cheer]).toEqual(["fall", true]);
+    const held = pet({ state: "drag" });
+    expect(moodChange(held, "working", "done", Math.random, anims)).toEqual({ pet: held, cheer: false });
+    expect(moodChange(sleeping, "waiting", "idle", Math.random, anims).pet).toBe(sleeping);
+  });
+
+  it("finds a pet's terminal by panel after the session id changes (recovered terminal, new shell)", () => {
+    const entries = [{ panelId: "p1", host: null, sessionId: 90 }, { panelId: "p2", host: null, sessionId: 4 }];
+    expect(linkedEntry({ host: null, sessionId: 4, panelId: "p1" }, entries).sessionId).toBe(90);
+    expect(linkedEntry({ host: null, sessionId: 4, panelId: null }, entries).panelId).toBe("p2");
+    expect(linkedEntry({ host: "srv", sessionId: 4, panelId: null }, entries)).toBeNull();
+    expect(linkedEntry(null, entries)).toBeNull();
+    expect(parsePets(serializePets(linkPet([{ id: "a", kind: "k" }], "a", { host: null, sessionId: 1, panelId: "p9" })))[0].link.panelId).toBe("p9");
+  });
+
+  it("behaves as usual when it follows no agent or the agent is idle", () => {
+    for (const mood of [null, "idle", "done"]) expect(after(pet(), mood, 0.6).state).toBe("sit");
   });
 });

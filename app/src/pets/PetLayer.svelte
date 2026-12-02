@@ -2,16 +2,18 @@
   // Draws the pets over the layout (.docs/domain-model.md §6). Mounted only while pets.enabled is
   // on. Runs on requestAnimationFrame while a pet moves or swings; while all rest it only wakes for
   // the next sprite frame or state change, and never with the window hidden.
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { t } from "@/lib/i18n.js";
-  import { dragTo, drawY, drop, enter, floorBelow, floorsFrom, isMoving, petted, pick, step, tap } from "@/pets/behavior.js";
+  import { dragTo, drawY, drop, enter, floorBelow, floorsFrom, isMoving, moodChange, petted, pick, step, tap } from "@/pets/behavior.js";
   import { addSample, petGesture } from "@/pets/petting.js";
   import { frameOf, nextFrameIn } from "@/pets/spec.js";
 
   /** kinds: Map kind → spec (pluginPets); pets: the user's list (instances.js); tileFloors: world.js platforms. */
   /** food: world.js foodSpots; onEat(cell) removes a food tile a pet finished. rest: world.js restSpots. */
   /** petting: petting mode (rubbing a pet pets it; no dragging); onPettingEnd leaves it (Esc); paused: a dialog owns the keyboard. */
-  let { kinds, pets, tileFloors = [], food = [], rest = [], petting = false, paused = false, onMove, onRename, onRemove, onEat = () => {}, onPettingEnd = () => {} } = $props();
+  /** moods: pet id → its linked agent's state (working, waiting, done, idle); agents: pet id → that agent's name. */
+  /** onLink(id) picks an agent to follow, onUnlink(id) stops, onOpenAgent(id) focuses the agent's terminal. */
+  let { kinds, pets, tileFloors = [], food = [], rest = [], petting = false, paused = false, moods = {}, agents = {}, onLink = () => {}, onUnlink = () => {}, onOpenAgent = () => {}, onMove, onRename, onRemove, onEat = () => {}, onPettingEnd = () => {} } = $props();
 
   const FLOORS_EVERY_MS = 250;
   /** Moving pets redraw at most at 30 fps: smooth for a small sprite at a fraction of 60 fps' cost. */
@@ -27,7 +29,7 @@
   const PET_HEART_MS = 350;
   const MENU_W = 180;
   /** Room the menu needs above the pointer to open upward; with less (a pet near the top) it opens downward. */
-  const MENU_H = 100;
+  const MENU_H = 130;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   let host = $state();
@@ -45,6 +47,8 @@
   let floorsAt = 0;
   let press = null;
   let heartSeq = 0;
+  /** The last mood each pet saw, to react once when its agent changes state. */
+  let seenMoods = {};
   /** Pointer samples over each pet in petting mode, and when each last showed a heart. */
   let rubs = {};
   let heartAt = {};
@@ -69,6 +73,29 @@
     pets;
     kinds;
     sync();
+  });
+
+  // Its agent started working or waits: a resting pet gets up. It finished its turn: a happy hop.
+  $effect(() => {
+    const list = pets;
+    const now = moods;
+    untrack(() => {
+      let changed = false;
+      for (const p of list) {
+        const mood = now[p.id] ?? null;
+        const before = seenMoods[p.id] ?? null;
+        if (mood === before || !live[p.id]) continue;
+        const reaction = moodChange(live[p.id], before, mood, Math.random, kinds.get(p.kind)?.animations);
+        live[p.id] = reaction.pet;
+        if (reaction.cheer && !reducedMotion.matches) addHeart(reaction.pet);
+        changed = true;
+      }
+      seenMoods = Object.fromEntries(list.map((p) => [p.id, now[p.id] ?? null]));
+      if (changed && host) {
+        render();
+        wake();
+      }
+    });
   });
 
   // New or erased platforms or food: recompute floors now so pets react right away.
@@ -103,7 +130,7 @@
       const anim = variantOf(spec, pet);
       const floorY = floorsCache ? floorBelow(floorsCache, pet).y : pet.y;
       const near = Math.max(0, 1 - Math.max(0, floorY - pet.y) / 240);
-      return [{ id: p.id, name: p.name ?? spec.name, spec, pet, frame: frameOf(anim, pet.t), row: anim.row, floorY, near }];
+      return [{ id: p.id, name: p.name ?? spec.name, spec, pet, frame: frameOf(anim, pet.t), row: anim.row, floorY, near, waiting: moods[p.id] === "waiting" }];
     });
   }
 
@@ -120,7 +147,7 @@
       const spec = kinds.get(p.kind);
       // A dragged pet moves with the pointer; stepping it only swings it and paddles its legs.
       const dt = Math.min(elapsed, isMoving(pet) ? MAX_MOVING_DT : MAX_RESTING_DT);
-      const next = step(pet, dt, { ...ctx, speed: spec.speed, anims: spec.animations, flies: spec.flies, diet: spec.diet, swims: spec.swims });
+      const next = step(pet, dt, { ...ctx, speed: spec.speed, anims: spec.animations, flies: spec.flies, diet: spec.diet, swims: spec.swims, mood: moods[p.id] ?? null });
       live[p.id] = next.ate ? { ...next, ate: null } : next;
       if (next.ate) {
         onEat(next.ate);
@@ -218,6 +245,8 @@
       onMove(id, pet.x, pet.y);
       floorsCache = null;
     } else if (performance.now() - time < TAP_MS) {
+      // A pet whose agent waits for the user takes them to its terminal.
+      if (moods[id] === "waiting") onOpenAgent(id);
       live[id] = tap(pet);
       if (!reducedMotion.matches) addHeart(pet);
     }
@@ -236,7 +265,7 @@
     const at = pointIn(e);
     // Pets stand on floors near the bottom, so the menu opens upward (downward when there is less
     // than MENU_H above the pointer) and stays inside the layer.
-    menu = { id: item.id, name: item.name, x: Math.max(0, Math.min(at.x, host.clientWidth - MENU_W)), y: at.y, down: at.y < MENU_H };
+    menu = { id: item.id, agent: agents[item.id] ?? null, name: item.name, x: Math.max(0, Math.min(at.x, host.clientWidth - MENU_W)), y: at.y, down: at.y < MENU_H };
   }
 
   function startRename() {
@@ -333,6 +362,11 @@
       </div>
     </div>
   {/each}
+  {#each view as item (item.id)}
+    {#if item.waiting}
+      <span class="alert" style="left:{item.pet.x + item.pet.w / 2}px;top:{drawY(item.pet) - item.pet.h - 6}px">!</span>
+    {/if}
+  {/each}
   {#each hearts as heart (heart.id)}
     <span class="heart" style="left:{heart.x}px;top:{heart.y}px">♥</span>
   {/each}
@@ -355,6 +389,11 @@
     <div class="menu" class:down={menu.down} style="left:{menu.x}px;top:{menu.y}px" role="menu">
       <div class="head">{menu.name}</div>
       <button onclick={startRename}>{t("Renombrar")}</button>
+      {#if menu.agent}
+        <button onclick={() => { onUnlink(menu.id); menu = null; }}>{t("Dejar de seguir a {agent}", { agent: menu.agent })}</button>
+      {:else}
+        <button onclick={() => { onLink(menu.id); menu = null; }}>{t("Seguir a un agente…")}</button>
+      {/if}
       <button class="danger" onclick={() => { onRemove(menu.id); menu = null; }}>{t("Quitar mascota")}</button>
     </div>
   {/if}
@@ -369,6 +408,8 @@
   .sprite { position: absolute; left: 0; top: 0; overflow: hidden; }
   .sprite img { position: absolute; max-width: none; image-rendering: pixelated; user-select: none; pointer-events: none; }
   .shadow { position: absolute; left: 0; top: 0; height: 6px; border-radius: 50%; pointer-events: none; transform-origin: center; background: radial-gradient(closest-side, color-mix(in srgb, var(--bg-app) 85%, transparent), transparent); }
+  /* Its agent waits for the user: a small badge over its head. */
+  .alert { position: absolute; transform: translate(-50%, -100%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: var(--radius-chip); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--fg); box-shadow: var(--shadow-pop); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }
   .heart { position: absolute; transform: translate(-50%, 0); color: var(--danger); font-size: 14px; pointer-events: none; animation: heart 900ms ease-out forwards; }
   @keyframes heart { from { opacity: 1; transform: translate(-50%, 0) scale(0.6); } 30% { transform: translate(-50%, -10px) scale(1.1); } to { opacity: 0; transform: translate(-50%, -34px) scale(1); } }
   .rename { position: absolute; transform: translateX(-50%); width: 160px; height: 24px; padding: 0 8px; pointer-events: auto; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); font: inherit; outline: none; }
