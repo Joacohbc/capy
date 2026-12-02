@@ -84,6 +84,11 @@ def mouth_svg(sp, kind):
     return w
 
 
+# Blush on each muzzle (x, y, rx), clear of the nose, mouth and whiskers: the fox's nose is at the
+# tip where the cat's right cheek would be, the dog's mouth reaches it.
+CHEEKS = {"cat": ((-5, 9, 6), (31, 9, 5.5)), "snout": ((-5, 9, 6), (31, 9, 5.5)), "dog": ((-7, 10, 5.5), (36, 15, 4)),
+          "fox": ((-4, 10, 5), (18, 8, 4)), "rabbit": ((-5, 9, 6), (31, 9, 5.5)), "capybara": ((-5, 9, 6),)}
+
 # Where the mouth sits on each muzzle (head coordinates); the "mouth" part scales about it.
 MOUTH_AT = {"cat": (14, 10), "snout": (24, 12), "dog": (25, 12), "fox": (26, 13), "rabbit": (16, 12), "capybara": (32, 14)}
 
@@ -133,9 +138,9 @@ def head_svg(sp, look, g):
         "dog": f'<path d="M10 -27 C14 -27, 15 -14, 17 -7 C29 -5, 43 3, 42 14 C41 24, 27 28, 14 27 C2 26, -7 22, -7 14 C-7 6, 1 -2, 5 -6 C7 -13, 6 -27, 10 -27 Z" fill="{sp.cream}"/>'
                f'<ellipse cx="25" cy="6" rx="6.4" ry="4.5" fill="{sp.nose}"/><ellipse cx="23.5" cy="4.6" rx="2.2" ry="1.2" fill="#fff" opacity=".55"/>',
     }[sp.muzzle]
-    cheeks = f'<ellipse cx="-5" cy="9" rx="6" ry="3.8" fill="{sp.cheek}"/>' + ("" if sp.muzzle == "capybara" else f'<ellipse cx="31" cy="9" rx="5.5" ry="3.6" fill="{sp.cheek}"/>')
+    cheeks = "".join(f'<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{rx * 0.65:.1f}" fill="{sp.cheek}"/>' for x, y, rx in CHEEKS[sp.muzzle])
     whiskers = (f'<g stroke="{sp.line}" stroke-width="2.2" stroke-linecap="round"><line x1="-22" y1="6" x2="-12" y2="7.5"/><line x1="-21" y1="13.5" x2="-11.5" y2="11.5"/>'
-                '<line x1="44" y1="6" x2="35" y2="7.5"/><line x1="43" y1="13.5" x2="34.5" y2="11.5"/></g>') if sp.whiskers else ""
+                + ("" if sp.muzzle == "fox" else '<line x1="44" y1="6" x2="35" y2="7.5"/><line x1="43" y1="13.5" x2="34.5" y2="11.5"/>') + '</g>') if sp.whiskers else ""
     yuzu = (f'<g transform="translate(6 -27)"><circle r="7" fill="#f39a2c"/><circle cx="-2.4" cy="-2.4" r="2" fill="#fff" opacity=".45"/>'
             '<path d="M1 -6 C4 -12, 11 -12, 12 -9 C9 -5, 4 -5, 1 -6 Z" fill="#7cc35a"/></g>') if sp.yuzu else ""
     # Floppy ears hang over the side of the head; the others stand behind it.
