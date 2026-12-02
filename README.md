@@ -216,21 +216,23 @@ Capibaras, gatos (negro, naranja y vaca) y teros (que vuelan), o cualquier otra 
 - **Agregar:** «Mascotas: agregar…» en la paleta: eliges el animal y le das un nombre (Enter con el campo vacío la deja sin nombre). Puedes tener hasta 20, y agregar la primera las activa.
 - **Mover:** arrástralas con el mouse. Se balancean y patalean al moverlas, y si las sueltas con impulso salen lanzadas, rebotan en los bordes y caen al panel de abajo. Un clic las hace saltar.
 - **Renombrar o quitar:** clic derecho sobre la mascota.
+- **Acariciar:** «Mascotas: acariciar» en la paleta y pasa el mouse de un lado a otro sobre una mascota; `Esc` sale.
+- **Agua y descanso:** las que nadan se meten al agua; las demás la evitan y, si caen, nadan a la orilla. En un almohadón, una canasta o una alfombra se acurrucan.
 - **Mostrar u ocultar todas:** «Mascotas: mostrar u ocultar» en la paleta, o `"pets.enabled"` en `settings.json`.
 - **Quitar:** «Mascotas: quitar una…» elige cuál, «Mascotas: quitar todas» las borra y «Mascotas: quitar todas y borrar las construcciones» además borra los tiles (pide confirmación; las estructuras guardadas se conservan).
 
 Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema solo se sientan.
 
 **Construir:** «Mascotas: construir (tiles)» abre el modo construcción.
-- Pintas con el lápiz (clic o arrastre) plataformas de pasto, madera, piedra, ladrillo, puente, nube u hojas, decoraciones (flores, hongos, troncos) y comida (yuzu, sandía, zanahoria, manzana, maíz, lechuga).
-- La barra agrupa los tiles en Plataformas (sólidas, subrayadas en verde), Decoración (se atraviesa) y Comida; en el modo construcción una línea verde marca por dónde se camina.
+- Pintas con el lápiz (clic o arrastre) plataformas de pasto, madera, piedra, ladrillo, puente, nube u hojas, agua, decoraciones (flores, hongos, troncos, maceta, cerca, farol, roca), agua con nenúfar, lugares para descansar (almohadón, canasta, alfombra) y comida (yuzu, sandía, zanahoria, manzana, maíz, lechuga).
+- La barra agrupa los tiles en Plataformas (sólidas, subrayadas en verde), Decoración (se atraviesa), Agua, Descanso y Comida; en el modo construcción una línea verde marca por dónde se camina.
 - El lápiz y la goma tienen pincel de 1, 2, 3 o 5 celdas. La goma o el clic derecho borra y el tacho borra todo.
 - Con la selección marcas una zona y la arrastras para moverla; `Supr` la borra.
 - Se construye sobre toda la ventana. Al cambiarle el tamaño, cada construcción se mueve entera y conserva su lugar relativo (lo que estaba a la derecha sigue a la derecha), y al volver al tamaño anterior queda como estaba.
 - `Esc` sale del modo construcción (si está abierto el menú de estructuras o el nombre, primero lo cierra).
 - `Ctrl+Z` deshace y `Ctrl+Shift+Z` (o `Ctrl+Y`) rehace, también desde la barra.
 - Atajos (tecla física, igual en teclado US o ES): `B` lápiz, `E` goma, `S` selección, `T` menú de estructuras, `I` toma el tile que está bajo el cursor, `1`–`4` tamaño del pincel (1, 2, 3 o 5 celdas), `[` y `]` tile anterior o siguiente. Cada botón muestra su tecla.
-- **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, comedero del tero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
+- **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, estanque, rincón para dormir, comedero del tero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
 - Las mascotas caminan sobre las plataformas (basta con que tengan las patas encima), suben y bajan escalones de un tile con un saltito y a veces saltan para subir a una cercana. En un borde con caída se asoman a mirar hacia abajo; solo se tiran si abajo hay otra plataforma, así que no se escapan de lo que construyes.
 - Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara frutas y verduras, los gatos pescado, leche, atún y pollo, y el tero gusanos y semillas.
 - El tero vuela seguido por toda la pantalla y se posa en cualquier plataforma o panel.

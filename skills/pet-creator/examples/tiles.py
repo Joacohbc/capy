@@ -183,7 +183,78 @@ def seeds():
     return (f'<path d="M3 15.8q5 -6 10 0z" fill="{SACK}" opacity=".35"/>' + grains)
 
 
-# (id, {es, en}, draw, kind, under): kind is "solid" (platform), "decor" or "food:<category>".
+WATER, WATER_LIGHT, WATER_DEEP, FOAM = "#5fb3e6", "#9fd6f5", "#3f8fc8", "#e8f6ff"
+LILY, LILY_DARK = "#6cc25a", "#4c9a3e"
+CUSHION, CUSHION_LIGHT, CUSHION_DARK, TUFT = "#e98aa6", "#f7b6c9", "#c9637f", "#fbe3ea"
+WICKER, WICKER_DARK, BLANKET = "#d9a560", "#a8783a", "#8fb8e8"
+POT, POT_DARK, FENCE, FENCE_DARK, LAMP_POST, LAMP_LIGHT, ROCK, ROCK_LIGHT = "#d9774f", "#b35a37", "#e9c99a", "#b8945f", "#5f6b7a", "#ffe08a", "#9aa3ae", "#c3cad3"
+
+
+def water():
+    # The surface: a wavy top a little below the cell top (pets swim with their feet on the cell top).
+    # The waterline is the cell top: a swimming pet is cut there, so the wave starts right at it.
+    wave = "M0 1.2" + "".join("q2 -1.2 4 0" for _ in range(4)) + "V16H0Z"
+    return (f'<path d="{wave}" fill="{WATER}" opacity=".9"/>'
+            f'<path d="M0 1.2' + "".join("q2 -1.2 4 0" for _ in range(4)) + f'" stroke="{FOAM}" stroke-width="1" fill="none" stroke-linecap="round"/>'
+            f'<path d="M3 8.5h3M10 11.5h3" stroke="{WATER_LIGHT}" stroke-width=".9" stroke-linecap="round"/>')
+
+
+def water_deep():
+    return (f'<rect width="16" height="16" fill="{WATER_DEEP}" opacity=".9"/>'
+            f'<path d="M2.5 5h3M9.5 10h3M4 13.5h2" stroke="{WATER}" stroke-width=".9" stroke-linecap="round"/>')
+
+
+def lily():
+    # Water with a lily pad floating on it: a liquid tile itself, so the surface stays one floor.
+    return (water()
+            + f'<ellipse cx="8" cy="2.6" rx="5.5" ry="1.8" fill="{LILY}"/>'
+            f'<path d="M8 2.6l3.5-1.3" stroke="{LILY_DARK}" stroke-width=".7" stroke-linecap="round"/>'
+            f'<circle cx="5.5" cy="1.8" r="1.2" fill="{PINK}"/><circle cx="5.5" cy="1.8" r=".5" fill="{YELLOW}"/>')
+
+
+def cushion():
+    return (f'<path d="M1.5 11.5q0-2.5 3-3h7q3 .5 3 3v2.5q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5z" fill="{CUSHION}"/>'
+            f'<path d="M3 10.2q5-1.3 10 0" stroke="{CUSHION_LIGHT}" stroke-width="1.1" fill="none" stroke-linecap="round"/>'
+            f'<circle cx="8" cy="12.5" r=".8" fill="{CUSHION_DARK}"/><path d="M1.2 9.6l1.2 1M14.8 9.6l-1.2 1" stroke="{TUFT}" stroke-width=".9" stroke-linecap="round"/>')
+
+
+def basket():
+    weave = "".join(f'<path d="M{x} 10.5v4.6" stroke="{WICKER_DARK}" stroke-width=".6"/>' for x in (3.5, 6, 8.5, 11, 13.5))
+    return (f'<path d="M1 10h14l-1.2 5.2q-.2.8-1 .8H3.2q-.8 0-1-.8z" fill="{WICKER}"/>' + weave
+            + f'<path d="M1 10q7-3.2 14 0" fill="{BLANKET}"/><rect x=".6" y="9.4" width="14.8" height="1.4" rx=".7" fill="{WICKER_DARK}"/>')
+
+
+def rug():
+    return (f'<rect x=".5" y="13" width="15" height="3" rx="1" fill="{CUSHION}"/>'
+            f'<path d="M2 14.5h12" stroke="{TUFT}" stroke-width=".8" stroke-dasharray="1.5 1"/>')
+
+
+def potted_plant():
+    return (f'<path d="M4.5 11h7l-1 5h-5z" fill="{POT}"/><rect x="4" y="10" width="8" height="1.6" rx=".6" fill="{POT_DARK}"/>'
+            f'<path d="M8 10V4.5" stroke="{STEM}" stroke-width="1"/>'
+            f'<ellipse cx="5.6" cy="6.5" rx="2.4" ry="1.2" transform="rotate(-30 5.6 6.5)" fill="{LEAVES}"/>'
+            f'<ellipse cx="10.4" cy="5.5" rx="2.4" ry="1.2" transform="rotate(30 10.4 5.5)" fill="{LEAVES_LIGHT}"/>'
+            f'<ellipse cx="8" cy="3.6" rx="1.2" ry="2" fill="{LEAVES}"/>')
+
+
+def fence():
+    return (f'<path d="M3 5l1.2-1.6L5.4 5v11H3zM10.6 5l1.2-1.6L13 5v11h-2.4z" fill="{FENCE}"/>'
+            f'<rect y="7" width="16" height="1.8" fill="{FENCE}"/><rect y="12" width="16" height="1.8" fill="{FENCE}"/>'
+            f'<path d="M0 8.8H16M0 13.8H16" stroke="{FENCE_DARK}" stroke-width=".5"/>')
+
+
+def lamp():
+    return (f'<rect x="7.3" y="5" width="1.4" height="11" fill="{LAMP_POST}"/><rect x="5.5" y="14.8" width="5" height="1.2" rx=".5" fill="{LAMP_POST}"/>'
+            f'<circle cx="8" cy="3.6" r="3.2" fill="{LAMP_LIGHT}" opacity=".35"/>'
+            f'<path d="M5.8 2.2h4.4l-.8 3h-2.8z" fill="{LAMP_LIGHT}"/><path d="M5.3 2.2h5.4" stroke="{LAMP_POST}" stroke-width="1" stroke-linecap="round"/>')
+
+
+def rock():
+    return (f'<path d="M2 16q-.5-4 2.5-6q2-1.6 4.5-.6q3-.4 4.5 2.2q1.3 2.2.5 4.4z" fill="{ROCK}"/>'
+            f'<path d="M4.5 11.6q2-1.4 4-.6" stroke="{ROCK_LIGHT}" stroke-width="1" fill="none" stroke-linecap="round"/>')
+
+
+# (id, {es, en}, draw, kind, under): kind is "solid" (platform), "decor", "liquid" (water), "rest" (pets curl up on it) or "food:<category>".
 # Diets (capybara.py, cat.py, tero.py): plant for the capybara; fish, meat and milk for cats; bug and seed for the tero.
 TILES = [
     ("grass", ("Pasto", "Grass"), grass, "solid", "dirt"),
@@ -209,6 +280,16 @@ TILES = [
     ("chicken", ("Pollo", "Chicken"), chicken, "food:meat", None),
     ("worm", ("Gusano", "Worm"), worm, "food:bug", None),
     ("seeds", ("Semillas", "Seeds"), seeds, "food:seed", None),
+    ("water", ("Agua", "Water"), water, "liquid", "water-deep"),
+    ("water-deep", ("Agua profunda", "Deep water"), water_deep, "liquid", None),
+    ("lily", ("Nenúfar", "Lily pad"), lily, "liquid", "water-deep"),
+    ("cushion", ("Almohadón", "Cushion"), cushion, "rest", None),
+    ("basket", ("Canasta", "Basket"), basket, "rest", None),
+    ("rug", ("Alfombra", "Rug"), rug, "rest", None),
+    ("potted-plant", ("Maceta", "Potted plant"), potted_plant, "decor", None),
+    ("fence", ("Cerca", "Fence"), fence, "decor", None),
+    ("lamp", ("Farol", "Lamp"), lamp, "decor", None),
+    ("rock", ("Roca", "Rock"), rock, "decor", None),
 ]
 
 
@@ -224,6 +305,10 @@ def tileset():
         tile = {"id": tid, "name": names(name), "col": col, "row": 0}
         if kind == "decor":
             tile["solid"] = False
+        if kind == "liquid":
+            tile["liquid"] = True
+        if kind == "rest":
+            tile["rest"] = True
         if kind.startswith("food:"):
             tile["food"] = kind.split(":")[1]
         if under:
@@ -236,7 +321,8 @@ def tileset():
 LEGEND = {"G": "grass", "D": "dirt", "W": "wood", "S": "stone", "B": "brick", "R": "bridge", "C": "cloud",
           "L": "leaves", "T": "trunk", "F": "flower", "M": "mushroom", "Y": "yuzu", "X": "watermelon",
           "K": "carrot", "A": "apple", "N": "corn", "U": "lettuce", "P": "fish", "H": "milk", "Q": "tuna", "O": "chicken",
-          "Z": "worm", "E": "seeds"}
+          "Z": "worm", "E": "seeds", "~": "water", "o": "lily", "c": "cushion", "b": "basket", "r": "rug",
+          "p": "potted-plant", "f": "fence", "l": "lamp", "k": "rock"}
 
 STRUCTURES = [
     ("house", ("Casita", "Little house"), """
@@ -293,6 +379,17 @@ WWWWW.......
 .....P.H.Q..
 GGGGGGGGGGGG
 DDDDDDDDDDDD
+"""),
+    ("pond", ("Estanque", "Pond"), """
+...k........F.
+GGG~~~o~~~~GGG
+DDD~~~~~~~~DDD
+DDDD~~~~~~DDDD
+DDDDDDDDDDDDDD
+"""),
+    ("cozy-corner", ("Rincón para dormir", "Cozy corner"), """
+.l..c...b..rrp
+WWWWWWWWWWWWWW
 """),
     ("meadow-feeder", ("Comedero del tero", "Lapwing feeder"), """
 ..Z..E.Z..

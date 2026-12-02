@@ -309,7 +309,7 @@ def main():
     import tero  # noqa: E402
 
     dest = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[3] / "plugins/pets")
-    pets = [{"id": "capybara", "name": {"es": "Capibara", "en": "Capybara"}, "diet": ["plant"], "sprite": "capybara.svg", "frame": [W, H], "scale": 2, "speed": 22,
+    pets = [{"id": "capybara", "name": {"es": "Capibara", "en": "Capybara"}, "diet": ["plant"], "swims": True, "sprite": "capybara.svg", "frame": [W, H], "scale": 2, "speed": 22,
              "animations": write_sheet(dest, "capybara.svg", ROWS, capybara)}]
     pets += cat.build(dest)
     pets += tero.build(dest)

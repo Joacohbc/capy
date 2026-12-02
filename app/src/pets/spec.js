@@ -7,7 +7,9 @@ export const PET_LIMITS = {
   minWeight: 0.01, maxWeight: 100, minVariantSpeed: 0.25, maxVariantSpeed: 4,
   minScale: 1, maxScale: 4, minSpeed: 5, maxSpeed: 80,
 };
-export const PET_ANIMATIONS = ["idle", "walk", "sit", "sleep", "drag", "fall", "land", "eat", "peek", "fly", "climb"];
+export const PET_ANIMATIONS = ["idle", "walk", "sit", "sleep", "drag", "fall", "land", "eat", "peek", "fly", "climb", "swim", "curl", "pet"];
+/** What a missing animation plays instead (else idle): a hop or a swim keeps the walk cycle, curling up sleeps, being petted sits. */
+const FALLBACK = { climb: "walk", swim: "walk", curl: "sleep", pet: "sit" };
 export const TILE_LIMITS = { minSize: 8, maxSize: 64, maxTiles: 64 };
 export const STRUCTURE_LIMITS = { maxSize: 128, maxTiles: 2000, maxStructures: 50 };
 
@@ -64,8 +66,7 @@ export function parsePetSpec(raw, pluginId, lang = "es") {
   if (!idle.length) return null;
   const animations = Object.fromEntries(PET_ANIMATIONS.map((name) => {
     const variants = parseAnimation(raw.animations?.[name]);
-    // A missing climb hop keeps the walk cycle; anything else missing stands idle.
-    const fallback = name === "climb" ? parseAnimation(raw.animations?.walk) : [];
+    const fallback = FALLBACK[name] ? parseAnimation(raw.animations?.[FALLBACK[name]]) : [];
     return [name, variants.length ? variants : fallback.length ? fallback : idle];
   }));
   return {
@@ -78,6 +79,8 @@ export function parsePetSpec(raw, pluginId, lang = "es") {
     speed: clamp(raw.speed, PET_LIMITS.minSpeed, PET_LIMITS.maxSpeed, 24),
     // A flyer sometimes takes off (`fly`) and lands on another floor.
     flies: raw.flies === true,
+    // A swimmer walks into water tiles (`swim`); the others keep out and swim back to the shore if they fall in.
+    swims: raw.swims === true,
     // Food categories it eats (`food: "<category>"` tiles); null eats every food.
     diet: Array.isArray(raw.diet) ? raw.diet.filter((d) => typeof d === "string" && ID.test(d)).slice(0, 8) : null,
     animations,
@@ -117,8 +120,11 @@ export function parseTileset(raw, pluginId, lang = "es") {
     row: t.row,
     // Food is a decoration pets walk to and eat (the tile disappears). `food: "<category>"` limits it
     // to pets whose `diet` lists that category; `food: true` is for every pet.
-    solid: t.solid !== false && !isFood(t.food),
+    solid: t.solid !== false && !isFood(t.food) && t.liquid !== true && t.rest !== true,
     food: isFood(t.food),
+    // Water: its surface is a floor only swimmers walk into. A resting tile (cushion, basket) is where pets curl up.
+    liquid: t.liquid === true && !isFood(t.food),
+    rest: t.rest === true && t.liquid !== true && !isFood(t.food),
     category: typeof t.food === "string" && ID.test(t.food) ? t.food : null,
     under: typeof t.under === "string" && ids.has(t.under) ? `${prefix}/${t.under}` : null,
   }));

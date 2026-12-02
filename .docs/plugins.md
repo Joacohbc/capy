@@ -40,8 +40,9 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 ```
 
 - **Sprite sheet** PNG o SVG dentro de la carpeta del plugin: una fila por variante y los frames de izquierda a derecha. Mira a la derecha (para caminar a la izquierda se espeja) y tiene los pies en el borde inferior del frame. Se sirve por `capy-plugin://<id>/<sprite>`.
-- **Animaciones:** `idle` (obligatoria), `walk`, `sit`, `sleep`, `drag`, `fall`, `land`, `eat`, `peek`, `climb` (salto de un escalón) y `fly`. Las que faltan usan `idle`, salvo `climb`, que usa `walk`.
+- **Animaciones:** `idle` (obligatoria), `walk`, `sit`, `sleep`, `drag`, `fall`, `land`, `eat`, `peek`, `climb` (salto de un escalón), `fly`, `swim` (nadar), `curl` (acurrucada en un almohadón) y `pet` (mientras la acarician). Las que faltan usan `idle`, salvo `climb` y `swim`, que usan `walk`, `curl`, que usa `sleep`, y `pet`, que usa `sit`.
 - **Vuelo:** `"flies": true` hace que la mascota despegue seguido (`fly`), cruce la pantalla por 2–5 puntos ondulando y aterrice en otro piso.
+- **Nado:** `"swims": true` hace que la mascota se meta al agua (`swim`) y nade ida y vuelta; sin él la evita y, si cae, nada a la orilla y sale. Dibuja `swim` con la línea del agua a un 40 % de la altura desde abajo: esa parte queda recortada.
 - **Dieta:** `"diet": ["fish", "milk"]` lista las categorías de comida que come (hasta 8). Sin `diet` come cualquier comida.
 - **Nombres traducidos:** `name` (de mascotas, tilesets, tiles y estructuras) puede ser un texto o `{ "es": "Gato negro", "en": "Black cat" }`; se usa el idioma de la UI, si no el español y si no cualquiera. Estados en [domain-model.md §6](domain-model.md#6-mascotas).
 - **Variantes:** cada animación es un objeto o una lista de variantes.
@@ -73,7 +74,9 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 - **Campos del tile:**
   - `solid: false` lo hace decorativo (no es piso).
   - `food` lo hace comida: decorativo, las mascotas van a comerlo (animación `eat`) y desaparece. `food: "<categoría>"` (`[a-z0-9-]`) solo lo comen las mascotas con esa categoría en su `diet`; `food: true` lo come cualquiera.
-  - `under` nombra otro tile del mismo set, que se dibuja cuando hay uno sólido encima.
+  - `liquid: true` lo hace agua: no es sólido, y la superficie de cada tramo (los que no tienen agua encima) es un piso al que solo entran las mascotas con `swims`.
+  - `rest: true` lo hace un lugar para descansar (almohadón, canasta): decorativo, las mascotas van y se acurrucan encima (`curl`).
+  - `under` nombra otro tile del mismo set, que se dibuja cuando hay uno sólido encima (o, en el agua, cuando hay más agua encima: la superficie se vuelve agua profunda).
   - Validación en `parseTileset` (`app/src/pets/spec.js`, `TILE_LIMITS`).
 
 ### Estructuras (`contributes.structures`)

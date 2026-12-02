@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { frameOf, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
-import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, onFloor, pick, step, tap } from "@/pets/behavior.js";
-import { baseCell, brushCells, cellAt, eraseDrawn, islands, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
+import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, onFloor, petted, pick, step, swimSink, tap } from "@/pets/behavior.js";
+import { petGesture } from "@/pets/petting.js";
+import { baseCell, brushCells, cellAt, eraseDrawn, islands, liquidFloors, restSpots, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
 import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
 import { addPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
 
@@ -760,5 +761,102 @@ describe("world projection on resize", () => {
     const moved = migrateWorld(v1, { x: 40, y: 37 }, px(80, 40));
     expect(at(moved)).toEqual(["3,4"]);
     expect(moved.ref).toEqual(px(80, 40));
+  });
+});
+
+describe("water, resting and petting", () => {
+  const bounds = { w: 800, h: 600 };
+  const left = { y: 400, x1: 0, x2: 160, tile: true };
+  const pool = { y: 400, x1: 160, x2: 320, tile: true, liquid: true };
+  const right = { y: 400, x1: 320, x2: 480, tile: true };
+  const floors = floorsFrom([], bounds, [left, pool, right]);
+  const anims = parsePetSpec(SPEC, "p").animations;
+  const pet = (over = {}) => ({ id: "a", x: 40, y: 400, w: 64, h: 48, dir: 1, state: "walk", t: 0, v: 0, left: 100, vx: 0, vy: 0, angle: 0, av: 0, ...over });
+  const ctx = (over = {}) => ({ floors, rng: () => 0.6, speed: 60, still: false, anims, ...over });
+  const inPool = (p) => p.y === 400 && p.x + p.w / 2 > pool.x1 + 4 && p.x + p.w / 2 < pool.x2 - 4;
+  const run = (p, n, c) => { const seen = []; for (let i = 0; i < n; i++) { p = step(p, 1 / 30, c); seen.push(p); } return seen; };
+
+  it("keeps pets that do not swim out of the water", () => {
+    const seen = run(pet(), 300, ctx());
+    expect(seen.some(inPool)).toBe(false);
+    expect(seen.some((p) => p.state === "swim")).toBe(false);
+  });
+
+  it("lets swimmers walk into the water and swim, drawn sunk to the waterline", () => {
+    const seen = run(pet(), 300, ctx({ swims: true }));
+    const swimming = seen.find((p) => p.state === "swim");
+    expect(swimming).toBeTruthy();
+    expect(inPool(swimming)).toBe(true);
+    expect(drawY(swimming)).toBeGreaterThan(swimming.y);
+    expect(swimSink(swimming)).toBeGreaterThan(0);
+  });
+
+  it("makes a pet that falls into the water swim to the shore and climb out", () => {
+    const seen = run(pet({ x: 208, y: 300, state: "fall", vy: 0 }), 900, ctx());
+    expect(seen.some((p) => p.state === "swim")).toBe(true);
+    const out = seen.at(-1);
+    expect(inPool(out)).toBe(false);
+    expect(out.state).not.toBe("swim");
+    expect(out.y).toBe(400);
+  });
+
+  it("walks to a cushion on its floor and curls up on it", () => {
+    const cushion = { c: 6, r: 24, x: 104, y: 400 };
+    let p = step(pet({ state: "idle", left: 0.01 }), 0.02, ctx({ rng: () => 0.1, rest: [cushion] }));
+    expect(p.goal).toMatchObject({ c: 6, kind: "rest" });
+    for (let i = 0; i < 300 && p.state === "walk"; i++) p = step(p, 1 / 30, ctx({ rng: () => 0.1, rest: [cushion] }));
+    expect(p.state).toBe("curl");
+    expect(p.x + p.w / 2).toBeCloseTo(cushion.x, 0);
+    expect(p.left).toBeGreaterThanOrEqual(10);
+    expect(isMoving(p)).toBe(false);
+  });
+
+  it("gets up when its cushion is erased, and floats in water with reduced motion", () => {
+    const cushion = { c: 6, r: 24, x: 104, y: 400 };
+    let p = pet({ x: 72, state: "idle", left: 0.01 });
+    for (let i = 0; i < 300 && p.state !== "curl"; i++) p = step(p, 1 / 30, ctx({ rng: () => 0.1, rest: [cushion] }));
+    expect(p.state).toBe("curl");
+    expect(step(p, 1 / 30, ctx({ rest: [] })).state).toBe("idle");
+    const floating = step(pet({ x: 208 }), 1 / 30, ctx({ still: true }));
+    expect(floating.state).toBe("swim");
+    expect(step(floating, 1 / 30, ctx({ still: true })).x).toBe(floating.x);
+  });
+
+  it("purrs when petted unless it is held, falling or flying", () => {
+    const happy = petted(pet({ state: "idle" }), Math.random, anims);
+    expect(happy.state).toBe("pet");
+    expect(petted(pet({ state: "drag" }), Math.random, anims).state).toBe("drag");
+    expect(petted(pet({ state: "fall" }), Math.random, anims).state).toBe("fall");
+    const again = petted({ ...happy, left: 0.1 }, Math.random, anims);
+    expect(again.left).toBeGreaterThan(1);
+  });
+
+  it("tells a rub (back and forth over the pet) from passing over it", () => {
+    const rub = [0, 8, 0, 8, 0].map((x, i) => ({ x, t: i * 80 }));
+    expect(petGesture(rub, 400)).toBe(true);
+    expect(petGesture([0, 10, 20, 30].map((x, i) => ({ x, t: i * 80 })), 300)).toBe(false);
+    expect(petGesture([0, 1, 0, 1, 0].map((x, i) => ({ x, t: i * 80 })), 400)).toBe(false);
+    expect(petGesture(rub, 3000)).toBe(false);
+  });
+
+  it("reads swimmers, water and resting tiles from the manifest, with fallback animations", () => {
+    const spec = parsePetSpec({ ...SPEC, swims: true, animations: { ...SPEC.animations, sleep: { row: 3, frames: 2, fps: 2 }, sit: { row: 4, frames: 2, fps: 2 } } }, "p");
+    expect(spec.swims).toBe(true);
+    expect(parsePetSpec(SPEC, "p").swims).toBe(false);
+    expect(spec.animations.swim[0].row).toBe(1);
+    expect(spec.animations.curl[0].row).toBe(3);
+    expect(spec.animations.pet[0].row).toBe(4);
+    const set = parseTileset({ id: "home", sprite: "t.svg", size: 16, tiles: [{ id: "water", col: 0, row: 0, liquid: true, under: "deep" }, { id: "deep", col: 1, row: 0, liquid: true }, { id: "cushion", col: 2, row: 0, rest: true }] }, "pets");
+    expect(set.tiles.map((t) => [t.id, t.solid, t.liquid, t.rest])).toEqual([["water", false, true, false], ["deep", false, true, false], ["cushion", false, false, true]]);
+  });
+
+  it("finds the water surface and the resting spots in the world", () => {
+    let w = paint(emptyWorld(), [{ c: 2, r: 5 }, { c: 3, r: 5 }, { c: 2, r: 6 }], "w");
+    w = paint(w, [{ c: 9, r: 5 }], "cushion");
+    expect(liquidFloors(w, (k) => k === "w")).toEqual([{ y: 80, x1: 32, x2: 64, tile: true, liquid: true }]);
+    expect(restSpots(w, (k) => k === "cushion")).toEqual([{ c: 9, r: 5, x: 152, y: 96 }]);
+    const tiles = new Map([["w", { liquid: true, under: "deep" }]]);
+    expect(tileLook(w, 2, 6, tiles)).toBe("deep");
+    expect(tileLook(w, 2, 5, tiles)).toBe("w");
   });
 });

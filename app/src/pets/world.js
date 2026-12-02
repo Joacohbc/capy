@@ -64,12 +64,24 @@ export function tileFloors(world, isSolid) {
   return floors.map(({ r, c1, c2 }) => ({ y: r * GRID, x1: c1 * GRID, x2: c2 * GRID, tile: true }));
 }
 
-/** The kind to draw at a cell: its `under` look when a solid tile sits on top of it (grass → dirt). */
+/** The water's surface: one floor per horizontal run of liquid tiles whose cell above is not liquid. */
+export function liquidFloors(world, isLiquid) {
+  return tileFloors(world, isLiquid).map((f) => ({ ...f, liquid: true }));
+}
+
+/** Resting tiles (cushions, baskets): the point a pet curls up on (the cell's bottom center). */
+export const restSpots = (world, isRest) =>
+  each(world).filter((t) => isRest(t.kind)).map(({ c, r }) => ({ c, r, x: (c + 0.5) * GRID, y: (r + 1) * GRID }));
+
+/**
+ * The kind to draw at a cell: its `under` look when a solid tile sits on top of it (grass → dirt),
+ * or, for water, when more water sits on top of it (the surface → deep water).
+ */
 export function tileLook(world, c, r, tiles) {
   const kind = world.tiles.get(key(c, r));
   const tile = tiles.get(kind);
   const above = tiles.get(world.tiles.get(key(c, r - 1)));
-  return tile?.under && above?.solid ? tile.under : kind;
+  return tile?.under && (above?.solid || (tile.liquid && above?.liquid)) ? tile.under : kind;
 }
 
 export const cells = each;

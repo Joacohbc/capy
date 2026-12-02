@@ -65,6 +65,9 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Tile | `contributes.tiles`, `<plugin>/<tileset>/<tile>` | Bloque de 16 px que el usuario dibuja para que las mascotas caminen encima: sólido (plataforma de un solo sentido), decorativo o comida (`food`: las mascotas la comen y desaparece). |
 | Dieta | `"diet"` de la mascota, `food: "<categoría>"` del tile | Categorías de comida que come una mascota: la capibara plantas, los gatos pescado, carne y leche, el tero bichos y semillas. |
 | Estructura | `contributes.structures`, `pets-structures.json` | Conjunto de tiles con nombre que se coloca de una vez en el modo construcción: viene en un plugin o la guarda el usuario desde una selección. |
+| Agua | `liquid: true` del tile, `liquidFloors`, estado `swim` | Tile cuya superficie es un piso al que solo entran las mascotas con `"swims": true`; las demás la evitan y, si caen, nadan a la orilla. |
+| Tile de descanso | `rest: true` del tile, `restSpots`, estado `curl` | Almohadón, canasta o alfombra donde las mascotas van a acurrucarse. |
+| Acariciar | `pets.petting`, `petGesture`, estado `pet` | Modo en el que pasar el mouse de un lado a otro sobre una mascota la acaricia. |
 | Mascota voladora | `"flies": true`, estado `fly` | Mascota que a veces despega, recorre unos puntos en el aire y aterriza en otro piso (el tero). |
 | Mundo de tiles | `pets-world.json`, `app/src/pets/world.js` | La grilla de tiles, una sola para todos los espacios, sobre toda la ventana. Guarda el tamaño de ventana para el que se armó (`ref`). |
 | Isla | `islands`, `project` | Grupo de tiles que se tocan por lado o esquina. Al cambiar el tamaño de la ventana se mueve entera conservando su posición relativa ([architecture.md D34](architecture.md#5-decisiones-d1dn)). |

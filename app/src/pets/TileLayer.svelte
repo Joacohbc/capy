@@ -40,11 +40,13 @@
 
   const tileMap = $derived(new Map(tilesets.flatMap((set) => set.tiles.map((tile) => [tile.kind, { ...tile, set }]))));
   const palette = $derived(tilesets.flatMap((set) => set.tiles.map((tile) => ({ ...tile, set }))));
-  const roleOf = (tile) => (tile.food ? "food" : tile.solid ? "solid" : "decor");
+  const roleOf = (tile) => (tile.food ? "food" : tile.liquid ? "water" : tile.rest ? "rest" : tile.solid ? "solid" : "decor");
   const groups = $derived(
     [
       { role: "solid", label: t("Plataformas"), hint: t("Sólidas: las mascotas caminan sobre su borde de arriba") },
       { role: "decor", label: t("Decoración"), hint: t("No son sólidas: las mascotas las atraviesan") },
+      { role: "water", label: t("Agua"), hint: t("Las que nadan se meten; las demás la evitan y, si caen, nadan a la orilla") },
+      { role: "rest", label: t("Descanso"), hint: t("Las mascotas van a acurrucarse encima") },
       { role: "food", label: t("Comida"), hint: t("Las mascotas van a comerla y desaparece") },
     ]
       .map((g) => ({ ...g, tiles: palette.filter((tile) => roleOf(tile) === g.role) }))
@@ -91,7 +93,9 @@
     const dpr = window.devicePixelRatio || 1;
     ghost.width = Math.round(stamp.w * GRID * dpr);
     ghost.height = Math.round(stamp.h * GRID * dpr);
-    drawTiles(ghost.getContext("2d"), stamp.tiles, GRID * dpr, dpr);
+    // Drawn as it will look once placed (grass under a block turns into dirt, water under water is deep).
+    const placed = { tiles: new Map(stamp.tiles.map(([c, r, kind]) => [`${c},${r}`, kind])) };
+    drawTiles(ghost.getContext("2d"), stamp.tiles.map(([c, r]) => [c, r, tileLook(placed, c, r, tileMap)]), GRID * dpr, dpr);
   }
 
   $effect(() => {
@@ -409,6 +413,10 @@
   .toolbar button.tile.solid::after, .toolbar button.tile.decor::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 2px; border-radius: 1px; }
   .toolbar button.tile.solid::after { background: var(--success); }
   .toolbar button.tile.decor::after { border-top: 2px dashed var(--fg-faint); height: 0; }
+  /* Water gets a wavy (dotted accent) underline; resting tiles a muted solid one. */
+  .toolbar button.tile.water::after, .toolbar button.tile.rest::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 0; }
+  .toolbar button.tile.water::after { border-top: 2px dotted var(--accent); }
+  .toolbar button.tile.rest::after { border-top: 2px solid var(--fg-muted); }
   .ghost { position: absolute; opacity: .6; pointer-events: none; outline: 1px dashed var(--accent); }
   .menu-anchor { position: relative; display: flex; }
   .structures {

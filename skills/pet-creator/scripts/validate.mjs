@@ -10,7 +10,9 @@ export const LIMITS = {
   minWeight: 0.01, maxWeight: 100, minVariantSpeed: 0.25, maxVariantSpeed: 4,
   minScale: 1, maxScale: 4, minSpeed: 5, maxSpeed: 80,
 };
-export const ANIMATIONS = ["idle", "walk", "sit", "sleep", "drag", "fall", "land", "eat", "peek", "fly", "climb"];
+export const ANIMATIONS = ["idle", "walk", "sit", "sleep", "drag", "fall", "land", "eat", "peek", "fly", "climb", "swim", "curl", "pet"];
+/** What a missing animation plays instead (else idle), as in spec.js. */
+const FALLBACK = { climb: "walk", swim: "walk", curl: "sleep", pet: "sit" };
 export const TILE_LIMITS = { minSize: 8, maxSize: 64, maxTiles: 64 };
 export const STRUCTURE_LIMITS = { maxSize: 128, maxTiles: 2000, maxStructures: 50 };
 const ID = /^[a-z0-9-]{1,64}$/;
@@ -54,6 +56,7 @@ export function checkPet(pet, dir) {
   if (pet.diet !== undefined && (!Array.isArray(pet.diet) || pet.diet.some((d) => typeof d !== "string" || !/^[a-z0-9-]{1,64}$/.test(d))))
     warnings.push(`${where}: diet must be a list of food categories ([a-z0-9-]); invalid entries are ignored`);
   if (pet.name && typeof pet.name === "object" && !pet.name.es && !pet.name.en) warnings.push(`${where}: name has neither «es» nor «en»`);
+  if (pet.swims !== undefined && typeof pet.swims !== "boolean") warnings.push(`${where}: swims must be true or false`);
 
   const anims = pet.animations ?? {};
   for (const name of Object.keys(anims)) if (!ANIMATIONS.includes(name)) warnings.push(`${where}: unknown animation «${name}» is ignored`);
@@ -61,7 +64,8 @@ export function checkPet(pet, dir) {
   for (const name of ANIMATIONS) {
     if (anims[name] === undefined) {
       if (name === "idle") errors.push(`${where}: animation «idle» is required`);
-      else if (name === "climb") warnings.push(`${where}: no «climb», steps use the walk cycle`);
+      else if (FALLBACK[name] && (name !== "swim" || pet.swims === true)) warnings.push(`${where}: no «${name}», it plays «${FALLBACK[name]}»`);
+      else if (FALLBACK[name]) continue;
       else if (name !== "fly" || pet.flies === true) warnings.push(`${where}: no «${name}», it falls back to idle`);
       continue;
     }
@@ -119,6 +123,8 @@ export function checkTileset(set, dir) {
   }
   for (const t of valid) if (typeof t.food === "string" && !/^[a-z0-9-]{1,64}$/.test(t.food)) warnings.push(`${where}: «${t.id}».food must be true or a category ([a-z0-9-]); it is not food`);
   for (const t of valid) if (t.under !== undefined && !ids.has(t.under)) warnings.push(`${where}: «${t.id}».under names no tile of this set; it is ignored`);
+  for (const t of valid) if (t.liquid === true && t.food !== undefined && t.food !== false) warnings.push(`${where}: «${t.id}» is food and liquid; it is only food`);
+  for (const t of valid) if (t.rest === true && (t.liquid === true || (t.food !== undefined && t.food !== false))) warnings.push(`${where}: «${t.id}».rest is ignored on food or liquid tiles`);
   if (errors.length || !dir) return { errors, warnings };
   const file = join(dir, set.sprite);
   if (!existsSync(file)) return { errors: [`${where}: sprite ${set.sprite} does not exist`], warnings };

@@ -22,7 +22,7 @@
   import PetLayer from "@/pets/PetLayer.svelte";
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
-  import { emptyWorld, eraseDrawn, foodSpots, GRID, migrateWorld, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
+  import { emptyWorld, eraseDrawn, foodSpots, GRID, liquidFloors, migrateWorld, restSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { addPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -620,6 +620,27 @@
   /** Food tile kind → its category (null: any pet eats it). */
   const foodTiles = $derived(new Map(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.food).map((tile) => [tile.kind, tile.category]))));
   const food = $derived(foodSpots(world, (kind) => foodTiles.get(kind)));
+  /** Water (its surface is a floor only swimmers go into) and resting tiles (cushions, baskets). */
+  const liquidTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.liquid).map((tile) => tile.kind))));
+  const restTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.rest).map((tile) => tile.kind))));
+  const petFloors = $derived([...platforms, ...liquidFloors(world, (kind) => liquidTiles.has(kind))]);
+  const rest = $derived(restSpots(world, (kind) => restTiles.has(kind)));
+  /** Petting mode: rubbing a pet pets it (`Esc` leaves). */
+  let petting = $state(false);
+
+  // Petting mode lives in the pet layer: when the layer goes away (pets hidden, plugin off), so does the mode.
+  $effect(() => {
+    if (petting && !(settings["pets.enabled"] && petKinds.size)) petting = false;
+  });
+
+  function togglePetting() {
+    if (!petting && !pets.length) return (notice = t("No hay mascotas"));
+    petting = !petting;
+    if (petting) {
+      building = false;
+      if (!settings["pets.enabled"]) setSetting("pets.enabled", true);
+    } else focusTick++;
+  }
 
   /** A pet finished eating: the food tile goes away, unless it was repainted meanwhile. */
   function eatFood({ c, r }) {
@@ -684,6 +705,7 @@
   function toggleBuild() {
     if (!tilesets.length) return (notice = t("No hay tiles: el plugin «pets» está desactivado"));
     building = !building;
+    if (building) petting = false;
     if (building && !settings["pets.enabled"]) setSetting("pets.enabled", true);
     if (!building) focusTick++;
   }
@@ -999,6 +1021,7 @@
     commands.register("pets.removeAll", t("Mascotas: quitar todas"), () => setPets([]));
     commands.register("pets.removeEverything", t("Mascotas: quitar todas y borrar las construcciones"), removeEverything);
     commands.register("pets.build", t("Mascotas: construir (tiles)"), toggleBuild);
+    commands.register("pets.petting", t("Mascotas: acariciar"), togglePetting);
     commands.register("explorer.toggleHidden", t("Explorador: mostrar u ocultar archivos ocultos"), () => setSetting("explorer.showHidden", !settings["explorer.showHidden"]));
     commands.register("font.terminal", t("Fuente: elegir fuente de la terminal"), () => pickFont("terminal.fontFamily", true));
     commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
@@ -1539,6 +1562,9 @@
           {/snippet}
         </LayoutView>
       {/key}
+      {#if petting}
+        <div class="mode">{t("Acariciar: pasa el mouse de un lado a otro sobre una mascota")} · <kbd>Esc</kbd> {t("salir")}</div>
+      {/if}
       {#if resizeMode}
         <div class="mode">Resize · <kbd>←↓↑→</kbd> · <kbd>Esc</kbd> {t("salir")}</div>
       {/if}
@@ -1656,8 +1682,12 @@
       <PetLayer
         kinds={petKinds}
         {pets}
-        tileFloors={platforms}
+        tileFloors={petFloors}
         {food}
+        {rest}
+        {petting}
+        paused={!!confirmDialog || !!palette}
+        onPettingEnd={() => { petting = false; focusTick++; }}
         onEat={eatFood}
         onMove={(id, x, y) => setPets(movePet(pets, id, x, y))}
         onRename={(id, name) => setPets(renamePet(pets, id, name))}
@@ -1673,7 +1703,7 @@
   .body { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap); }
   /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */
   main { flex: 1; min-width: 0; position: relative; min-height: 0; margin: calc(var(--gap) / -2); }
-  .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
+  .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
   .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
   kbd { font-family: var(--font-mono); font-size: 11px; }
   :global(.waiting-dot) { display: inline-block; vertical-align: top; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); margin-left: -2px; }

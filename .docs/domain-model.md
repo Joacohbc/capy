@@ -106,9 +106,9 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
 
 | Estado | Duración | Sigue |
 | --- | --- | --- |
-| `idle` | 1,5–4 s, o lo que dure una variante sin bucle | `walk` (50 %), `sit` (25 %) u otra variante de `idle` |
-| `walk` | 2–7 s; da la vuelta en los bordes del piso. Si va hacia comida, camina hasta ella sin límite de tiempo | `idle` (70 %) o `sit`; `eat` al llegar a la comida |
-| `sit` | 3–8 s | `sleep` (40 %) o `idle` |
+| `idle` | 1,5–4 s, o lo que dure una variante sin bucle | `walk` (50 %; hacia la comida o un tile de descanso si los hay), `sit` (25 %) u otra variante de `idle` |
+| `walk` | 2–7 s; da la vuelta en los bordes del piso. Si va hacia comida o un tile de descanso, camina hasta él sin límite de tiempo | `idle` (70 %) o `sit`; `eat` al llegar a la comida, `curl` al llegar al tile de descanso |
+| `sit` | 3–8 s | `sleep` (40 %), `idle`, o `walk` hacia un tile de descanso |
 | `sleep` | 8–20 s | `sit` (50 %) o `idle` |
 | `drag` | Mientras se arrastra. Se inclina como un péndulo según la velocidad horizontal (resorte amortiguado, hasta 35°), mira hacia donde va y patalea más rápido cuanto más rápido se la mueve | `fall` al soltar |
 | `fall` | Gravedad hasta el piso más alto debajo. Conserva la velocidad del lanzamiento y rebota en los bordes de la ventana | `land` |
@@ -117,6 +117,9 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
 | `climb` | Lo que dure el salto (al menos 0,28 s): al subir o bajar un escalón de un tile. La mascota ya está en el piso nuevo y se dibuja desde la altura vieja con un arco (`drawY`) | `walk`, con el tiempo que le quedaba |
 | `fly` | Solo mascotas con `flies`: al decidir qué hacer (salvo dormida), con 60 % de probabilidad despega. Vuela a 3 veces su velocidad por 2–5 puntos repartidos en toda la zona de paneles, ondulando 3 px arriba y abajo (`drawY`), y aterriza en un piso al azar que la sostenga. Si ese piso ya no está, cae | `land` |
 | `peek` | Lo que dure su animación (una vez): al llegar a un borde con caída adelante (no el de la ventana), con 50 % de probabilidad se inclina y mira hacia abajo | `walk` en sentido contrario |
+| `swim` | En la superficie del agua. Avanza al 70 % de su velocidad, dibujada 40 % de su altura más abajo con un vaivén de 1,5 px y recortada en la línea del agua, sin sombra. Con `swims`: 3–8 s y luego sigue o da la vuelta (50 %); en la orilla sale con 40 % de probabilidad. Si no hay orilla a su nivel, al terminar ese tiempo a veces (30 %) salta a un piso en alcance. Sin `swims` (cayó al agua): nada hacia la orilla más cercana sin parar y sale; si no hay orilla al nivel, salta a un piso en alcance, y si tampoco hay, nada de un lado a otro hasta que la saquen. Con movimiento reducido flota quieta | `walk` al salir (con el salto de `climb`) |
+| `curl` | 10–30 s acurrucada sobre un tile de descanso; si lo borran, se levanta | `sleep` (40 %) o `idle` |
+| `pet` | Al menos 2 s mientras la acarician; cada caricia lo extiende | `idle` |
 
 - **Tiles** (`app/src/pets/world.js`, `TileLayer.svelte`):
   - Hay un solo mundo para todos los espacios: una grilla de 16 px sobre toda la ventana, guardada en `$XDG_STATE_HOME/capy/pets-world.json` (v2: `ref` con el tamaño de la ventana en px para el que se armó y `[col, fila, tipo]`, máximo 4000 tiles).
@@ -125,6 +128,8 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
   - Los tiles son **plataformas de un solo sentido**: cada tramo horizontal de tiles sólidos sin otro sólido encima es un piso (`tileFloors`). Se camina arriba y se atraviesa desde abajo o de costado. Los decorativos (`solid: false`) no son piso.
   - Al final de una plataforma, si al lado hay otra hasta 20 px más arriba o más abajo (un tile), la mascota sigue caminando por ella: sube y baja escaleras. Si no, se asoma (`peek`) o da la vuelta. Solo se tira del borde (30 %) cuando abajo la recibe otra plataforma de tiles: los tiles no son paredes, así que tirarse hacia afuera de una estructura o contra una columna la haría atravesarla y caer fuera.
   - **Comida** (`food`): tiles decorativos con una categoría opcional (`food: "fish"`). Cada mascota tiene una dieta (`diet`): solo va a la comida de sus categorías, o a cualquiera si no tiene dieta o si la comida no tiene categoría. Cuando la mascota en `idle` o `walk` decide qué hacer, con 70 % de probabilidad va a la comida de su dieta más cercana que esté apoyada en su piso (`foodSpots`), la come (`eat`) y el tile desaparece (sale un corazón). Si otra mascota se la come antes o se borra, la deja.
+  - **Agua** (`liquid`): la superficie de cada tramo de agua es un piso `liquid` (`liquidFloors`). Las mascotas con `swims` lo toman como un escalón más (se meten caminando o se tiran desde arriba); las demás no lo usan como escalón, no se tiran hacia él, no saltan ni aterrizan en él al volar, y se asoman o dan la vuelta en la orilla. Si una cae al agua, nada a la orilla y sale (`swim`).
+  - **Descanso** (`rest`): almohadones, canastas y alfombras. Al decidir qué hacer en `idle`, `walk` o `sit`, si no fue a comer, con 35 % de probabilidad va al tile de descanso más cercano de su piso (`restSpots`) y se acurruca (`curl`), centrada encima. Si se borra, lo deja.
   - Desde `idle`, con 30 % de probabilidad salta a una plataforma que esté hasta 120 px más arriba y 96 px hacia el costado (`jumpTarget`). Apunta bien adentro de la plataforma (al medio si es angosta) y calcula la velocidad con la misma física de `fall` (gravedad y freno del aire), así que aterriza donde apunta.
   - Al caer, aterriza en el piso más alto que cruza mientras baja; una plataforma la atrapa aunque sus patas queden hasta 4 px fuera del borde (por el paso de cada frame) y la acomoda encima.
   - Un tile con `under` se dibuja con ese otro tile cuando tiene uno sólido encima (el pasto se vuelve tierra).
@@ -139,9 +144,10 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
   - **Salir:** `Esc` sale del modo construcción (y suelta la selección y la estructura); si el menú de estructuras o el campo de nombre están abiertos, primero los cierra (`escapeAction`, `app/src/pets/keys.js`). «Mascotas: quitar todas y borrar las construcciones» quita las mascotas y vacía el mundo de tiles, con confirmación; las estructuras guardadas se conservan.
   - Mientras está activo, los clics van a la grilla y no a los paneles.
 - **Clic sin arrastrar:** la mascota salta (`tap`: `fall` con velocidad hacia arriba) y sale un corazón.
+- **Acariciar** («Mascotas: acariciar», `Esc` sale; apaga el modo construcción): el cursor es una mano y no se arrastra. Pasar el mouse de un lado a otro sobre una mascota (3 cambios de sentido de al menos 4 px en 700 ms, `petGesture` en `app/src/pets/petting.js`) la pone en `pet` y suelta corazones (uno cada 350 ms como máximo). No funciona mientras se la arrastra, cae, vuela, salta o nada.
 - **Movimiento reducido** (`prefers-reduced-motion`): solo se sienta; no hay corazones.
 - **Ritmo** (`PetLayer.svelte`):
-  - Mientras alguna mascota camina, cae, aterriza, se balancea o se arrastra, avanza con `requestAnimationFrame` a 30 fps como máximo.
+  - Mientras alguna mascota camina, nada, cae, aterriza, se balancea o se arrastra, avanza con `requestAnimationFrame` a 30 fps como máximo.
   - Si todas descansan, solo despierta para el próximo frame del sprite o el próximo cambio de estado.
   - Con la ventana oculta no avanza.
   - Los pisos se recalculan cada 250 ms o cuando cambia el tamaño de la capa.

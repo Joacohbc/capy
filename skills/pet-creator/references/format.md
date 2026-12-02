@@ -88,6 +88,9 @@ An invalid variant is dropped, and an animation without a valid variant falls ba
 | `fly` | Only with `"flies": true`: flying between floors | Wings flapping (and a glide variant), legs tucked, 6–8 frames |
 | `peek` | At an edge with a drop ahead (`loop: false`) | Lean over and look down, then lean back, 12–16 frames |
 | `eat` | Standing next to a food tile, snout over it (2.5–4 s) | Head down, chewing, 8–12 frames. The snout should sit about 0.42 × frame width ahead of the center |
+| `swim` | On water: swimmers (`"swims": true`) go in; others swim to the shore if they fall in. Missing: the walk cycle | Paddling, head up. capy clips the bottom 40 % of the frame (under the waterline), so keep the head and back above it, 8 frames |
+| `curl` | Curled up on a resting tile (`rest`), 10–30 s. Missing: `sleep` | Curled into a ball, slow breathing, 12–16 frames |
+| `pet` | Being petted (petting mode), at least 2 s. Missing: `sit` | Eyes closed, leaning into the hand, a little wiggle, 8–12 frames |
 
 Smooth motion comes from frames, not from capy:
 - Sample a pose function over time (`sin` for breathing and leg cycles, an ease-in-out envelope for one-shots).
@@ -118,13 +121,19 @@ Smooth motion comes from frames, not from capy:
 | `tiles[].col`, `row` | Cell of the sheet, integers 0–63 | required |
 | `tiles[].solid` | `false` makes it decoration (not walkable) | `true` |
 | `tiles[].food` | `true` makes it food: not walkable; pets walk to it, play `eat` and it disappears. Draw it at the bottom of the cell | `false` |
-| `tiles[].under` | Id of a tile in the same set, drawn instead when a solid tile sits on top | — |
+| `tiles[].liquid` | `true` makes it water: not walkable; the surface of each run is a floor only swimmers go into. Draw the waterline near the cell top | `false` |
+| `tiles[].rest` | `true` makes it a resting spot (cushion, basket): not walkable; pets walk to it and play `curl` on it | `false` |
+| `tiles[].under` | Id of a tile in the same set, drawn instead when a solid tile sits on top (for water: when more water sits on top) | — |
 
 At most 64 tiles per set. Solid tiles are one-way platforms: pets walk on the top face of each horizontal run and pass through from below or the sides.
 
 ## Flying pets
 
 `"flies": true` on a pet makes it take off now and then (`fly`), fly through a few points in the air and land on another floor (a platform, a panel or the window floor). Give it a `fly` animation; the validator warns when it is missing. Keep raised wings inside the cell: frames are clipped.
+
+## Swimming pets
+
+`"swims": true` makes a pet walk into water tiles (`liquid`) and swim (`swim`); pets without it keep out of the water and, if they fall in, swim to the shore and climb out. capy draws a swimming pet 40 % of its height lower and clips it at the waterline, so draw `swim` with the head and back in the top 60 % of the frame. Without a `swim` animation it paddles with the walk cycle.
 
 ## Structures
 
