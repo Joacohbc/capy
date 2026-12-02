@@ -4,14 +4,18 @@ import { describe, expect, it } from "vitest";
 import { binaryViewer, viewerFor } from "@/viewers/kinds.js";
 import { columnWidths, detectDelimiter, parseDelimited } from "@/viewers/csv.js";
 import {
+  clampDiagramZoom,
+  fitDiagramZoom,
   hasSelection,
   MAX_MERMAID,
   MAX_MERMAID_CHARS,
   mermaidConfig,
+  parseViewBox,
   renderMarkdown,
   resolveRelative,
   selectAllContents,
   slugifyHeading,
+  stepDiagramZoom,
 } from "@/viewers/markdown.js";
 import { highlightCode, styleForSpec } from "@/viewers/codeHighlight.js";
 
@@ -159,6 +163,18 @@ describe("markdown", () => {
     expect(light.darkMode).toBe(false);
     expect(MAX_MERMAID).toBeGreaterThan(0);
     expect(MAX_MERMAID_CHARS).toBeGreaterThan(1000);
+  });
+
+  it("parses SVG viewBox and clamps/fits/steps diagram zoom", () => {
+    expect(parseViewBox("0 0 2400 1100")).toEqual({ width: 2400, height: 1100 });
+    expect(parseViewBox("-8 -8 500, 300")).toEqual({ width: 500, height: 300 });
+    expect(parseViewBox("bad")).toBe(null);
+    expect(clampDiagramZoom(0.05)).toBe(0.25);
+    expect(clampDiagramZoom(9)).toBe(4);
+    expect(stepDiagramZoom(1, 1)).toBe(1.25);
+    expect(stepDiagramZoom(1, -1)).toBe(0.8);
+    expect(fitDiagramZoom(2000, 800)).toBe(0.4);
+    expect(fitDiagramZoom(400, 800)).toBe(1);
   });
 });
 

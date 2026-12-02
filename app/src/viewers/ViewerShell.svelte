@@ -41,7 +41,7 @@
     const content = new MutationObserver(schedule);
     content.observe(header, { childList: true, subtree: true, characterData: true });
     const onWheel = (e) => {
-      if (zoom === null || !e.ctrlKey) return;
+      if (zoom === null || !e.ctrlKey || e.target?.closest?.("[data-zoom-self]")) return;
       e.preventDefault();
       e.stopPropagation();
       wheelAccumulator += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;

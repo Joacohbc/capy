@@ -5,14 +5,18 @@
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import {
+    clampDiagramZoom,
+    fitDiagramZoom,
     hasSelection,
     MAX_MERMAID,
     MAX_MERMAID_CHARS,
     mermaidConfig,
+    parseViewBox,
     renderMarkdown,
     resolveRelative,
     selectAllContents,
     slugifyHeading,
+    stepDiagramZoom,
   } from "@/viewers/markdown.js";
   import { highlightCode } from "@/viewers/codeHighlight.js";
   import { extensionOf, MIME } from "@/viewers/kinds.js";
@@ -38,6 +42,8 @@
 
   let html = $state("");
   let error = $state("");
+  let expanded = $state(null);
+  let lightboxHost = $state(null);
   let article;
   let blobs = [];
   let stopWatch;
@@ -126,6 +132,146 @@
     };
   }
 
+  function applySvgZoom(viewport, svgEl, natW, natH, nextScale, prevScale, pointer = null) {
+    const scale = clampDiagramZoom(nextScale);
+    if (pointer && prevScale) {
+      const rect = viewport.getBoundingClientRect();
+      const ox = pointer.x - rect.left;
+      const oy = pointer.y - rect.top;
+      const ratio = scale / prevScale;
+      const targetLeft = (viewport.scrollLeft + ox) * ratio - ox;
+      const targetTop = (viewport.scrollTop + oy) * ratio - oy;
+      svgEl.style.width = `${Math.round(natW * scale)}px`;
+      svgEl.style.height = `${Math.round(natH * scale)}px`;
+      viewport.scrollLeft = Math.max(0, targetLeft);
+      viewport.scrollTop = Math.max(0, targetTop);
+    } else {
+      svgEl.style.width = `${Math.round(natW * scale)}px`;
+      svgEl.style.height = `${Math.round(natH * scale)}px`;
+    }
+    return scale;
+  }
+
+  function enableDragPan(viewport) {
+    viewport.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startLeft = viewport.scrollLeft;
+      const startTop = viewport.scrollTop;
+      let moved = false;
+      const move = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        viewport.classList.add("panning");
+        viewport.scrollLeft = startLeft - dx;
+        viewport.scrollTop = startTop - dy;
+      };
+      const up = () => {
+        viewport.classList.remove("panning");
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", up);
+      };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    });
+  }
+
+  function mountMermaidInteractive(block, svgMarkup) {
+    const bar = document.createElement("div");
+    bar.className = "mmd-toolbar";
+
+    const viewport = document.createElement("div");
+    viewport.className = "mmd-viewport";
+    viewport.setAttribute("data-zoom-self", "1");
+    viewport.innerHTML = svgMarkup;
+
+    const svgEl = viewport.querySelector("svg");
+    if (!svgEl) { block.replaceChildren(viewport); return; }
+
+    const parsed = parseViewBox(svgEl.getAttribute("viewBox"));
+    const natW = parsed?.width ?? (parseFloat(svgEl.getAttribute("width")) || 800);
+    const natH = parsed?.height ?? (parseFloat(svgEl.getAttribute("height")) || 400);
+    svgEl.removeAttribute("width");
+    svgEl.removeAttribute("height");
+    svgEl.style.maxWidth = "none";
+    svgEl.style.display = "block";
+    svgEl.style.margin = "0 auto";
+
+    const mkBtn = (text, title, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(); });
+      return b;
+    };
+
+    const pctBtn = mkBtn("100%", t("Tamaño real (100%)"), () => setScale(1));
+    pctBtn.className = "mmd-pct";
+
+    let scale = 1;
+    const setScale = (next, pointer = null) => {
+      scale = applySvgZoom(viewport, svgEl, natW, natH, next, scale, pointer);
+      pctBtn.textContent = `${Math.round(scale * 100)}%`;
+    };
+    const fit = () => setScale(fitDiagramZoom(natW, Math.max(200, block.clientWidth - 28)));
+
+    bar.append(
+      mkBtn("−", t("Alejar"), () => setScale(stepDiagramZoom(scale, -1))),
+      pctBtn,
+      mkBtn("+", t("Acercar"), () => setScale(stepDiagramZoom(scale, 1))),
+      mkBtn(t("Ajustar"), t("Ajustar"), fit),
+      mkBtn("⛶", t("Expandir diagrama"), () => openExpanded(svgMarkup, natW, natH)),
+    );
+
+    viewport.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setScale(stepDiagramZoom(scale, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
+    }, { passive: false });
+
+    enableDragPan(viewport);
+    block.replaceChildren(bar, viewport);
+    fit();
+  }
+
+  function openExpanded(svgMarkup, natW, natH) {
+    expanded = { svgMarkup, natW, natH, scale: 1 };
+    tick().then(() => {
+      if (!lightboxHost || !expanded) return;
+      lightboxHost.innerHTML = svgMarkup;
+      const svgEl = lightboxHost.querySelector("svg");
+      if (!svgEl) return;
+      svgEl.removeAttribute("width");
+      svgEl.removeAttribute("height");
+      svgEl.style.maxWidth = "none";
+      svgEl.style.display = "block";
+      svgEl.style.margin = "auto";
+      const fit = fitDiagramZoom(natW, Math.max(300, lightboxHost.clientWidth - 48));
+      expanded = { ...expanded, scale: applySvgZoom(lightboxHost, svgEl, natW, natH, fit, 1) };
+      enableDragPan(lightboxHost);
+    });
+  }
+
+  function setExpandedScale(next, pointer = null) {
+    if (!expanded || !lightboxHost) return;
+    const svgEl = lightboxHost.querySelector("svg");
+    if (!svgEl) return;
+    const scale = applySvgZoom(lightboxHost, svgEl, expanded.natW, expanded.natH, next, expanded.scale, pointer);
+    expanded = { ...expanded, scale };
+  }
+
+  function onLightboxWheel(e) {
+    if (!e.ctrlKey || !expanded) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setExpandedScale(stepDiagramZoom(expanded.scale, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
+  }
+
   /** Lazy-loads Mermaid only when the document has mermaid blocks; never calls bindFunctions. */
   async function renderMermaid(gen) {
     if (!article) return;
@@ -160,10 +306,7 @@
       try {
         const { svg } = await mermaid.render(id, raw);
         if (gen !== renderGen) return;
-        const wrap = document.createElement("div");
-        wrap.className = "mermaid-svg";
-        wrap.innerHTML = svg;
-        block.replaceChildren(wrap);
+        mountMermaidInteractive(block, svg);
       } catch {
         document.getElementById(id)?.remove();
         document.getElementById(`d${id}`)?.remove();
@@ -256,6 +399,11 @@
   }
 
   function onKeyDown(e) {
+    if (e.key === "Escape" && expanded) {
+      e.preventDefault();
+      expanded = null;
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyA") {
       e.preventDefault();
       selectAllContents(article);
@@ -274,6 +422,8 @@
   });
 </script>
 
+<svelte:window onkeydown={(e) => { if (e.key === "Escape" && expanded) { e.preventDefault(); expanded = null; } }} />
+
 <ViewerShell {path} {relativePath} {zoom} {onZoom} {onFocusRequest} {controls} info={t("vista previa")}>
   {#snippet actions()}
   {/snippet}
@@ -282,6 +432,20 @@
     {#if error}<p class="error">{error}</p>{/if}
     <article class="md" bind:this={article}>{@html html}</article>
   </div>
+  {#if expanded}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="mmd-lightbox" data-zoom-self="1" onkeydown={onKeyDown}>
+      <div class="mmd-lightbox-bar">
+        <button type="button" title={t("Alejar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, -1))}>−</button>
+        <button type="button" class="mmd-pct" title={t("Tamaño real (100%)")} onclick={() => setExpandedScale(1)}>{Math.round(expanded.scale * 100)}%</button>
+        <button type="button" title={t("Acercar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, 1))}>+</button>
+        <button type="button" onclick={() => setExpandedScale(fitDiagramZoom(expanded.natW, Math.max(300, (lightboxHost?.clientWidth ?? 800) - 48)))}>{t("Ajustar")}</button>
+        <span class="mmd-spacer"></span>
+        <button type="button" title={t("Cerrar (Esc)")} onclick={() => (expanded = null)}>✕</button>
+      </div>
+      <div class="mmd-lightbox-body" bind:this={lightboxHost} onwheel={onLightboxWheel}></div>
+    </div>
+  {/if}
 </ViewerShell>
 
 <style>
@@ -408,17 +572,79 @@
 
   /* Mermaid diagrams */
   .md :global(.mermaid-block) {
+    position: relative;
     margin: 1em 0;
     padding: 12px;
     border-radius: var(--radius-card);
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--fg) 4%, var(--bg));
-    overflow: auto;
   }
   .md :global(.mermaid-block pre) { border: 0; background: none; padding: 0; }
-  .md :global(.mermaid-svg) { display: flex; justify-content: center; }
-  .md :global(.mermaid-svg svg) { max-width: none; height: auto; }
+  .md :global(.mmd-toolbar) {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctl);
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-pop);
+    opacity: 0.72;
+    transition: opacity var(--ease);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .md :global(.mermaid-block:hover .mmd-toolbar) { opacity: 1; }
+  .md :global(.mmd-toolbar button), .mmd-lightbox-bar button {
+    border: 0;
+    border-radius: var(--radius-chip);
+    background: none;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 6px;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    transition: background var(--ease), color var(--ease);
+  }
+  .md :global(.mmd-toolbar button:hover), .mmd-lightbox-bar button:hover { background: var(--bg-hover); color: var(--fg); }
+  .md :global(.mmd-toolbar .mmd-pct), .mmd-lightbox-bar .mmd-pct { min-width: 42px; color: var(--fg); }
+  .md :global(.mmd-viewport) { overflow: auto; max-height: 75vh; cursor: grab; padding-top: 4px; }
+  .md :global(.mmd-viewport.panning), .mmd-lightbox-body:global(.panning) { cursor: grabbing; user-select: none; -webkit-user-select: none; }
   .md :global(.mermaid-err) { margin: 8px 0 0; font-size: 0.85em; color: var(--warning); }
+
+  /* Expanded Mermaid lightbox */
+  .mmd-lightbox {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .mmd-lightbox-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-raised);
+    flex-shrink: 0;
+  }
+  .mmd-spacer { flex: 1; }
+  .mmd-lightbox-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 24px;
+    cursor: grab;
+    user-select: text;
+    -webkit-user-select: text;
+  }
 
   /* Tables */
   .md :global(.table-wrap) { margin: 1em 0; overflow-x: auto; }

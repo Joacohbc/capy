@@ -618,4 +618,6 @@ export default {
   "Diagrama demasiado grande para renderizar": "Diagram too large to render",
   "No se pudo renderizar el diagrama Mermaid": "Could not render the Mermaid diagram",
   "Volver": "Back",
+  "Expandir diagrama": "Expand diagram",
+  "Tamaño real (100%)": "Actual size (100%)",
 };

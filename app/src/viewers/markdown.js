@@ -5,6 +5,8 @@ import { Marked } from "marked";
 
 export const MAX_MERMAID = 30;
 export const MAX_MERMAID_CHARS = 32_768;
+export const MIN_DIAGRAM_ZOOM = 0.25;
+export const MAX_DIAGRAM_ZOOM = 4;
 
 const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const SAFE_URL = /^(https?:|mailto:|#|\.{0,2}\/|[^:]*$)/i;
@@ -287,6 +289,29 @@ export function mermaidConfig(tokens, isLight) {
       fontFamily: font,
     },
   };
+}
+
+/** Parses an SVG viewBox string ("x y width height") into positive dimensions, or null. */
+export function parseViewBox(viewBox) {
+  if (!viewBox) return null;
+  const parts = String(viewBox).trim().split(/[\s,]+/).map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [, , width, height] = parts;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+export function clampDiagramZoom(scale) {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.min(MAX_DIAGRAM_ZOOM, Math.max(MIN_DIAGRAM_ZOOM, Math.round(scale * 100) / 100));
+}
+
+export function stepDiagramZoom(current, delta) {
+  return clampDiagramZoom(current * (delta > 0 ? 1.25 : 1 / 1.25));
+}
+
+export function fitDiagramZoom(naturalWidth, viewportWidth) {
+  if (!naturalWidth || !viewportWidth) return 1;
+  return clampDiagramZoom(Math.min(1, viewportWidth / naturalWidth));
 }
 
 /** Resolves a link or image path relative to the markdown file's folder. */
