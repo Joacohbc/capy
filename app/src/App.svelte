@@ -1524,6 +1524,7 @@
                 {themeTick}
                 {tokenColors}
                 {settings}
+                {gitStatus}
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
                 onViewState={(v) => patchPanelState(p.id, { view: v, goto: null })}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}

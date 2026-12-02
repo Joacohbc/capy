@@ -52,6 +52,8 @@ stateDiagram-v2
 - Mientras está modificado se respalda en `backups/` (hot exit); el respaldo se borra al guardar o descartar.
 - Límites: más de 2 MB sin resaltado; más de 20 MB solo lectura; más de 100 MB se rechaza y se ofrece `less` en una terminal.
 - Abrir un archivo reutiliza un editor sin cambios de la pestaña; si no hay, abre un split.
+- **Marcas de git en el margen:** la base es el contenido del archivo en el **index** (`git_diff` con `staged: false`, sin operación RPC nueva, así funciona igual por SSH). Se pide al abrir y cuando cambia el estado git de ese archivo en `gitStatus` (un refresco sin cambios no vuelve a pedirla; una respuesta vieja nunca pisa una nueva); la diferencia con el buffer se calcula en el WebView (`app/src/editor/decorations.js`, `Chunk` de `@codemirror/merge`) y se actualiza en cada edición. Archivos sin seguimiento, binarios, fuera del repo o de más de 2 MB no llevan marcas.
+- **Colores de corchetes e indentación:** solo sobre las líneas visibles. La profundidad de un corchete sale del árbol de Lezer (ignora strings y comentarios); se calcula una vez por rango visible (corchetes abiertos antes del rango) y se avanza hacia adelante, así el costo no crece con la posición en el archivo. Con lenguajes legacy o texto plano se escanea el texto hasta 100 000 caracteres. El ancho de un nivel de sangría se detecta del archivo (el salto más común entre líneas, 2–8 espacios) o es `editor.tabSize` con tabs. Desactivados por encima de 2 MB, igual que el resaltado.
 
 ## 3. Estado de un agente
 

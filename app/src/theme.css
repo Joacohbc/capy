@@ -74,6 +74,15 @@
   --term-ansi-13: #d670d6;
   --term-ansi-14: #29b8db;
   --term-ansi-15: #e5e5e5;
+
+  /* Editor gutter and bracket pairs (VS Code defaults); a theme overrides them (.docs/design.md). */
+  --gutter-added: #2ea043;
+  --gutter-modified: #0078d4;
+  --gutter-deleted: #f85149;
+  --bracket-1: #ffd700;
+  --bracket-2: #da70d6;
+  --bracket-3: #179fff;
+  --bracket-unmatched: #ff1212cc;
 }
 
 /* Light themes swap the neutral chrome; terminal and syntax colors still come from the theme. */
@@ -95,6 +104,10 @@
   --warning: #b7862a;
   --success: #3f9a4f;
   --shadow-pop: 0 8px 24px #0002;
+  --gutter-modified: #005fb8;
+  --bracket-1: #0431fa;
+  --bracket-2: #319331;
+  --bracket-3: #7b3814;
 }
 
 @media (prefers-reduced-motion: reduce) {

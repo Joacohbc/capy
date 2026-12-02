@@ -1,5 +1,18 @@
 // Process-wide editor services shared by every EditorPanel.
+import { Compartment } from "@codemirror/state";
 import { HIBERNATE_AFTER_MS, StateCache } from "@/editor/states.js";
+
+/**
+ * Compartments shared by every editor view. A parked state only accepts reconfigure effects
+ * from the compartment instances it was built with, so they must outlive each EditorPanel.
+ */
+export const compartments = {
+  language: new Compartment(),
+  theme: new Compartment(),
+  options: new Compartment(),
+  readOnly: new Compartment(),
+  vim: new Compartment(),
+};
 
 export const stateCache = new StateCache();
 

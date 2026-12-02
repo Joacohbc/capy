@@ -41,6 +41,8 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Versión esperada | `file_version`, `capy-core::fs` | `mtime + hash` del archivo al leerlo. Guardar solo escribe si no cambió; si cambió, el usuario elige sobrescribir, recargar o comparar. |
 | Hot exit | `backups` (`capy-core::backups`) | Respaldo de los buffers sin guardar en `~/.local/state/capy/backups/`, que vuelven marcados al reabrir. |
 | Hibernación | `HIBERNATE_AFTER_MS` (`app/src/editor/states.js`) | Un editor oculto más de 45 s **y sin cambios** libera su `EditorView`. Un editor con cambios nunca hiberna. |
+| Marcas de git en el margen | `gitChanges`, `setGitBase` (`app/src/editor/decorations.js`) | Barras del editor que comparan el buffer con el **index** de git: nuevas, modificadas o eliminadas. Ajuste `editor.gitGutter`. |
+| Colores de corchetes e indentación | `bracketColors`, `indentColors` (`app/src/editor/decorations.js`) | Color por nivel de anidamiento de `()[]{}` y fondo por nivel de sangría, solo en las líneas visibles. Ajustes `editor.bracketColors`, `editor.indentColors`. |
 | Índice del espacio | `FileIndex` (`capy-core::index`) | Rutas del espacio para `Ctrl+P` (respeta `.gitignore`, máximo 200 000). |
 
 ## Notas

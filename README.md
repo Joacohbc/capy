@@ -278,6 +278,9 @@ Acepta comentarios y se recarga al guardar:
   "editor.tabSize": 4,
   "editor.wordWrap": false,
   "editor.vim": false,
+  "editor.gitGutter": true,         // marcas de líneas nuevas/modificadas/eliminadas respecto del index
+  "editor.bracketColors": true,     // colorea (), [] y {} por nivel de anidamiento
+  "editor.indentColors": true,      // fondo de color por nivel de sangría
   "explorer.showHidden": true,      // también con el ojo del explorador
   "explorer.exclude": ["node_modules", "*.pyc", "target"],
   "pets.enabled": false,            // mascotas que pasean sobre los paneles
@@ -304,6 +307,8 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - **Hibernación:** un editor oculto más de 45 s y sin cambios libera su memoria; uno con cambios nunca.
 - Límites: más de 2 MB sin resaltado, más de 20 MB solo lectura, más de 100 MB se ofrece abrirlo con `less` en una terminal.
 - Modo vim opcional con `"editor.vim": true` en `settings.json`.
+- **Cambios de git en el margen:** en el margen del editor, junto al texto, una barra verde marca las líneas nuevas, una azul las modificadas y un triángulo rojo dónde se eliminaron líneas, comparando el buffer (aunque no esté guardado) con el index de git, como en VS Code. Al hacer stage desaparecen. No aparecen en archivos sin seguimiento ni fuera del repo. Se apagan con `"editor.gitGutter": false`.
+- **Colores de corchetes e indentación:** `()`, `[]` y `{}` toman un color por nivel de anidamiento (los de dentro de strings y comentarios no cuentan) y cada nivel de sangría lleva un fondo suave de esos mismos colores; el ancho de un nivel se detecta del archivo (2, 4… espacios o tabs). Se apagan con `"editor.bracketColors": false` y `"editor.indentColors": false`. Los colores salen del tema de VS Code (`editorBracketHighlight.foreground1..3`, `editorGutter.*Background`).
 - `Ctrl+P` también funciona con el foco en una terminal, como en VS Code; si lo prefieres en la shell, agrega `"ctrl+p": "-"` a `keys.json`.
 
 ## Búsqueda

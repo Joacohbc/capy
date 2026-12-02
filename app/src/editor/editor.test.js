@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { tags as t } from "@lezer/highlight";
 import { highlightSpecs, lookup, scopeTable } from "@/editor/highlight.js";
 import { HIBERNATE_AFTER_MS, StateCache } from "@/editor/states.js";
+import { EditorState } from "@codemirror/state";
+import { compartments } from "@/editor/session.js";
 
 describe("highlight from tokenColors", () => {
   const tokenColors = [
@@ -49,5 +51,14 @@ describe("StateCache hibernation", () => {
     cache.retain(new Set(["b"]));
     expect(cache.peek("a")).toBeNull();
     expect(cache.peek("b")).not.toBeNull();
+  });
+});
+
+describe("parked editor states", () => {
+  it("accept reconfiguration after the panel that built them is gone", async () => {
+    const parked = EditorState.create({ doc: "x", extensions: compartments.options.of(EditorState.tabSize.of(4)) });
+    const { compartments: again } = await import("@/editor/session.js");
+    const restored = parked.update({ effects: again.options.reconfigure(EditorState.tabSize.of(2)) }).state;
+    expect(restored.tabSize).toBe(2);
   });
 });

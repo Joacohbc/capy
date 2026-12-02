@@ -32,6 +32,14 @@ describe("settings", () => {
     expect(parseSettings('{"terminal.restoreScrollback": false}')["terminal.restoreScrollback"]).toBe(false);
   });
 
+  it("turns editor decorations on by default and lets each one be turned off", () => {
+    for (const key of ["editor.gitGutter", "editor.bracketColors", "editor.indentColors"]) {
+      expect(DEFAULT_SETTINGS[key]).toBe(true);
+      expect(parseSettings(`{"${key}": false}`)[key]).toBe(false);
+      expect(parseSettings(`{"${key}": "off"}`)[key]).toBe(true);
+    }
+  });
+
   it("keeps comment markers inside strings", () => {
     expect(JSON.parse(stripComments('{"a": "x // y /* z */"}')).a).toBe("x // y /* z */");
     expect(parseSettings('{"ui.appIcon": "peek"}')["ui.appIcon"]).toBeNull();

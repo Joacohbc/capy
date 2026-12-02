@@ -49,6 +49,14 @@ Detrás de la fuente elegida siempre van las Nerd Font de respaldo (`NERD_FALLBA
 
 Los nombres viejos (`--bg`, `--bg-panel`, `--border`…) son alias de estos tokens; el código nuevo usa los nombres de la tabla.
 
+Tokens de código que el tema de VS Code puede reemplazar (valores por defecto de VS Code; el modo claro cambia los de corchete y `--gutter-modified`):
+
+| Token | Clave de VS Code | Uso |
+| --- | --- | --- |
+| `--gutter-added` / `--gutter-modified` / `--gutter-deleted` | `editorGutter.addedBackground` / `modifiedBackground` / `deletedBackground` | Marcas de git en el margen del editor |
+| `--bracket-1..3` | `editorBracketHighlight.foreground1..3` | Corchetes por nivel; mezclados al 5–6 % son el fondo de cada nivel de sangría |
+| `--bracket-unmatched` | `editorBracketHighlight.unexpectedBracket.foreground` | Corchete de cierre sin pareja |
+
 ## 4. Componentes
 
 - **Pestañas:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`); las inactivas son solo texto `--fg-muted`. Llevan el ícono del programa o agente y cierran con × al hacer hover.

@@ -3,13 +3,14 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { basicSetup } from "codemirror";
-  import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
+  import { EditorSelection, EditorState } from "@codemirror/state";
   import { EditorView, keymap } from "@codemirror/view";
   import { indentWithTab } from "@codemirror/commands";
   import { gotoLine } from "@codemirror/search";
   import { indentUnit } from "@codemirror/language";
   import { cmTheme, languageFor } from "@/editor/cm.js";
-  import { fileName, parkState, stateCache } from "@/editor/session.js";
+  import { bracketColors, gitChanges, indentColors, sameGitBase, setGitBase } from "@/editor/decorations.js";
+  import { compartments, fileName, parkState, stateCache } from "@/editor/session.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import { t } from "@/lib/i18n.js";
 
@@ -27,6 +28,7 @@
     themeTick = 0,
     tokenColors = [],
     settings,
+    gitStatus = null,
     relativePath = path,
     onDirty = () => {},
     onViewState = () => {},
@@ -57,11 +59,7 @@
   let viewTimer = null;
   let dirtyTimer = null;
 
-  const languageConf = new Compartment();
-  const themeConf = new Compartment();
-  const optionsConf = new Compartment();
-  const readOnlyConf = new Compartment();
-  const vimConf = new Compartment();
+  const { language: languageConf, theme: themeConf, options: optionsConf, readOnly: readOnlyConf, vim: vimConf } = compartments;
 
   const isFocused = $derived(focused);
   const focusRequest = $derived(focusTick);
@@ -83,8 +81,48 @@
       EditorState.tabSize.of(tabSize),
       indentUnit.of(" ".repeat(tabSize)),
       (wrap ?? settings["editor.wordWrap"]) ? EditorView.lineWrapping : [],
+      gitChanges(meta.highlight && settings["editor.gitGutter"]),
+      meta.highlight && settings["editor.bracketColors"] ? bracketColors() : [],
+      meta.highlight && settings["editor.indentColors"] ? indentColors() : [],
     ];
   }
+
+  let gitSeq = 0;
+  let gitKey = null;
+
+  /** Path relative to the repo root, or null when the file is outside it or the gutter is off. */
+  function gitRelative() {
+    const root = gitStatus?.root;
+    if (!settings["editor.gitGutter"] || !meta.highlight || !root || !path.startsWith(`${root}/`)) return null;
+    return path.slice(root.length + 1);
+  }
+
+  /** Index contents of this file, or null when it is untracked, binary, outside the repo or the gutter is off. */
+  async function fetchGitBase(rel) {
+    if (rel == null) return null;
+    const diff = await invoke("git_diff", { root: gitStatus.root, path: rel, orig: null, staged: false, host: remoteHost }).catch(() => null);
+    if (!diff || diff.binary || (!diff.original && !diff.hunks.length)) return null;
+    return diff.original;
+  }
+
+  /** Reloads the index base, skipping refreshes where this file's git state did not change. */
+  async function refreshGitBase() {
+    const rel = gitRelative();
+    const entry = rel == null ? null : gitStatus.entries.find((e) => e.path === rel);
+    const key = rel == null ? null : `${gitStatus.root}|${remoteHost}|${gitStatus.branch}|${entry ? `${entry.x}${entry.y}` : "clean"}`;
+    if (key !== null && key === gitKey) return;
+    gitKey = key;
+    const seq = ++gitSeq;
+    const base = await fetchGitBase(rel);
+    if (seq !== gitSeq || !view || sameGitBase(view.state, base)) return;
+    view.dispatch({ effects: setGitBase.of(base) });
+  }
+
+  $effect(() => {
+    void gitStatus;
+    void settings["editor.gitGutter"];
+    if (status === "ready") untrack(refreshGitBase);
+  });
 
   const wrapRequest = $derived(wrap);
   $effect(() => {
@@ -298,6 +336,13 @@
   $effect(() => {
     void focusRequest;
     if (isFocused && view && !view.hasFocus) view.focus();
+  });
+
+  let appliedSettings = untrack(() => settings);
+  $effect(() => {
+    if (settings === appliedSettings) return;
+    appliedSettings = settings;
+    untrack(() => view?.dispatch({ effects: optionsConf.reconfigure(options()) }));
   });
 
   let appliedTheme = untrack(() => themeTick);
