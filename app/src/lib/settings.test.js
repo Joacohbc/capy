@@ -20,6 +20,9 @@ describe("settings", () => {
     expect(DEFAULT_SETTINGS["pets.enabled"]).toBe(false);
     expect(parseSettings('{"pets.enabled": "yes"}')["pets.enabled"]).toBe(false);
     expect(parseSettings('{"pets.enabled": true}')["pets.enabled"]).toBe(true);
+    expect(DEFAULT_SETTINGS["terminal.restoreScrollback"]).toBe(true);
+    expect(parseSettings('{"terminal.restoreScrollback": "no"}')["terminal.restoreScrollback"]).toBe(true);
+    expect(parseSettings('{"terminal.restoreScrollback": false}')["terminal.restoreScrollback"]).toBe(false);
   });
 
   it("keeps comment markers inside strings", () => {

@@ -8,6 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use capy_proto::{AgentSpec, DaemonMsg, SessionId, SessionInfo, SpawnSpec};
 
 use crate::agents::{self, Tracker};
+use crate::recovery::{self, SavedTerminalSession};
 use capy_term::{SelectionKind, Size, TermEvent, Terminal};
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
@@ -19,6 +20,15 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[derive(Default)]
+struct AgentRecovery {
+    agent: Option<String>,
+    started_unix: u64,
+    conversation_id: Option<String>,
+    /// True when `conversation_id` came directly from the agent's PTY output (highest priority).
+    from_output: bool,
+}
+
 pub struct Session {
     pub id: SessionId,
     pid: Option<u32>,
@@ -28,9 +38,11 @@ pub struct Session {
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     dirty: AtomicBool,
+    scrollback_dirty: AtomicBool,
     notified: AtomicBool,
     subscribers: Mutex<HashSet<ClientId>>,
     tracker: Mutex<Tracker>,
+    recovery: Mutex<AgentRecovery>,
 }
 
 impl Session {
@@ -58,7 +70,12 @@ impl Session {
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "capy");
         cmd.env("CAPY_SESSION_ID", id.to_string());
+        let mut restore_from: Option<SessionId> = None;
         for (k, v) in &spec.env {
+            if k == recovery::RESTORE_ENV_KEY {
+                restore_from = v.parse::<u64>().ok();
+                continue;
+            }
             cmd.env(k, v);
         }
         let cwd = spec.cwd.clone().filter(|p| p.is_dir()).or_else(|| std::env::var_os("HOME").map(Into::into));
@@ -85,18 +102,28 @@ impl Session {
             agent: None,
             agent_state: Default::default(),
         };
+        let mut term = Terminal::new(Size { cols: size.cols, rows: size.rows }, scrollback);
+        if let Some(old_id) = restore_from {
+            if let Some(saved) = hub.recovery.take_scrollback(old_id) {
+                term.feed(&saved);
+                term.feed(recovery::RESTORE_BANNER);
+                let _ = term.take_events();
+            }
+        }
         let session = Arc::new(Session {
             id,
             pid,
             info: Mutex::new(info),
-            term: Mutex::new(Terminal::new(Size { cols: size.cols, rows: size.rows }, scrollback)),
+            term: Mutex::new(term),
             writer: Mutex::new(writer),
             master: Mutex::new(pty.master),
             killer: Mutex::new(child.clone_killer()),
             dirty: AtomicBool::new(true),
+            scrollback_dirty: AtomicBool::new(false),
             notified: AtomicBool::new(false),
             subscribers: Mutex::new(HashSet::new()),
             tracker: Mutex::new(Tracker::default()),
+            recovery: Mutex::new(AgentRecovery::default()),
         });
 
         let worker = session.clone();
@@ -120,12 +147,16 @@ impl Session {
                 term.take_events()
             };
             self.dirty.store(true, Ordering::Release);
+            self.scrollback_dirty.store(true, Ordering::Release);
             {
                 let mut tracker = lock(&self.tracker);
                 tracker.on_output(Instant::now());
                 if agents::has_notification(&buf[..n]) {
                     tracker.on_signal();
                 }
+            }
+            if hub.is_shutting_down() {
+                self.scan_output_for_resume(&buf[..n]);
             }
             self.handle_events(events, &hub);
             self.notify(&hub);
@@ -144,6 +175,10 @@ impl Session {
         self.dirty.store(true, Ordering::Release);
         if lock(&self.tracker).on_exit() {
             self.publish_agent(&hub);
+        }
+        if !hub.is_shutting_down() {
+            *lock(&self.recovery) = AgentRecovery::default();
+            hub.recovery.remove_session(self.id);
         }
         hub.send_to(&self.subscribers(), DaemonMsg::Exited { id: self.id, code });
     }
@@ -184,6 +219,95 @@ impl Session {
         let changed = lock(&self.tracker).tick(Instant::now(), spec.map(|s| s.name.as_str()), prompt_visible);
         if changed {
             self.publish_agent(hub);
+        }
+        if let (Some(s), Some(pgid)) = (spec, pgid) {
+            let need_detect = {
+                let mut rec = lock(&self.recovery);
+                if rec.agent.as_deref() != Some(s.name.as_str()) {
+                    *rec = AgentRecovery {
+                        agent: Some(s.name.clone()),
+                        started_unix: recovery::now_unix(),
+                        conversation_id: None,
+                        from_output: false,
+                    };
+                }
+                !rec.from_output && rec.conversation_id.is_none()
+            };
+            if need_detect {
+                let started = lock(&self.recovery).started_unix;
+                let cwd = self.cwd();
+                if let Some(id) = recovery::detect_live_conversation_id(&s.name, pgid, cwd.as_deref(), started) {
+                    let mut rec = lock(&self.recovery);
+                    if rec.agent.as_deref() == Some(s.name.as_str()) && !rec.from_output {
+                        rec.conversation_id = Some(id);
+                    }
+                }
+            }
+        } else if !hub.is_shutting_down() {
+            let had_agent = lock(&self.recovery).agent.is_some();
+            if had_agent {
+                *lock(&self.recovery) = AgentRecovery::default();
+                hub.recovery.remove_session(self.id);
+            }
+        }
+    }
+
+    fn scan_output_for_resume(&self, bytes: &[u8]) {
+        // Fast pre-check so bulk terminal output stays zero-allocation unless a resume hint appears.
+        let has_hint = bytes.windows(6).any(|w| {
+            matches!(w, b"resume" | b"conver" | b"sessio" | b"openco" | b"claude" | b"codex ")
+        }) || bytes.windows(4).any(|w| w == b"agy ");
+        if !has_hint {
+            return;
+        }
+        let cleaned = recovery::strip_ansi(bytes);
+        if let Some((agent, id)) = recovery::extract_resume_from_output(&cleaned) {
+            let mut rec = lock(&self.recovery);
+            if rec.agent.as_deref().is_some_and(|cur| cur != agent) {
+                return;
+            }
+            rec.agent = Some(agent);
+            rec.conversation_id = Some(id);
+            rec.from_output = true;
+        }
+    }
+
+    pub fn serialize_scrollback_if_dirty(&self) -> Option<Vec<u8>> {
+        if !self.scrollback_dirty.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        Some(self.serialize_scrollback())
+    }
+
+    pub fn has_active_agent(&self) -> bool {
+        lock(&self.info).alive && lock(&self.recovery).agent.is_some()
+    }
+
+    pub fn has_output_conversation_id(&self) -> bool {
+        lock(&self.recovery).from_output
+    }
+
+    pub fn recovery_snapshot(&self) -> Option<SavedTerminalSession> {
+        let rec = lock(&self.recovery);
+        let agent = rec.agent.clone();
+        let conversation_id = rec.conversation_id.clone();
+        drop(rec);
+        Some(SavedTerminalSession {
+            session_id: self.id,
+            cwd: self.cwd(),
+            agent,
+            conversation_id,
+            saved_unix: recovery::now_unix(),
+        })
+    }
+
+    pub fn serialize_scrollback(&self) -> Vec<u8> {
+        lock(&self.term).serialize_ansi(recovery::MAX_RESTORE_LINES, recovery::MAX_RESTORE_BYTES)
+    }
+
+    pub fn send_ctrl_c(&self) {
+        if lock(&self.info).alive {
+            let _ = lock(&self.writer).write_all(b"\x03");
         }
     }
 

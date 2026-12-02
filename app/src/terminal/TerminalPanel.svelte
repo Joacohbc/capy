@@ -13,6 +13,7 @@
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
   import { terminalPalette } from "@/lib/theme.js";
   import { benchConfig, mark, percentile } from "@/lib/bench.js";
+  import { resumeArgv, shortConversationId } from "@/agents/recovery.js";
   import { t } from "@/lib/i18n.js";
 
   const MIN_PULL_INTERVAL_MS = 8;
@@ -31,6 +32,7 @@
     zoom = 1,
     passthrough = false,
     agent = null,
+    restoreScrollback = true,
     onSession = () => {},
     onTitle = () => {},
     onClosed = () => {},
@@ -43,6 +45,7 @@
   let status = $state("connecting");
   let exitCode = $state(null);
   let scrollOffset = $state(0);
+  let savedRecovery = $state(null);
   let pendingPaste = $state(null);
   let errorText = $state("");
 
@@ -120,8 +123,28 @@
     return renderer.gridFor(width, height);
   }
 
+  async function spawnFresh({ spawnCwd = cwd, spawnArgv = null, restoreFrom = null } = {}) {
+    const { cols, rows } = gridSize();
+    try {
+      const effectiveArgv = spawnArgv ?? (run && !keepOpen ? ["bash", "-lc", run] : argv);
+      const info = await invoke("term_spawn", { cwd: spawnCwd, argv: effectiveArgv, restoreFrom, cols, rows, events: eventChannel() });
+      id = info.id;
+      status = "running";
+      savedRecovery = null;
+      if (!spawnArgv && run && keepOpen) send(run + "\r");
+      onSession(info);
+      pull();
+      return true;
+    } catch (e) {
+      status = "error";
+      errorText = String(e);
+      return false;
+    }
+  }
+
   async function connect() {
     const { cols, rows } = gridSize();
+    let restoreFrom = null;
     if (sessionId !== null) {
       try {
         const info = await invoke("term_attach", { id: sessionId, events: eventChannel() });
@@ -134,21 +157,37 @@
         forceFull = true;
         return pull();
       } catch {
-        // The session no longer exists in the daemon: start a fresh one in the same folder.
+        const saved = await invoke("term_saved_session", { id: sessionId }).catch(() => null);
+        if (saved?.agent && resumeArgv(saved.agent, saved.conversation_id)) {
+          savedRecovery = saved;
+          status = "gone";
+          return;
+        }
+        if (saved?.has_scrollback && restoreScrollback) {
+          restoreFrom = saved.session_id;
+        }
       }
     }
-    try {
-      const spawnArgv = run && !keepOpen ? ["bash", "-lc", run] : argv;
-      const info = await invoke("term_spawn", { cwd, argv: spawnArgv, cols, rows, events: eventChannel() });
-      id = info.id;
-      status = "running";
-      if (run && keepOpen) send(run + "\r");
-      onSession(info);
-      pull();
-    } catch (e) {
-      status = "error";
-      errorText = String(e);
+    const ok = await spawnFresh({ restoreFrom });
+    if (ok && restoreFrom !== null) invoke("term_clear_saved_session", { id: restoreFrom }).catch(() => {});
+  }
+
+  async function recoverSession(resumeAgent) {
+    const saved = savedRecovery;
+    if (!saved) return restart();
+    onFocusRequest();
+    savedRecovery = null;
+    status = "connecting";
+    const spawnArgv = resumeAgent ? resumeArgv(saved.agent, saved.conversation_id) : null;
+    const restoreFrom = restoreScrollback && saved.has_scrollback ? saved.session_id : null;
+    const ok = await spawnFresh({ spawnCwd: saved.cwd ?? cwd, spawnArgv, restoreFrom });
+    if (ok) {
+      invoke("term_clear_saved_session", { id: saved.session_id }).catch(() => {});
+    } else {
+      savedRecovery = saved;
+      status = "gone";
     }
+    input?.focus();
   }
 
   function handleResize() {
@@ -191,7 +230,7 @@
 
   function onKeyDown(e) {
     if (status === "exited" || status === "gone") {
-      if (e.key === "Enter") { e.preventDefault(); restart(); }
+      if (e.key === "Enter") { e.preventDefault(); if (savedRecovery) recoverSession(true); else restart(); }
       if (e.key === "Escape") { e.preventDefault(); close(); }
       return;
     }
@@ -436,6 +475,18 @@
     <div class="banner">{t("Proceso terminado")}{exitCode !== null ? ` ${t("(código {code})", { code: exitCode })}` : ""} · <kbd>Enter</kbd> {t("reiniciar")} · <kbd>Esc</kbd> {t("cerrar")}</div>
   {:else if status === "disconnected"}
     <div class="banner warn">{t("Reconectando con capyd…")}</div>
+  {:else if status === "gone" && savedRecovery}
+    {@const short = shortConversationId(savedRecovery.conversation_id)}
+    <div class="banner recovery" onmousedown={(e) => e.stopPropagation()}>
+      <span>
+        {t("Sesión de {agent} guardada", { agent: savedRecovery.agent })}
+        {#if short}<span class="rec-id">({short})</span>{/if}
+      </span>
+      <span class="rec-actions">
+        <button class="rec-primary" onclick={() => recoverSession(true)}>{t("Retomar {agent}", { agent: savedRecovery.agent })} <kbd>Enter</kbd></button>
+        <button class="rec-secondary" onclick={() => recoverSession(false)}>{t("Nueva shell")}</button>
+      </span>
+    </div>
   {:else if status === "gone"}
     <div class="banner warn">{t("La sesión ya no existe")} · <kbd>Enter</kbd> {t("nueva terminal")}</div>
   {:else if status === "error"}
@@ -468,6 +519,15 @@
   .badge { position: absolute; right: 8px; top: 6px; font-size: 10px; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 3px; background: var(--warning); color: #000; pointer-events: none; }
   .pill { position: absolute; right: 12px; bottom: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
   .banner { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: var(--bg-elevated); border-top: 1px solid var(--border); color: var(--fg-muted); }
+  .banner.recovery { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); flex-wrap: wrap; color: var(--fg); }
+  .rec-id { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--fg-muted); margin-left: 4px; }
+  .rec-actions { display: flex; align-items: center; gap: var(--gap); }
+  .rec-primary, .rec-secondary { height: 22px; padding: 0 8px; border-radius: var(--radius-ctl); border: 1px solid var(--line); font: inherit; font-size: 11px; cursor: pointer; transition: background var(--ease), color var(--ease), filter var(--ease); }
+  .rec-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .rec-primary:hover { filter: brightness(1.1); }
+  .rec-primary:focus-visible, .rec-secondary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .rec-secondary { background: var(--bg-raised); color: var(--fg-muted); }
+  .rec-secondary:hover { background: var(--bg-hover); color: var(--fg); }
   .banner.warn { color: var(--warning); }
   kbd { font-family: var(--font-mono); font-size: 11px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
   .confirm { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); width: min(420px, 90%); background: var(--bg-elevated); border: 1px solid var(--danger); border-radius: 6px; padding: 12px 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); cursor: default; }

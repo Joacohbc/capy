@@ -123,3 +123,33 @@ fn device_status_report_produces_reply_and_title_event() {
     assert!(events.contains(&TermEvent::Bell));
     assert!(t.take_events().is_empty());
 }
+
+#[test]
+fn serialize_ansi_round_trips_colors_scrollback_and_respects_caps() {
+    let mut t = term(20, 3);
+    for i in 0..6 {
+        t.feed(format!("\x1b[1;31mline{i}\x1b[0m\r\n").as_bytes());
+    }
+    let bytes = t.serialize_ansi(100, 64 * 1024);
+    let mut restored = term(20, 3);
+    restored.feed(&bytes);
+    let f = frame(&mut restored, true);
+    assert!(f.line_text(0).unwrap().contains("line3") || restored.screen_text().contains("line5"));
+    let red_run = f.lines.iter().flat_map(|(_, runs)| runs).find(|r| r.text.contains("line5")).unwrap();
+    assert_eq!(red_run.fg, ansi(1));
+    assert!(red_run.style & STYLE_BOLD != 0);
+
+    // Line cap keeps only the most recent lines.
+    let capped_lines = String::from_utf8(t.serialize_ansi(2, 64 * 1024)).unwrap();
+    assert!(capped_lines.contains("line5"));
+    assert!(!capped_lines.contains("line0"));
+
+    // Byte cap keeps tail cleanly without panicking or producing invalid UTF-8.
+    let capped_bytes = t.serialize_ansi(100, 40);
+    assert!(capped_bytes.len() <= 40);
+    assert!(std::str::from_utf8(&capped_bytes).is_ok());
+
+    // Alt-screen returns empty so fullscreen TUIs are not dumped.
+    t.feed(b"\x1b[?1049hfullscreen");
+    assert!(t.serialize_ansi(100, 64 * 1024).is_empty());
+}

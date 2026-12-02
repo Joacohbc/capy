@@ -25,6 +25,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Versión de protocolo | `PROTOCOL_VERSION` | Número que la UI y el daemon comparan en el saludo. Si difiere, la UI no habla con ese daemon. |
 | Agente | `AgentSpec` | CLI de IA reconocido en el proceso en primer plano de una terminal (`claude`, `codex`, `agy`, `gemini`, `opencode`, `aider`, más los de `agents.json`). |
 | Estado del agente | `AgentState` | `Idle`, `Working`, `Waiting`, `Done`. Ver la máquina de estados en [domain-model.md §3](domain-model.md#3-estado-de-un-agente). |
+| Recuperación de terminales | `SavedTerminalSession`, `RecoveryStore`, `TerminalRecoveryStore` | Metadatos de agentes activos (`sessions.json`) y salida ANSI (`<id>.ansi`) guardados en `$XDG_STATE_HOME/capy/terminals/` para retomar sesiones tras un reinicio. Ver [daemon.md §1](daemon.md#1-ciclo-de-vida). |
 | Passthrough | `Ctrl+Alt+Shift+K` | Modo en que todas las teclas van a la terminal (vim o tmux anidados). |
 
 ## Editor y archivos

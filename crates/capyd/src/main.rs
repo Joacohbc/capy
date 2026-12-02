@@ -1,6 +1,7 @@
 //! `capyd`: owns PTYs and terminal state so terminals outlive the capy UI.
 
 mod agents;
+mod recovery;
 mod server;
 mod session;
 
@@ -9,6 +10,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use server::Hub;
@@ -16,8 +18,27 @@ use server::Hub;
 const DEFAULT_SCROLLBACK: usize = 10_000;
 const DEFAULT_IDLE_EXIT_SECS: u64 = 60;
 
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_shutdown_signal(_sig: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+fn install_signal_handlers() {
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_shutdown_signal as *const () as usize;
+        libc::sigemptyset(&mut sa.sa_mask);
+        sa.sa_flags = libc::SA_RESTART;
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
+}
+
 struct Args {
     socket: PathBuf,
+    state_dir: PathBuf,
     scrollback: usize,
     idle_exit: Duration,
 }
@@ -25,6 +46,7 @@ struct Args {
 fn parse_args() -> Args {
     let mut args = Args {
         socket: capy_proto::default_socket_path(),
+        state_dir: recovery::default_recovery_dir(),
         scrollback: DEFAULT_SCROLLBACK,
         idle_exit: Duration::from_secs(DEFAULT_IDLE_EXIT_SECS),
     };
@@ -38,6 +60,7 @@ fn parse_args() -> Args {
         let value = it.next().unwrap_or_default();
         match flag.as_str() {
             "--socket" => args.socket = value.into(),
+            "--state-dir" => args.state_dir = value.into(),
             "--scrollback" => args.scrollback = value.parse().unwrap_or(DEFAULT_SCROLLBACK),
             "--idle-exit-secs" => args.idle_exit = Duration::from_secs(value.parse().unwrap_or(DEFAULT_IDLE_EXIT_SECS)),
             other => eprintln!("capyd: ignoring unknown flag {other}"),
@@ -76,16 +99,27 @@ fn main() {
     let _ = fs::write(dir.join("capyd.pid"), std::process::id().to_string());
     eprintln!("capyd {} listening on {}", env!("CARGO_PKG_VERSION"), args.socket.display());
 
-    let hub = Hub::new(args.scrollback);
+    install_signal_handlers();
+    let hub = Hub::new(args.scrollback, args.state_dir);
     std::thread::spawn({
         let hub = hub.clone();
         let socket = args.socket.clone();
-        move || loop {
-            std::thread::sleep(Duration::from_secs(1));
-            if hub.is_idle_for(args.idle_exit) {
-                eprintln!("capyd: idle, exiting");
-                let _ = fs::remove_file(&socket);
-                std::process::exit(0);
+        move || {
+            let mut ticks = 0u32;
+            loop {
+                std::thread::sleep(Duration::from_millis(50));
+                if SHUTDOWN_REQUESTED.load(Ordering::Acquire) {
+                    eprintln!("capyd: shutdown signal received, saving sessions");
+                    hub.shutdown();
+                    let _ = fs::remove_file(&socket);
+                    std::process::exit(0);
+                }
+                ticks = ticks.wrapping_add(1);
+                if ticks % 20 == 0 && hub.is_idle_for(args.idle_exit) {
+                    eprintln!("capyd: idle, exiting");
+                    let _ = fs::remove_file(&socket);
+                    std::process::exit(0);
+                }
             }
         }
     });

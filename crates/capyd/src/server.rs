@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use capy_proto::{is_decode_error, read_msg, write_msg, AgentSpec, ClientMsg, Dae
 use capy_term::SelectionKind;
 
 use crate::agents;
+use crate::recovery::{RecoveryStore, SavedTerminalSession};
 use crate::session::{lock, Session};
 
 pub type ClientId = u64;
@@ -40,10 +42,13 @@ pub struct Hub {
     scrollback: usize,
     last_activity: Mutex<Instant>,
     agents: Mutex<Vec<AgentSpec>>,
+    pub recovery: RecoveryStore,
+    shutting_down: AtomicBool,
+    scrollback_ticks: AtomicU64,
 }
 
 impl Hub {
-    pub fn new(scrollback: usize) -> Arc<Self> {
+    pub fn new(scrollback: usize, recovery_dir: PathBuf) -> Arc<Self> {
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -56,7 +61,14 @@ impl Hub {
             scrollback,
             last_activity: Mutex::new(Instant::now()),
             agents: Mutex::new(agents::default_agents()),
+            recovery: RecoveryStore::new(recovery_dir),
+            shutting_down: AtomicBool::new(false),
+            scrollback_ticks: AtomicU64::new(0),
         })
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
     }
 
     pub fn send_to(&self, clients: &[ClientId], msg: DaemonMsg) {
@@ -77,11 +89,88 @@ impl Hub {
 
     /// Runs agent detection over the live sessions; called once per `agents::TICK`.
     pub fn tick_agents(&self) {
+        if self.is_shutting_down() {
+            return;
+        }
         let specs = lock(&self.agents).clone();
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
-        for session in sessions {
+        for session in &sessions {
             session.agent_tick(&specs, self);
         }
+        let active_agents: Vec<SavedTerminalSession> = sessions
+            .iter()
+            .filter(|s| s.has_active_agent())
+            .filter_map(|s| s.recovery_snapshot())
+            .collect();
+        self.recovery.upsert_many(&active_agents);
+
+        // Snapshot scrollback every 30s only for sessions that produced output since the last save.
+        let tick = self.scrollback_ticks.fetch_add(1, Ordering::Relaxed) + 1;
+        if tick % 30 == 0 {
+            for session in &sessions {
+                if session.info().alive {
+                    if let Some(bytes) = session.serialize_scrollback_if_dirty() {
+                        self.recovery.write_scrollback(session.id, &bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Graceful OS-shutdown handler: freezes cleanup, writes a baseline snapshot, sends Ctrl+C
+    /// to active agents so they print their official resume command, saves the final snapshot,
+    /// and terminates remaining children.
+    pub fn shutdown(&self) {
+        if self.shutting_down.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.snapshot_all();
+        let agent_sessions: Vec<Arc<Session>> = lock(&self.sessions)
+            .values()
+            .filter(|s| s.has_active_agent())
+            .cloned()
+            .collect();
+        if !agent_sessions.is_empty() {
+            for s in &agent_sessions {
+                s.send_ctrl_c();
+            }
+            std::thread::sleep(Duration::from_millis(250));
+            for s in &agent_sessions {
+                if s.info().alive && !s.has_output_conversation_id() {
+                    s.send_ctrl_c();
+                }
+            }
+            let deadline = Instant::now() + Duration::from_millis(1_200);
+            while Instant::now() < deadline {
+                let done = agent_sessions
+                    .iter()
+                    .all(|s| !s.info().alive || s.has_output_conversation_id());
+                if done {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            self.snapshot_all();
+        }
+        let remaining: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        for s in remaining {
+            s.kill();
+        }
+    }
+
+    fn snapshot_all(&self) {
+        let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        let mut meta = Vec::new();
+        for s in &sessions {
+            let bytes = s.serialize_scrollback();
+            self.recovery.write_scrollback(s.id, &bytes);
+            if let Some(snap) = s.recovery_snapshot() {
+                if snap.agent.is_some() || !bytes.is_empty() {
+                    meta.push(snap);
+                }
+            }
+        }
+        self.recovery.upsert_many(&meta);
     }
 
     pub fn is_idle_for(&self, duration: Duration) -> bool {
@@ -212,6 +301,9 @@ impl Hub {
             ClientMsg::Kill { id } => {
                 if let Some(session) = lock(&self.sessions).remove(&id) {
                     session.kill();
+                    if !self.is_shutting_down() {
+                        self.recovery.remove_session(id);
+                    }
                 }
             }
         }

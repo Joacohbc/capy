@@ -8,6 +8,7 @@ pub mod files;
 pub mod git;
 pub mod fs;
 pub mod index;
+pub mod recovery;
 pub mod state;
 pub mod search;
 pub mod sysinfo;

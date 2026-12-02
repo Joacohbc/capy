@@ -95,6 +95,11 @@ El binario queda en `target/release/capy` y corre en el host si tiene `libwebkit
 
 `capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.
 
+Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, `aider`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
+- Los paneles que tenían un agente ofrecen **Retomar `<agente>`** (o **Nueva shell**).
+- Las consolas restauran su salida anterior antes del prompt (desactivable con `"terminal.restoreScrollback": false`).
+- Todo el caché se puede limpiar desde la paleta (**Terminal: limpiar historial guardado**) o borrando `~/.local/state/capy/terminals/`.
+
 | Atajo en la terminal | Acción |
 | --- | --- |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copiar selección / pegar (pegado seguro con *bracketed paste*) |
@@ -232,6 +237,7 @@ Acepta comentarios y se recarga al guardar:
   "terminal.fontSize": 14,
   "terminal.fontFamily": "JetBrains Mono",
   "terminal.lineHeight": 1.25,
+  "terminal.restoreScrollback": true, // restaura salida ANSI guardada tras reiniciar
   "editor.fontSize": 14,
   "editor.tabSize": 4,
   "editor.wordWrap": false,

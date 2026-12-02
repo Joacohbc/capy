@@ -4,10 +4,10 @@
 
 ## 1. Ciclo de vida
 
-- **Arranque:** la UI (`app/src-tauri/src/daemon.rs`) lo lanza con `setsid` si el socket no responde. Flags: `--socket <ruta>`, `--scrollback <líneas>` (10 000 por defecto), `--idle-exit-secs <s>` (60 por defecto) y `--protocol-version` (imprime `PROTOCOL_VERSION` y sale; lo usa el actualizador).
+- **Arranque:** la UI (`app/src-tauri/src/daemon.rs`) lo lanza con `setsid` si el socket no responde. Flags: `--socket <ruta>`, `--state-dir <ruta>` (`$XDG_STATE_HOME/capy/terminals` por defecto), `--scrollback <líneas>` (10 000 por defecto), `--idle-exit-secs <s>` (60 por defecto) y `--protocol-version` (imprime `PROTOCOL_VERSION` y sale; lo usa el actualizador).
 - **Exclusión:** `flock` sobre `capyd.lock`. Si otro daemon tiene el lock o el socket ya responde, el nuevo sale sin hacer nada.
 - **Socket:** carpeta `0700`, socket `0600`, y cada conexión se verifica con `SO_PEERCRED` (mismo uid). Ver [security.md §1](security.md#1-socket-del-daemon).
-- **Apagado:** sale solo tras 60 s sin sesiones ni clientes (`Hub::is_idle_for`).
+- **Apagado y recuperación:** sale solo tras 60 s sin sesiones ni clientes (`Hub::is_idle_for`). Al recibir `SIGTERM`, `SIGINT` o `SIGHUP` (apagado o cierre de sesión del SO), congela la limpieza, guarda un volcado base en `$XDG_STATE_HOME/capy/terminals/` (`sessions.json` + `<id>.ansi`, modo `0600`), envía `Ctrl+C` (con segundo envío breve) a las sesiones con agente activo para capturar su comando de reanudación en la salida de la PTY (hasta ~1,2 s), guarda el volcado definitivo y cierra las PTY restantes. Cada 30 s también guarda un snapshot del scrollback de las sesiones vivas. Al crear una sesión con `CAPY_RESTORE_SESSION=<old_id>` en `SpawnSpec.env` (interceptada y eliminada antes de lanzar la shell), inyecta el `.ansi` guardado y lo borra.
 - **Reconexión:** si el socket se cae, el cliente reintenta en segundo plano, reenvía la lista de agentes (`SetAgents`) y emite `reconnected` al WebView.
 - **Aislamiento de fallos:** cada sesión corre su bucle de lectura dentro de `catch_unwind`; un panic cierra solo esa sesión.
 - **Entorno de las shells:** se quitan las variables que marcan a un agente padre (`CLAUDECODE`, `AI_AGENT`, `CLAUDE_CODE_*`, `CLAUDE_PID`…; `is_inherited_agent_marker`) para que un agente lanzado dentro de capy no herede el contexto de otro.
@@ -60,6 +60,10 @@
 
 `capy-term::Terminal::take_frame(full)` produce un encabezado de 20 bytes (modos: cursor visible, cursor de aplicación, bracketed paste, pantalla alternativa, mouse, SGR mouse, keypad, eventos de foco) y las filas modificadas con colores y estilos (negrita, itálica, subrayado, tachado, seleccionado). La UI reenvía esos bytes como `ArrayBuffer` al WebView y `app/src/terminal/frame.js` los decodifica. El formato es interno entre `capy-term` y `frame.js`: cambiarlo exige cambiar ambos y sus tests en el mismo commit.
 
+`capy-term::Terminal::serialize_ansi(max_lines, max_bytes)` serializa el historial y las filas visibles a secuencias ANSI (devuelve vacío en pantalla alternativa) con tope de líneas y bytes; `capyd` lo usa para los volcados de recuperación (`MAX_RESTORE_LINES` = 2 000, `MAX_RESTORE_BYTES` = 512 KB).
+
 ## 5. Detección de agentes
 
 Cada `TICK` (1 s), solo para sesiones vivas: grupo de procesos en primer plano de la PTY → `/proc/<pgid>/comm` y los basenames de los primeros 3 argumentos (sin `.js`/`.mjs`, así `node …/gemini` se reconoce) → se compara con `AgentSpec.matches`. Agentes por defecto en `crates/capyd/src/agents.rs::default_agents()`; `agents.json` los amplía o desactiva. La lógica de estado es pura (`Tracker`) y tiene tests en el mismo archivo.
+
+Para los agentes detectados, `crates/capyd/src/recovery.rs` busca el `conversation_id` (`/proc/<pgid>/cmdline`, `/proc/<pgid>/fd/*`, sesión reciente en disco o comando de reanudación impreso en la PTY al apagar) y lo guarda en `$XDG_STATE_HOME/capy/terminals/sessions.json`.

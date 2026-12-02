@@ -2,6 +2,7 @@
 
 mod color;
 pub mod frame;
+mod serialize;
 
 use std::sync::{Arc, Mutex};
 
@@ -159,6 +160,11 @@ impl Terminal {
     pub fn take_frame(&mut self, full: bool) -> Vec<u8> {
         let full = full || std::mem::take(&mut self.selection_changed);
         frame::encode(&mut self.term, full)
+    }
+
+    /// Serializes scrollback and visible rows to ANSI bytes, capped to `max_lines` and `max_bytes`.
+    pub fn serialize_ansi(&self, max_lines: usize, max_bytes: usize) -> Vec<u8> {
+        serialize::serialize_ansi(&self.term, max_lines, max_bytes)
     }
 
     fn viewport_point(&self, col: u16, row: u16) -> Point {

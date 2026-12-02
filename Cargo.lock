@@ -415,6 +415,8 @@ dependencies = [
  "capy-term",
  "libc",
  "portable-pty",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ use capy_term::frame::Frame;
 struct Daemon {
     child: Child,
     socket: PathBuf,
+    state_dir: PathBuf,
     _dir: TempDir,
 }
 
@@ -30,15 +31,27 @@ impl Drop for TempDir {
 
 fn start_daemon(idle_exit_secs: u64) -> Daemon {
     let dir = std::env::temp_dir().join(format!("capyd-test-{}-{}", std::process::id(), rand_suffix()));
+    start_daemon_in(dir, idle_exit_secs)
+}
+
+fn start_daemon_in(dir: PathBuf, idle_exit_secs: u64) -> Daemon {
     std::fs::create_dir_all(&dir).unwrap();
     let socket = dir.join("capyd.sock");
+    let state_dir = dir.join("terminals");
     let child = Command::new(env!("CARGO_BIN_EXE_capyd"))
-        .args(["--socket", socket.to_str().unwrap(), "--idle-exit-secs", &idle_exit_secs.to_string()])
+        .args([
+            "--socket",
+            socket.to_str().unwrap(),
+            "--state-dir",
+            state_dir.to_str().unwrap(),
+            "--idle-exit-secs",
+            &idle_exit_secs.to_string(),
+        ])
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
     wait_for(|| socket.exists(), "socket");
-    Daemon { child, socket, _dir: TempDir(dir) }
+    Daemon { child, socket, state_dir, _dir: TempDir(dir) }
 }
 
 fn rand_suffix() -> u128 {
@@ -255,4 +268,63 @@ fn agents_are_detected_in_the_foreground_and_forgotten_when_they_leave() {
     });
     assert_eq!((sessions[0].agent.clone(), sessions[0].agent_state), (None, capy_proto::AgentState::Idle));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sigterm_saves_agent_conversation_id_and_restores_scrollback() {
+    let shared_dir = std::env::temp_dir().join(format!("capyd-shutdown-{}-{}", std::process::id(), rand_suffix()));
+    let mut daemon = start_daemon_in(shared_dir.clone(), 60);
+
+    let fake_dir = std::env::temp_dir().join(format!("capyd-fakeagy-{}", rand_suffix()));
+    std::fs::create_dir_all(&fake_dir).unwrap();
+    let fake = fake_dir.join("agy");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\ntrap 'printf \"\\nResume with -c:\\nagy --conversation=ea76772b-dbb3-4faf-a83f-9ce3154b3c1d\\n\"; exit 0' INT\nprintf 'previous console line\\n'\nsleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let mut c = Client::connect(&daemon.socket);
+    let spec = SpawnSpec { cwd: None, argv: vec!["sh".into()], env: vec![], cols: 80, rows: 12 };
+    c.send(ClientMsg::Spawn { req: 1, spec });
+    let old_id = c.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    c.send(ClientMsg::Input { id: old_id, bytes: format!("{}\r", fake.display()).into_bytes() });
+    assert!(c.screen_contains(old_id, "previous console line"));
+    c.recv_until(|m| matches!(m, DaemonMsg::Agent { id, agent: Some(ref a), .. } if id == old_id && a == "agy").then_some(()));
+    drop(c);
+
+    // Send SIGTERM to the test daemon (simulating OS shutdown).
+    let pid = daemon.child.id() as libc::pid_t;
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let status = daemon.child.wait().unwrap();
+    assert!(status.success(), "daemon should exit cleanly on SIGTERM: {status:?}");
+
+    let saved_json = std::fs::read_to_string(daemon.state_dir.join("sessions.json")).expect("sessions.json written");
+    assert!(saved_json.contains("ea76772b-dbb3-4faf-a83f-9ce3154b3c1d"), "saved json: {saved_json}");
+    assert!(daemon.state_dir.join(format!("{old_id}.ansi")).is_file(), "scrollback file written");
+
+    // Start a fresh daemon pointing to the same state dir and restore the scrollback into a new session.
+    // Prevent first Daemon's Drop from deleting `shared_dir` before the second daemon uses it.
+    std::mem::forget(daemon);
+    let daemon2 = start_daemon_in(shared_dir, 60);
+    let mut c2 = Client::connect(&daemon2.socket);
+    let restore_spec = SpawnSpec {
+        cwd: None,
+        argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
+        env: vec![("CAPY_RESTORE_SESSION".into(), old_id.to_string())],
+        cols: 80,
+        rows: 12,
+    };
+    c2.send(ClientMsg::Spawn { req: 2, spec: restore_spec });
+    let new_id = c2.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    assert!(c2.screen_contains(new_id, "previous console line"));
+    assert!(!daemon2.state_dir.join(format!("{old_id}.ansi")).exists(), "scrollback file consumed on restore");
+    let _ = std::fs::remove_dir_all(fake_dir);
 }

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use capy_core::recovery::{SavedTerminalSession, TerminalRecoveryStore};
 use capy_proto::{ClientMsg, DaemonMsg, SelectKind, SessionId, SessionInfo, SpawnSpec};
 use serde_json::Value;
 use tauri::ipc::{Channel, Response};
@@ -10,17 +11,23 @@ use tauri::State;
 use crate::daemon::DaemonClient;
 
 type Daemon<'a> = State<'a, Arc<DaemonClient>>;
+type Recovery<'a> = State<'a, Arc<TerminalRecoveryStore>>;
 
 #[tauri::command]
 pub fn term_spawn(
     cwd: Option<String>,
     argv: Option<Vec<String>>,
+    restore_from: Option<SessionId>,
     cols: u16,
     rows: u16,
     events: Channel<Value>,
     daemon: Daemon,
 ) -> Result<SessionInfo, String> {
-    let spec = SpawnSpec { cwd: cwd.map(Into::into), argv: argv.unwrap_or_default(), env: vec![], cols, rows };
+    let mut env = Vec::new();
+    if let Some(old_id) = restore_from {
+        env.push(("CAPY_RESTORE_SESSION".into(), old_id.to_string()));
+    }
+    let spec = SpawnSpec { cwd: cwd.map(Into::into), argv: argv.unwrap_or_default(), env, cols, rows };
     match daemon.request(|req| ClientMsg::Spawn { req, spec })? {
         DaemonMsg::Spawned { info, .. } => {
             daemon.listen(info.id, events);
@@ -28,6 +35,32 @@ pub fn term_spawn(
         }
         other => Err(format!("unexpected reply: {other:?}")),
     }
+}
+
+#[tauri::command]
+pub async fn term_saved_session(id: SessionId, recovery: Recovery<'_>) -> Result<Option<SavedTerminalSession>, String> {
+    let store = recovery.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.get(id))
+        .await
+        .map_err(|e| format!("No se pudo leer la sesión guardada: {e}"))
+}
+
+#[tauri::command]
+pub async fn term_clear_saved_session(id: SessionId, recovery: Recovery<'_>) -> Result<(), String> {
+    let store = recovery.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.remove(id))
+        .await
+        .map_err(|e| format!("No se pudo limpiar la sesión guardada: {e}"))?
+        .map_err(|e| format!("No se pudo limpiar la sesión guardada: {e}"))
+}
+
+#[tauri::command]
+pub async fn term_clear_recovery(recovery: Recovery<'_>) -> Result<usize, String> {
+    let store = recovery.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.clear_all())
+        .await
+        .map_err(|e| format!("No se pudo limpiar el historial guardado: {e}"))?
+        .map_err(|e| format!("No se pudo limpiar el historial guardado: {e}"))
 }
 
 #[tauri::command]

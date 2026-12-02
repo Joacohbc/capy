@@ -28,7 +28,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 
 **Tipos de panel (`kind`)**: `terminal { cwd, sessionId }`, `editor { path, … }`, `diff`, `settings`, y los visores `image`, `pdf`, `csv`, `markdown`, `note`, que elige `viewerFor(path)` (`app/src/viewers/kinds.js`) según la extensión. Lo que no tiene visor va al editor.
 
-**Restaurar una terminal:** el panel guarda `sessionId`. Al reabrir, la UI pide `Attach`; si la sesión ya no existe en `capyd`, el panel ofrece reabrir una terminal en su `cwd`.
+**Restaurar una terminal:** el panel guarda `sessionId`. Al reabrir, la UI pide `Attach`; si la sesión ya no existe en `capyd`, consulta `$XDG_STATE_HOME/capy/terminals/` (`term_saved_session`): si había un agente activo (`claude`, `agy`, `codex`, `opencode`, `aider`), el panel ofrece **Retomar `<agente>`** (con su `conversation_id` guardado, vía `argv`) o **Nueva shell**; si era una shell normal y `terminal.restoreScrollback` está activo, restaura su salida ANSI previa al abrirla.
 
 ## 2. Buffer del editor
 

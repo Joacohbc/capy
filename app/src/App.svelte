@@ -45,7 +45,7 @@
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
-  import { getLang, resolveLang, t } from "@/lib/i18n.js";
+  import { getLang, resolveLang, t, tn } from "@/lib/i18n.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -984,6 +984,16 @@
     commands.register("space.previous", t("Espacio: anterior"), () => setWs(W.cycleSpace(ws, -1)));
     commands.register("space.next", t("Espacio: siguiente"), () => setWs(W.cycleSpace(ws, 1)));
     commands.register("terminal.togglePassthrough", t("Terminal: passthrough de teclas"), () => (passthrough = !passthrough));
+    commands.register("terminal.clearRecovery", t("Terminal: limpiar historial guardado"), async () => {
+      try {
+        const count = await invoke("term_clear_recovery");
+        notice = count
+          ? tn(count, "Se limpió 1 archivo de historial guardado", "Se limpiaron {n} archivos de historial guardado")
+          : t("No había historial guardado para limpiar");
+      } catch (e) {
+        notice = String(e);
+      }
+    });
   }
 
   function keyContext() {
@@ -1285,6 +1295,7 @@
                 focused={p.id === tab.focus}
                 {focusTick}
                 {themeTick}
+                restoreScrollback={settings["terminal.restoreScrollback"]}
                 zoom={p.state.zoom ?? 1}
                 passthrough={passthrough}
                 agent={agentOfPanel(p)}

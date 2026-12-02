@@ -137,6 +137,7 @@ fn main() {
         .setup(|app| {
             focus::listen(app.handle().clone());
             app.manage(StateStore::new(state_dir()));
+            app.manage(std::sync::Arc::new(capy_core::recovery::TerminalRecoveryStore::new(state_dir().join("terminals"))));
             let config = ConfigStore::new(config_dir());
             let handle = app.handle().clone();
             let watcher = config
@@ -255,6 +256,9 @@ fn main() {
             web::web_browsers,
             web::web_launch,
             terminal::term_spawn,
+            terminal::term_saved_session,
+            terminal::term_clear_saved_session,
+            terminal::term_clear_recovery,
             terminal::term_attach,
             terminal::term_detach,
             terminal::term_kill,

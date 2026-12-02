@@ -35,10 +35,10 @@ flowchart LR
 
 | Ruta | Responsabilidad | Regla de dependencia |
 | --- | --- | --- |
-| `crates/capy-term` | Emulación (`alacritty_terminal`) y codificación de las filas modificadas en frames. Sin IO. | No depende de ningún otro crate de capy. |
+| `crates/capy-term` | Emulación (`alacritty_terminal`), codificación de las filas modificadas en frames y serialización ANSI (`serialize_ansi`). Sin IO. | No depende de ningún otro crate de capy. |
 | `crates/capy-proto` | Mensajes `ClientMsg` / `DaemonMsg`, framing (`u32` LE + `postcard`), `PROTOCOL_VERSION`, ruta del socket. | Solo `serde` y `postcard`. |
-| `crates/capyd` | Binario del daemon: socket, `Hub`, sesiones, detección de agentes. Test de integración en `crates/capyd/tests/daemon.rs`. | `capy-term` + `capy-proto`. Nada de lógica de UI. |
-| `crates/capy-core` | Servicios de la UI sin Tauri: `fs`, `files`, `git`, `search`, `index`, `config`, `state`, `backups`, `theme`, `sysinfo`, `appicons`, `env`. | Sin Tauri: todo se testea con `cargo test`. |
+| `crates/capyd` | Binario del daemon: socket, `Hub`, sesiones, detección de agentes y recuperación. Test de integración en `crates/capyd/tests/daemon.rs`. | `capy-term` + `capy-proto`. Nada de lógica de UI. |
+| `crates/capy-core` | Servicios de la UI sin Tauri: `fs`, `files`, `git`, `search`, `index`, `config`, `state`, `backups`, `recovery`, `theme`, `sysinfo`, `appicons`, `env`. | Sin Tauri: todo se testea con `cargo test`. |
 | `crates/capy-note` | Formato `.capynote` (zip) e historial git. Compartido con el editor multimedia (D23). | Sin Tauri. |
 | `app/src-tauri` | Binario `capy`: `#[tauri::command]` finos sobre `capy-core`, `capy-note` y el cliente del daemon; host de plugins; actualizaciones; foco; lanzador web. | Adaptador: la lógica testeable va a un crate. |
 | `app/src` | Shell Svelte 5. Módulos puros (`model.js`, `workspace.js`, `keymap.js`, `doc.js`…) con sus tests Vitest al lado, y componentes `.svelte` que los usan. | Lógica pura fuera de los `.svelte`. |
@@ -53,6 +53,7 @@ flowchart LR
 | Estado de la UI | `$XDG_STATE_HOME/capy/` (`~/.local/state/capy/`): `workspace.json`, `palette.json`, `ui.json`, `pets.json`, `pets-world.json`, `pets-structures.json` | `StateStore`: escritura atómica (tmp + `rename`). Un JSON corrupto se renombra a `.json.bak` y se arranca limpio. La UI guarda el workspace con debounce de 400 ms. |
 | Buffers sin guardar | `$XDG_STATE_HOME/capy/backups/` | Máximo 50 archivos y 20 MB; se descartan los más viejos. Se borran al guardar o descartar. |
 | Staging de notas | `$XDG_STATE_HOME/capy/notes/<panelId>/` | Ver [notes.md §3](notes.md#3-staging-e-historial). |
+| Recuperación de terminales | `$XDG_STATE_HOME/capy/terminals/` (`sessions.json`, `<sessionId>.ansi`) | Carpeta `0700`, archivos `0600`. IDs de conversación de agentes y salida ANSI (tope 2 000 líneas / 512 KB, máx. 64 sesiones). Se limpia desde la paleta («Terminal: limpiar historial guardado») o borrando la carpeta. |
 | Plugins incluidos | `$XDG_STATE_HOME/capy/plugins/` | Reescritos desde el binario en cada arranque. |
 | Sockets | `$XDG_RUNTIME_DIR/capy/` (`capyd.sock`, `ui.sock`, `capyd.lock`, `capyd.pid`) | Carpeta `0700`, socket `0600`. Sin `XDG_RUNTIME_DIR`: `/tmp/capy-<uid>/`. |
 
