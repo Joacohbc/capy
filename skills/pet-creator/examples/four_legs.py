@@ -200,7 +200,9 @@ def make(key):
             return f'<g id="{part}" transform="{first[part]}">{inner}</g>'
         bw, bh = sp.body
         tail_path, tail = tail_svg(sp)
-        legs_body = g("leg-bl", leg_svg(sp, "leg-bl")) + g("leg-fl", leg_svg(sp, "leg-fl")) + g("body", body_svg(sp)) + g("leg-br", leg_svg(sp, "leg-br")) + g("leg-fr", leg_svg(sp, "leg-fr"))
+        # Every leg goes behind the body, which hides its rounded top: drawn in front, the top of a
+        # near leg showed as a seam across the belly. Far legs are darker, so the sides still read.
+        legs_body = g("leg-bl", leg_svg(sp, "leg-bl")) + g("leg-fl", leg_svg(sp, "leg-fl")) + g("leg-br", leg_svg(sp, "leg-br")) + g("leg-fr", leg_svg(sp, "leg-fr")) + g("body", body_svg(sp))
         tail = g("tail", tail)
         rx, ry = sp.head
         defs = (f'<defs><clipPath id="clip-body"><rect x="{-bw / 2}" y="{-bh / 2}" width="{bw}" height="{bh}" rx="{bh / 2}"/></clipPath>'

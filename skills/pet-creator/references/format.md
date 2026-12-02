@@ -96,6 +96,7 @@ An invalid variant is dropped, and an animation without a valid variant falls ba
 - Give the root `width`/`height` equal to `frame` and use `"scale": 1`, so capy shows it 1:1.
 - Self-contained: no `<script>`, no `on…=` attributes, no `href`/`src`/`url()` pointing anywhere but `#id`, no `@import`. `validate.mjs` rejects files that break this and files that do not exist.
 - Add `@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }` and put each moving part's first pose in its `transform` attribute, so a still pet stands in place.
+- Put limbs **behind** the body and let their rounded tops reach into it: a limb drawn over the body shows its top as a seam, which gets obvious when the user enlarges pets (`pets.size`). Shade the far limbs darker so the sides still read.
 - `examples/rig.py` writes files that follow all of this from a rig and pose functions.
 
 ## Sheet layout

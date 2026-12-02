@@ -64,8 +64,8 @@ def frog_draw(sp, first, look):
             f'<circle cx="-10" cy="-8" r="3.5" fill="{sp.spots}"/><circle cx="-2" cy="-13" r="2.5" fill="{sp.spots}"/>')
     throat = f'<ellipse cx="6" cy="14" rx="9" ry="7" fill="{sp.belly}"/>'
     return (f'<defs><clipPath id="clip-body"><ellipse cx="0" cy="0" rx="24" ry="19"/></clipPath></defs>'
-            + g("rig", g("leg-bf", back_leg(sp.far)) + g("leg-ff", front_leg(sp.far)) + g("body", body) + g("leg-bn", back_leg(sp.skin))
-                + g("leg-fn", front_leg(sp.skin)) + g("head", g("throat", throat) + head)))
+            + g("rig", g("leg-bf", back_leg(sp.far)) + g("leg-ff", front_leg(sp.far)) + g("leg-fn", front_leg(sp.skin))
+                + g("body", body) + g("leg-bn", back_leg(sp.skin)) + g("head", g("throat", throat) + head)))
 
 
 def frog_pose(bob=0.0, tilt=-16.0, head=(0, 0, 0), back=0.0, front=0.0, air=0.0, throat=1.0, tongue=0.01, mouth=1.0):
