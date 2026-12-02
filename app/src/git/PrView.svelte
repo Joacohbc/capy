@@ -6,7 +6,7 @@
 
   const STATES = [["open", t("Abiertos")], ["merged", t("Mergeados")], ["closed", t("Cerrados")], ["all", t("Todos")]];
 
-  let { root, model, onNotice, onChanged, onGh } = $props();
+  let { root, remoteHost = null, model, onNotice, onChanged, onGh } = $props();
 
   let prs = $state([]);
   let loading = $state(false);
@@ -19,7 +19,7 @@
     const gen = ++generation;
     loading = true;
     try {
-      const result = await invoke("gh_prs", { root, state: model.state, query: model.query });
+      const result = await invoke("gh_prs", { root, state: model.state, query: model.query, host: remoteHost });
       if (gen !== generation) return;
       missing = result === null;
       onGh(!missing);
@@ -39,7 +39,7 @@
 
   async function checkout(pr) {
     try {
-      await invoke("gh_pr_checkout", { root, number: pr.number });
+      await invoke("gh_pr_checkout", { root, number: pr.number, host: remoteHost });
       onNotice(t("Rama de #{n} activa: {branch}", { n: pr.number, branch: pr.headRefName }));
       onChanged();
     } catch (e) {

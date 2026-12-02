@@ -50,4 +50,4 @@ El manual de uso (atajos, ajustes, comportamiento de cada vista) vive en el [REA
 
 ## 5. Fuera de alcance
 
-LSP · SSH / remoto · aislamiento de plugins de terceros y marketplace · varias ventanas · Windows y macOS · imágenes dentro de la terminal (kitty/sixel) · ligaduras · minimapa · depurador.
+LSP · aislamiento de plugins de terceros y marketplace · varias ventanas · Windows y macOS · imágenes dentro de la terminal (kitty/sixel) · ligaduras · minimapa · depurador.

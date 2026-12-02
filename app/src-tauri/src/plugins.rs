@@ -9,10 +9,13 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use capy_rpc::{RpcRequest, RpcResponse};
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Serialize};
 use tauri::http::{Response, StatusCode};
 use tauri::State;
+
+use crate::remote::RemotePool;
 
 static BUILTIN: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../plugins");
 
@@ -311,28 +314,72 @@ pub fn plugins_list(plugins: State<Plugins>) -> Vec<PluginInfo> {
     plugins.all().into_values().collect()
 }
 
-/// Runs `argv` (never through a shell) if the plugin declared `exec:<program>`.
+/// Runs `argv` (never through a shell) if the plugin declared `exec:<program>`, locally or on `host`.
 #[tauri::command]
-pub async fn plugin_exec(id: String, argv: Vec<String>, cwd: Option<String>, plugins: State<'_, Plugins>) -> Result<ExecResult, String> {
+pub async fn plugin_exec(
+    id: String,
+    argv: Vec<String>,
+    cwd: Option<String>,
+    host: Option<String>,
+    plugins: State<'_, Plugins>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<serde_json::Value, String> {
     let program = argv.first().ok_or("argv vacío")?;
     let base = program.rsplit('/').next().unwrap_or(program);
     plugins.require(&id, &format!("exec:{base}"))?;
-    tauri::async_runtime::spawn_blocking(move || run(&argv, cwd.as_deref())).await.map_err(|e| e.to_string())?
+    let remotes = remotes.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+        None => serde_json::to_value(run(&argv, cwd.as_deref())?).map_err(|e| e.to_string()),
+        Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::Exec { req, argv, cwd })? {
+            RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
+            other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+        },
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // Both walk /proc (and ports probe localhost), so they run off the async runtime threads.
 #[tauri::command]
-pub async fn sys_snapshot(id: String, plugins: State<'_, Plugins>) -> Result<capy_core::sysinfo::Snapshot, String> {
+pub async fn sys_snapshot(
+    id: String,
+    host: Option<String>,
+    plugins: State<'_, Plugins>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<serde_json::Value, String> {
     plugins.require(&id, "system")?;
     let sampler = plugins.sampler.clone();
-    tauri::async_runtime::spawn_blocking(move || sampler.lock().unwrap_or_else(|e| e.into_inner()).sample()).await.map_err(|e| e.to_string())
+    let remotes = remotes.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+        None => serde_json::to_value(sampler.lock().unwrap_or_else(|e| e.into_inner()).sample()).map_err(|e| e.to_string()),
+        Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::SysSnapshot { req })? {
+            RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
+            other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+        },
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn sys_ports(id: String, plugins: State<'_, Plugins>) -> Result<Vec<capy_core::sysinfo::Port>, String> {
+pub async fn sys_ports(
+    id: String,
+    host: Option<String>,
+    plugins: State<'_, Plugins>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<serde_json::Value, String> {
     plugins.require(&id, "system")?;
     let sampler = plugins.sampler.clone();
-    tauri::async_runtime::spawn_blocking(move || sampler.lock().unwrap_or_else(|e| e.into_inner()).ports()).await.map_err(|e| e.to_string())
+    let remotes = remotes.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+        None => serde_json::to_value(sampler.lock().unwrap_or_else(|e| e.into_inner()).ports()).map_err(|e| e.to_string()),
+        Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::SysPorts { req })? {
+            RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
+            other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+        },
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

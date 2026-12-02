@@ -14,7 +14,7 @@ git tag v0.3.0 && git push origin v0.3.0
 
 - `.github/scripts/set-version.sh` estampa la versión del tag solo en el build de CI.
 - CI exporta `CAPY_RELEASE=<versión>` en compilación: es lo que habilita la auto-actualización.
-- Publica `capy-<versión>-linux-x86_64.tar.gz` (con `capy`, `capyd`, `README.md` e íconos) y su `.sha256`. Las notas listan los commits desde el tag anterior.
+- Publica `capy-<versión>-linux-x86_64.tar.gz` (con `capy`, `capyd`, `README.md` e íconos) y los binarios estáticos `musl` de `capyd` para servidores remotos (`capyd-<versión>-linux-x86_64.tar.gz` y `capyd-<versión>-linux-aarch64.tar.gz`), cada uno con su `.sha256`. Las notas listan los commits desde el tag anterior.
 - Antes de etiquetar: las puertas de [testing.md §3](testing.md#3-puertas-de-rendimiento) deben pasar.
 
 ## 3. Auto-actualización

@@ -263,7 +263,7 @@ pub fn diff(root: &Path, path: &str, orig: Option<&str>, staged: bool) -> Result
     Ok(Diff { original, modified, hunks, binary })
 }
 
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum HunkAction {
     Stage,
@@ -332,7 +332,7 @@ pub fn delete_untracked(root: &Path, paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CommitMode {
     /// Stages everything first when nothing is staged (VS Code's smart commit).
@@ -454,7 +454,7 @@ pub fn stash_list(root: &Path) -> Result<Vec<Stash>, String> {
         .collect())
 }
 
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StashMode {
     /// Everything, untracked included (`-u`).
@@ -481,7 +481,7 @@ pub fn stash_push(root: &Path, mode: StashMode, message: &str) -> Result<(), Str
     Ok(())
 }
 
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StashAction {
     Apply,

@@ -135,7 +135,7 @@
       } else {
         const name = edit.value.trim();
         const created = edit.mode === "note"
-          ? await invoke("note_create", { path: `${edit.parent}/${/\.(capynote|hnote)$/i.test(name) ? name : `${name}.capynote`}` })
+          ? await invoke("note_create", { path: `${edit.parent}/${/\.(capynote|hnote)$/i.test(name) ? name : `${name}.capynote`}`, host: remoteHost })
           : await invoke("fs_create", { parent: edit.parent, relative: name, dir: edit.mode === "folder", host: remoteHost });
         selected = created;
         await load(edit.parent);

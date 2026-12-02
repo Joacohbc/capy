@@ -3,11 +3,16 @@
 
 use capy_note::archive::{self, Contents, Payload, PayloadAsset};
 use capy_note::history::{self, Status};
-use serde::Serialize;
+use capy_rpc::{RpcRequest, RpcResponse};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::State;
+
+use crate::remote::RemotePool;
 
 const PROMPT_ROOT: &str = "/tmp/capy-prompts";
 const MAX_PROMPT_EXPORTS: usize = 20;
@@ -35,14 +40,42 @@ pub struct Opened {
 }
 
 #[tauri::command]
-pub async fn note_create(path: String) -> Result<String, String> {
-    blocking(move || archive::create(Path::new(&path), &root()).map(|p| p.to_string_lossy().into_owned())).await
+pub async fn note_create(
+    path: String,
+    host: Option<String>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<String, String> {
+    let remotes = remotes.inner().clone();
+    blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+        None => archive::create(Path::new(&path), &root()).map(|p| p.to_string_lossy().into_owned()),
+        Some(h) => {
+            let tmp = root().join(format!(".new-{}.capynote", std::process::id()));
+            let _ = fs::remove_file(&tmp);
+            archive::create(&tmp, &root())?;
+            let bytes = fs::read(&tmp).map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(&tmp);
+            match remotes
+                .worker(h)?
+                .request(|req| RpcRequest::WriteBytesAtomic { req, path: path.clone(), bytes })?
+            {
+                RpcResponse::Unit { .. } => Ok(path),
+                other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+            }
+        }
+    })
+    .await
 }
 
-/// Opens `path` into the panel's staging folder, or returns the unsaved draft left there. An
-/// empty `path` is a note that only lives in its staging folder until it is saved somewhere.
+/// Opens `path` into the panel's local staging folder (downloading remote archives via `capy-rpc`),
+/// or returns the unsaved draft left there.
 #[tauri::command]
-pub async fn note_open(token: String, path: String) -> Result<Opened, String> {
+pub async fn note_open(
+    token: String,
+    path: String,
+    host: Option<String>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<Opened, String> {
+    let remotes = remotes.inner().clone();
     blocking(move || {
         let dir = stage(&token)?;
         let draft_path = |d: &Value| d.get("path").and_then(Value::as_str).unwrap_or("").to_string();
@@ -57,7 +90,20 @@ pub async fn note_open(token: String, path: String) -> Result<Opened, String> {
         }
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let contents = archive::unpack(Path::new(&path), &dir)?;
+        let contents = match host.as_deref().filter(|h| !h.is_empty()) {
+            None => archive::unpack(Path::new(&path), &dir)?,
+            Some(h) => {
+                let bytes = match remotes.worker(h)?.request(|req| RpcRequest::FileBytes { req, path: path.clone() })? {
+                    RpcResponse::FileBytes { bytes, .. } => bytes,
+                    other => return Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+                };
+                let tmp = dir.join(".remote.capynote");
+                fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+                let res = archive::unpack(&tmp, &dir);
+                let _ = fs::remove_file(&tmp);
+                res?
+            }
+        };
         if contents.has_history && history {
             if let Err(e) = history::restore(&dir.join("repo"), &dir.join("history.bundle")) {
                 eprintln!("capy: note history not restored: {e}");
@@ -155,9 +201,16 @@ pub async fn note_stage_file(token: String, path: String, name: String) -> Resul
     .await
 }
 
-/// Checkpoints (when git exists) and writes the archive with the history inside.
+/// Checkpoints (when git exists) and writes the archive with the history inside (local or remote).
 #[tauri::command]
-pub async fn note_save(token: String, path: String, payload: Payload) -> Result<Status, String> {
+pub async fn note_save(
+    token: String,
+    path: String,
+    payload: Payload,
+    host: Option<String>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<Status, String> {
+    let remotes = remotes.inner().clone();
     blocking(move || {
         let dir = stage(&token)?;
         let repo = dir.join("repo");
@@ -171,7 +224,22 @@ pub async fn note_save(token: String, path: String, payload: Payload) -> Result<
         } else if dir.join("history.bundle").is_file() {
             bundle = Some(dir.join("history.bundle"));
         }
-        archive::pack(Path::new(&path), &dir, &payload, bundle.as_deref())?;
+        match host.as_deref().filter(|h| !h.is_empty()) {
+            None => archive::pack(Path::new(&path), &dir, &payload, bundle.as_deref())?,
+            Some(h) => {
+                let tmp = dir.join(".out.capynote");
+                archive::pack(&tmp, &dir, &payload, bundle.as_deref())?;
+                let bytes = fs::read(&tmp).map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(&tmp);
+                match remotes
+                    .worker(h)?
+                    .request(|req| RpcRequest::WriteBytesAtomic { req, path: path.clone(), bytes })?
+                {
+                    RpcResponse::Unit { .. } => {}
+                    other => return Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+                }
+            }
+        }
         if let Some(out) = bundle.filter(|b| b.ends_with("out.bundle")) {
             let _ = fs::remove_file(out);
         }
@@ -226,7 +294,7 @@ pub async fn note_gc(live: Vec<String>) -> Result<usize, String> {
     blocking(move || Ok(capy_note::remove_orphans(&root(), &live))).await
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exported {
     dir: String,
@@ -258,8 +326,36 @@ fn prune_prompts(root: &Path) {
 /// Writes `prompt.md` plus its images to `/tmp/capy-prompts/<slug>-<stamp>/`. The markdown uses
 /// `{{ASSETS}}/` as the image prefix, replaced here by the absolute assets folder.
 #[tauri::command]
-pub async fn note_export_prompt(token: String, slug: String, markdown: String, assets: Vec<PayloadAsset>) -> Result<Exported, String> {
+pub async fn note_export_prompt(
+    token: String,
+    slug: String,
+    markdown: String,
+    assets: Vec<PayloadAsset>,
+    host: Option<String>,
+    remotes: State<'_, Arc<RemotePool>>,
+) -> Result<Exported, String> {
+    let remotes = remotes.inner().clone();
     blocking(move || {
+        let staged = stage(&token)?.join("assets");
+        if let Some(h) = host.as_deref().filter(|h| !h.is_empty()) {
+            let mut raw_assets = Vec::new();
+            for asset in &assets {
+                if archive::is_plain_name(&asset.staged_name) && archive::is_plain_name(&asset.export_name) {
+                    if let Ok(bytes) = fs::read(staged.join(&asset.staged_name)) {
+                        raw_assets.push((asset.export_name.clone(), bytes));
+                    }
+                }
+            }
+            return match remotes.worker(h)?.request(|req| RpcRequest::ExportPrompt {
+                req,
+                slug,
+                markdown,
+                assets: raw_assets,
+            })? {
+                RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
+                other => Err(format!("respuesta inesperada del servidor remoto: {other:?}")),
+            };
+        }
         let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(48).collect();
         let root = Path::new(PROMPT_ROOT);
         fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -270,7 +366,6 @@ pub async fn note_export_prompt(token: String, slug: String, markdown: String, a
         let out_assets = dir.join("assets");
         fs::create_dir_all(&out_assets).map_err(|e| e.to_string())?;
         let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-        let staged = stage(&token)?.join("assets");
         for asset in &assets {
             if archive::is_plain_name(&asset.staged_name) && archive::is_plain_name(&asset.export_name) {
                 let _ = fs::copy(staged.join(&asset.staged_name), out_assets.join(&asset.export_name));

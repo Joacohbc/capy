@@ -22,6 +22,7 @@
   let {
     panelId,
     path,
+    remoteHost = null,
     relativePath = path,
     controls = null,
     zoom = 1,
@@ -156,7 +157,7 @@
 
   async function load() {
     try {
-      const opened = await invoke("note_open", { token, path: path ?? "" });
+      const opened = await invoke("note_open", { token, path: path ?? "", host: remoteHost });
       stageDir = opened.stageDir;
       historyOn = opened.history;
       if (opened.draft) {
@@ -240,7 +241,7 @@
       const target = untitled ? await chooseTarget(doc) : savePath;
       if (!target) return;
       const payload = payloadOf(doc);
-      history = await invoke("note_save", { token, path: target, payload });
+      history = await invoke("note_save", { token, path: target, payload, host: remoteHost });
       savedJson = payload.docJson;
       checkpointJson = payload.docJson;
       setDirty(false);
@@ -1340,7 +1341,7 @@
     const ordered = computeOrderedAssets(doc.blocks);
     const assets = listImageChips(doc.blocks).map((c) => ({ stagedName: c.image.stagedName, exportName: ordered.get(c.id) }));
     const markdown = serializeToMarkdown(doc, { imagePathPrefix: "{{ASSETS}}/" });
-    return invoke("note_export_prompt", { token, slug: slugifyTitle(doc.title), markdown, assets });
+    return invoke("note_export_prompt", { token, slug: slugifyTitle(doc.title), markdown, assets, host: remoteHost });
   }
 
   async function exportPrompt(action) {

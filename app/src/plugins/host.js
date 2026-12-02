@@ -108,10 +108,10 @@ export function createApi(info, hooks, section) {
     lang: getLang(),
     /** Picks the plugin's own text for the UI language: capy.t(spanish, english). */
     t: (es, en = es) => (getLang() === "en" ? en : es),
-    exec: (argv, { cwd = null } = {}) => invoke("plugin_exec", { id: info.id, argv, cwd }),
+    exec: (argv, { cwd = null } = {}) => invoke("plugin_exec", { id: info.id, argv, cwd, host: hooks.activeHost?.() ?? null }),
     system: {
-      snapshot: () => invoke("sys_snapshot", { id: info.id }),
-      ports: () => invoke("sys_ports", { id: info.id }),
+      snapshot: () => invoke("sys_snapshot", { id: info.id, host: hooks.activeHost?.() ?? null }),
+      ports: () => invoke("sys_ports", { id: info.id, host: hooks.activeHost?.() ?? null }),
     },
     openUrl: (url) => invoke("open_url", { url }).catch((e) => hooks.notice(String(e))),
     /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */

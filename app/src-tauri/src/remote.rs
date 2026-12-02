@@ -149,6 +149,9 @@ impl WorkspaceRpcClient {
             RpcResponse::FileChanged { path } => {
                 let _ = self.app.emit("file-changed", path);
             }
+            RpcResponse::GitChanged => {
+                let _ = self.app.emit("git-changed", ());
+            }
             RpcResponse::SearchFile { id, file } => {
                 if let Some((active_id, ch)) = lock(&self.search_channel).as_ref() {
                     if *active_id == id {
@@ -346,18 +349,36 @@ impl RemotePool {
 }
 
 fn run_probe(target: &SshTarget, ctl: &PathBuf, askpass: &Arc<AskpassServer>) -> Result<RemoteProbe, String> {
-    let mut cmd = build_ssh_command(target, ctl, &["sh", "-c", PROBE_SCRIPT], Some(askpass.env_pair()));
-    let output = cmd.output().map_err(|e| format!("no se pudo ejecutar ssh: {e}"))?;
+    let stdout = run_ssh_script(target, ctl, PROBE_SCRIPT, askpass)?;
+    parse_probe_output(&stdout)
+}
+
+/// Runs a POSIX sh script over SSH via `sh -s` on stdin so OpenSSH's space-joining of remote
+/// arguments never mangles quoting regardless of the remote user's login shell.
+fn run_ssh_script(
+    target: &SshTarget,
+    ctl: &PathBuf,
+    script: &str,
+    askpass: &Arc<AskpassServer>,
+) -> Result<String, String> {
+    let mut cmd = build_ssh_command(target, ctl, &["sh", "-s"], Some(askpass.env_pair()));
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("no se pudo ejecutar ssh: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(script.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    let output = child.wait_with_output().map_err(|e| format!("error esperando ssh: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         let kind = classify_ssh_failure(&stderr);
         return match kind {
             SshFailureKind::AuthFailed => Err(format!("autenticación SSH rechazada: {stderr}")),
             SshFailureKind::HostKeyFailed => Err(format!("verificación de clave de host fallida: {stderr}")),
-            _ => Err(format!("error al conectar por SSH: {stderr}")),
+            _ => Err(if stderr.is_empty() { "comando SSH falló".into() } else { format!("error SSH: {stderr}") }),
         };
     }
-    parse_probe_output(&String::from_utf8_lossy(&output.stdout))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn run_ssh_command_checked(
@@ -375,9 +396,17 @@ fn run_ssh_command_checked(
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn cached_remote_binary(arch: &str) -> PathBuf {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    cache.join("capy").join("remote-bin").join(format!("capyd-linux-{arch}"))
+}
+
 /// Installs `~/.local/bin/capyd` atomically on the remote Linux host:
 /// 1) If this is a CI release build (`CAPY_RELEASE`), attempts remote GitHub Release download with sha256 verification.
-/// 2) Falls back to streaming the local `capyd` binary over SSH stdin when architectures match (offline servers & local dev builds).
+/// 2) Falls back to streaming a cached or local `capyd` binary over SSH stdin (offline servers & local dev builds).
 fn install_remote_capyd(
     target: &SshTarget,
     ctl: &PathBuf,
@@ -405,28 +434,29 @@ fn install_remote_capyd(
              install -m 755 \"$TMP/capyd\" \"$HOME/.local/bin/.capyd.tmp.$$\"; \
              mv -f \"$HOME/.local/bin/.capyd.tmp.$$\" \"$HOME/.local/bin/capyd\""
         );
-        if run_ssh_command_checked(target, ctl, &["sh", "-c", &dl_script], askpass).is_ok() {
+        if run_ssh_script(target, ctl, &dl_script, askpass).is_ok() {
             return Ok(());
         }
     }
 
-    // Fallback: stream the local `capyd` binary directly over SSH stdin (works offline & in local builds).
-    let local_arch = std::env::consts::ARCH;
-    if local_arch != norm_arch {
+    // Fallback: stream a cached `capyd-linux-<arch>` or the local `capyd` binary over SSH stdin.
+    let cached = cached_remote_binary(norm_arch);
+    let bin_path = if cached.is_file() {
+        cached
+    } else if std::env::consts::ARCH == norm_arch {
+        daemon_binary()
+    } else {
         return Err(format!(
-            "no se pudo descargar capyd para {norm_arch} en el servidor remoto y el binario local es {local_arch}"
+            "no se pudo descargar capyd para {norm_arch} en el servidor remoto (puedes dejar el binario en {} o instalarlo en ~/.local/bin/capyd)",
+            cached.display()
         ));
-    }
-    let bin_path = daemon_binary();
+    };
     let bytes = std::fs::read(&bin_path)
         .map_err(|e| format!("no se pudo leer el binario local capyd ({}): {e}", bin_path.display()))?;
 
-    let upload_script = concat!(
-        "set -eu; mkdir -p \"$HOME/.local/bin\"; ",
-        "TMP=\"$HOME/.local/bin/.capyd.tmp.$$\"; ",
-        "cat > \"$TMP\"; chmod 755 \"$TMP\"; mv -f \"$TMP\" \"$HOME/.local/bin/capyd\""
-    );
-    let mut cmd = build_ssh_command(target, ctl, &["sh", "-c", upload_script], Some(askpass.env_pair()));
+    // Single-quoted for OpenSSH's remote shell invocation so stdin carries the raw binary payload.
+    let upload_cmd = "sh -c 'set -eu; mkdir -p \"$HOME/.local/bin\"; TMP=\"$HOME/.local/bin/.capyd.tmp.$$\"; cat > \"$TMP\"; chmod 755 \"$TMP\"; mv -f \"$TMP\" \"$HOME/.local/bin/capyd\"'";
+    let mut cmd = build_ssh_command(target, ctl, &[upload_cmd], Some(askpass.env_pair()));
     cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("no se pudo iniciar la subida de capyd por SSH: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {

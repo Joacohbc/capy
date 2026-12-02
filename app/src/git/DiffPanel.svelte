@@ -14,6 +14,7 @@
   let {
     panelId,
     root = "",
+    remoteHost = null,
     path,
     orig = null,
     staged = false,
@@ -95,14 +96,14 @@
     try {
       let next;
       if (compare) {
-        const disk = await invoke("file_read", { path }).catch(() => ({ text: "" }));
+        const disk = await invoke("file_read", { path, host: remoteHost }).catch(() => ({ text: "" }));
         const buffer = compareTexts.get(panelId);
         if (buffer == null) throw t("El texto a comparar ya no está disponible. Vuelve a usar «Comparar» desde el editor.");
         next = { original: disk.text, modified: buffer, hunks: [], binary: false };
       } else if (commit) {
-        next = await invoke("git_commit_diff", { root, commit, path, orig });
+        next = await invoke("git_commit_diff", { root, commit, path, orig, host: remoteHost });
       } else {
-        next = await invoke("git_diff", { root, path, orig, staged });
+        next = await invoke("git_diff", { root, path, orig, staged, host: remoteHost });
       }
       error = "";
       if (!first && data && next.original === data.original && next.modified === data.modified) {
@@ -134,7 +135,7 @@
     const runIt = async () => {
       busy = true;
       try {
-        await invoke("git_hunk", { root, path, hunk, action });
+        await invoke("git_hunk", { root, path, hunk, action, host: remoteHost });
       } catch (e) {
         onNotice(String(e));
       } finally {
@@ -149,7 +150,7 @@
   async function fileAction(action) {
     busy = true;
     try {
-      await invoke("git_files", { root, paths: [path], action });
+      await invoke("git_files", { root, paths: [path], action, host: remoteHost });
     } catch (e) {
       onNotice(String(e));
     } finally {

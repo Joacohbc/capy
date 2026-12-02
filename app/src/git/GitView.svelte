@@ -5,7 +5,7 @@
   import { sections, splitPath } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
-  let { status, model, iconsReady = false, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
+  let { status, remoteHost = null, model, iconsReady = false, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 
   let busy = $state("");
   let menuOpen = $state(false);
@@ -26,7 +26,7 @@
     }
   }
 
-  const files = (action, items) => act(action, () => invoke("git_files", { root, paths: items.map((i) => i.path), action }));
+  const files = (action, items) => act(action, () => invoke("git_files", { root, paths: items.map((i) => i.path), action, host: remoteHost }));
 
   function discard(items) {
     const untracked = items.filter((i) => i.entry.untracked);
@@ -39,15 +39,15 @@
       detail: (items.length > 1 ? names.join("\n") + "\n\n" : "") + (untracked.length ? t("Los archivos sin versionar van a la papelera.") : t("Esta acción no se puede deshacer.")),
       action: untracked.length && !tracked.length ? t("Borrar") : t("Descartar"),
       run: () => act("discard", async () => {
-        if (tracked.length) await invoke("git_files", { root, paths: tracked.map((i) => i.path), action: "discard" });
-        if (untracked.length) await invoke("git_files", { root, paths: untracked.map((i) => i.path), action: "delete" });
+        if (tracked.length) await invoke("git_files", { root, paths: tracked.map((i) => i.path), action: "discard", host: remoteHost });
+        if (untracked.length) await invoke("git_files", { root, paths: untracked.map((i) => i.path), action: "delete", host: remoteHost });
       }),
     });
   }
 
   async function commit(mode, push = false) {
     menuOpen = false;
-    if (mode === "amend" && (await invoke("git_head_pushed", { root }).catch(() => false))) {
+    if (mode === "amend" && (await invoke("git_head_pushed", { root, host: remoteHost }).catch(() => false))) {
       onConfirm({
         message: t("El último commit ya está publicado"),
         detail: t("Hacer amend reescribe historia compartida y obliga a un push forzado."),
@@ -61,17 +61,17 @@
 
   function doCommit(mode, push) {
     act("commit", async () => {
-      const summary = await invoke("git_commit", { root, message: model.message, mode });
+      const summary = await invoke("git_commit", { root, message: model.message, mode, host: remoteHost });
       model.message = "";
       if (!push) return `Commit ${summary}`;
-      await invoke("git_push", { root });
+      await invoke("git_push", { root, host: remoteHost });
       return t("Commit {summary} publicado", { summary });
     });
   }
 
   async function prefillAmend() {
     if (model.message.trim()) return;
-    model.message = (await invoke("git_last_message", { root }).catch(() => null)) ?? "";
+    model.message = (await invoke("git_last_message", { root, host: remoteHost }).catch(() => null)) ?? "";
   }
 
   function onMessageKey(e) {
@@ -127,8 +127,8 @@
   {:else}
     <div class="branch">
       <span class="name" title={status.upstream ?? t("sin upstream")}><Icon name="branch" size={13} /> {status.branch ?? t("HEAD separado")}</span>
-      <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root }))}><Icon name="pull" size={14} />{status.behind || ""}</button>
-      <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root }))}><Icon name="push" size={14} />{status.ahead || ""}</button>
+      <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root, host: remoteHost }))}><Icon name="pull" size={14} />{status.behind || ""}</button>
+      <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root, host: remoteHost }))}><Icon name="push" size={14} />{status.ahead || ""}</button>
       <button title={t("Actualizar")} onclick={onRefresh}><Icon name="refresh" size={14} /></button>
       <button title={t("Abrir en VS Code")} onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
     </div>

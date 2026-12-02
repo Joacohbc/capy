@@ -90,3 +90,51 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
+
+  capyd-static:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+            linker_env: CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
+            linker_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stamp version
+        if: inputs.version != ''
+        run: .github/scripts/set-version.sh "${{ inputs.version }}"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: capyd-${{ matrix.target }}
+
+      - name: Build static capyd (${{ matrix.arch }})
+        env:
+          ${{ matrix.linker_env }}: rust-lld
+        run: cargo build --release -p capyd --target "${{ matrix.target }}"
+
+      - name: Package static capyd (${{ matrix.arch }})
+        if: inputs.upload
+        run: |
+          name="capyd-${{ inputs.version || 'dev' }}-linux-${{ matrix.arch }}"
+          mkdir -p dist
+          tar -C "target/${{ matrix.target }}/release" -czf "dist/$name.tar.gz" capyd
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.upload
+        with:
+          name: capyd-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error

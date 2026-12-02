@@ -7,14 +7,15 @@
   import PrView from "@/git/PrView.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { status, model, gitTick = 0, iconsReady = false, onOpenDiff, onOpenCommitFile, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
+  let { status, remoteHost = null, model, gitTick = 0, iconsReady = false, onOpenDiff, onOpenCommitFile, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 
   let gh = $state(true);
 
   const TABS = [["changes", t("Cambios")], ["stash", "Stash"], ["history", t("Historial")], ["prs", "PRs"]];
 
-  onMount(() => {
-    invoke("gh_available_cmd").then((ok) => (gh = ok)).catch(() => {});
+  $effect(() => {
+    const h = remoteHost;
+    invoke("gh_available_cmd", { host: h }).then((ok) => (gh = ok)).catch(() => {});
   });
 </script>
 
@@ -30,13 +31,13 @@
     </nav>
   {/if}
   {#if !status || model.tab === "changes"}
-    <GitView {status} {model} {iconsReady} {onOpenDiff} {onOpenFile} {onRefresh} {onNotice} {onConfirm} />
+    <GitView {status} {remoteHost} {model} {iconsReady} {onOpenDiff} {onOpenFile} {onRefresh} {onNotice} {onConfirm} />
   {:else if model.tab === "stash"}
-    <StashView root={status.root} {gitTick} {onNotice} {onConfirm} onChanged={onRefresh} />
+    <StashView root={status.root} {remoteHost} {gitTick} {onNotice} {onConfirm} onChanged={onRefresh} />
   {:else if model.tab === "history"}
-    <HistoryView root={status.root} model={model.history} {gitTick} {iconsReady} {onOpenCommitFile} {onNotice} />
+    <HistoryView root={status.root} {remoteHost} model={model.history} {gitTick} {iconsReady} {onOpenCommitFile} {onNotice} />
   {:else}
-    <PrView root={status.root} model={model.prs} {onNotice} onChanged={onRefresh} onGh={(ok) => (gh = ok)} />
+    <PrView root={status.root} {remoteHost} model={model.prs} {onNotice} onChanged={onRefresh} onGh={(ok) => (gh = ok)} />
   {/if}
 </div>
 

@@ -230,10 +230,12 @@
   function refreshGit(delay = 250) {
     clearTimeout(gitTimer);
     gitTimer = setTimeout(async () => {
-      const dir = latestWs && W.activeSpace(latestWs).cwd;
+      const sp = latestWs && W.activeSpace(latestWs);
+      const dir = sp?.cwd;
       if (!dir) return;
-      gitStatus = await invoke("git_status", { dir }).catch(() => null);
-      invoke("git_watch", { root: gitStatus?.root ?? null });
+      const host = sp.host ?? null;
+      gitStatus = await invoke("git_status", { dir, host }).catch(() => null);
+      invoke("git_watch", { root: gitStatus?.root ?? null, host });
       gitTick++;
     }, delay);
   }
@@ -727,6 +729,7 @@
   let pluginHeaders = $state({});
   const headerHandles = new Map();
   const pluginHooks = {
+    activeHost: () => (latestWs ? (W.activeSpace(latestWs)?.host ?? null) : null),
     notice: (text) => (notice = text),
     confirm: ({ message, detail = "", action = "Aceptar" }) => new Promise((resolve) => askConfirm({ message, detail, action, run: () => resolve(true), cancel: () => resolve(false) })),
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
@@ -1432,6 +1435,7 @@
               <DiffPanel
                 panelId={p.id}
                 root={p.state.root ?? ""}
+                remoteHost={space.host ?? null}
                 path={p.state.path}
                 orig={p.state.orig ?? null}
                 staged={p.state.staged ?? false}
@@ -1458,6 +1462,7 @@
                 bind:this={editorRefs[p.id]}
                 panelId={p.id}
                 path={p.state.path}
+                remoteHost={space.host ?? null}
                 relativePath={p.state.path ? relativeTo(space.cwd, p.state.path) : ""}
                 zoom={p.state.zoom ?? 1}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
@@ -1576,6 +1581,7 @@
         {/snippet}
         <GitPanel
           status={gitStatus}
+          remoteHost={space.host ?? null}
           model={gitModel}
           {gitTick}
           {iconsReady}

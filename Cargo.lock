@@ -408,6 +408,7 @@ dependencies = [
  "capy-core",
  "postcard",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

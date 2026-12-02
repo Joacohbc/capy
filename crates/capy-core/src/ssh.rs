@@ -556,4 +556,24 @@ mod tests {
         assert_eq!(classify_ssh_failure("Host key verification failed."), SshFailureKind::HostKeyFailed);
         assert_eq!(classify_ssh_failure("ssh: connect to host x port 22: Connection timed out"), SshFailureKind::Unreachable);
     }
+
+    #[test]
+    fn probe_script_executes_cleanly_over_sh_stdin() {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = Command::new("sh")
+            .arg("-s")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(PROBE_SCRIPT.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let probe = parse_probe_output(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        assert_eq!(probe.os, "Linux");
+        assert!(!probe.arch.is_empty());
+        assert!(!probe.home.is_empty());
+    }
 }

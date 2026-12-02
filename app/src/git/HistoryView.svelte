@@ -12,7 +12,7 @@
   const MAX_COMMITS = 3000;
   const PAGE = 300;
 
-  let { root, model, gitTick = 0, iconsReady = false, onOpenCommitFile, onNotice } = $props();
+  let { root, remoteHost = null, model, gitTick = 0, iconsReady = false, onOpenCommitFile, onNotice } = $props();
 
   let commits = $state.raw([]);
   let branches = $state([]);
@@ -42,7 +42,7 @@
     const gen = reset ? ++generation : generation;
     loading = true;
     try {
-      const page = await invoke("git_log", { root, branch: model.branch, query: model.query, skip: reset ? 0 : commits.length });
+      const page = await invoke("git_log", { root, branch: model.branch, query: model.query, skip: reset ? 0 : commits.length, host: remoteHost });
       if (gen !== generation) return;
       commits = reset ? page : [...commits, ...page].slice(0, MAX_COMMITS);
       exhausted = page.length < PAGE || commits.length >= MAX_COMMITS;
@@ -60,7 +60,7 @@
       return;
     }
     model.expanded = commit.hash;
-    files = await invoke("git_commit_files", { root, commit: commit.hash }).catch((e) => { onNotice(String(e)); return []; });
+    files = await invoke("git_commit_files", { root, commit: commit.hash, host: remoteHost }).catch((e) => { onNotice(String(e)); return []; });
   }
 
   function onScroll() {
@@ -77,7 +77,7 @@
     void refresh;
     untrack(() => {
       load(true);
-      invoke("git_branches", { root }).then((b) => (branches = b)).catch(() => {});
+      invoke("git_branches", { root, host: remoteHost }).then((b) => (branches = b)).catch(() => {});
     });
   });
 

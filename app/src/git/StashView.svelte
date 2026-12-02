@@ -4,7 +4,7 @@
   import { relativeTime } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
-  let { root, gitTick = 0, onNotice, onConfirm, onChanged } = $props();
+  let { root, remoteHost = null, gitTick = 0, onNotice, onConfirm, onChanged } = $props();
 
   let stashes = $state([]);
   let message = $state("");
@@ -12,7 +12,7 @@
   const refresh = $derived(gitTick);
 
   async function load() {
-    stashes = await invoke("git_stash_list", { root }).catch((e) => { onNotice(String(e)); return []; });
+    stashes = await invoke("git_stash_list", { root, host: remoteHost }).catch((e) => { onNotice(String(e)); return []; });
   }
 
   async function act(fn) {
@@ -28,15 +28,15 @@
     }
   }
 
-  const push = (mode) => act(async () => { await invoke("git_stash_push", { root, mode, message }); message = ""; });
-  const apply = (s, action) => act(() => invoke("git_stash_action", { root, index: s.index, action }));
+  const push = (mode) => act(async () => { await invoke("git_stash_push", { root, mode, message, host: remoteHost }); message = ""; });
+  const apply = (s, action) => act(() => invoke("git_stash_action", { root, index: s.index, action, host: remoteHost }));
 
   function drop(s) {
     onConfirm({ message: t("¿Borrar stash@{{n}}?", { n: s.index }), detail: s.message, action: t("Borrar stash"), run: () => apply(s, "drop") });
   }
 
   function clear() {
-    onConfirm({ message: t("¿Borrar los {n} stashes?", { n: stashes.length }), detail: t("Esta acción no se puede deshacer."), action: t("Borrar todos"), run: () => act(() => invoke("git_stash_clear", { root })) });
+    onConfirm({ message: t("¿Borrar los {n} stashes?", { n: stashes.length }), detail: t("Esta acción no se puede deshacer."), action: t("Borrar todos"), run: () => act(() => invoke("git_stash_clear", { root, host: remoteHost })) });
   }
 
   $effect(() => {

@@ -1,5 +1,6 @@
 //! Stateless workspace RPC protocol (`capyd --workspace-stdio`): filesystem, versioned editor
-//! I/O, fuzzy file index and streaming search over length-prefixed `postcard` frames.
+//! I/O, fuzzy file index, streaming search, git/gh, remote note I/O and system/plugin execution
+//! over length-prefixed `postcard` frames.
 //!
 //! Kept separate from `capy-proto` so evolving workspace features never bumps `PROTOCOL_VERSION`
 //! or restarts the persistent PTY daemon `capyd`.
@@ -15,9 +16,10 @@ use capy_core::search::{FileMatches, Options as SearchOptions, Summary as Search
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const WORKSPACE_RPC_VERSION: u32 = 1;
-pub const MAX_RPC_BYTES: usize = 128 * 1024 * 1024;
+pub const WORKSPACE_RPC_VERSION: u32 = 2;
+pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;
 
 pub type RpcId = u64;
 
@@ -80,6 +82,7 @@ impl From<RpcWriteOutcome> for WriteOutcome {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RpcRequest {
     Hello { version: u32 },
+    // Filesystem & editor
     FsList { req: RpcId, path: String },
     FsCreate { req: RpcId, parent: String, relative: String, dir: bool },
     FsRename { req: RpcId, path: String, new_name: String },
@@ -90,10 +93,39 @@ pub enum RpcRequest {
     FileVersion { req: RpcId, path: String },
     FileWatch { paths: Vec<String> },
     FileBytes { req: RpcId, path: String },
+    WriteBytesAtomic { req: RpcId, path: String, bytes: Vec<u8> },
     IndexSearch { req: RpcId, root: String, query: String },
     IndexInvalidate,
     SearchStart { id: u64, root: String, query: String, options: SearchOptions },
     SearchCancel,
+    // Git & GitHub CLI
+    GitStatus { req: RpcId, dir: String },
+    GitWatch { root: Option<String> },
+    GitDiff { req: RpcId, root: String, path: String, orig: Option<String>, staged: bool },
+    GitHunk { req: RpcId, root: String, path: String, hunk_json: String, action_json: String },
+    GitFiles { req: RpcId, root: String, paths: Vec<String>, action: String },
+    GitCommit { req: RpcId, root: String, message: String, mode_json: String },
+    GitHeadPushed { req: RpcId, root: String },
+    GitLastMessage { req: RpcId, root: String },
+    GitPush { req: RpcId, root: String },
+    GitPull { req: RpcId, root: String },
+    GitCommitDiff { req: RpcId, root: String, commit: String, path: String, orig: Option<String> },
+    GitStashList { req: RpcId, root: String },
+    GitStashPush { req: RpcId, root: String, mode_json: String, message: String },
+    GitStashAction { req: RpcId, root: String, index: u32, action_json: String },
+    GitStashClear { req: RpcId, root: String },
+    GitLog { req: RpcId, root: String, branch: String, query: String, skip: u32 },
+    GitBranches { req: RpcId, root: String },
+    GitCommitFiles { req: RpcId, root: String, commit: String },
+    GhAvailable { req: RpcId },
+    GhPrs { req: RpcId, root: String, state: String, query: String },
+    GhPrCheckout { req: RpcId, root: String, number: u32 },
+    // Remote note prompt export
+    ExportPrompt { req: RpcId, slug: String, markdown: String, assets: Vec<(String, Vec<u8>)> },
+    // Sidebar plugins (system, ports, exec)
+    SysSnapshot { req: RpcId },
+    SysPorts { req: RpcId },
+    Exec { req: RpcId, argv: Vec<String>, cwd: Option<String> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +134,11 @@ pub enum RpcResponse {
     FsListing { req: RpcId, listing: Listing },
     Path { req: RpcId, path: String },
     Unit { req: RpcId },
+    Bool { req: RpcId, value: bool },
+    Text { req: RpcId, text: String },
+    OptText { req: RpcId, text: Option<String> },
+    Strings { req: RpcId, items: Vec<String> },
+    Json { req: RpcId, json: String },
     FileReadOk { req: RpcId, file: TextFile },
     FileReadErr { req: RpcId, error: RpcReadError },
     FileWrite { req: RpcId, outcome: RpcWriteOutcome },
@@ -111,6 +148,7 @@ pub enum RpcResponse {
     Error { req: Option<RpcId>, message: String },
     FsChanged { dir: String },
     FileChanged { path: String },
+    GitChanged,
     SearchFile { id: u64, file: FileMatches },
     SearchDone { id: u64, summary: SearchSummary },
     SearchError { id: u64, message: String },
@@ -145,6 +183,11 @@ pub fn request_id(msg: &RpcResponse) -> Option<RpcId> {
         RpcResponse::FsListing { req, .. }
         | RpcResponse::Path { req, .. }
         | RpcResponse::Unit { req }
+        | RpcResponse::Bool { req, .. }
+        | RpcResponse::Text { req, .. }
+        | RpcResponse::OptText { req, .. }
+        | RpcResponse::Strings { req, .. }
+        | RpcResponse::Json { req, .. }
         | RpcResponse::FileReadOk { req, .. }
         | RpcResponse::FileReadErr { req, .. }
         | RpcResponse::FileWrite { req, .. }

@@ -7,4 +7,5 @@ publish.workspace = true
 [dependencies]
 capy-core = { path = "../capy-core" }
 serde.workspace = true
+serde_json.workspace = true
 postcard.workspace = true
