@@ -274,7 +274,7 @@ def rock():
 
 # (id, {es, en}, draw, kind, under): kind is "solid" (platform), "decor", "liquid" (water), "rest" (pets curl up on it) or "food:<category>".
 # Diets: plant (capybara), fish, meat and milk (cats),
-# bug and seed (tero).
+# bug and seed (duckling, frog, fox).
 TILES = [
     ("grass", ("Pasto", "Grass"), grass, "solid", "dirt"),
     ("dirt", ("Tierra", "Dirt"), dirt, "solid", None),
@@ -412,7 +412,7 @@ DDDDDDDDDDDDDD
 .l..c...b..rrp
 WWWWWWWWWWWWWW
 """),
-    ("meadow-feeder", ("Comedero del tero", "Lapwing feeder"), """
+    ("meadow-feeder", ("Comedero", "Bird feeder"), """
 ..Z..E.Z..
 GGGGGGGGGG
 .DDDDDDDD.

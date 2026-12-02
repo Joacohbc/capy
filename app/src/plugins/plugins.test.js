@@ -165,12 +165,12 @@ describe("plugin pets", () => {
     const structures = pluginStructures([{ info: manifest }]);
     expect(structures.length).toBeGreaterThan(0);
     for (const s of structures) expect(s.tiles.every(([, , kind]) => kinds.has(kind))).toBe(true);
-    // Every built-in pet kind is valid, the tero flies and the others do not.
+    // Every built-in pet kind is valid and none flies.
     const pets = pluginPets([{ info: manifest }]);
-    const all = ["capybara", "cat-orange", "cat-black", "cat-cow", "dog", "fox", "rabbit", "tero", "duck", "penguin", "frog", "snail"];
+    const all = ["capybara", "cat-orange", "cat-black", "cat-cow", "dog", "fox", "rabbit", "duck", "frog", "snail"];
     expect([...pets.keys()]).toEqual(all.map((id) => `pets/${id}`));
-    expect([...pets.values()].filter((p) => p.flies).map((p) => p.kind)).toEqual(["pets/tero"]);
-    expect([...pets.values()].filter((p) => p.swims).map((p) => p.kind)).toEqual(["pets/capybara", "pets/duck", "pets/penguin", "pets/frog"]);
+    expect([...pets.values()].filter((p) => p.flies).map((p) => p.kind)).toEqual([]);
+    expect([...pets.values()].filter((p) => p.swims).map((p) => p.kind)).toEqual(["pets/capybara", "pets/duck", "pets/frog"]);
     // All of them are live SVGs: every state has its own animated file.
     for (const p of pets.values()) expect(Object.values(p.animations).flat().every((v) => v.svg?.startsWith(`capy-plugin://pets/${p.kind.slice(5)}/`))).toBe(true);
     // Every pet has food it eats, and every food has a pet that eats it.

@@ -5,7 +5,7 @@ structures and plugin.json.
     python3 skills/pet-creator/examples/pets.py [dest]      # default: plugins/pets
 
 The pets come from rig.py (the engine) and three species modules: four_legs.py (capybara, cats,
-dog, fox, rabbit), birds.py (tero, duckling, penguin) and critters.py (frog, snail).
+dog, fox, rabbit), birds.py (duckling) and critters.py (frog, snail).
 """
 import json
 import sys
@@ -17,7 +17,7 @@ import four_legs
 import tiles
 
 ORDER = [(four_legs, "capybara"), (four_legs, "cat-orange"), (four_legs, "cat-black"), (four_legs, "cat-cow"), (four_legs, "dog"), (four_legs, "fox"),
-         (four_legs, "rabbit"), (birds, "tero"), (birds, "duck"), (birds, "penguin"), (critters, "frog"), (critters, "snail")]
+         (four_legs, "rabbit"), (birds, "duck"), (critters, "frog"), (critters, "snail")]
 
 
 def main():

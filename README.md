@@ -217,7 +217,7 @@ Un plugin es una carpeta con `plugin.json` e `index.js` (módulo ES que exporta 
 
 ### Mascotas
 
-Capibaras, gatos (naranja, negro y vaca), perros, zorros, conejos, teros (que vuelan), patitos, pingüinos, ranas y caracoles, o cualquier otra mascota, que pasean sobre el borde inferior de los paneles y sobre lo que construyas en cualquier parte de la ventana. Están desactivadas por defecto.
+Capibaras, gatos (naranja, negro y vaca), perros, zorros, conejos, patitos, ranas y caracoles, o cualquier otra mascota, que pasean sobre el borde inferior de los paneles y sobre lo que construyas en cualquier parte de la ventana. Están desactivadas por defecto.
 
 - **Agregar:** «Mascotas: agregar…» en la paleta: eliges el animal y le das un nombre (Enter con el campo vacío la deja sin nombre). Puedes tener hasta 20, y agregar la primera las activa.
 - **Mover:** arrástralas con el mouse. Se balancean y patalean al moverlas, y si las sueltas con impulso salen lanzadas, rebotan en los bordes y caen al panel de abajo. Un clic las hace saltar.
@@ -240,10 +240,10 @@ Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema 
 - `Esc` sale del modo construcción (si está abierto el menú de estructuras o el nombre, primero lo cierra).
 - `Ctrl+Z` deshace y `Ctrl+Shift+Z` (o `Ctrl+Y`) rehace, también desde la barra.
 - Atajos (tecla física, igual en teclado US o ES): `B` lápiz, `E` goma, `S` selección, `T` menú de estructuras, `I` toma el tile que está bajo el cursor, `1`–`4` tamaño del pincel (1, 2, 3 o 5 celdas), `[` y `]` tile anterior o siguiente. Cada botón muestra su tecla.
-- **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, estanque, rincón para dormir, comedero del tero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
+- **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, estanque, rincón para dormir, comedero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
 - Las mascotas caminan sobre las plataformas (basta con que tengan las patas encima), suben y bajan escalones de un tile con un saltito y a veces saltan para subir a una cercana. En un borde con caída se asoman a mirar hacia abajo; solo se tiran si abajo hay otra plataforma, así que no se escapan de lo que construyes.
-- Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara, el conejo y el caracol frutas y verduras; los gatos pescado, leche, atún, pollo y huesos; el perro pollo y huesos; el zorro pollo, huesos, gusanos y moscas; el tero gusanos, moscas y semillas; el patito frutas y verduras, semillas, gusanos y moscas; el pingüino pescado y atún, y la rana gusanos y moscas.
-- El tero vuela seguido por toda la pantalla y se posa en cualquier plataforma o panel.
+- Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara, el conejo y el caracol frutas y verduras; los gatos pescado, leche, atún, pollo y huesos; el perro pollo y huesos; el zorro pollo, huesos, gusanos y moscas; el patito frutas y verduras, semillas, gusanos y moscas, y la rana gusanos y moscas.
+- Una mascota propia con `"flies": true` vuela seguido por toda la pantalla y se posa en cualquier plataforma o panel.
 - Lo que construyes es uno solo para todos los espacios y queda guardado.
 
 **Mascotas propias:** son un plugin sin código, con `plugin.json` (`contributes.pets`) y un sprite sheet PNG o SVG, o un SVG animado por estado, en `~/.config/capy/plugins/<id>/` ([formato](.docs/plugins.md#mascotas-contributespets)); un plugin también puede traer tiles ([formato](.docs/plugins.md#tiles-contributestiles)) y estructuras ([formato](.docs/plugins.md#estructuras-contributesstructures)); `"flies": true` hace que vuele, `"diet"` elige qué comida come y los nombres pueden venir en español e inglés. La skill [`skills/pet-creator`](skills/pet-creator/SKILL.md) hace el trabajo con un agente de IA:

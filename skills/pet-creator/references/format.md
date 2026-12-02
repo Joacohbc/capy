@@ -183,7 +183,7 @@ Prebuilt builds the user places from the «Estructuras» menu in build mode. `ti
 
 ## Diets and food categories
 
-A food tile may name a category: `"food": "fish"` (`[a-z0-9-]`); `"food": true` is food for every pet. A pet's `"diet": ["fish", "milk"]` lists the categories it eats; a pet without `diet` eats anything. capy's set uses `plant` (capybara, rabbit, snail), `fish`, `meat`, `milk` (cats), `meat` (dog), `fish` (penguin), `bug` (frog), `meat`, `bug` (fox), `bug`, `seed` (tero) and `plant`, `seed`, `bug` (duckling).
+A food tile may name a category: `"food": "fish"` (`[a-z0-9-]`); `"food": true` is food for every pet. A pet's `"diet": ["fish", "milk"]` lists the categories it eats; a pet without `diet` eats anything. capy's set uses `plant` (capybara, rabbit, snail), `fish`, `meat`, `milk` (cats), `meat` (dog), `bug` (frog), `meat`, `bug` (fox) and `plant`, `seed`, `bug` (duckling).
 
 ## Localized names
 

@@ -61,18 +61,18 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | --- | --- | --- |
 | Plugin | `plugin.json` + `index.js` | Módulo ES de confianza con manifiesto y permisos aplicados en Rust. Aporta secciones del sidebar y tipos de mascota (estos sin código). Ver [plugins.md](plugins.md). |
 | Mascota | `pets.json`, `app/src/pets/` | Animación que pasea sobre el borde inferior de las tarjetas y se arrastra con el mouse. Opt-in con `pets.enabled`; máximo 20. Ver [domain-model.md §6](domain-model.md#6-mascotas). |
-| Tipo de mascota | `contributes.pets`, `<plugin>/<mascota>` | Animaciones (filas de un sprite sheet o SVG vivos) que aporta un plugin. Doce vienen en el plugin `pets`; la skill `skills/pet-creator` crea más. |
+| Tipo de mascota | `contributes.pets`, `<plugin>/<mascota>` | Animaciones (filas de un sprite sheet o SVG vivos) que aporta un plugin. Diez vienen en el plugin `pets`; la skill `skills/pet-creator` crea más. |
 | SVG vivo | variante `{ svg, duration }`, `img.live` en `PetLayer.svelte` | Variante de una animación de mascota hecha con un SVG que se anima solo con `@keyframes` de CSS y se muestra como `<img>` (D36). |
 | Rig | `skills/pet-creator/examples/rig.py` | Partes de una mascota (cuerpo, cabeza, patas, cola…) dibujadas una vez y movidas por poses que se muestrean en los `@keyframes` de un SVG vivo. |
 | Tile | `contributes.tiles`, `<plugin>/<tileset>/<tile>` | Bloque de 16 px que el usuario dibuja para que las mascotas caminen encima: sólido (plataforma de un solo sentido), decorativo o comida (`food`: las mascotas la comen y desaparece). |
-| Dieta | `"diet"` de la mascota, `food: "<categoría>"` del tile | Categorías de comida que come una mascota: la capibara plantas, los gatos pescado, carne y leche, el tero bichos y semillas. |
+| Dieta | `"diet"` de la mascota, `food: "<categoría>"` del tile | Categorías de comida que come una mascota: la capibara plantas, los gatos pescado, carne y leche, el patito plantas, semillas y bichos. |
 | Estructura | `contributes.structures`, `pets-structures.json` | Conjunto de tiles con nombre que se coloca de una vez en el modo construcción: viene en un plugin o la guarda el usuario desde una selección. |
 | Agua | `liquid: true` del tile, `liquidFloors`, estado `swim` | Tile cuya superficie es un piso al que solo entran las mascotas con `"swims": true`; las demás la evitan y, si caen, nadan a la orilla. |
 | Tile de descanso | `rest: true` del tile, `restSpots`, estado `curl` | Almohadón, canasta o alfombra donde las mascotas van a acurrucarse. |
 | `capy pet` | `capy_core::petctl`, `app/src/pets/control.js`, evento `pet-control` | CLI para que un agente o el usuario hable con las mascotas desde una terminal: listar, hacerlas hablar, emotes, vincular. |
 | Mascota que sigue a un agente | `link` de la mascota, `linkPet`, `mood` | Mascota vinculada a una terminal: camina mientras el agente trabaja, salta con un «!» cuando espera y festeja cuando termina. |
 | Acariciar | `pets.petting`, `petGesture`, estado `pet` | Modo en el que pasar el mouse de un lado a otro sobre una mascota la acaricia. |
-| Mascota voladora | `"flies": true`, estado `fly` | Mascota que a veces despega, recorre unos puntos en el aire y aterriza en otro piso (el tero). |
+| Mascota voladora | `"flies": true`, estado `fly` | Mascota que a veces despega, recorre unos puntos en el aire y aterriza en otro piso. Ninguna de las incluidas vuela; la usan las mascotas propias. |
 | Mundo de tiles | `pets-world.json`, `app/src/pets/world.js` | La grilla de tiles, una sola para todos los espacios, sobre toda la ventana. Guarda el tamaño de ventana para el que se armó (`ref`). |
 | Isla | `islands`, `project` | Grupo de tiles que se tocan por lado o esquina. Al cambiar el tamaño de la ventana se mueve entera conservando su posición relativa ([architecture.md D34](architecture.md#5-decisiones-d1dn)). |
 | Modo construcción | `pets.build`, `TileLayer.svelte` | Modo en el que los clics pintan o borran tiles en vez de llegar a los paneles. `Esc` sale. |
