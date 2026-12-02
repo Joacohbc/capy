@@ -12,6 +12,9 @@ const validCell = (c, r) => Number.isInteger(c) && Number.isInteger(r) && c >= 0
 
 export const cellAt = (x, y) => ({ c: Math.floor(x / GRID), r: Math.floor(y / GRID) });
 
+/** The tile kind at a cell, or undefined. */
+export const tileAt = (world, { c, r }) => world.tiles.get(key(c, r));
+
 export function paint(world, cells, kind) {
   const tiles = new Map(world.tiles);
   for (const { c, r } of cells) {

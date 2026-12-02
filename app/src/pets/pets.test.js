@@ -1,4 +1,4 @@
-import { escapeAction } from "@/pets/keys.js";
+import { buildKeyAction, cycleTile, escapeAction, TOOL_KEYS } from "@/pets/keys.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,6 +72,34 @@ describe("build mode keys and pet removal", () => {
     expect(escapeAction({ menuOpen: true, naming: "x" })).toBe("menu");
     expect(escapeAction({ naming: "" })).toBe("naming");
     expect(escapeAction({})).toBe("exit");
+  });
+
+  it("maps physical keys to builder actions, ignoring modifiers and the name field", () => {
+    const k = (code, mods = {}, ctx = {}) => buildKeyAction({ code, ...mods }, ctx);
+    expect(k("KeyB")).toEqual({ type: "tool", tool: "pencil" });
+    expect(k("KeyE")).toEqual({ type: "tool", tool: "eraser" });
+    expect(k("KeyS")).toEqual({ type: "tool", tool: "select" });
+    expect(k("KeyT")).toEqual({ type: "structures" });
+    expect(k("KeyI")).toEqual({ type: "eyedropper" });
+    expect(k("Digit1")).toEqual({ type: "size", size: 1 });
+    expect(k("Digit3")).toEqual({ type: "size", size: 3 });
+    expect(k("Digit4")).toEqual({ type: "size", size: 5 });
+    expect(k("BracketRight")).toEqual({ type: "cycle", delta: 1 });
+    expect(k("BracketLeft")).toEqual({ type: "cycle", delta: -1 });
+    expect(k("KeyB", { ctrlKey: true })).toBeNull();
+    expect(k("KeyB", { altKey: true })).toBeNull();
+    expect(k("KeyB", {}, { naming: "" })).toBeNull();
+    expect(k("KeyQ")).toBeNull();
+    expect(TOOL_KEYS).toEqual({ pencil: "B", eraser: "E", select: "S", structures: "T", eyedropper: "I" });
+  });
+
+  it("cycles through the palette and wraps around", () => {
+    const list = ["a", "b", "c"];
+    expect(cycleTile(list, "a", 1)).toBe("b");
+    expect(cycleTile(list, "c", 1)).toBe("a");
+    expect(cycleTile(list, "a", -1)).toBe("c");
+    expect(cycleTile(list, "gone", 1)).toBe("a");
+    expect(cycleTile([], "a", 1)).toBeNull();
   });
 
   it("names a new pet from what was typed, or leaves it unnamed", () => {

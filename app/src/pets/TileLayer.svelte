@@ -3,11 +3,11 @@
   // only when the world, the tilesets or the size change. In build mode an overlay above the pets
   // paints with the pencil (left button) and erases with the eraser or the right button, both with a
   // square brush of 1–5 cells; the selection tool marks a zone and drags it somewhere else.
-  import { escapeAction } from "@/pets/keys.js";
+  import { BRUSH_SIZES, buildKeyAction, cycleTile, escapeAction, TOOL_KEYS } from "@/pets/keys.js";
   import { onDestroy, onMount } from "svelte";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { brushCells, cellAt, cells, erase, extractStructure, GRID, inRect, lineCells, moveRegion, normRect, paint, rectCells, stampOrigin, stampStructure, tileLook } from "@/pets/world.js";
+  import { brushCells, cellAt, cells, erase, extractStructure, GRID, inRect, lineCells, moveRegion, normRect, paint, rectCells, stampOrigin, stampStructure, tileAt, tileLook } from "@/pets/world.js";
 
   /** tilesets: parseTileset results; world: world.js; building: build mode on; paused: a dialog owns the keyboard. */
   /** platforms: world.js tileFloors, outlined in build mode so it is clear where pets can walk. */
@@ -19,7 +19,6 @@
   } = $props();
 
   const PREVIEW = 20;
-  const SIZES = [1, 2, 3, 5];
   let host = $state();
   let canvas = $state();
   let tool = $state("pencil");
@@ -232,6 +231,31 @@
       e.stopPropagation();
       onEdit();
       onPaint(erase(world, rectCells(selection)));
+    } else {
+      runKey(e);
+    }
+  }
+
+  /** Builder shortcuts (keys.js): tools, brush size, palette cycling, structures menu, eyedropper. */
+  function runKey(e) {
+    // Build mode owns the keyboard, as Esc and Delete do: the focused terminal or editor must not get these letters.
+    if (stroke) return;
+    const action = buildKeyAction(e, { naming });
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (action.type === "tool") pickTool(action.tool);
+    else if (action.type === "size") size = action.size;
+    else if (action.type === "structures") menuOpen = !menuOpen;
+    else if (action.type === "cycle") {
+      selected = cycleTile(groups.flatMap((g) => g.tiles).map((tile) => tile.kind), selected, action.delta);
+      if (tool !== "pencil") pickTool("pencil");
+    } else if (action.type === "eyedropper" && hover) {
+      const kind = tileAt(world, hover);
+      if (kind && tileMap.has(kind)) {
+        selected = kind;
+        pickTool("pencil");
+      }
     }
   }
 
@@ -299,12 +323,12 @@
       <div class="cursor" class:erasing={tool === "eraser"} style="left:{at.c * GRID}px;top:{at.r * GRID}px;width:{size * GRID}px;height:{size * GRID}px"></div>
     {/if}
   </div>
-  <div class="toolbar" role="toolbar" aria-label={t("Construir para las mascotas")}>
-    <button class:active={tool === "pencil"} title={t("Lápiz (clic o arrastrar)")} onclick={() => pickTool("pencil")}><Icon name="pencil" /></button>
-    <button class:active={tool === "eraser"} title={t("Goma (también con clic derecho)")} onclick={() => pickTool("eraser")}><Icon name="eraser" /></button>
-    <button class:active={tool === "select"} title={t("Seleccionar una zona y arrastrarla para moverla (Supr la borra)")} onclick={() => pickTool("select")}><Icon name="select" /></button>
+  <div class="toolbar" role="toolbar" aria-label={t("Construir para las mascotas")} title={t("Atajos: B lápiz, E goma, S selección, T estructuras, I tomar el tile, 1–4 pincel, [ ] tile anterior o siguiente")}>
+    <button class:active={tool === "pencil"} title={t("Lápiz (clic o arrastrar) — {key}", { key: TOOL_KEYS.pencil })} onclick={() => pickTool("pencil")}><Icon name="pencil" /></button>
+    <button class:active={tool === "eraser"} title={t("Goma (también con clic derecho) — {key}", { key: TOOL_KEYS.eraser })} onclick={() => pickTool("eraser")}><Icon name="eraser" /></button>
+    <button class:active={tool === "select"} title={t("Seleccionar una zona y arrastrarla para moverla (Supr la borra) — {key}", { key: TOOL_KEYS.select })} onclick={() => pickTool("select")}><Icon name="select" /></button>
     <span class="menu-anchor">
-      <button class:active={tool === "stamp" || menuOpen} title={t("Estructuras: colocar una ya hecha o guardar la selección")} onclick={() => (menuOpen = !menuOpen)}><Icon name="blocks" /></button>
+      <button class:active={tool === "stamp" || menuOpen} title={t("Estructuras: colocar una ya hecha o guardar la selección — {key}", { key: TOOL_KEYS.structures })} onclick={() => (menuOpen = !menuOpen)}><Icon name="blocks" /></button>
       {#if menuOpen}
         <div class="structures" role="menu">
           {#if selected_structure}
@@ -338,8 +362,8 @@
       <button title={t("Guardar")} disabled={!naming.trim()} onclick={saveStructure}><Icon name="save" /></button>
     {/if}
     <span class="sep"></span>
-    {#each SIZES as n (n)}
-      <button class="size" class:active={size === n} disabled={tool === "select"} title={t("Tamaño del pincel: {n}×{n}", { n })} onclick={() => (size = n)}>
+    {#each BRUSH_SIZES as n, i (n)}
+      <button class="size" class:active={size === n} disabled={tool === "select"} title={t("Tamaño del pincel: {n}×{n} ({key})", { n, key: i + 1 })} onclick={() => (size = n)}>
         <span class="dot" style="width:{4 + n * 2}px;height:{4 + n * 2}px"></span>
       </button>
     {/each}
