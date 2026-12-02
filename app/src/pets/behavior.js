@@ -10,7 +10,11 @@ export const GRAVITY = 1800;
 export const HOP_SPEED = 420;
 export const MAX_THROW = 1400;
 export const FLOOR_INSET = 8;
-/** How far up (px) and sideways a pet can jump to reach a platform. */
+/**
+ * How far up (px) and sideways a pet can jump to reach a platform. These reaches, STEP and the food
+ * reach are at pets.size 1: callers pass the size (`ctx.scale`) and they grow with the tiles, or a
+ * one-cell stair turns into a wall from 1.5× up.
+ */
 export const JUMP_UP = 120;
 export const JUMP_REACH = 96;
 /** Chance to walk off a platform edge (onto a lower platform), or to jump up when a platform is in reach. */
@@ -168,14 +172,14 @@ function flying(pet, dt, speed, floors, rng, anims) {
 }
 
 /** The nearest platform above the pet that it can jump onto, or null. */
-export function jumpTarget(pet, floors) {
+export function jumpTarget(pet, floors, k = 1) {
   let best = null;
   for (const f of floors) {
     const up = pet.y - f.y;
     const [lo, hi] = centerRange(f, pet.w);
-    if (up < 4 || up > JUMP_UP || lo > hi) continue;
+    if (up < 4 || up > JUMP_UP * k || lo > hi) continue;
     const landing = clampCenter(center(pet), f, pet.w);
-    if (Math.abs(landing - center(pet)) > JUMP_REACH) continue;
+    if (Math.abs(landing - center(pet)) > JUMP_REACH * k) continue;
     if (!best || up < pet.y - best.y) best = f;
   }
   return best;
@@ -184,10 +188,10 @@ export function jumpTarget(pet, floors) {
 const edible = (f, diet) => !diet || f.category == null || diet.includes(f.category);
 
 /** The closest food in its diet on the pet's floor, or null. */
-function foodOn(floor, food, pet, diet) {
+function foodOn(floor, food, pet, diet, k = 1) {
   let best = null;
   for (const f of food) {
-    if (!edible(f, diet) || f.x < floor.x1 || f.x > floor.x2 || f.y < floor.y - FOOD_ABOVE || f.y > floor.y + FOOD_BELOW) continue;
+    if (!edible(f, diet) || f.x < floor.x1 || f.x > floor.x2 || f.y < floor.y - FOOD_ABOVE * k || f.y > floor.y + FOOD_BELOW * k) continue;
     if (!best || Math.abs(f.x - center(pet)) < Math.abs(best.x - center(pet))) best = f;
   }
   return best;
@@ -196,10 +200,10 @@ function foodOn(floor, food, pet, diet) {
 const sameCell = (a, b) => a.c === b.c && a.r === b.r;
 
 /** The closest resting tile on the pet's floor, or null. */
-function restOn(floor, rest, pet) {
+function restOn(floor, rest, pet, k = 1) {
   let best = null;
   for (const f of rest) {
-    if (f.x < floor.x1 || f.x > floor.x2 || f.y < floor.y - FOOD_ABOVE || f.y > floor.y + FOOD_BELOW) continue;
+    if (f.x < floor.x1 || f.x > floor.x2 || f.y < floor.y - FOOD_ABOVE * k || f.y > floor.y + FOOD_BELOW * k) continue;
     if (!best || Math.abs(f.x - center(pet)) < Math.abs(best.x - center(pet))) best = f;
   }
   return best;
@@ -386,7 +390,7 @@ function fall(pet, dt, floors, rng, anims) {
  * Walks along its floor. At the end of a platform it steps onto a neighbor one tile up or down
  * (stairs); otherwise it usually turns around and sometimes walks off.
  */
-function walk(pet, dt, floor, speed, rng, floors, anims, swims = false) {
+function walk(pet, dt, floor, speed, rng, floors, anims, swims = false, k = 1) {
   const x = pet.x + pet.dir * speed * dt;
   if (pet.leaving) return { ...pet, x };
   const c = x + pet.w / 2;
@@ -394,7 +398,7 @@ function walk(pet, dt, floor, speed, rng, floors, anims, swims = false) {
   if (floor.tile) {
     // The neighbor starts where this platform ends, so look a little past its feet margin.
     // Water is a step only swimmers take: the others keep out of it.
-    const stair = floors.find((f) => f !== floor && f.tile && (swims || !f.liquid) && Math.abs(f.y - floor.y) <= STEP && f.x1 - 2 * FOOT <= c && c <= f.x2 + 2 * FOOT);
+    const stair = floors.find((f) => f !== floor && f.tile && (swims || !f.liquid) && Math.abs(f.y - floor.y) <= STEP * k && f.x1 - 2 * FOOT <= c && c <= f.x2 + 2 * FOOT);
     if (stair) return climb(pet, clampCenter(c, stair, pet.w) - pet.w / 2, stair.y, rng, anims);
     // Only drop onto another platform: tiles are not walls, so walking off towards a wall or the
     // outside of a structure would pass through it and fall out. There it turns around instead.
@@ -415,7 +419,7 @@ const shoreDir = (pet, floor) => (center(pet) - floor.x1 < floor.x2 - center(pet
  * Swims along the water's surface. Swimmers swim back and forth and sometimes climb out at a shore;
  * the others swim to the shore and climb out there (or jump to a floor in reach), never stopping.
  */
-function swimming(pet, dt, floor, speed, rng, floors, anims, swims) {
+function swimming(pet, dt, floor, speed, rng, floors, anims, swims, k = 1) {
   let p = pet;
   if (p.state !== "swim") {
     const entered = enter({ ...p, goal: null, leaving: false }, "swim", rng, anims);
@@ -427,24 +431,24 @@ function swimming(pet, dt, floor, speed, rng, floors, anims, swims) {
     const aged = { ...p, x, t: p.t + dt, left: p.left - dt };
     if (aged.left > 0) return aged;
     // A pool with no shore at its level: now and then it jumps out to a floor in reach.
-    const out = rng() < SWIM_JUMP_OUT ? jumpTarget(aged, floors.filter((f) => !f.liquid)) : null;
+    const out = rng() < SWIM_JUMP_OUT ? jumpTarget(aged, floors.filter((f) => !f.liquid), k) : null;
     if (out) return jump({ ...aged, left: 0 }, out);
     return { ...enter(aged, "swim", rng, anims), dir: rng() < SWIM_TURN ? -aged.dir : aged.dir };
   }
-  const shore = floors.find((f) => f !== floor && f.tile && !f.liquid && Math.abs(f.y - floor.y) <= STEP && f.x1 - 2 * FOOT <= c && c <= f.x2 + 2 * FOOT);
+  const shore = floors.find((f) => f !== floor && f.tile && !f.liquid && Math.abs(f.y - floor.y) <= STEP * k && f.x1 - 2 * FOOT <= c && c <= f.x2 + 2 * FOOT);
   if (shore && (!swims || rng() < SWIM_EXIT)) {
     const walking = { ...p, state: "walk", v: 0, left: DURATION.walk[0] + rng() * 2 };
     return climb(walking, clampCenter(c, shore, p.w) - p.w / 2, shore.y, rng, anims);
   }
   if (!swims) {
-    const target = jumpTarget(p, floors.filter((f) => !f.liquid));
+    const target = jumpTarget(p, floors.filter((f) => !f.liquid), k);
     if (target) return jump({ ...p, left: 0 }, target);
   }
   const [lo, hi] = centerRange(floor, p.w);
   return { ...p, x: (c < lo ? lo : Math.max(lo, hi)) - p.w / 2, dir: c < lo ? 1 : -1, t: p.t + dt };
 }
 
-function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = [], mood = null) {
+function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = [], mood = null, k = 1) {
   if (pet.state === "eat") return { ...enter(pet, "idle", rng, anims), ate: { c: pet.goal.c, r: pet.goal.r }, goal: null };
   if (pet.state === "peek") return { ...enter(pet, "walk", rng, anims), dir: -pet.dir };
   const busy = mood === "working" || mood === "waiting";
@@ -453,21 +457,21 @@ function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = 
   const active = pet.state === "idle" || pet.state === "walk";
   const looking = (active || pet.state === "sit") && (food.length || rest.length) ? floorOf(floors, pet) : null;
   const floor = looking?.liquid ? null : looking;
-  const meal = floor && active && rng() < FOOD_CHANCE ? foodOn(floor, food, pet, diet) : null;
+  const meal = floor && active && rng() < FOOD_CHANCE ? foodOn(floor, food, pet, diet, k) : null;
   if (meal) {
     const dir = meal.x >= center(pet) ? 1 : -1;
     return { ...enter(pet, "walk", rng, anims), dir, goal: { c: meal.c, r: meal.r, x: meal.x, dir, kind: "food" } };
   }
   if (mood === "working") return rng() < WORKING_WALK ? { ...enter(pet, "walk", rng, anims), dir: rng() < 0.5 ? -1 : 1 } : enter(pet, "idle", rng, anims);
   if (mood === "waiting") return rng() < WAITING_HOP ? { ...pet, state: "fall", t: 0, v: 0, vx: 0, vy: -HOP_SPEED * 0.8 } : enter(pet, "idle", rng, anims);
-  const bed = !busy && floor && rest.length && rng() < REST_CHANCE ? restOn(floor, rest, pet) : null;
+  const bed = !busy && floor && rest.length && rng() < REST_CHANCE ? restOn(floor, rest, pet, k) : null;
   if (bed) {
     const dir = bed.x >= center(pet) ? 1 : -1;
     return { ...enter(pet, "walk", rng, anims), dir, goal: { c: bed.c, r: bed.r, x: bed.x, dir, kind: "rest" } };
   }
   const roll = rng();
   if (pet.state === "idle") {
-    const target = roll < JUMP_UP_CHANCE ? jumpTarget(pet, swims ? floors : floors.filter((f) => !f.liquid)) : null;
+    const target = roll < JUMP_UP_CHANCE ? jumpTarget(pet, swims ? floors : floors.filter((f) => !f.liquid), k) : null;
     if (target) return jump(pet, target);
     if (roll < 0.5) return { ...enter(pet, "walk", rng, anims), dir: rng() < 0.5 ? -1 : 1 };
     return enter(pet, roll < 0.75 ? "sit" : "idle", rng, anims);
@@ -483,7 +487,7 @@ function next(pet, rng, anims, floors, food, flies, diet, swims = false, rest = 
  * food, flies, diet, swims, rest (resting tiles), mood (its agent's state: working, waiting…) }.
  */
 export function step(pet, dt, ctx) {
-  const { floors, rng, speed, still, anims = {}, food = [], flies = false, diet = null, swims = false, rest = [], mood = null } = ctx;
+  const { floors, rng, speed, still, anims = {}, food = [], flies = false, diet = null, swims = false, rest = [], mood = null, scale: k = 1 } = ctx;
   const targets = pet.goal?.kind === "rest" ? rest : food;
   if (pet.goal && (pet.state === "drag" || pet.state === "fall" || !targets.some((f) => sameCell(f, pet.goal)))) {
     // Picked up, fell, or the food (or cushion) is gone (eaten by another pet, erased): forget it.
@@ -500,13 +504,13 @@ export function step(pet, dt, ctx) {
   if (still && floor.liquid) return settled.state === "swim" ? settled : { ...enter(settled, "swim", rng, anims), left: Infinity };
   if (still) return settled.state === "sit" ? settled : { ...settled, state: "sit", t: 0, v: 0, goal: null, climb: null };
   if (settled.state === "climb") return climbing(settled, dt, floor, speed * (anims.walk?.[settled.climb?.v ?? 0]?.speed ?? 1));
-  if (floor.liquid) return swimming(settled, dt, floor, speed * (anims.swim?.[settled.v]?.speed ?? 1), rng, floors, anims, swims);
+  if (floor.liquid) return swimming(settled, dt, floor, speed * (anims.swim?.[settled.v]?.speed ?? 1), rng, floors, anims, swims, k);
   if (settled.state === "swim") return { ...enter(settled, "walk", rng, anims), dir: settled.dir };
   const variantSpeed = anims[pet.state]?.[pet.v]?.speed ?? 1;
   if (settled.state === "walk" && settled.goal) return seek(settled, dt, floor, speed * variantSpeed, rng, anims);
-  const moved = settled.state === "walk" ? walk(settled, dt, floor, speed * variantSpeed, rng, floors, anims, swims) : settled;
+  const moved = settled.state === "walk" ? walk(settled, dt, floor, speed * variantSpeed, rng, floors, anims, swims, k) : settled;
   if (moved.leaving) return { ...moved, t: moved.t + dt };
   if (moved.state === "climb") return moved;
   const aged = { ...moved, t: moved.t + dt, left: moved.left - dt };
-  return aged.left > 0 ? aged : next(aged, rng, anims, floors, food, flies, diet, swims, rest, mood);
+  return aged.left > 0 ? aged : next(aged, rng, anims, floors, food, flies, diet, swims, rest, mood, k);
 }

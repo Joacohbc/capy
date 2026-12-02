@@ -459,6 +459,18 @@ describe("pets on tiles", () => {
     expect(p.x + p.w / 2).toBeGreaterThan(192);
   });
 
+  it("climbs a one-tile stair at pets.size 2, where the tile is 32 px tall", () => {
+    // Bug: STEP stayed 20 px, so at 2× a one-cell stair was a wall and the pet turned back.
+    const big = floorsFrom([], { w: 1200, h: 1000 }, [{ y: 800, x1: 0, x2: 192, tile: true }, { y: 768, x1: 192, x2: 384, tile: true }]);
+    const walkTo = (scale) => {
+      let p = pet({ x: 80, y: 800, dir: 1, left: 100 });
+      for (let i = 0; i < 80; i++) p = step(p, 0.05, ctx({ floors: big, rng: () => 0.9, scale }));
+      return p;
+    };
+    expect(walkTo(2).y).toBe(768);
+    expect(walkTo(1).y).toBe(800);
+  });
+
   it("hops up a step: drawn from the old height, through an arc, to the new floor, then keeps walking", () => {
     const stairs = floorsFrom([], bounds, [{ y: 416, x1: 0, x2: 96, tile: true }, { y: 400, x1: 96, x2: 192, tile: true }]);
     let p = pet({ x: 40, y: 416, dir: 1, left: 100 });

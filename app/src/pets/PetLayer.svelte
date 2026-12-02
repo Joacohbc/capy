@@ -13,7 +13,7 @@
   /** petting: petting mode (rubbing a pet pets it; no dragging); onPettingEnd leaves it (Esc); paused: a dialog owns the keyboard. */
   /** moods: pet id → its linked agent's state (working, waiting, done, idle); agents: pet id → that agent's name. */
   /** onLink(id) picks an agent to follow, onUnlink(id) stops, onOpenAgent(id) focuses the agent's terminal. */
-  let { kinds, pets, tileFloors = [], food = [], rest = [], petting = false, paused = false, moods = {}, agents = {}, onLink = () => {}, onUnlink = () => {}, onOpenAgent = () => {}, cue = null, onMove, onRename, onRemove, onEat = () => {}, onPettingEnd = () => {} } = $props();
+  let { kinds, pets, tileFloors = [], food = [], rest = [], scale = 1, petting = false, paused = false, moods = {}, agents = {}, onLink = () => {}, onUnlink = () => {}, onOpenAgent = () => {}, cue = null, onMove, onRename, onRemove, onEat = () => {}, onPettingEnd = () => {} } = $props();
 
   const FLOORS_EVERY_MS = 250;
   /** Moving pets redraw at most at 30 fps: smooth for a small sprite at a fraction of 60 fps' cost. */
@@ -153,10 +153,11 @@
     return floorsCache;
   }
 
-  /** Per pet: its state, variant, clock and run when last drawn (see nextRun). Not reactive. */
-  const runs = {};
+  /** Per pet: its state, variant, clock and run when last drawn (see nextRun). Not reactive; rebuilt on each render, so removed pets drop out. */
+  let runs = {};
 
   function render() {
+    const seen = {};
     view = pets.flatMap((p) => {
       const pet = live[p.id];
       if (!pet) return [];
@@ -165,9 +166,10 @@
       const floorY = floorsCache ? floorBelow(floorsCache, pet).y : pet.y;
       const near = Math.max(0, 1 - Math.max(0, floorY - pet.y) / 240);
       const run = nextRun(runs[p.id], pet);
-      runs[p.id] = { state: pet.state, v: pet.v, t: pet.t, run };
+      seen[p.id] = { state: pet.state, v: pet.v, t: pet.t, run };
       return [{ id: p.id, name: p.name ?? spec.name, spec, pet, live: anim.svg ? liveUrl(anim.svg, run) : null, frame: frameOf(anim, pet.t), row: anim.row, floorY, near, waiting: moods[p.id] === "waiting" }];
     });
+    runs = seen;
   }
 
   function tick(now) {
@@ -176,7 +178,7 @@
     if (!host || document.hidden) return;
     const elapsed = Math.max(0, (now - last) / 1000);
     last = now;
-    const ctx = { floors: floors(now), rng: Math.random, still: reducedMotion.matches, food, rest };
+    const ctx = { floors: floors(now), rng: Math.random, still: reducedMotion.matches, food, rest, scale };
     for (const p of pets) {
       const pet = live[p.id];
       if (!pet) continue;

@@ -1742,6 +1742,7 @@
         tileFloors={petFloors}
         {food}
         {rest}
+        scale={tileScale}
         {petting}
         paused={!!confirmDialog || !!palette}
         moods={petMoods}
