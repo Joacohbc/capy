@@ -46,6 +46,8 @@
     minimize: "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7",
     wrap: "M3 6h18M3 12h15a3 3 0 0 1 0 6h-4M16 16l-2 2 2 2M3 18h7",
     terminal: "M4 17l6-5-6-5M12 19h8",
+    server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+    home: "M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6",
     chevronRight: "M9 6l6 6-6 6",
     up: "M6 15l6-6 6 6",
     down: "M6 9l6 6 6-6",

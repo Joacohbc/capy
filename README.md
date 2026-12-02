@@ -50,7 +50,31 @@ Baja el último release, verifica el `sha256`, deja `capy` y `capyd` en `~/.loca
 sh ~/.local/share/capy/uninstall.sh            # o: curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/uninstall.sh | sh
 ```
 
-Borra `capy`, `capyd`, la entrada de menú y los íconos, y conserva `~/.config/capy` y `~/.local/state/capy`. Si capy está abierto, se detiene y pide `--stop`, porque cerrar `capyd` cierra todas las terminales y agentes. `--purge` también borra ajustes y estado (incluidos los backups de archivos sin guardar). `--dry-run` muestra lo que borraría.
+Sin opciones borra `capy`, `capyd`, la entrada de menú, los íconos y la caché de binarios para servidores SSH (`~/.cache/capy`), y conserva `~/.config/capy` y `~/.local/state/capy`. Si capy está abierto, se detiene y pide `--stop`, porque cerrar `capyd` cierra todas las terminales y agentes. `--dry-run` muestra lo que borraría sin tocar nada.
+
+Para que no quede **nada** de capy en este equipo:
+
+```bash
+sh ~/.local/share/capy/uninstall.sh --stop --purge
+```
+
+`--purge` además borra:
+
+- ajustes (`~/.config/capy`);
+- estado: workspace, backups de archivos sin guardar, staging de notas y terminales guardadas (`~/.local/state/capy`);
+- sockets (`$XDG_RUNTIME_DIR/capy`);
+- las conexiones SSH maestras de los espacios remotos;
+- los prompts exportados (`/tmp/capy-prompts`).
+
+Los archivos de tus proyectos y las notas `.capynote` que guardaste en ellos no se tocan.
+
+**En un servidor SSH** capy solo instala `~/.local/bin/capyd`. Ese `capyd` mantiene vivas las terminales del espacio remoto y guarda su estado en `~/.local/state/capy`. Para limpiarlo, desinstala **primero** cada servidor, desde este equipo y antes de desinstalar capy en local (el script se borra al desinstalar):
+
+```bash
+sh ~/.local/share/capy/uninstall.sh --remote mi-servidor --stop --purge
+```
+
+`--remote HOST` ejecuta el mismo script en el servidor por SSH, con el mismo alias o `usuario@host` que usas en capy, y no cambia nada en este equipo. `--stop` cierra el `capyd` remoto y sus terminales. Con `--dry-run` muestra antes lo que borraría allá. Si ya no tienes el script en local, copia `uninstall.sh` al servidor y ejecútalo ahí con `sh uninstall.sh --stop --purge`.
 
 **Línea de comandos y atajos del sistema:**
 
@@ -168,7 +192,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 
 ### Espacios y modos
 
-Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas del sistema, clic derecho permite cambiar la carpeta, renombrar o cerrar, doble clic renombra y se pueden reordenar arrastrando. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
+Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar o cerrar, doble clic renombra y se pueden reordenar arrastrando. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
 
 El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
 

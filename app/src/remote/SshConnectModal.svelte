@@ -10,14 +10,11 @@
 
   let configHosts = $state([]);
   let hostInput = $state("");
-  let phase = $state("pick"); // pick | connecting | mismatch | browse
+  let phase = $state("pick"); // pick | connecting | mismatch
   let stage = $state("probing");
   let error = $state("");
-  let connected = $state(null); // { host, home, arch, installed }
   let mismatch = $state(null); // { host, remoteVersion }
-  let browseDir = $state("/");
-  let browseEntries = $state([]);
-  let browseLoading = $state(false);
+  let startDir = null;
   let inputEl = $state();
 
   const stopProgress = listen("ssh-progress", (ev) => {
@@ -33,13 +30,15 @@
     stopProgress.then((un) => un());
   });
 
-  async function connectTo(rawHost, forceRestart = false) {
+  /** Connects, then hands over to the folder picker (`start`: a recent space's folder). */
+  async function connectTo(rawHost, forceRestart = false, start = startDir) {
     const clean = cleanSshHost(rawHost);
     if (!clean) {
       error = t("Destino SSH inválido (usa alias o usuario@host[:puerto]).");
       return;
     }
     hostInput = clean;
+    startDir = start;
     error = "";
     stage = "probing";
     phase = "connecting";
@@ -50,39 +49,11 @@
         phase = "mismatch";
         return;
       }
-      connected = res;
-      phase = "browse";
-      await loadDir(res.home || "/");
+      onConnected({ host: res.host || clean, home: res.home || "/", start });
     } catch (e) {
       error = String(e);
       phase = "pick";
     }
-  }
-
-  async function loadDir(dir) {
-    browseDir = dir;
-    browseLoading = true;
-    error = "";
-    try {
-      const listing = await invoke("fs_list", { path: dir, host: connected.host });
-      browseEntries = listing.entries.filter((e) => e.is_dir);
-    } catch (e) {
-      error = String(e);
-      browseEntries = [];
-    }
-    browseLoading = false;
-  }
-
-  function parentDir(dir) {
-    if (!dir || dir === "/") return "/";
-    const idx = dir.replace(/\/+$/, "").lastIndexOf("/");
-    return idx <= 0 ? "/" : dir.slice(0, idx);
-  }
-
-  function finish() {
-    const cleanDir = browseDir.trim() || connected.home || "/";
-    const folder = cleanDir === "/" ? connected.host : cleanDir.replace(/\/+$/, "").split("/").pop();
-    onConnected({ host: connected.host, cwd: cleanDir, name: `${folder} (${connected.host})` });
   }
 
   function onKeyDown(e) {
@@ -101,7 +72,7 @@
     </header>
 
     {#if phase === "pick"}
-      <form class="row" onsubmit={(e) => { e.preventDefault(); connectTo(hostInput); }}>
+      <form class="row" onsubmit={(e) => { e.preventDefault(); connectTo(hostInput, false, null); }}>
         <input
           bind:this={inputEl}
           bind:value={hostInput}
@@ -117,7 +88,7 @@
           <div class="label">{t("Recientes")}</div>
           <div class="list">
             {#each recents as r (r.host)}
-              <button class="item" onclick={() => connectTo(r.host)}>
+              <button class="item" onclick={() => connectTo(r.host, false, r.cwd)}>
                 <span class="main">{r.host}</span>
                 <span class="sub">{r.cwd}</span>
               </button>
@@ -131,7 +102,7 @@
           <div class="label">~/.ssh/config</div>
           <div class="list">
             {#each configHosts as h (h.alias)}
-              <button class="item" onclick={() => connectTo(h.alias)}>
+              <button class="item" onclick={() => connectTo(h.alias, false, null)}>
                 <span class="main">{h.alias}</span>
                 <span class="sub">{[h.user, h.hostname].filter(Boolean).join("@")}{h.port ? `:${h.port}` : ""}</span>
               </button>
@@ -153,32 +124,6 @@
         <button class="ghost" onclick={() => { phase = "pick"; }}>{t("Cancelar")}</button>
         <button class="danger" onclick={() => connectTo(mismatch.host, true)}>{t("Actualizar y reiniciar capyd")}</button>
       </div>
-    {:else if phase === "browse"}
-      <div class="browse-head">
-        <span class="badge">{connected.host}</span>
-        <form class="row grow" onsubmit={(e) => { e.preventDefault(); loadDir(browseDir); }}>
-          <input bind:value={browseDir} spellcheck="false" />
-          <button class="ghost" type="button" onclick={() => loadDir(parentDir(browseDir))}>..</button>
-        </form>
-      </div>
-      {#if error}<p class="error">{error}</p>{/if}
-      <div class="list dirs">
-        {#if browseLoading}
-          <p class="sub">{t("Cargando carpetas…")}</p>
-        {:else}
-          {#each browseEntries as entry (entry.path)}
-            <button class="item" onclick={() => loadDir(entry.path)}>
-              <span class="main">{entry.name}/</span>
-            </button>
-          {:else}
-            <p class="sub">{t("Sin subcarpetas")}</p>
-          {/each}
-        {/if}
-      </div>
-      <div class="actions">
-        <button class="ghost" onclick={onClose}>{t("Cancelar")}</button>
-        <button class="primary" onclick={finish}>{t("Abrir espacio remoto")}</button>
-      </div>
     {/if}
   </div>
 </div>
@@ -191,13 +136,11 @@
   .icon-btn { background: none; border: 0; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: 6px; }
   .icon-btn:hover { background: var(--bg-hover); color: var(--fg); }
   .row { display: flex; gap: 8px; }
-  .grow { flex: 1; }
   input { flex: 1; background: var(--bg-input, var(--bg)); border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); padding: 7px 10px; color: var(--fg); font-family: var(--font-mono); font-size: 12.5px; }
   input:focus { outline: none; border-color: var(--accent); }
   .section { display: flex; flex-direction: column; gap: 6px; }
   .label { font-size: 11px; font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .list { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow-y: auto; }
-  .dirs { max-height: 260px; border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); padding: 4px; }
   .item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; text-align: left; }
   .item:hover { background: var(--bg-hover); }
   .main { font-family: var(--font-mono); font-size: 12.5px; }
@@ -205,8 +148,6 @@
   .status { margin: 8px 0 0; font-size: 13px; color: var(--fg); }
   .error { margin: 0; font-size: 12px; color: var(--danger, #e5534b); }
   .warn { margin: 0; font-size: 12.5px; color: var(--warning); line-height: 1.4; }
-  .browse-head { display: flex; align-items: center; gap: 8px; }
-  .badge { font-family: var(--font-mono); font-size: 11px; padding: 3px 7px; border-radius: 999px; background: var(--bg-hover); color: var(--accent); border: 1px solid var(--border); }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
   button { padding: 6px 12px; border-radius: var(--radius-sm, 6px); font-size: 12px; cursor: pointer; border: 1px solid var(--border); }
   .ghost { background: transparent; color: var(--fg-muted); }

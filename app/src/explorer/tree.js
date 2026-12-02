@@ -43,3 +43,34 @@ export function expand(expanded, path) {
 export function prune(listings, root, expanded) {
   for (const dir of [...listings.keys()]) if (dir !== root && !expanded.has(dir)) listings.delete(dir);
 }
+
+/**
+ * Turns what the user typed in a folder picker into an absolute folder: `~` is `home`, a
+ * relative path is taken from `base`, and trailing slashes, `.` and `..` are resolved.
+ */
+export function resolveDir(input, { home = "/", base = "/" } = {}) {
+  let raw = String(input ?? "").trim();
+  if (!raw) return base;
+  if (raw === "~" || raw.startsWith("~/")) raw = home + raw.slice(1);
+  else if (!raw.startsWith("/")) raw = `${base}/${raw}`;
+  const parts = [];
+  for (const part of raw.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
+
+/** Space name for a folder: its last segment, plus the host for SSH spaces. */
+export function spaceNameFor(dir, host = null) {
+  const folder = dir === "/" ? "/" : dir.split("/").filter(Boolean).pop() || "/";
+  return host ? `${folder} (${host})` : folder;
+}
+
+/** Folder path with `home` shown as `~`. */
+export function tildify(dir, home) {
+  if (!home || home === "/") return dir;
+  if (dir === home) return "~";
+  return dir.startsWith(home + "/") ? "~" + dir.slice(home.length) : dir;
+}

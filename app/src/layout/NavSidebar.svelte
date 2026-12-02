@@ -187,8 +187,8 @@
     <div class="section-head">
       <span>{t("Espacios")}</span>
       <span class="head-actions">
-        <button title={t("Conectar espacio por SSH")} onclick={onCreateSsh}><Icon name="terminal" size={13} /></button>
-        <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={14} /></button>
+        <button title={t("Conectar espacio por SSH")} onclick={onCreateSsh}><Icon name="server" size={14} /></button>
+        <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={15} /></button>
       </span>
     </div>
     {#each spaces as s, i (s.id)}
@@ -293,8 +293,8 @@
   .brand { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; flex-shrink: 0; }
   .brand .name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .brand button { flex-shrink: 0; }
-  .brand button, .section-head > button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-ctl); color: var(--fg-muted); transition: background var(--ease), color var(--ease); }
-  .brand button:hover, .section-head > button:hover { background: var(--bg-hover); color: var(--fg); }
+  .brand button, .section-head > button, .head-actions button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-ctl); color: var(--fg-muted); transition: background var(--ease), color var(--ease); }
+  .brand button:hover, .section-head > button:hover, .head-actions button:hover { background: var(--bg-hover); color: var(--fg); }
   .section-head { display: flex; align-items: center; gap: 4px; justify-content: space-between; height: 28px; padding: 0 8px 0 14px; font-size: 11px; font-weight: 600; color: var(--fg-muted); }
   .section-head.toggle { justify-content: flex-start; width: 100%; padding-left: 8px; font-weight: 600; color: var(--fg); }
   .section-head.toggle:hover { background: var(--bg-hover); }
@@ -360,7 +360,7 @@
   .menu button { text-align: left; height: 28px; padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
   .menu button:hover { background: var(--bg-hover); }
   .menu button.danger:hover { color: var(--danger); }
-  .head-actions { display: flex; align-items: center; gap: 2px; }
+  .head-actions { display: flex; align-items: center; gap: 4px; margin-right: -4px; }
   .ssh-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: middle; background: var(--fg-muted); }
   .ssh-dot.connected { background: var(--success, #73c991); }
   .ssh-dot.reconnecting { background: var(--warning); }

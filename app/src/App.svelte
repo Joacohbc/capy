@@ -27,7 +27,6 @@
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
   import PanelControls from "@/layout/PanelControls.svelte";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Explorer from "@/explorer/Explorer.svelte";
   import { iconUrl, loadIcons, setLightIcons } from "@/icons/icons.js";
   import { iconNames } from "@/layout/spaceBadge.js";
@@ -46,6 +45,8 @@
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
+  import FolderPicker from "@/explorer/FolderPicker.svelte";
+  import { spaceNameFor } from "@/explorer/tree.js";
   import AskpassModal from "@/remote/AskpassModal.svelte";
   import { recordRecentRemote, sessionKey } from "@/remote/remote.js";
   import { onSshStatus } from "@/remote/status.js";
@@ -524,26 +525,41 @@
     setWs(W.closeTab(ws, tabId));
   }
 
-  async function pickFolder(title, defaultPath) {
-    try {
-      return await openDialog({ directory: true, multiple: false, title, defaultPath });
-    } catch (e) {
-      notice = String(e);
-      return null;
-    }
+  // capy's own picker for local and SSH folders: { title, action, host, home, start, run(dir) }.
+  let folderPicker = $state(null);
+  /** Home folder of each connected SSH host, for the picker's «~». */
+  const remoteHomes = {};
+
+  function pickFolder({ title, action, host = null, home: pickerHome = home, start = null }, run) {
+    folderPicker = { title, action, host, home: pickerHome, start, run };
   }
 
-  async function createSpace() {
-    const dir = await pickFolder(t("Carpeta del nuevo espacio"), space?.cwd ?? home);
-    if (dir) setWs(W.addSpace(latestWs, fileName(dir) || dir, dir));
+  function createSpace() {
+    const local = space && !space.host;
+    pickFolder({ title: t("Carpeta del nuevo espacio"), action: t("Abrir"), start: local ? space.cwd : home }, (dir) =>
+      setWs(W.addSpace(latestWs, spaceNameFor(dir), dir)),
+    );
   }
 
-  async function changeSpaceFolder(spaceId) {
+  /** After the SSH link is up: pick the remote folder and open the space there. */
+  function createRemoteSpace({ host, home: remoteHome, start }) {
+    remoteHomes[host] = remoteHome;
+    pickFolder({ title: t("Carpeta del espacio remoto"), action: t("Abrir"), host, home: remoteHome, start: start || remoteHome }, (dir) => {
+      recentRemotes = recordRecentRemote(recentRemotes, { host, cwd: dir });
+      invoke("state_save", { name: "remotes", json: JSON.stringify(recentRemotes) }).catch(() => {});
+      setWs(W.addSpace(latestWs, spaceNameFor(dir, host), dir, host));
+    });
+  }
+
+  function changeSpaceFolder(spaceId) {
     const target = latestWs.spaces.find((s) => s.id === spaceId);
-    const dir = target && (await pickFolder(t("Carpeta de «{name}»", { name: target.name }), target.cwd));
-    if (!dir) return;
-    const keepName = target.name !== fileName(target.cwd);
-    setWs(W.updateSpace(latestWs, spaceId, (s) => ({ ...s, cwd: dir, name: keepName ? s.name : fileName(dir) || dir, explorer: [] })));
+    if (!target) return;
+    const opts = { title: t("Carpeta de «{name}»", { name: target.name }), action: t("Usar"), host: target.host ?? null, start: target.cwd };
+    if (target.host) opts.home = remoteHomes[target.host] ?? "/";
+    pickFolder(opts, (dir) => {
+      const keepName = target.name !== spaceNameFor(target.cwd, target.host);
+      setWs(W.updateSpace(latestWs, spaceId, (s) => ({ ...s, cwd: dir, name: keepName ? s.name : spaceNameFor(dir, s.host), explorer: [] })));
+    });
   }
 
   function closeSpace(spaceId, force = false) {
@@ -1195,6 +1211,7 @@
       sshStatuses = { ...sshStatuses, [h]: "connecting" };
       invoke("ssh_connect", { host: h, forceRestartDaemon: false })
         .then((res) => {
+          if (res.home) remoteHomes[h] = res.home;
           sshStatuses = { ...sshStatuses, [h]: res.protocol_mismatch != null ? "error" : "connected" };
         })
         .catch(() => {
@@ -1564,15 +1581,24 @@
       {#if sshConnectOpen}
         <SshConnectModal
           recents={recentRemotes}
-          onConnected={({ host, cwd, name }) => {
+          onConnected={(link) => {
             sshConnectOpen = false;
-            sshStatuses = { ...sshStatuses, [host]: "connected" };
-            recentRemotes = recordRecentRemote(recentRemotes, { host, cwd });
-            invoke("state_save", { name: "remotes", json: JSON.stringify(recentRemotes) }).catch(() => {});
-            setWs(W.addSpace(latestWs, name, cwd, host));
-            focusTick++;
+            sshStatuses = { ...sshStatuses, [link.host]: "connected" };
+            createRemoteSpace(link);
           }}
           onClose={() => { sshConnectOpen = false; focusTick++; }}
+        />
+      {/if}
+      {#if folderPicker}
+        <FolderPicker
+          title={folderPicker.title}
+          action={folderPicker.action}
+          host={folderPicker.host}
+          home={folderPicker.home}
+          start={folderPicker.start}
+          {iconsReady}
+          onPick={(dir) => { const p = folderPicker; folderPicker = null; p.run(dir); focusTick++; }}
+          onClose={() => { folderPicker = null; focusTick++; }}
         />
       {/if}
       {#if askpassRequest}

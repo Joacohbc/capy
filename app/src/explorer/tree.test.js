@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, flatten, MAX_EXPANDED, parentOf, prune, relativeTo } from "@/explorer/tree.js";
+import { collapse, expand, flatten, MAX_EXPANDED, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });
@@ -42,5 +42,31 @@ describe("explorer tree", () => {
   it("skips entries the visibility filter rejects", () => {
     const listings = new Map([["/r", { entries: [{ name: ".git", path: "/r/.git", is_dir: true }, { name: "a", path: "/r/a", is_dir: false }] }]]);
     expect(flatten("/r", new Set(), listings, (e) => !e.name.startsWith(".")).map((r) => r.name)).toEqual(["a"]);
+  });
+});
+
+describe("folder picker paths", () => {
+  const ctx = { home: "/home/u", base: "/srv/app" };
+
+  it("resolves typed paths against home and the current folder", () => {
+    expect(resolveDir("~", ctx)).toBe("/home/u");
+    expect(resolveDir("~/code/", ctx)).toBe("/home/u/code");
+    expect(resolveDir("../logs", ctx)).toBe("/srv/logs");
+    expect(resolveDir("/a/./b//c/..", ctx)).toBe("/a/b");
+    expect(resolveDir("/../..", ctx)).toBe("/");
+    expect(resolveDir("  ", ctx)).toBe("/srv/app");
+  });
+
+  it("names spaces after the folder and the host", () => {
+    expect(spaceNameFor("/home/u/capy")).toBe("capy");
+    expect(spaceNameFor("/", null)).toBe("/");
+    expect(spaceNameFor("/srv/app/", "rbpi")).toBe("app (rbpi)");
+  });
+
+  it("shows home as ~", () => {
+    expect(tildify("/home/u", "/home/u")).toBe("~");
+    expect(tildify("/home/u/x", "/home/u")).toBe("~/x");
+    expect(tildify("/home/uu", "/home/u")).toBe("/home/uu");
+    expect(tildify("/etc", "/")).toBe("/etc");
   });
 });
