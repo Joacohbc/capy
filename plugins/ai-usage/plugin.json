@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "order": 40,
+  "runsOn": "local",
   "permissions": ["exec:node"],
   "contributes": {
     "sidebar": [

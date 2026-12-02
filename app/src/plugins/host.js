@@ -8,6 +8,49 @@ import { parsePetSpec, parseStructure, parseTileset } from "@/pets/spec.js";
 export const MAX_STORAGE_BYTES = 64 * 1024;
 const bus = new EventTarget();
 
+/**
+ * Wraps a poll so a tick is skipped while the previous run is still pending: a slow command
+ * (`docker` on a busy SSH host) must never stack copies of itself every interval.
+ */
+export function nonOverlapping(fn, onError = () => {}) {
+  let running = false;
+  return () => {
+    if (running) return Promise.resolve(false);
+    running = true;
+    return Promise.resolve()
+      .then(fn)
+      .catch(onError)
+      .finally(() => { running = false; })
+      .then(() => true);
+  };
+}
+
+/** Plugins whose manifest says `"runsOn": "local"` read this machine even in an SSH space. */
+export const pluginRunsLocal = (info) => info?.runsOn === "local";
+
+/** Host a plugin's `exec`/`sys` calls go to: the active space's host unless it runs locally. */
+export const pluginTargetHost = (info, activeHost) => (pluginRunsLocal(info) ? null : activeHost || null);
+
+/**
+ * Chip telling where a section's data comes from. Hidden (`null`) until some space is remote,
+ * since everything is local before that. `host` is `null` for this machine.
+ */
+export function pluginSource(info, activeHost, anyRemote) {
+  if (!anyRemote) return null;
+  const host = pluginTargetHost(info, activeHost);
+  return { host, remote: host !== null };
+}
+
+/**
+ * Key that remounts a section when the machine it reads changes or that host (re)connects,
+ * dropping the previous host's cached values and history.
+ */
+export function pluginMountKey(info, activeHost, statuses = {}) {
+  const host = pluginTargetHost(info, activeHost);
+  if (!host) return "local";
+  return `${host}:${statuses[host] === "connected" ? "up" : "down"}`;
+}
+
 /** Quotes argv for a POSIX shell so terminals can run it without interpreting anything. */
 export const shellQuote = (argv) => argv.map((a) => `'${String(a).replace(/'/g, "'\\''")}'`).join(" ");
 
@@ -89,15 +132,16 @@ export function createApi(info, hooks, section) {
   const storageKey = (key) => `capy.plugin.${info.id}.${key}`;
 
   function every(ms, fn) {
-    const timer = { ms, fn, handle: null };
-    const tick = () => { if (!document.hidden) Promise.resolve().then(fn).catch((e) => console.warn(`[${info.id}]`, e)); };
+    const run = nonOverlapping(fn, (e) => console.warn(`[${info.id}]`, e));
+    const timer = { ms, run, handle: null };
+    const tick = () => { if (!document.hidden) run(); };
     timer.handle = setInterval(tick, Math.max(500, ms));
     tick();
     timers.add(timer);
     return () => { clearInterval(timer.handle); timers.delete(timer); };
   }
 
-  const onVisible = () => { if (!document.hidden) for (const t of timers) Promise.resolve().then(t.fn).catch(() => {}); };
+  const onVisible = () => { if (!document.hidden) for (const t of timers) t.run(); };
   document.addEventListener("visibilitychange", onVisible);
 
   const api = {
@@ -108,10 +152,10 @@ export function createApi(info, hooks, section) {
     lang: getLang(),
     /** Picks the plugin's own text for the UI language: capy.t(spanish, english). */
     t: (es, en = es) => (getLang() === "en" ? en : es),
-    exec: (argv, { cwd = null } = {}) => invoke("plugin_exec", { id: info.id, argv, cwd, host: hooks.activeHost?.() ?? null }),
+    exec: (argv, { cwd = null } = {}) => invoke("plugin_exec", { id: info.id, argv, cwd, host: pluginTargetHost(info, hooks.activeHost?.()) }),
     system: {
-      snapshot: () => invoke("sys_snapshot", { id: info.id, host: hooks.activeHost?.() ?? null }),
-      ports: () => invoke("sys_ports", { id: info.id, host: hooks.activeHost?.() ?? null }),
+      snapshot: () => invoke("sys_snapshot", { id: info.id, host: pluginTargetHost(info, hooks.activeHost?.()) }),
+      ports: () => invoke("sys_ports", { id: info.id, host: pluginTargetHost(info, hooks.activeHost?.()) }),
     },
     openUrl: (url) => invoke("open_url", { url }).catch((e) => hooks.notice(String(e))),
     /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */

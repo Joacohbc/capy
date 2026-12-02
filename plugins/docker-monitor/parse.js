@@ -35,6 +35,13 @@ export function parsePorts(text) {
   return out;
 }
 
+/**
+ * Only the fields `groupContainers` reads. `{{json .}}` makes the docker CLI ask the daemon for
+ * container sizes (`size=1`), which walks every layer on disk and can take minutes.
+ */
+export const PS_FIELDS = ["Names", "Labels", "State", "Image", "Status", "Ports"];
+export const PS_FORMAT = `{${PS_FIELDS.map((f) => `"${f}":{{json .${f}}}`).join(",")}}`;
+
 export const NO_PROJECT = "sin proyecto";
 
 /**

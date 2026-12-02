@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
 import { setLang } from "@/lib/i18n.js";
-import { needsModule, pluginPets, pluginStructures, pluginTilesets, shellQuote } from "@/plugins/host.js";
-import { groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
+import { needsModule, nonOverlapping, pluginMountKey, pluginPets, pluginSource, pluginStructures, pluginTargetHost, pluginTilesets, shellQuote } from "@/plugins/host.js";
+import { PS_FIELDS, PS_FORMAT, groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
 
 describe("plugin kit", () => {
   it("formats bytes and countdowns", () => {
@@ -18,7 +18,67 @@ describe("plugin kit", () => {
   });
 });
 
+describe("plugin polling and hosts", () => {
+  it("skips ticks while the previous run is still pending", async () => {
+    let calls = 0;
+    let release;
+    const run = nonOverlapping(() => { calls++; return new Promise((r) => { release = r; }); });
+    const first = run();
+    expect(await run()).toBe(false);
+    expect(await run()).toBe(false);
+    release();
+    expect(await first).toBe(true);
+    const next = run();
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    expect(await next).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("keeps polling after a failed run", async () => {
+    const errors = [];
+    const run = nonOverlapping(() => { throw new Error("docker timeout"); }, (e) => errors.push(e.message));
+    expect(await run()).toBe(true);
+    expect(await run()).toBe(true);
+    expect(errors).toEqual(["docker timeout", "docker timeout"]);
+  });
+
+  it("routes plugins to the active host unless the manifest pins them local", () => {
+    const docker = { id: "docker-monitor" };
+    const usage = { id: "ai-usage", runsOn: "local" };
+    expect(pluginTargetHost(docker, "rbpi")).toBe("rbpi");
+    expect(pluginTargetHost(docker, null)).toBeNull();
+    expect(pluginTargetHost(usage, "rbpi")).toBeNull();
+    expect(pluginSource(docker, "rbpi", false)).toBeNull();
+    expect(pluginSource(docker, "rbpi", true)).toEqual({ host: "rbpi", remote: true });
+    expect(pluginSource(usage, "rbpi", true)).toEqual({ host: null, remote: false });
+  });
+
+  it("remounts a section when its host changes or reconnects, never for local plugins", () => {
+    const docker = { id: "docker-monitor" };
+    const usage = { id: "ai-usage", runsOn: "local" };
+    expect(pluginMountKey(docker, null, {})).toBe("local");
+    expect(pluginMountKey(docker, "rbpi", { rbpi: "connecting" })).toBe("rbpi:down");
+    expect(pluginMountKey(docker, "rbpi", { rbpi: "connected" })).toBe("rbpi:up");
+    expect(pluginMountKey(usage, "rbpi", { rbpi: "connected" })).toBe("local");
+  });
+
+  it("built-in manifests declare where they run", () => {
+    const runsOn = (id) => JSON.parse(readFileSync(join(import.meta.dirname, "../../../plugins", id, "plugin.json"), "utf8")).runsOn;
+    expect(runsOn("ai-usage")).toBe("local");
+    expect(runsOn("docker-monitor")).toBeUndefined();
+  });
+});
+
 describe("docker parsing", () => {
+  it("asks docker ps only for the parsed fields, never the slow .Size", () => {
+    expect(PS_FORMAT).not.toMatch(/\.Size|\{\{json \.\}\}/);
+    const line = PS_FORMAT.replace(/\{\{json \.(\w+)\}\}/g, (_, f) => JSON.stringify(`${f}-value`));
+    expect(Object.keys(JSON.parse(line))).toEqual(PS_FIELDS);
+    const [c] = groupContainers(parseLines(JSON.stringify({ Names: "a", Labels: "", State: "running", Image: "img", Status: "Up", Ports: "" })), []).flatMap((g) => g.containers);
+    expect(c).toMatchObject({ name: "a", image: "img", state: "running", status: "Up" });
+  });
+
   it("groups containers by compose project with stats", () => {
     const ps = parseLines([
       JSON.stringify({ Names: "capy-db", State: "running", Labels: "com.docker.compose.project=capy,x=y", Image: "postgres" }),

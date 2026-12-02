@@ -58,8 +58,36 @@ pub struct Manifest {
     pub order: i32,
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// Where `exec` and `system` calls run in an SSH space: the space's host or always here.
+    #[serde(default, rename = "runsOn", skip_serializing_if = "RunsOn::is_space")]
+    pub runs_on: RunsOn,
     #[serde(default)]
     pub contributes: Contributes,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunsOn {
+    /// The active space's machine: local, or the SSH host of a remote space.
+    #[default]
+    Space,
+    /// Always this machine (account-level data such as AI usage, or local helper scripts).
+    Local,
+}
+
+impl RunsOn {
+    fn is_space(&self) -> bool {
+        *self == RunsOn::Space
+    }
+}
+
+/// Host a plugin call runs on. Enforced here so a plugin pinned to this machine can never be
+/// pointed at an SSH host by the WebView.
+fn target_host(manifest: &Manifest, requested: Option<String>) -> Option<String> {
+    match manifest.runs_on {
+        RunsOn::Local => None,
+        RunsOn::Space => requested.filter(|h| !h.is_empty()),
+    }
 }
 
 fn default_order() -> i32 {
@@ -314,7 +342,8 @@ pub fn plugins_list(plugins: State<Plugins>) -> Vec<PluginInfo> {
     plugins.all().into_values().collect()
 }
 
-/// Runs `argv` (never through a shell) if the plugin declared `exec:<program>`, locally or on `host`.
+/// Runs `argv` (never through a shell) if the plugin declared `exec:<program>`, locally or on
+/// `host` (see [`target_host`]).
 #[tauri::command]
 pub async fn plugin_exec(
     id: String,
@@ -326,9 +355,10 @@ pub async fn plugin_exec(
 ) -> Result<serde_json::Value, String> {
     let program = argv.first().ok_or("argv vacío")?;
     let base = program.rsplit('/').next().unwrap_or(program);
-    plugins.require(&id, &format!("exec:{base}"))?;
+    let info = plugins.require(&id, &format!("exec:{base}"))?;
+    let host = target_host(&info.manifest, host);
     let remotes = remotes.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+    tauri::async_runtime::spawn_blocking(move || match host.as_deref() {
         None => serde_json::to_value(run(&argv, cwd.as_deref())?).map_err(|e| e.to_string()),
         Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::Exec { req, argv, cwd })? {
             RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
@@ -347,10 +377,11 @@ pub async fn sys_snapshot(
     plugins: State<'_, Plugins>,
     remotes: State<'_, Arc<RemotePool>>,
 ) -> Result<serde_json::Value, String> {
-    plugins.require(&id, "system")?;
+    let info = plugins.require(&id, "system")?;
+    let host = target_host(&info.manifest, host);
     let sampler = plugins.sampler.clone();
     let remotes = remotes.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+    tauri::async_runtime::spawn_blocking(move || match host.as_deref() {
         None => serde_json::to_value(sampler.lock().unwrap_or_else(|e| e.into_inner()).sample()).map_err(|e| e.to_string()),
         Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::SysSnapshot { req })? {
             RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
@@ -368,10 +399,11 @@ pub async fn sys_ports(
     plugins: State<'_, Plugins>,
     remotes: State<'_, Arc<RemotePool>>,
 ) -> Result<serde_json::Value, String> {
-    plugins.require(&id, "system")?;
+    let info = plugins.require(&id, "system")?;
+    let host = target_host(&info.manifest, host);
     let sampler = plugins.sampler.clone();
     let remotes = remotes.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match host.as_deref().filter(|h| !h.is_empty()) {
+    tauri::async_runtime::spawn_blocking(move || match host.as_deref() {
         None => serde_json::to_value(sampler.lock().unwrap_or_else(|e| e.into_inner()).ports()).map_err(|e| e.to_string()),
         Some(h) => match remotes.worker(h)?.request(|req| RpcRequest::SysPorts { req })? {
             RpcResponse::Json { json, .. } => serde_json::from_str(&json).map_err(|e| e.to_string()),
@@ -411,6 +443,18 @@ mod tests {
                 assert!(dir.get_file(dir.path().join(sprite)).is_some(), "{id}: sprite {sprite} missing");
             }
         }
+    }
+
+    #[test]
+    fn local_plugins_never_reach_an_ssh_host() {
+        let space: Manifest = serde_json::from_str(r#"{"id":"docker-monitor"}"#).unwrap();
+        let local: Manifest = serde_json::from_str(r#"{"id":"ai-usage","runsOn":"local"}"#).unwrap();
+        assert_eq!(target_host(&space, Some("rbpi".into())), Some("rbpi".into()));
+        assert_eq!(target_host(&space, Some(String::new())), None);
+        assert_eq!(target_host(&local, Some("rbpi".into())), None);
+        assert!(serde_json::from_str::<Manifest>(r#"{"id":"x","runsOn":"mars"}"#).is_err());
+        assert!(serde_json::to_string(&local).unwrap().contains(r#""runsOn":"local""#));
+        assert!(!serde_json::to_string(&space).unwrap().contains("runsOn"));
     }
 
     #[test]

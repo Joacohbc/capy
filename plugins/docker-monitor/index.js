@@ -1,7 +1,7 @@
 // Docker containers grouped by compose project. Clicking a container opens a card with its
 // ports, memory against its limit, a CPU history, and Logs / Shell / Restart / Stop / Remove.
 // CPU is a share of the whole machine (docker reports it per core).
-import { NO_PROJECT, groupContainers, parseLines } from "./parse.js";
+import { NO_PROJECT, PS_FORMAT, groupContainers, parseLines } from "./parse.js";
 
 const INTERVAL_MS = 10_000;
 const HISTORY = 30;
@@ -14,6 +14,7 @@ export function mount(_section, el, capy) {
   let selected = null;
   let groups = null;
   let cores = null;
+  let lastStats = [];
   let error = "";
   let busy = "";
   const history = new Map();
@@ -132,12 +133,23 @@ export function mount(_section, el, capy) {
         const info = await capy.exec(["docker", "info", "--format", "{{.NCPU}}"]);
         cores = Number(info.stdout.trim()) || 1;
       }
-      const ps = await capy.exec(["docker", "ps", "-a", "--format", "{{json .}}"]);
+      const ps = await capy.exec(["docker", "ps", "-a", "--format", PS_FORMAT]);
       if (ps.code !== 0) throw new Error(ps.stderr.trim().split("\n").pop() || L("docker ps falló", "docker ps failed"));
       const containers = parseLines(ps.stdout);
+      // Paint the list before `docker stats`, which samples for ~2 s and is slower on small hosts.
+      if (groups === null) {
+        groups = groupContainers(containers, lastStats, cores);
+        error = "";
+        render();
+      }
       const anyRunning = containers.some((c) => c.State === "running");
-      const stats = anyRunning ? await capy.exec(["docker", "stats", "--no-stream", "--format", "{{json .}}"]) : { stdout: "" };
-      groups = groupContainers(containers, parseLines(stats.stdout), cores);
+      if (!anyRunning) lastStats = [];
+      else {
+        // A slow or failed sample keeps the previous numbers instead of blanking them to 0.
+        const stats = await capy.exec(["docker", "stats", "--no-stream", "--format", "{{json .}}"]).catch(() => null);
+        if (stats?.code === 0) lastStats = parseLines(stats.stdout);
+      }
+      groups = groupContainers(containers, lastStats, cores);
       const alive = new Set();
       for (const g of groups) for (const c of g.containers) {
         alive.add(c.name);
