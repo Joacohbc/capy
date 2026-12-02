@@ -241,7 +241,7 @@ Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema 
 - Atajos (tecla física, igual en teclado US o ES): `B` lápiz, `E` goma, `S` selección, `T` menú de estructuras, `I` toma el tile que está bajo el cursor, `1`–`4` tamaño del pincel (1, 2, 3 o 5 celdas), `[` y `]` tile anterior o siguiente. Cada botón muestra su tecla.
 - **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, estanque, rincón para dormir, comedero del tero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
 - Las mascotas caminan sobre las plataformas (basta con que tengan las patas encima), suben y bajan escalones de un tile con un saltito y a veces saltan para subir a una cercana. En un borde con caída se asoman a mirar hacia abajo; solo se tiran si abajo hay otra plataforma, así que no se escapan de lo que construyes.
-- Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara frutas y verduras, los gatos pescado, leche, atún y pollo, y el tero gusanos y semillas.
+- Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara frutas y verduras, los gatos pescado, leche, atún, pollo y huesos, y el tero gusanos, moscas y semillas.
 - El tero vuela seguido por toda la pantalla y se posa en cualquier plataforma o panel.
 - Lo que construyes es uno solo para todos los espacios y queda guardado.
 

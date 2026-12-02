@@ -207,6 +207,18 @@ def climb(i, n):
             {"wings": 40, "by": -0.4, "legs": {"f": -8, "n": -4}}, {"bsy": 0.95, "by": 0.1}][i]
 
 
+def curl(i, n):
+    """Settled on a cushion: crouched, head tucked, eyes closed, no «z»."""
+    ph = 2 * math.pi * i / n
+    return {"pose": "crouch", "hx": -2.2, "hy": 3, "hrot": -12, "eye": "closed", "crest": -10, "bsy": 1 + 0.03 * math.sin(ph)}
+
+
+def purr(i, n):
+    """Being petted: crouched, eyes closed, crest up and swaying."""
+    ph = 2 * math.pi * i / n
+    return {"pose": "crouch", "hy": 1, "eye": "closed", "hrot": 6 * math.sin(ph), "crest": 14 + 8 * math.sin(2 * ph)}
+
+
 ROWS = [
     ("idle", 16, 10, 5, True, 1, stand),
     ("idle", 16, 12, 2, False, 1, look),
@@ -225,6 +237,8 @@ ROWS = [
     ("fly", 8, 14, 3, True, 1, fly),
     ("fly", 8, 8, 1, True, 1.2, glide),
     ("climb", 5, 18, 1, False, 1, climb),
+    ("curl", 16, 6, 1, True, 1, curl),
+    ("pet", 12, 10, 1, True, 1, purr),
 ]
 
 

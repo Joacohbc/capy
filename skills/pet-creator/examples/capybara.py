@@ -23,6 +23,10 @@ W, H = 32, 24
 FUR, SHADE, DARK, INK = "#b07a52", "#96613f", "#7a4b2f", "#2a1810"
 MOUTH, YUZU, LEAF, ZZZ, DROP = "#5a2c1c", "#f39a2c", "#7cc35a", "#dcdce6", "#a6d8ff"
 CRUMBS = ("#7cc35a", "#f39a2c", "#f2626b")
+# Ripples on the water around a swimming pet: the tileset's foam colour.
+RIPPLE = tiles.FOAM
+# capy draws a swimming pet 40 % of its height lower and clips it there: the waterline, in frame units.
+WATERLINE = H * 0.6
 
 # The head is the logo's head, mirrored to face right: x' = HEAD_X + HEAD_K * (24 - x), y' = HEAD_K * y.
 HEAD_X, HEAD_K = 15.6, 0.7
@@ -240,6 +244,38 @@ def climb(i, n):
     ][i]
 
 
+def ripples(i, n, front=29.5, back=2.5, y=None):
+    """Two rings spreading on the water in front of and behind a swimmer, just above the waterline."""
+    y = WATERLINE - 0.5 if y is None else y
+    out = []
+    for x0, k in ((front, 0), (back, 0.5)):
+        u = (i / n + k) % 1
+        w = 1.5 + 3 * u
+        out.append(f'<path d="M{x0 - w / 2:.2f} {y:.2f}q{w / 2:.2f} -{0.5 + 0.5 * u:.2f} {w:.2f} 0" fill="none" stroke="{RIPPLE}" stroke-width=".6" stroke-linecap="round" opacity="{1 - u:.2f}"/>')
+    return out
+
+
+def swim(i, n):
+    """Paddling with the head up; under the waterline only the back and head show."""
+    ph = 2 * math.pi * i / n
+    return {"by": -1.4, "hy": -0.5 + 0.3 * math.sin(ph), "hrot": -4, "ear": 6 * math.sin(ph), "leg": 4.2,
+            "legs": {k: 34 * math.sin(ph + o) for k, o in (("rf", 0), ("rn", math.pi), ("ff", math.pi), ("fn", 0))},
+            "extras": ripples(i, n)}
+
+
+def curl(i, n):
+    """Curled up on a cushion: lying low, head tucked in, slow breathing."""
+    ph = 2 * math.pi * i / n
+    return {"pose": "lie", "by": 1.9, "bsy": 0.84 + 0.03 * math.sin(ph), "hx": -1.4, "hy": 3.2, "hrot": 12, "eye": "closed", "ear": -14}
+
+
+def purr(i, n):
+    """Being petted: sits, eyes closed, leaning into the hand and back."""
+    ph = 2 * math.pi * i / n
+    p = sit(False)(i, n)
+    return {**p, "eye": "closed", "hrot": p["hrot"] - 6 + 7 * math.sin(ph), "ear": 12 * math.sin(2 * ph), "mouth": 0.15}
+
+
 ROWS = [
     ("idle", 16, 10, 5, True, 1, breathe),
     ("idle", 16, 12, 2, False, 1, look),
@@ -259,6 +295,9 @@ ROWS = [
     ("peek", 16, 10, 2, False, 1, peek(False)),
     ("peek", 16, 10, 1, False, 1, peek(True)),
     ("climb", 5, 18, 1, False, 1, climb),
+    ("swim", 8, 10, 1, True, 1, swim),
+    ("curl", 16, 6, 1, True, 1, curl),
+    ("pet", 12, 10, 1, True, 1, purr),
 ]
 
 

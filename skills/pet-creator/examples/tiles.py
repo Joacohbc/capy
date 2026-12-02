@@ -183,6 +183,24 @@ def seeds():
     return (f'<path d="M3 15.8q5 -6 10 0z" fill="{SACK}" opacity=".35"/>' + grains)
 
 
+def bone():
+    return (f'<path d="M4.6 13.6L11.4 11.4" stroke="{BONE}" stroke-width="2.2" stroke-linecap="round"/>'
+            f'<circle cx="3.6" cy="12.8" r="1.4" fill="{BONE}"/><circle cx="4.4" cy="15" r="1.4" fill="{BONE}"/>'
+            f'<circle cx="11.6" cy="10" r="1.4" fill="{BONE}"/><circle cx="12.4" cy="12.2" r="1.4" fill="{BONE}"/>'
+            f'<path d="M6 14.4L10.6 12.9" stroke="{CHICKEN}" stroke-width=".5" stroke-linecap="round" opacity=".35"/>')
+
+
+FLY, FLY_WING = "#3a3f4a", "#d9ecff"
+
+
+def fly():
+    return (f'<ellipse cx="6.6" cy="10.6" rx="2.4" ry="1.4" transform="rotate(-25 6.6 10.6)" fill="{FLY_WING}" opacity=".8"/>'
+            f'<ellipse cx="9" cy="10.2" rx="2.4" ry="1.4" transform="rotate(20 9 10.2)" fill="{FLY_WING}" opacity=".8"/>'
+            f'<ellipse cx="8" cy="13" rx="2.8" ry="1.9" fill="{FLY}"/><circle cx="10.4" cy="12.6" r="1.3" fill="{FLY}"/>'
+            f'<circle cx="10.9" cy="12.2" r=".45" fill="#e2534b"/>'
+            f'<path d="M3 15.6q5 -1.4 10 0" stroke="{FLY}" stroke-width=".5" fill="none" stroke-linecap="round" opacity=".3"/>')
+
+
 WATER, WATER_LIGHT, WATER_DEEP, FOAM = "#5fb3e6", "#9fd6f5", "#3f8fc8", "#e8f6ff"
 LILY, LILY_DARK = "#6cc25a", "#4c9a3e"
 CUSHION, CUSHION_LIGHT, CUSHION_DARK, TUFT = "#e98aa6", "#f7b6c9", "#c9637f", "#fbe3ea"
@@ -255,7 +273,8 @@ def rock():
 
 
 # (id, {es, en}, draw, kind, under): kind is "solid" (platform), "decor", "liquid" (water), "rest" (pets curl up on it) or "food:<category>".
-# Diets (capybara.py, cat.py, tero.py): plant for the capybara; fish, meat and milk for cats; bug and seed for the tero.
+# Diets: plant (capybara), fish, meat and milk (cats),
+# bug and seed (tero).
 TILES = [
     ("grass", ("Pasto", "Grass"), grass, "solid", "dirt"),
     ("dirt", ("Tierra", "Dirt"), dirt, "solid", None),
@@ -280,6 +299,8 @@ TILES = [
     ("chicken", ("Pollo", "Chicken"), chicken, "food:meat", None),
     ("worm", ("Gusano", "Worm"), worm, "food:bug", None),
     ("seeds", ("Semillas", "Seeds"), seeds, "food:seed", None),
+    ("bone", ("Hueso", "Bone"), bone, "food:meat", None),
+    ("fly", ("Mosca", "Fly"), fly, "food:bug", None),
     ("water", ("Agua", "Water"), water, "liquid", "water-deep"),
     ("water-deep", ("Agua profunda", "Deep water"), water_deep, "liquid", None),
     ("lily", ("Nenúfar", "Lily pad"), lily, "liquid", "water-deep"),

@@ -7,6 +7,10 @@ parameters (head pivot, legs, eyes, mouth, body squash). A cat adds pointed ears
 whiskers and slit pupils; each coat is a palette plus its markings (stripes, cow patches), clipped
 to the body and head so they never spill over the silhouette.
 
+Other four-legged pets can reuse this drawing: a coat may also set `ears`
+("cat", "floppy", "fox", "long"), `tail` ("cat", "wag", "bushy", "puff"), `pupil` ("slit", "round"),
+`whiskers` (bool), `nose` shape ("cat", "dog") and `legs` (one colour for every leg, like stockings).
+
 Run through capybara.py, which writes plugin.json:  python3 skills/pet-creator/examples/capybara.py
 """
 import math
@@ -45,6 +49,8 @@ def leg(coat, name, angle=0.0, length=LEG):
     color = coat["dark"] if name.endswith("f") else coat["shade"]
     if coat["marks"] == "patches":  # white socks on near legs, dark far legs
         color = coat["shade"] if name.endswith("f") else coat["fur"]
+    if coat.get("legs"):
+        color = coat["legs"]
     return g(f"rotate({angle:.2f} {x} {y})", f'<rect x="{x - 1.2:.2f}" y="{y - 2:.2f}" width="2.4" height="{length + 2:.2f}" rx="1.2" fill="{color}"/>')
 
 
@@ -56,6 +62,9 @@ def eye(coat, kind):
         return f'<rect x="{x - 1:.2f}" y="{y - 0.1:.2f}" width="2" height=".7" rx=".35" fill="{coat["line"]}"/>'
     rx, ry = (1.15, 1.35) if kind == "wide" else (0.95, 1.15)
     dx, dy = (0.3, 0.45) if kind == "down" else (0, -0.35 if kind == "look" else 0)
+    if coat.get("pupil") == "round":
+        r = 1.15 if kind == "wide" else 0.95
+        return f'<circle cx="{x + dx:.2f}" cy="{y + dy:.2f}" r="{r}" fill="{coat["ink"]}"/>' + cb.glint(x + dx, y + dy, r)
     slit = 0.55 if kind == "wide" else 0.4
     return (f'<ellipse cx="{x + dx:.2f}" cy="{y + dy:.2f}" rx="{rx}" ry="{ry}" fill="{coat["iris"]}"/>'
             f'<rect x="{x + dx - slit / 2:.2f}" y="{y + dy - ry + 0.2:.2f}" width="{slit}" height="{2 * ry - 0.4:.2f}" rx="{slit / 2}" fill="{coat["ink"]}"/>'
@@ -63,6 +72,24 @@ def eye(coat, kind):
 
 
 def ears(coat, angle):
+    style = coat.get("ears", "cat")
+    if style == "floppy":
+        # Soft ears hanging beside the head; they swing with `angle` like the cat's twitch.
+        back = f'<path d="M18.6 5.4Q16.4 5.8 16.6 10.6Q17.8 11.4 19 9.6Z" fill="{coat["dark"]}"/>'
+        front = f'<path d="M20.2 4.8Q23.4 4.8 22.8 10.4Q21.4 11.4 20.2 9.6Q19.6 7 20.2 4.8Z" fill="{coat["dark"]}"/>'
+        return g(f"rotate({angle * 0.5:.2f} 20 5)", back, front)
+    if style == "fox":
+        back = f'<path d="M17.6 7.4L18.2 1.8Q18.5 1 19.2 1.6L22.6 5.4Z" fill="{coat["shade"]}"/>'
+        front = (f'<path d="M22.4 5.4L25 1.2Q25.6 .5 26.1 1.3L27.9 6.2Z" fill="{coat["fur"]}"/>'
+                 f'<path d="M23.6 5.3L25.3 2.4L26.8 5.8Z" fill="{coat["ear_in"]}"/>'
+                 f'<path d="M24.6 2L25 1.2Q25.6 .5 26.1 1.3L26.5 2.3Q25.6 1.6 24.6 2Z" fill="{coat["tip"]}"/>')
+        return g(f"rotate({angle:.2f} 22 6)", back, front)
+    if style == "long":
+        # Tall rabbit ears; the rabbit's frame is taller so they stay in the cell.
+        back = f'<ellipse cx="20" cy="0.2" rx="1.5" ry="4.8" transform="rotate(-24 20 4.6)" fill="{coat["shade"]}"/>'
+        front = (f'<ellipse cx="22.8" cy="-0.4" rx="1.6" ry="5" transform="rotate(-8 22.8 4.4)" fill="{coat["fur"]}"/>'
+                 f'<ellipse cx="22.8" cy="-0.2" rx=".75" ry="3.8" transform="rotate(-8 22.8 4.4)" fill="{coat["ear_in"]}"/>')
+        return g(f"rotate({angle * 0.7:.2f} 21.5 5)", back, front)
     # Rounded tips (a quadratic over the apex) read softer than sharp triangles at 2x.
     back_fill = coat["patch"] if coat["marks"] == "patches" else coat["shade"]
     back = f'<path d="M17.8 7.2L18.6 3.2Q18.9 2.3 19.6 2.9L22.4 5.4Z" fill="{back_fill}"/>'
@@ -81,7 +108,10 @@ def head(coat, p):
         marks = f'<path d="M21.4 4.8v2M23 4.6v2.4M24.6 4.8v2" stroke="{coat["stripe"]}" stroke-width=".8" stroke-linecap="round"/>'
     elif coat["marks"] == "patches":
         marks = f'<ellipse cx="18.8" cy="7.4" rx="3.2" ry="3.6" fill="{coat["patch"]}"/>'
-    whiskers = f'<path d="M27.6 11.2l3.4 -.8M27.6 11.9l3.4 .5" stroke="{coat["whisker"]}" stroke-width=".35" stroke-linecap="round"/>'
+    whiskers = f'<path d="M27.6 11.2l3.4 -.8M27.6 11.9l3.4 .5" stroke="{coat["whisker"]}" stroke-width=".35" stroke-linecap="round"/>' if coat.get("whiskers", True) else ""
+    nose_mark = f'<path d="M27.6 {10.1 + nose:.2f}h1.4l-.7 .8z" fill="{coat["nose"]}"/>'
+    if coat.get("nose") and coat.get("nose_shape") == "dog":
+        nose_mark = f'<ellipse cx="28.6" cy="{10.4 + nose:.2f}" rx="1.1" ry=".8" fill="{coat["nose"]}"/>'
     yuzu = ""
     if p.get("yuzu"):
         yuzu = f'<circle cx="21.4" cy="3.2" r="1.8" fill="{cb.YUZU}"/><ellipse cx="22.4" cy="1.5" rx="1" ry=".5" transform="rotate(-30 22.4 1.5)" fill="{cb.LEAF}"/>'
@@ -91,7 +121,7 @@ def head(coat, p):
              f'<g clip-path="url(#head)">{marks}</g>',
              f'<path d="M17.4 11.2l-1.4 1.6l2.2 -.2l-.4 1.2l2 -1z" fill="{coat["fur"]}"/>',
              f'<ellipse cx="26.6" cy="11.3" rx="2.5" ry="1.7" fill="{coat["muzzle"]}"/>',
-             f'<path d="M27.6 {10.1 + nose:.2f}h1.4l-.7 .8z" fill="{coat["nose"]}"/>',
+             nose_mark,
              mouth, whiskers, eye(coat, p.get("eye", "open")), yuzu)
 
 
@@ -101,6 +131,22 @@ TAIL_W = 2.3
 def tail(coat, sway, pose):
     """Upright and swaying (stand), or curled along the body (lie). Kept 1 px inside the cell."""
     color = coat["fur"] if coat["marks"] != "none" else coat["shade"]
+    style = coat.get("tail", "cat")
+    if style == "puff":
+        return f'<circle cx="{3.6 + 0.3 * sway:.2f}" cy="{16 if pose != "lie" else 19:.2f}" r="2.2" fill="{coat["tail_tip"] or coat["fur"]}"/>'
+    if style == "wag":
+        # A short tail held up that wags fast (its sway runs at 3× the cat's).
+        tip_x = 2.6 + 1.6 * math.sin(3 * math.asin(max(-1.0, min(1.0, sway))))
+        if pose == "lie":
+            return f'<path d="M4.8 18.6Q2.6 19.4 3.4 21.2" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
+        return f'<path d="M4.8 14.8Q3 13 {tip_x:.2f} 9.6" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
+    if style == "bushy":
+        if pose == "lie":
+            return (f'<path d="M5 18.4C1.6 18.8 1.6 22 8.4 21.6" fill="none" stroke="{color}" stroke-width="3.4" stroke-linecap="round"/>'
+                    f'<circle cx="8.4" cy="21.6" r="1.6" fill="{coat["tail_tip"]}"/>')
+        tip_x, tip_y = 2.6 + 0.8 * sway, 12.6
+        return (f'<path d="M5.4 15.6C2.6 15.8 {2 + 0.6 * sway:.2f} 14 {tip_x:.2f} {tip_y}" fill="none" stroke="{color}" stroke-width="3.6" stroke-linecap="round"/>'
+                f'<circle cx="{tip_x:.2f}" cy="{tip_y}" r="1.7" fill="{coat["tail_tip"]}"/>')
     if pose == "lie":
         return f'<path d="M4.6 18.6C1.8 19 2 21.4 7.5 21.2" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
     tip_x, tip_y = 3.1 + 1.2 * sway, 5.8
@@ -134,9 +180,13 @@ def sit_cat(coat, p):
     near_leg = coat["fur"] if coat["marks"] == "patches" else coat["shade"]
     sway = p.get("tail", 0)
     tail_color = coat["dark"] if coat["marks"] == "none" else coat["shade"]  # darker than the haunch it crosses
+    style = coat.get("tail", "cat")
+    width = 3.2 if style == "bushy" else 2
     curl = (f'<path d="M5 21C2.6 22.4 4.4 23 9.4 22.8C11.6 22.7 {13.2 + sway:.2f} {22.4 - 0.8 * max(0.0, sway):.2f} {14.2 + 0.8 * sway:.2f} {21.6 - 1.4 * max(0.0, sway):.2f}" '
-            f'fill="none" stroke="{tail_color}" stroke-width="2" stroke-linecap="round"/>')
-    if coat["tail_tip"]:
+            f'fill="none" stroke="{tail_color}" stroke-width="{width}" stroke-linecap="round"/>')
+    if style in ("puff", "wag"):
+        curl = f'<circle cx="4.6" cy="21.8" r="{2 if style == "puff" else 1.3}" fill="{coat["tail_tip"] or tail_color}"/>'
+    elif coat["tail_tip"]:
         curl += f'<circle cx="{14.2 + 0.8 * sway:.2f}" cy="{21.6 - 1.4 * max(0.0, sway):.2f}" r="1.1" fill="{coat["tail_tip"]}"/>'
     body = g(breathe,
              f'<rect x="17.2" y="15" width="2.4" height="8.8" rx="1.2" fill="{far_leg}"/>',
@@ -155,7 +205,7 @@ def draw_for(coat):
         if pose == "sit":
             return sit_cat(coat, p)
         # Pointed ears stand taller than the capybara's: a lifted cat would leave the cell.
-        bx, by = p.get("bx", 0), max(p.get("by", 0), -1.2)
+        bx, by = p.get("bx", 0), max(p.get("by", 0), coat.get("max_lift", -1.2))
         legs = p.get("legs", {})
         length = p.get("leg", cb.LEG) + (LEG - cb.LEG)
         sy = p.get("bsy", 1)
