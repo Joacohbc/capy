@@ -22,6 +22,8 @@
   const TAP_PX = 4;
   const HEART_MS = 900;
   const MENU_W = 180;
+  /** Room the menu needs above the pointer to open upward; with less (a pet near the top) it opens downward. */
+  const MENU_H = 100;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   let host = $state();
@@ -77,7 +79,10 @@
       const r = el.getBoundingClientRect();
       return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
     });
-    floorsCache = floorsFrom(rects, { w: host.clientWidth, h: host.clientHeight }, tileFloors);
+    // The lowest floor is the top of the status bar (`[data-pet-ground]`), so pets never cover it.
+    const groundEl = host.parentElement.querySelector("[data-pet-ground]");
+    const ground = groundEl ? groundEl.getBoundingClientRect().top - origin.top : host.clientHeight;
+    floorsCache = floorsFrom(rects, { w: host.clientWidth, h: Math.min(host.clientHeight, ground) }, tileFloors);
     floorsAt = now;
     return floorsCache;
   }
@@ -203,8 +208,9 @@
     e.preventDefault();
     press = null;
     const at = pointIn(e);
-    // Pets stand on floors near the bottom, so the menu opens upward and stays inside the layer.
-    menu = { id: item.id, name: item.name, x: Math.max(0, Math.min(at.x, host.clientWidth - MENU_W)), y: at.y };
+    // Pets stand on floors near the bottom, so the menu opens upward (downward when there is less
+    // than MENU_H above the pointer) and stays inside the layer.
+    menu = { id: item.id, name: item.name, x: Math.max(0, Math.min(at.x, host.clientWidth - MENU_W)), y: at.y, down: at.y < MENU_H };
   }
 
   function startRename() {
@@ -306,7 +312,7 @@
     {/if}
   {/if}
   {#if menu}
-    <div class="menu" style="left:{menu.x}px;top:{menu.y}px" role="menu">
+    <div class="menu" class:down={menu.down} style="left:{menu.x}px;top:{menu.y}px" role="menu">
       <div class="head">{menu.name}</div>
       <button onclick={startRename}>{t("Renombrar")}</button>
       <button class="danger" onclick={() => { onRemove(menu.id); menu = null; }}>{t("Quitar mascota")}</button>
@@ -315,7 +321,7 @@
 </div>
 
 <style>
-  /* Above floating panels (z-index 20–21), below drop zones (30), the palette and dialogs. */
+  /* Over the whole window: above floating panels (z-index 20–21), below drop zones (30), menus, the palette and dialogs. */
   .pets { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 25; }
   .pet { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: grab; will-change: transform; touch-action: none; }
   .pet.held { cursor: grabbing; }
@@ -326,6 +332,7 @@
   @keyframes heart { from { opacity: 1; transform: translate(-50%, 0) scale(0.6); } 30% { transform: translate(-50%, -10px) scale(1.1); } to { opacity: 0; transform: translate(-50%, -34px) scale(1); } }
   .rename { position: absolute; transform: translateX(-50%); width: 160px; height: 24px; padding: 0 8px; pointer-events: auto; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); font: inherit; outline: none; }
   .menu { position: absolute; transform: translateY(-100%); pointer-events: auto; z-index: 1; width: 180px; box-sizing: border-box; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
+  .menu.down { transform: none; }
   .menu .head { font-size: 11px; color: var(--fg-muted); padding: 2px 8px 4px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu button { background: none; border: 0; cursor: pointer; text-align: left; height: var(--row-h); padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
   .menu button:hover { background: var(--bg-hover); }

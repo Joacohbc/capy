@@ -22,7 +22,7 @@
   import PetLayer from "@/pets/PetLayer.svelte";
   import TileLayer from "@/pets/TileLayer.svelte";
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
-  import { emptyWorld, erase, foodSpots, parseStructures, parseWorld, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
+  import { emptyWorld, eraseDrawn, foodSpots, GRID, migrateWorld, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { addPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -601,9 +601,18 @@
   let petKinds = $state.raw(new Map());
   let pets = $state.raw([]);
   let petsSaveTimer;
-  /** Tilesets from plugins, the tile world (one grid for every space) and build mode. */
+  /** Tilesets from plugins, the tile world (one grid over the whole window, for every space) and build mode. */
   let tilesets = $state.raw([]);
-  let world = $state.raw(emptyWorld());
+  /** The stored world, laid out for `worldBase.ref`; what is drawn is its projection on the window's size. */
+  let worldBase = $state.raw(emptyWorld());
+  let windowW = $state(0);
+  let windowH = $state(0);
+  let windowEl = $state();
+  let mainEl = $state();
+  /** The world is re-projected only when the grid changes (a whole cell), not on every pixel of a resize. */
+  const gridCols = $derived(Math.floor(windowW / GRID));
+  const gridRows = $derived(Math.floor(windowH / GRID));
+  const world = $derived(project(worldBase, { w: gridCols * GRID, h: gridRows * GRID }));
   let building = $state(false);
   let worldSaveTimer;
   const solidTiles = $derived(new Set(tilesets.flatMap((s) => s.tiles.filter((tile) => tile.solid).map((tile) => tile.kind))));
@@ -614,7 +623,8 @@
 
   /** A pet finished eating: the food tile goes away, unless it was repainted meanwhile. */
   function eatFood({ c, r }) {
-    if (foodTiles.has(world.tiles.get(`${c},${r}`))) setWorld(erase(world, [{ c, r }]));
+    if (!foodTiles.has(world.tiles.get(`${c},${r}`))) return;
+    storeWorld(eraseDrawn(worldBase, { w: gridCols * GRID, h: gridRows * GRID }, { c, r }));
   }
 
   let worldHistory = $state.raw(emptyHistory());
@@ -644,20 +654,32 @@
   }
 
   /** Build-mode edits (a stroke, a zone move, delete all) are recorded once, before they change the world. */
-  const recordWorld = () => (worldHistory = record(worldHistory, world));
+  const recordWorld = () => (worldHistory = record(worldHistory, worldBase));
 
+  /** Undo and redo go back to stored worlds, so they land right at any window size. */
   function stepWorld(move) {
-    const result = move(worldHistory, world);
+    const result = move(worldHistory, worldBase);
     if (!result) return;
     worldHistory = result.history;
-    setWorld(result.world);
+    storeWorld(result.world);
   }
 
-  function setWorld(next) {
-    world = next;
+  /** An edit is made on the world as drawn now, so it becomes the stored layout for this size. */
+  const setWorld = (next) => storeWorld({ tiles: next.tiles, ref: windowW && windowH ? { w: windowW, h: windowH } : null });
+
+  function storeWorld(base) {
+    worldBase = base;
     clearTimeout(worldSaveTimer);
-    worldSaveTimer = setTimeout(() => invoke("state_save", { name: "pets-world", json: serializeWorld(world) }), SAVE_DEBOUNCE_MS);
+    worldSaveTimer = setTimeout(() => invoke("state_save", { name: "pets-world", json: serializeWorld(worldBase) }), SAVE_DEBOUNCE_MS);
   }
+
+  // A v1 world was laid out on the panel area: move it onto the window grid once, where it was drawn.
+  $effect(() => {
+    if (worldBase.ref || !worldBase.tiles.size || !mainEl || !windowEl || !windowW || !windowH) return;
+    const main = mainEl.getBoundingClientRect();
+    const root = windowEl.getBoundingClientRect();
+    storeWorld(migrateWorld(worldBase, { x: main.left - root.left, y: main.top - root.top }, { w: windowW, h: windowH }));
+  });
 
   function toggleBuild() {
     if (!tilesets.length) return (notice = t("No hay tiles: el plugin «pets» está desactivado"));
@@ -1177,7 +1199,7 @@
       tilesets = pluginTilesets(loaded, (text) => (notice = text));
       pluginBuilt = pluginStructures(loaded, (text) => (notice = text));
     });
-    invoke("state_load", { name: "pets-world" }).then((text) => { if (text) world = parseWorld(text); }).catch(() => {});
+    invoke("state_load", { name: "pets-world" }).then((text) => { if (text) worldBase = parseWorld(text); }).catch(() => {});
     invoke("state_load", { name: "pets-structures" }).then((text) => { if (text) userStructures = parseStructures(text); }).catch(() => {});
     invoke("state_load", { name: "pets" }).then((text) => (pets = parsePets(text))).catch(() => {});
     setTimeout(() => checkUpdates(), UPDATE_FIRST_CHECK_MS);
@@ -1255,7 +1277,7 @@
 {/snippet}
 
 <ResizeEdges />
-<div class="window">
+<div class="window" bind:this={windowEl} bind:clientWidth={windowW} bind:clientHeight={windowH}>
   {#if ws}
     {#if ui.nav.open}
       <NavSidebar
@@ -1364,7 +1386,7 @@
         {/if}
       </Sidebar>
     {/if}
-    <main>
+    <main bind:this={mainEl}>
       {#key tab.id}
         <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))} onMovePanel={(id, target) => setWs(W.movePanel(ws, id, target.kind === "newTab" && !target.spaceId ? { ...target, spaceId: space.id } : target))}>
           {#snippet panel(p)}
@@ -1517,21 +1539,6 @@
           {/snippet}
         </LayoutView>
       {/key}
-      {#if settings["pets.enabled"] && tilesets.length}
-        <TileLayer {tilesets} {world} {platforms} {structures} onSaveStructure={saveStructure} onDeleteStructure={deleteStructure} building={building && settings["pets.enabled"]} paused={!!confirmDialog || !!palette} canUndo={worldHistory.past.length > 0} canRedo={worldHistory.future.length > 0} onPaint={setWorld} onEdit={recordWorld} onUndo={() => stepWorld(undo)} onRedo={() => stepWorld(redo)} onExit={() => { building = false; focusTick++; }} onClear={clearWorld} />
-      {/if}
-      {#if settings["pets.enabled"] && petKinds.size}
-        <PetLayer
-          kinds={petKinds}
-          {pets}
-          tileFloors={platforms}
-          {food}
-          onEat={eatFood}
-          onMove={(id, x, y) => setPets(movePet(pets, id, x, y))}
-          onRename={(id, name) => setPets(renamePet(pets, id, name))}
-          onRemove={(id) => setPets(removePet(pets, id))}
-        />
-      {/if}
       {#if resizeMode}
         <div class="mode">Resize · <kbd>←↓↑→</kbd> · <kbd>Esc</kbd> {t("salir")}</div>
       {/if}
@@ -1642,11 +1649,26 @@
       onUpdate={() => (update?.state === "ready" ? restartForUpdate() : installUpdate())}
     />
     </div>
+    {#if settings["pets.enabled"] && tilesets.length}
+      <TileLayer {tilesets} {world} {platforms} {structures} onSaveStructure={saveStructure} onDeleteStructure={deleteStructure} building={building && settings["pets.enabled"]} paused={!!confirmDialog || !!palette} canUndo={worldHistory.past.length > 0} canRedo={worldHistory.future.length > 0} onPaint={setWorld} onEdit={recordWorld} onUndo={() => stepWorld(undo)} onRedo={() => stepWorld(redo)} onExit={() => { building = false; focusTick++; }} onClear={clearWorld} />
+    {/if}
+    {#if settings["pets.enabled"] && petKinds.size}
+      <PetLayer
+        kinds={petKinds}
+        {pets}
+        tileFloors={platforms}
+        {food}
+        onEat={eatFood}
+        onMove={(id, x, y) => setPets(movePet(pets, id, x, y))}
+        onRename={(id, name) => setPets(renamePet(pets, id, name))}
+        onRemove={(id) => setPets(removePet(pets, id))}
+      />
+    {/if}
   {/if}
 </div>
 
 <style>
-  .window { display: flex; height: 100%; background: var(--bg-app); }
+  .window { position: relative; display: flex; height: 100%; background: var(--bg-app); }
   .column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap); }
   /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */

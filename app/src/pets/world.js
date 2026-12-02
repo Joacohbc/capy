@@ -1,6 +1,7 @@
-// The tile world pets walk on (.docs/domain-model.md §6): one grid fixed to the panel area,
-// shared by every space, persisted as `$XDG_STATE_HOME/capy/pets-world.json`. Pure: every
-// function returns a new world. Tiles are one-way platforms: only their top face is a floor.
+// The tile world pets walk on (.docs/domain-model.md §6): one grid over the whole window, shared
+// by every space, persisted as `$XDG_STATE_HOME/capy/pets-world.json` with the window size it was
+// laid out for (`ref`); `project` moves each island when the window changes. Pure: every function
+// returns a new world. Tiles are one-way platforms: only their top face is a floor.
 
 export const GRID = 16;
 export const MAX_TILES = 4000;
@@ -104,7 +105,14 @@ export const foodSpots = (world, foodOf) =>
     .filter((t) => foodOf(t.kind) !== undefined)
     .map(({ c, r, kind }) => ({ c, r, x: (c + 0.5) * GRID, y: (r + 1) * GRID, category: foodOf(kind) }));
 
-export const serializeWorld = (world) => JSON.stringify({ version: 1, tiles: each(world).map(({ c, r, kind }) => [c, r, kind]) });
+/**
+ * v2 keeps the window size (px) the tiles were laid out for (`ref`), so `project` can move them
+ * when the window changes. v1 worlds (no `ref`) were relative to the panel area: see `migrateWorld`.
+ */
+export const serializeWorld = (world) =>
+  JSON.stringify({ version: 2, ...(world.ref ? { ref: world.ref } : {}), tiles: each(world).map(({ c, r, kind }) => [c, r, kind]) });
+
+const validRef = (ref) => ref && [ref.w, ref.h].every((n) => typeof n === "number" && Number.isFinite(n) && n > 0 && n < 100_000) ? { w: ref.w, h: ref.h } : null;
 
 export function parseWorld(text) {
   let raw;
@@ -119,7 +127,155 @@ export function parseWorld(text) {
     const [c, r, kind] = entry;
     if (validCell(c, r) && typeof kind === "string" && kind) tiles.set(key(c, r), kind);
   }
-  return { tiles };
+  return { tiles, ref: validRef(raw?.ref) };
+}
+
+/**
+ * The stored world after a pet eats the tile drawn at `cell` on a window of `size`. It erases the
+ * stored cell, so the layout keeps its reference size; but when that splits an island and a part
+ * would then move, it stores what is drawn instead (at this size), so nothing under the pets jumps.
+ */
+export function eraseDrawn(world, size, cell) {
+  const drawn = erase(project(world, size), [cell]);
+  const at = baseCell(world, size, cell);
+  if (!at) return world;
+  const kept = { ...erase(world, [at]), ref: world.ref };
+  const shown = project(kept, size);
+  const same = shown.tiles.size === drawn.tiles.size && [...shown.tiles].every(([k, kind]) => drawn.tiles.get(k) === kind);
+  return same ? kept : { tiles: drawn.tiles, ref: { w: size.w, h: size.h } };
+}
+
+/** A v1 world laid out on the panel area, moved onto the window grid (`offset`: the panel area's origin, px). */
+export function migrateWorld(world, offset, size) {
+  const dc = Math.floor(offset.x / GRID);
+  const dr = Math.floor(offset.y / GRID);
+  const tiles = new Map();
+  for (const { c, r, kind } of each(world)) if (validCell(c + dc, r + dr)) tiles.set(key(c + dc, r + dr), kind);
+  return { tiles, ref: { w: size.w, h: size.h } };
+}
+
+const islandCache = new WeakMap();
+
+/** Groups of touching tiles (sides or corners), each with its bounding box in cells. Cached per world (worlds are immutable). */
+export function islands(world) {
+  if (!islandCache.has(world.tiles)) islandCache.set(world.tiles, findIslands(world));
+  return islandCache.get(world.tiles);
+}
+
+function findIslands(world) {
+  const seen = new Set();
+  const out = [];
+  for (const start of world.tiles.keys()) {
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const queue = [start];
+    const list = [];
+    while (queue.length) {
+      const k = queue.pop();
+      const [c, r] = k.split(",").map(Number);
+      list.push({ c, r, kind: world.tiles.get(k) });
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const n = key(c + dc, r + dr);
+        if (!seen.has(n) && world.tiles.has(n)) { seen.add(n); queue.push(n); }
+      }
+    }
+    const cs = list.map((t) => t.c);
+    const rs = list.map((t) => t.r);
+    out.push({ cells: list, c1: Math.min(...cs), r1: Math.min(...rs), c2: Math.max(...cs), r2: Math.max(...rs) });
+  }
+  return out;
+}
+
+/** Where an island starting at `start` (span `len`) goes: the same share of the free room, inside the window. */
+function shareOf(start, len, refCells, cells) {
+  const now = Math.max(0, cells - len);
+  const room = refCells - len;
+  const placed = room > 0 ? Math.round((start / room) * now) : start;
+  return Math.min(Math.max(placed, 0), now);
+}
+
+/**
+ * The world as drawn on a window of `size` px: each island moves whole and keeps its relative place
+ * (an island at 70 % of the width stays at 70 %), never off the window. Without `ref`, or at the
+ * reference size, the world is returned untouched; the stored world never changes, so going back
+ * to a size restores the layout.
+ */
+export function project(world, size) {
+  const moves = islandMoves(world, size);
+  if (!moves) return world;
+  const tiles = new Map();
+  for (const { island, dc, dr } of moves) for (const { c, r, kind } of island.cells) tiles.set(key(c + dc, r + dr), kind);
+  return { tiles, ref: world.ref };
+}
+
+/**
+ * How far each island moves on a window of `size`, or null when nothing moves. Islands that would
+ * touch or overlap once placed (they get closer as the window shrinks, since they keep their size)
+ * are merged into one group that moves whole, until no two groups touch: builds never run into
+ * each other and close ones keep their gap.
+ */
+function islandMoves(world, size) {
+  const ref = world.ref;
+  if (!ref || !size?.w || !size?.h) return null;
+  const [refCols, refRows, cols, rows] = [ref.w, ref.h, size.w, size.h].map((n) => Math.floor(n / GRID));
+  if (refCols === cols && refRows === rows) return null;
+  let groups = islands(world).map((island) => ({ members: [island], c1: island.c1, r1: island.r1, c2: island.c2, r2: island.r2 }));
+  const place = (g) => ({
+    dc: shareOf(g.c1, g.c2 - g.c1 + 1, refCols, cols) - g.c1,
+    dr: shareOf(g.r1, g.r2 - g.r1 + 1, refRows, rows) - g.r1,
+  });
+  for (;;) {
+    const placed = groups.map((g) => ({ g, ...place(g) }));
+    const merged = mergeTouching(placed);
+    if (merged.length === groups.length) return placed.flatMap(({ g, dc, dr }) => g.members.map((island) => ({ island, dc, dr })));
+    groups = merged;
+  }
+}
+
+/** Bucket size (cells) of the spatial hash that finds touching groups without comparing every pair. */
+const BUCKET = 16;
+
+/** Joins placed groups whose boxes touch or overlap (with one cell around them) into one. */
+function mergeTouching(placed) {
+  const parent = placed.map((_, i) => i);
+  const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+  const boxes = placed.map(({ g, dc, dr }) => ({ c1: g.c1 + dc - 1, r1: g.r1 + dr - 1, c2: g.c2 + dc + 1, r2: g.r2 + dr + 1 }));
+  const buckets = new Map();
+  boxes.forEach((a, i) => {
+    for (let bc = Math.floor(a.c1 / BUCKET); bc <= Math.floor(a.c2 / BUCKET); bc++) {
+      for (let br = Math.floor(a.r1 / BUCKET); br <= Math.floor(a.r2 / BUCKET); br++) {
+        const k = key(bc, br);
+        const list = buckets.get(k) ?? [];
+        for (const j of list) {
+          const b = boxes[j];
+          if (a.c1 <= b.c2 - 1 && b.c1 <= a.c2 - 1 && a.r1 <= b.r2 - 1 && b.r1 <= a.r2 - 1) parent[root(i)] = root(j);
+        }
+        list.push(i);
+        buckets.set(k, list);
+      }
+    }
+  });
+  const out = new Map();
+  placed.forEach(({ g }, i) => {
+    const k = root(i);
+    const prev = out.get(k);
+    out.set(k, prev
+      ? { members: prev.members.concat(g.members), c1: Math.min(prev.c1, g.c1), r1: Math.min(prev.r1, g.r1), c2: Math.max(prev.c2, g.c2), r2: Math.max(prev.r2, g.r2) }
+      : g);
+  });
+  return [...out.values()];
+}
+
+/** The stored cell drawn at `cell` on a window of `size` (the last island drawn there wins), or null. */
+export function baseCell(world, size, cell) {
+  const moves = islandMoves(world, size);
+  if (!moves) return world.tiles.has(key(cell.c, cell.r)) ? cell : null;
+  let found = null;
+  for (const { island, dc, dr } of moves) {
+    const from = { c: cell.c - dc, r: cell.r - dr };
+    if (island.cells.some((t) => t.c === from.c && t.r === from.r)) found = from;
+  }
+  return found;
 }
 
 /** The tiles inside `rect` as a structure `{ w, h, tiles: [[col, row, kind]] }` trimmed to their bounding box, or null. */

@@ -130,7 +130,10 @@
   function apply(list) {
     const erasing = stroke?.erase;
     if (!erasing && !selected) return;
-    const area = list.flatMap((cell) => brushCells(cell, size));
+    // A brush at the window's edge would also paint cells off the window, which nobody can see.
+    const cols = Math.ceil(host.clientWidth / GRID);
+    const rows = Math.ceil(host.clientHeight / GRID);
+    const area = list.flatMap((cell) => brushCells(cell, size)).filter(({ c, r }) => c < cols && r < rows);
     onPaint(erasing ? erase(world, area) : paint(world, area, selected));
   }
 
@@ -363,7 +366,7 @@
     {/if}
     <span class="sep"></span>
     {#each BRUSH_SIZES as n, i (n)}
-      <button class="size" class:active={size === n} disabled={tool === "select"} title={t("Tamaño del pincel: {n}×{n} ({key})", { n, key: i + 1 })} onclick={() => (size = n)}>
+      <button class="size" class:active={size === n} disabled={tool === "select"} title={t("Tamaño del pincel: {n}×{n} — {key}", { n, key: i + 1 })} onclick={() => (size = n)}>
         <span class="dot" style="width:{4 + n * 2}px;height:{4 + n * 2}px"></span>
       </button>
     {/each}

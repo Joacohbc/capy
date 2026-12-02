@@ -66,7 +66,8 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Dieta | `"diet"` de la mascota, `food: "<categoría>"` del tile | Categorías de comida que come una mascota: la capibara plantas, los gatos pescado, carne y leche, el tero bichos y semillas. |
 | Estructura | `contributes.structures`, `pets-structures.json` | Conjunto de tiles con nombre que se coloca de una vez en el modo construcción: viene en un plugin o la guarda el usuario desde una selección. |
 | Mascota voladora | `"flies": true`, estado `fly` | Mascota que a veces despega, recorre unos puntos en el aire y aterriza en otro piso (el tero). |
-| Mundo de tiles | `pets-world.json`, `app/src/pets/world.js` | La grilla de tiles, una sola para todos los espacios y fija a la zona de paneles. |
+| Mundo de tiles | `pets-world.json`, `app/src/pets/world.js` | La grilla de tiles, una sola para todos los espacios, sobre toda la ventana. Guarda el tamaño de ventana para el que se armó (`ref`). |
+| Isla | `islands`, `project` | Grupo de tiles que se tocan por lado o esquina. Al cambiar el tamaño de la ventana se mueve entera conservando su posición relativa ([architecture.md D34](architecture.md#5-decisiones-d1dn)). |
 | Modo construcción | `pets.build`, `TileLayer.svelte` | Modo en el que los clics pintan o borran tiles en vez de llegar a los paneles. `Esc` sale. |
 | Plugin incluido | `plugins/` → `include_dir!` | Plugin embebido en el binario y escrito en `$XDG_STATE_HOME/capy/plugins/` al arrancar. Uno del usuario con el mismo id lo reemplaza. |
 | Permiso | `exec:<programa>`, `system`, `terminal` | Capacidad que el manifiesto declara y Rust verifica en cada llamada. |

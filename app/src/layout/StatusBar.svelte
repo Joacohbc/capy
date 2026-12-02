@@ -7,7 +7,7 @@
   let { spaceName = "", spacePath = "", branch = null, agents = 0, waiting = 0, paletteChord = "", onToggleGit = () => {}, onPalette = () => {}, update = null, onUpdate = () => {} } = $props();
 </script>
 
-<footer class="status" data-tauri-drag-region>
+<footer class="status" data-tauri-drag-region data-pet-ground>
   <span class="item" title={spacePath}><Icon name="monitor" size={12} />{spaceName}</span>
   {#if branch}<button class="item" title={t("Cambios de git (Ctrl+Shift+G)")} onclick={onToggleGit}><Icon name="branch" size={12} />{branch}</button>{/if}
   <span class="item"><span class="dot" class:waiting={waiting > 0} class:off={!agents}></span>{tn(agents, "{n} agente", "{n} agentes")}{#if waiting} · {t("{n} esperando", { n: waiting })}{/if}</span>

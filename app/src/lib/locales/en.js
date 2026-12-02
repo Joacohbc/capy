@@ -541,7 +541,7 @@ export default {
   "Borrar todas las construcciones": "Delete everything built",
   "Salir del modo construcción (Esc)": "Leave build mode (Esc)",
   "Seleccionar una zona y arrastrarla para moverla (Supr la borra) — {key}": "Select a zone and drag it to move it (Delete erases it) — {key}",
-  "Tamaño del pincel: {n}×{n} ({key})": "Brush size: {n}×{n} ({key})",
+  "Tamaño del pincel: {n}×{n} — {key}": "Brush size: {n}×{n} — {key}",
   "Atajos: B lápiz, E goma, S selección, T estructuras, I tomar el tile, 1–4 pincel, [ ] tile anterior o siguiente": "Shortcuts: B pencil, E eraser, S select, T structures, I pick the tile, 1–4 brush, [ ] previous or next tile",
   "Plataformas": "Platforms",
   "Decoración": "Decoration",

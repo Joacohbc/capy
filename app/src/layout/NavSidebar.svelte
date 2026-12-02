@@ -355,7 +355,7 @@
   .settings:hover { background: var(--bg-hover); color: var(--fg); }
   .grip { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; z-index: 3; }
   .grip:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
-  .menu { position: fixed; z-index: 20; min-width: 190px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
+  .menu { position: fixed; z-index: 60; min-width: 190px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
   .menu .head { font-size: 11px; color: var(--fg-muted); padding: 2px 8px 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .menu button { text-align: left; height: 28px; padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
   .menu button:hover { background: var(--bg-hover); }

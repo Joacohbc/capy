@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { frameOf, parsePetSpec, parseStructure, parseTileset, PET_ANIMATIONS, PET_LIMITS, STRUCTURE_LIMITS, TILE_LIMITS } from "@/pets/spec.js";
 import { drawY, drop, dragTo, enter, floorBelow, floorsFrom, isMoving, jumpTarget, onFloor, pick, step, tap } from "@/pets/behavior.js";
-import { brushCells, cellAt, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
+import { baseCell, brushCells, cellAt, eraseDrawn, islands, migrateWorld, project, extractStructure, parseStructures, serializeStructures, stampStructure, emptyWorld, erase, foodSpots, GRID, inRect, lineCells, MAX_TILES, moveRegion, normRect, paint, parseWorld, serializeWorld, tileFloors, tileLook } from "@/pets/world.js";
 import { emptyHistory, MAX_UNDO, record, redo, undo } from "@/pets/history.js";
 import { addPet, MAX_PETS, parsePets, removeLabels, removePet, typedName, renamePet, serializePets } from "@/pets/instances.js";
 
@@ -665,5 +665,100 @@ describe("pet-creator skill", () => {
     expect(block.animations.idle).toEqual([{ row: 0, frames: 2, fps: 8 }, { row: 2, frames: 1, fps: 8 }]);
     writeFileSync(join(plugin, "plugin.json"), JSON.stringify({ id: "mine", contributes: { pets: [{ id: "cat", sprite: "cat.svg", ...block }] } }));
     expect((await load()).checkPlugin(plugin).errors).toEqual([]);
+  });
+});
+
+describe("world projection on resize", () => {
+  const W = (list, ref) => ({ ...paint(emptyWorld(), list.map(([c, r]) => ({ c, r })), "k"), ref });
+  const at = (world) => [...world.tiles.keys()].sort();
+  const px = (cols, rows) => ({ w: cols * GRID, h: rows * GRID });
+
+  it("groups touching tiles into islands, diagonals included", () => {
+    const list = islands(W([[0, 0], [1, 0], [1, 1], [3, 3], [10, 10]]));
+    expect(list.map((i) => i.cells.length).sort()).toEqual([1, 1, 3]);
+    expect(islands(W([[0, 0], [1, 1]])).length).toBe(1);
+    expect(islands(emptyWorld())).toEqual([]);
+  });
+
+  it("keeps the world as is at its reference size or without one", () => {
+    const w = W([[5, 5]], px(100, 50));
+    expect(project(w, px(100, 50))).toBe(w);
+    expect(project({ ...w, ref: null }, px(10, 10))).toEqual({ ...w, ref: null });
+  });
+
+  it("moves each island whole, keeping its relative position", () => {
+    // A 2-wide island at 70 % of the free room (70 of 100 − 2 = 98 → 68.6 ≈ 69/98) keeps its share.
+    const w = W([[69, 10], [70, 10], [0, 40]], px(100, 50));
+    const out = project(w, px(50, 25));
+    expect(at(out)).toEqual(["0,20", "34,5", "35,5"]);
+  });
+
+  it("never pushes an island off the window, even one wider than it", () => {
+    const wide = W(Array.from({ length: 30 }, (_, c) => [c + 60, 0]), px(100, 10));
+    expect(Math.min(...[...project(wide, px(20, 10)).tiles.keys()].map((k) => Number(k.split(",")[0])))).toBe(0);
+    const outside = W([[150, 0]], px(100, 10));
+    expect(at(project(outside, px(40, 10)))).toEqual(["39,0"]);
+  });
+
+  it("goes back to the same place when the window returns to its size", () => {
+    const w = W([[69, 10], [70, 10], [3, 40], [90, 2]], px(100, 50));
+    const small = project(w, px(33, 21));
+    expect(small.tiles.size).toBe(4);
+    expect(project(w, px(100, 50)).tiles).toEqual(w.tiles);
+  });
+
+  it("moves islands that would run into each other together, keeping their gap", () => {
+    // Two 2-row islands one empty row apart (rows 32–33 and 35–36): placed apart they would share a row.
+    const w = W([[10, 32], [10, 33], [11, 35], [11, 36], [80, 5]], px(100, 59));
+    const out = project(w, px(50, 35));
+    const rows = (c) => [...out.tiles.keys()].map((k) => k.split(",").map(Number)).filter(([x]) => x === c).map(([, r]) => r).sort((a, b) => a - b);
+    const [top, bottom] = [rows(5), rows(6)];
+    expect(out.tiles.size).toBe(5);
+    expect(bottom[0] - top[1]).toBe(2);
+    expect(project(w, px(100, 59)).tiles).toEqual(w.tiles);
+  });
+
+  it("finds the stored cell under a drawn one, so eating food does not re-lay the world", () => {
+    const w = W([[69, 10], [70, 10]], px(100, 50));
+    expect(baseCell(w, px(50, 25), { c: 35, r: 5 })).toEqual({ c: 70, r: 10 });
+    expect(baseCell(w, px(50, 25), { c: 0, r: 0 })).toBeNull();
+    expect(baseCell(w, px(100, 50), { c: 69, r: 10 })).toEqual({ c: 69, r: 10 });
+  });
+
+  it("eats from the stored world, unless that would move what is drawn", () => {
+    const w = W([[10, 10], [11, 10], [12, 10], [80, 40]], px(100, 50));
+    const small = px(50, 25);
+    const drawn = project(w, small);
+    // A tile at the end of an island: only it goes away and the layout keeps its reference size.
+    const end = [...drawn.tiles.keys()].map((k) => k.split(",").map(Number)).sort((a, b) => a[0] - b[0])[2];
+    const ate = eraseDrawn(w, small, { c: end[0], r: end[1] });
+    expect(ate.ref).toEqual(px(100, 50));
+    expect(ate.tiles.size).toBe(3);
+    // The middle tile splits the island: what is drawn stays put and becomes the stored layout.
+    const mid = [...drawn.tiles.keys()].map((k) => k.split(",").map(Number)).sort((a, b) => a[0] - b[0])[1];
+    const split = eraseDrawn(w, small, { c: mid[0], r: mid[1] });
+    const shown = project(split, small);
+    expect([...shown.tiles.keys()].sort()).toEqual([...drawn.tiles.keys()].filter((k) => k !== `${mid[0]},${mid[1]}`).sort());
+    expect(eraseDrawn(w, small, { c: 0, r: 0 })).toBe(w);
+  });
+
+  it("projects a full world of scattered islands fast enough to follow a resize", () => {
+    const cells = Array.from({ length: MAX_TILES }, (_, i) => [(i % 80) * 2, Math.floor(i / 80) * 2]);
+    const w = W(cells, px(160, 100));
+    const t0 = performance.now();
+    for (const cols of [155, 140, 120, 90]) expect(project(w, px(cols, 70)).tiles.size).toBeGreaterThan(0);
+    expect((performance.now() - t0) / 4).toBeLessThan(150);
+  });
+
+  it("saves the reference size and migrates a v1 world from the panel area", () => {
+    const w = W([[1, 2]], px(80, 40));
+    const back = parseWorld(serializeWorld(w));
+    expect(back.ref).toEqual(px(80, 40));
+    expect(parseWorld(JSON.stringify({ version: 2, ref: { w: -1, h: "x" }, tiles: [] })).ref).toBeNull();
+    const v1 = parseWorld(JSON.stringify({ version: 1, tiles: [[1, 2, "k"]] }));
+    expect(v1.ref).toBeNull();
+    const moved = migrateWorld(v1, { x: 40, y: 37 }, px(80, 40));
+    expect(at(moved)).toEqual(["3,4"]);
+    expect(moved.ref).toEqual(px(80, 40));
   });
 });
