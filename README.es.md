@@ -31,7 +31,7 @@
 - **Mantener vivas tus terminales y agentes**: `capyd` es dueño de cada PTY. Si cierras o recargas la ventana, las shells y agentes siguen corriendo; tras reiniciar el equipo, puedes retomar agentes (`claude`, `codex`, `agy`, `gemini`, `opencode`, `aider`) y restaurar el historial de salida.
 - **Seguir el estado de cada agente**: identifica cuándo un agente está trabajando, esperando respuesta o terminó, con notificaciones de escritorio y un atajo (`Ctrl+Shift+W`) para saltar al siguiente que espera.
 - **Organizar proyectos locales y por SSH**: agrupa carpetas (locales o remotas vía SSH) en **Espacios** con pestañas, divisiones en árbol, paneles flotantes y reordenamiento por arrastre.
-- **Editar, buscar y usar Git sin salir**: editor CodeMirror 6 con apertura rápida (`Ctrl+P`), búsqueda con ripgrep (`Ctrl+Shift+F`), temas de VS Code, git gutter, diffs por bloque, historial de commits, stash y checkout de PRs (`gh`).
+- **Editar, buscar y usar Git sin salir**: editor CodeMirror 6 con apertura rápida (`Ctrl+P`), búsqueda con ripgrep (`Ctrl+Shift+F`), temas de VS Code, git gutter, soporte multi-repo y worktrees, diffs por bloque, historial de commits, stash y checkout de PRs (`gh`).
 - **Previsualizar archivos y tomar notas**: visores integrados para Markdown (GFM local con Mermaid y vista previa opcional con la API y estilos oficiales de GitHub), imágenes/SVG, CSV/TSV y PDF, además de notas `.capynote` en un solo archivo con multimedia, historial git integrado y exportación de prompts.
 - **Extender la barra lateral**: plugins incluidos de System (CPU/RAM/PSS), Ports, Docker, AI Usage y Mascotas opcionales, más plugins propios en módulos ES.
 

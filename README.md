@@ -31,7 +31,7 @@ Use it to:
 - **Keep terminals and agents alive**: `capyd` owns every PTY. Close, reload, or crash the UI and your shells and agents keep running; after a reboot, agents (`claude`, `codex`, `agy`, `gemini`, `opencode`, `aider`) can be resumed and terminal scrollback restored.
 - **Track agent state automatically**: see which agents are working, waiting for input, or finished, with desktop notifications and one shortcut (`Ctrl+Shift+W`) to jump to the next waiting agent.
 - **Organize local and SSH projects**: group folders (local or remote over SSH) into **Spaces** with tabs, split trees, floating panes, and drag-and-drop layouts.
-- **Edit, search, and review Git inline**: CodeMirror 6 editor with fuzzy open (`Ctrl+P`), ripgrep search (`Ctrl+Shift+F`), VS Code themes, git gutter, hunk-level staging/diffs, commit history, stash, and GitHub PR checkout (`gh`).
+- **Edit, search, and review Git inline**: CodeMirror 6 editor with fuzzy open (`Ctrl+P`), ripgrep search (`Ctrl+Shift+F`), VS Code themes, git gutter, multi-repo and worktree support, hunk-level staging/diffs, commit history, stash, and GitHub PR checkout (`gh`).
 - **Preview files and take rich notes**: built-in viewers for Markdown (local GFM with Mermaid, plus opt-in GitHub API preview with official GitHub styling), images/SVG, CSV/TSV, and PDF, plus single-file `.capynote` notes with media, embedded git history, and prompt export.
 - **Extend the sidebar**: built-in plugins for System (CPU/RAM/PSS), Ports, Docker, AI Usage, and optional desktop Pets, plus custom ES module plugins.
 
