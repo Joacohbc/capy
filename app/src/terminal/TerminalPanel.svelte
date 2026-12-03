@@ -14,11 +14,11 @@
     MODE_MOUSE_MOTION,
   } from "@/terminal/frame.js";
   import { linkTarget } from "@/terminal/links.js";
-  import { encodeKey, encodePaste } from "@/terminal/keys.js";
+  import { encodeKey, encodePaste, wantsRemoteImagePaste } from "@/terminal/keys.js";
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
   import { terminalPalette } from "@/lib/theme.js";
   import { benchConfig, mark, percentile } from "@/lib/bench.js";
-  import { resumeArgv, shortConversationId } from "@/agents/recovery.js";
+  import { resumeArgv, resumeCommand, shortConversationId } from "@/agents/recovery.js";
   import { t } from "@/lib/i18n.js";
 
   const MIN_PULL_INTERVAL_MS = 8;
@@ -136,15 +136,16 @@
     return renderer.gridFor(width, height);
   }
 
-  async function spawnFresh({ spawnCwd = cwd, spawnArgv = null, restoreFrom = null } = {}) {
+  async function spawnFresh({ spawnCwd = cwd, typeLine = null, restoreFrom = null } = {}) {
     const { cols, rows } = gridSize();
     try {
-      const effectiveArgv = spawnArgv ?? (run && !keepOpen ? ["bash", "-lc", run] : argv);
+      const effectiveArgv = typeLine ? [] : run && !keepOpen ? ["bash", "-lc", run] : argv;
       const info = await invoke("term_spawn", { host: remoteHost, cwd: spawnCwd, argv: effectiveArgv, restoreFrom, cols, rows, events: eventChannel() });
       id = info.id;
       status = "running";
       savedRecovery = null;
-      if (!spawnArgv && run && keepOpen) send(run + "\r");
+      const line = typeLine ?? (run && keepOpen ? run : null);
+      if (line) send(line + "\r");
       onSession(info);
       pull();
       return true;
@@ -191,9 +192,11 @@
     onFocusRequest();
     savedRecovery = null;
     status = "connecting";
-    const spawnArgv = resumeAgent ? resumeArgv(saved.agent, saved.conversation_id) : null;
+    // Typed into a login shell rather than spawned directly: the agent then gets the PATH the
+    // user's profile builds (nvm, pnpm…), not capyd's, and the terminal survives when it exits.
+    const typeLine = resumeAgent ? resumeCommand(saved.agent, saved.conversation_id) : null;
     const restoreFrom = restoreScrollback && saved.has_scrollback ? saved.session_id : null;
-    const ok = await spawnFresh({ spawnCwd: saved.cwd ?? cwd, spawnArgv, restoreFrom });
+    const ok = await spawnFresh({ spawnCwd: saved.cwd ?? cwd, typeLine, restoreFrom });
     if (ok) {
       invoke("term_clear_saved_session", { host: remoteHost, id: saved.session_id }).catch(() => {});
     } else {
@@ -220,9 +223,23 @@
     if (text) await writeText(text);
   }
 
+  /** Uploads a clipboard image to the SSH space and pastes its path; `false` if there is none. */
+  async function pasteRemoteImage() {
+    if (!remoteHost) return false;
+    try {
+      const path = await invoke("term_paste_image", { host: remoteHost });
+      if (!path) return false;
+      send(encodePaste(path, renderer.modes & MODE_BRACKETED_PASTE));
+      return true;
+    } catch (err) {
+      onNotice(String(err));
+      return true;
+    }
+  }
+
   async function paste() {
     const text = await readText().catch(() => "");
-    if (!text) return;
+    if (!text) return pasteRemoteImage();
     const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
     if (!bracketed && text.includes("\n")) {
       pendingPaste = text;
@@ -255,6 +272,10 @@
       return invoke("term_scroll", { host: remoteHost, id, lines: (e.key === "PageUp" ? 1 : -1) * (renderer.rows - 1) });
     }
     if (ctrlShift) return;
+    if (wantsRemoteImagePaste(e, { remote: remoteHost, agent })) {
+      e.preventDefault();
+      return pasteRemoteImage().then((pasted) => pasted || send("\x16"));
+    }
     const data = encodeKey(e, renderer.modes);
     if (data === null) return;
     e.preventDefault();

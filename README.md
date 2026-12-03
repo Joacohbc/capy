@@ -126,13 +126,14 @@ El binario queda en `target/release/capy` y corre en el host si tiene `libwebkit
 `capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.
 
 Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, `aider`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
-- Los paneles que tenían un agente ofrecen **Retomar `<agente>`** (o **Nueva shell**).
+- Los paneles que tenían un agente ofrecen **Retomar `<agente>`** (o **Nueva shell**). El agente se retoma dentro de tu shell de login, con el mismo entorno que si lo abrieras a mano, y al salir de él queda la shell.
 - Las consolas restauran su salida anterior antes del prompt (desactivable con `"terminal.restoreScrollback": false`).
 - Todo el caché se puede limpiar desde la paleta (**Terminal: limpiar historial guardado**) o borrando `~/.local/state/capy/terminals/`.
 
 | Atajo en la terminal | Acción |
 | --- | --- |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copiar selección / pegar (pegado seguro con *bracketed paste*) |
+| `Ctrl+V` con una imagen copiada (agente en un espacio SSH) | Sube la imagen al servidor (`/tmp/capy-prompts/`) y pega su ruta, porque el agente remoto no puede leer tu portapapeles |
 | Clic / doble clic / triple clic + arrastrar | Seleccionar caracteres / palabras / líneas |
 | Rueda, `Shift+PgUp/PgDn` | Historial (10 000 líneas) |
 | `Shift` + clic | Seleccionar aunque la app capture el mouse (vim, htop) |
@@ -202,7 +203,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 
 ### Espacios y modos
 
-Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar o cerrar, doble clic renombra y se pueden reordenar arrastrando. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
+Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar, mover arriba o abajo, archivar o cerrar; doble clic renombra y se pueden reordenar arrastrando. **Archivar** oculta el espacio de la lista sin cerrarlo: sus terminales y agentes siguen vivos. Los archivados quedan en «Archivados (N)», al final de la lista; abrir uno (desde ahí, la paleta `@` o un agente) lo desarchiva. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
 
 El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
 

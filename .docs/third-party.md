@@ -74,6 +74,7 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | `notify-rust` | MIT / Apache-2.0 | Notificaciones de escritorio |
 | `x11rb` | MIT / Apache-2.0 | `_NET_ACTIVE_WINDOW` para `--focus` |
 | `include_dir` | MIT | Plugins incluidos en el binario |
+| `png` | MIT / Apache-2.0 | Codificar imágenes del portapapeles pegadas en espacios SSH |
 
 ## 6. Herramientas externas que capy invoca
 

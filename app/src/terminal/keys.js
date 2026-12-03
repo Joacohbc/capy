@@ -48,3 +48,12 @@ export function encodePaste(text, bracketed) {
   if (!bracketed) return normalized;
   return "\x1b[200~" + normalized.replaceAll("\x1b[201~", "") + "\x1b[201~";
 }
+
+/**
+ * Plain Ctrl+V in an agent running on an SSH space: capy uploads a clipboard image there and
+ * pastes its path, since the remote agent cannot read the local clipboard. Shells and editors
+ * (no agent) keep receiving the raw ^V.
+ */
+export function wantsRemoteImagePaste(e, { remote, agent }) {
+  return Boolean(remote && agent) && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.code === "KeyV";
+}

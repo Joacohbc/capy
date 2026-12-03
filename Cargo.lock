@@ -379,6 +379,7 @@ dependencies = [
  "libc",
  "notify",
  "nucleo-matcher",
+ "png",
  "serde",
  "serde_json",
  "trash",

@@ -369,8 +369,7 @@
   });
 
   function selectAgent(entry) {
-    let next = { ...ws, activeSpace: entry.spaceId };
-    next = W.selectTab(next, entry.tabId);
+    const next = W.selectTab(W.selectSpace(ws, entry.spaceId), entry.tabId);
     setWs(W.updateTab(next, (t) => ({ ...t, focus: entry.panelId, zoom: false })));
     focusTick++;
   }
@@ -885,7 +884,7 @@
   }
 
   function switchTo(entry) {
-    if (entry.kind === "space") setWs({ ...ws, activeSpace: entry.spaceId });
+    if (entry.kind === "space") setWs(W.selectSpace(ws, entry.spaceId));
     else setWs(W.selectTab(ws, entry.id));
   }
 
@@ -1366,7 +1365,7 @@
         sections={navSections}
         sectionState={ui.nav.sections ?? {}}
         onSectionChange={patchNavSection}
-        onSelect={(id) => setWs({ ...latestWs, activeSpace: id })}
+        onSelect={(id) => setWs(W.selectSpace(latestWs, id))}
         onCreate={createSpace}
         onCreateSsh={() => (sshConnectOpen = true)}
         {sshStatuses}
@@ -1374,6 +1373,8 @@
         onRename={(id, name) => setWs(W.updateSpace(latestWs, id, (s) => ({ ...s, name })))}
         onClose={(id) => closeSpace(id)}
         onMove={(id, index) => setWs(W.moveSpace(latestWs, id, index))}
+        onStep={(id, step) => setWs(W.stepSpace(latestWs, id, step))}
+        onArchive={(id) => setWs(W.archiveSpace(latestWs, id, home))}
         onPickIcon={pickSpaceIcon}
         onOpenInCode={(s) => openInCode(s.cwd)}
         onPalette={() => commands.run("palette.open")}

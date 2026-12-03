@@ -7,6 +7,7 @@ pub mod env;
 pub mod exec;
 pub mod files;
 pub mod gh;
+pub mod paste;
 pub mod git;
 pub mod fs;
 pub mod index;

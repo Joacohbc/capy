@@ -17,6 +17,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 **Invariantes**
 
 - Un espacio siempre tiene al menos una pestaña: si pierde la última, recibe una terminal nueva en su `cwd`.
+- **Archivar un espacio** (`archiveSpace`) solo marca `archived: true`: no cierra pestañas ni terminales. La barra lateral y `cycleSpace` lo saltan, `stepSpace` reordena entre los visibles y `selectSpace` (que también usa `selectTab`) lo desarchiva al abrirlo. Si se archiva el último visible, aparece un espacio nuevo.
 - Una pestaña siempre tiene al menos un panel fijo: si se vacía, desaparece. Si se cierran todos los paneles fijos, los flotantes vuelven al layout.
 - `ratio` siempre está entre `MIN_RATIO` (0.1) y `MAX_RATIO` (0.9).
 - **Mover un panel conserva su `id` y su `state`** (`workspace.movePanel`). Así una terminal sigue enganchada a su `sessionId` y un editor a su buffer. Nunca recrear un panel para moverlo. Los paneles solo se mueven entre espacios con el **mismo `host`** (`null` para local o el mismo destino SSH); `reopenTab` respeta la misma regla.
@@ -28,7 +29,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 
 **Tipos de panel (`kind`)**: `terminal { cwd, sessionId }`, `editor { path, … }`, `diff`, `settings`, y los visores `image`, `pdf`, `csv`, `markdown`, `note`, que elige `viewerFor(path)` (`app/src/viewers/kinds.js`) según la extensión. Lo que no tiene visor va al editor.
 
-**Restaurar una terminal:** el panel guarda `sessionId`. Al reabrir, la UI pide `Attach`; si la sesión ya no existe en `capyd`, consulta `$XDG_STATE_HOME/capy/terminals/` (`term_saved_session`): si había un agente activo (`claude`, `agy`, `codex`, `opencode`, `aider`), el panel ofrece **Retomar `<agente>`** (con su `conversation_id` guardado, vía `argv`) o **Nueva shell**; si era una shell normal y `terminal.restoreScrollback` está activo, restaura su salida ANSI previa al abrirla.
+**Restaurar una terminal:** el panel guarda `sessionId`. Al reabrir, la UI pide `Attach`; si la sesión ya no existe en `capyd`, consulta `$XDG_STATE_HOME/capy/terminals/` (`term_saved_session`): si había un agente activo (`claude`, `agy`, `codex`, `opencode`, `aider`), el panel ofrece **Retomar `<agente>`** o **Nueva shell**. Retomar abre la shell de login del usuario y le escribe el comando de reanudación (`resumeCommand`, armado con el `argv` de `resumeArgv` y solo con tokens seguros): así el agente hereda el PATH que construye el perfil de la shell (nvm, pnpm…) y no el de `capyd`, y la terminal sigue viva cuando el agente termina; si era una shell normal y `terminal.restoreScrollback` está activo, restaura su salida ANSI previa al abrirla.
 
 ## 2. Buffer del editor
 

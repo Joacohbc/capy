@@ -22,6 +22,8 @@
     onRename,
     onClose,
     onMove,
+    onStep = () => {},
+    onArchive = () => {},
     onPickIcon = () => {},
     onOpenInCode = () => {},
     onPalette,
@@ -123,6 +125,10 @@
   let menu = $state(null);
   let renaming = $state(null);
   let dragging = $state(null);
+  let archivedOpen = $state(false);
+
+  const shown = $derived(spaces.filter((s) => !s.archived));
+  const archived = $derived(spaces.filter((s) => s.archived));
 
   const home = (path) => path.replace(/^\/home\/[^/]+/, "~");
 
@@ -137,10 +143,16 @@
     renaming = null;
   }
 
-  function drop(e, index) {
+  /** Drops onto a shown space; the index is mapped back to the full list, archived included. */
+  function drop(e, target) {
     e.preventDefault();
-    if (dragging) onMove(dragging, index);
+    if (dragging) onMove(dragging, spaces.findIndex((s) => s.id === target.id));
     dragging = null;
+  }
+
+  function act(fn) {
+    fn(menu.space);
+    menu = null;
   }
 </script>
 
@@ -154,7 +166,7 @@
     <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={15} /></button>
   </div>
   <div class="rail-spaces">
-    {#each spaces as s (s.id)}
+    {#each shown as s (s.id)}
       {@const states = agentsOf(s.id)}
       <button class="rail-space" data-drop-space={s.id} class:active={s.id === activeSpace} title="{s.name}\n{home(s.cwd)}" onclick={() => onSelect(s.id)} oncontextmenu={(e) => openMenu(e, s)}>
         <SpaceBadge space={s} size={22} />
@@ -191,7 +203,7 @@
         <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={15} /></button>
       </span>
     </div>
-    {#each spaces as s, i (s.id)}
+    {#each shown as s (s.id)}
       {@const states = agentsOf(s.id)}
       {#if renaming?.id === s.id}
         <!-- svelte-ignore a11y_autofocus -->
@@ -212,7 +224,7 @@
           draggable="true"
           ondragstart={() => (dragging = s.id)}
           ondragover={(e) => e.preventDefault()}
-          ondrop={(e) => drop(e, i)}
+          ondrop={(e) => drop(e, s)}
           onclick={() => onSelect(s.id)}
           oncontextmenu={(e) => openMenu(e, s)}
           ondblclick={() => (renaming = { id: s.id, value: s.name })}
@@ -232,6 +244,20 @@
         </button>
       {/if}
     {/each}
+    {#if archived.length}
+      <button class="archived-toggle" onclick={() => (archivedOpen = !archivedOpen)}>
+        <span class="chevron" class:open={archivedOpen}><Icon name="chevronRight" size={11} /></span>
+        {t("Archivados ({n})", { n: archived.length })}
+      </button>
+      {#if archivedOpen}
+        {#each archived as s (s.id)}
+          <button class="space archived" title={t("Abrir y desarchivar")} onclick={() => onSelect(s.id)} oncontextmenu={(e) => openMenu(e, s)}>
+            <SpaceBadge space={s} />
+            <span class="label"><span class="title">{s.name}</span></span>
+          </button>
+        {/each}
+      {/if}
+    {/if}
   </section>
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -283,6 +309,13 @@
     <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>{t("Renombrar")}</button>
     <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}>{t("Elegir ícono…")}</button>
     <button role="menuitem" onclick={() => { onOpenInCode(menu.space); menu = null; }}>{t("Abrir en VS Code")}</button>
+    {#if menu.space.archived}
+      <button role="menuitem" onclick={() => act((s) => onSelect(s.id))}>{t("Desarchivar")}</button>
+    {:else}
+      <button role="menuitem" onclick={() => act((s) => onStep(s.id, -1))}>{t("Mover arriba")}</button>
+      <button role="menuitem" onclick={() => act((s) => onStep(s.id, 1))}>{t("Mover abajo")}</button>
+      <button role="menuitem" onclick={() => act((s) => onArchive(s.id))}>{t("Archivar espacio")}</button>
+    {/if}
     <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>{t("Cerrar espacio")}</button>
   </div>
 {/if}
@@ -308,6 +341,10 @@
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space:not(.active) .path { display: none; }
+  .space.archived { opacity: 0.6; }
+  .space.archived:hover { opacity: 1; }
+  .archived-toggle { display: flex; align-items: center; gap: 4px; height: 24px; margin: 4px 8px 0; padding: 0 8px; border-radius: var(--radius-ctl); font-size: 11px; color: var(--fg-muted); }
+  .archived-toggle:hover { background: var(--bg-hover); color: var(--fg); }
   .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--fg-muted); }
   .dot.working { background: var(--accent); }
   .dot.waiting { background: var(--warning); }

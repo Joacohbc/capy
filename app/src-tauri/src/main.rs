@@ -294,6 +294,7 @@ fn main() {
             terminal::term_detach,
             terminal::term_kill,
             terminal::term_input,
+            terminal::term_paste_image,
             terminal::term_resize,
             terminal::term_scroll,
             terminal::term_frame,

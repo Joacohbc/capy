@@ -35,3 +35,16 @@ export function resumeArgv(agent, conversationId = null) {
       return null;
   }
 }
+
+const SHELL_SAFE_TOKEN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$|^--[a-z][a-z-]*$/;
+
+/**
+ * The resume command as a line to type into the user's own shell, so the agent gets the
+ * environment their shell profile builds (PATH from nvm/pnpm, etc.) instead of the daemon's.
+ * Returns `null` when the agent has no resume command or a token is not shell-safe.
+ */
+export function resumeCommand(agent, conversationId = null) {
+  const argv = resumeArgv(agent, conversationId);
+  if (!argv || !argv.every((token) => SHELL_SAFE_TOKEN.test(token))) return null;
+  return argv.join(" ");
+}

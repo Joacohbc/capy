@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeFrame, runWidth, MODE_APP_CURSOR, MODE_SGR_MOUSE } from "@/terminal/frame.js";
 import { findUrls, linkAt, linkTarget } from "@/terminal/links.js";
-import { encodeKey, encodePaste } from "@/terminal/keys.js";
+import { encodeKey, encodePaste, wantsRemoteImagePaste } from "@/terminal/keys.js";
 import { encodeMouse, WHEEL_UP } from "@/terminal/mouse.js";
 
 const key = (key, mods = {}) => ({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...mods });
@@ -148,5 +148,22 @@ describe("linkTarget", () => {
     expect(linkTarget("vscode://x")).toBeNull();
     expect(linkTarget("not a url")).toBeNull();
     expect(linkTarget("file:///")).toBeNull();
+  });
+});
+
+describe("wantsRemoteImagePaste", () => {
+  const ctrlV = { ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, code: "KeyV" };
+  const agent = { agent: "agy", state: "waiting" };
+
+  it("takes plain Ctrl+V only for an agent on an SSH space", () => {
+    expect(wantsRemoteImagePaste(ctrlV, { remote: "rbpi8gbl", agent })).toBe(true);
+    expect(wantsRemoteImagePaste(ctrlV, { remote: null, agent })).toBe(false);
+    expect(wantsRemoteImagePaste(ctrlV, { remote: "rbpi8gbl", agent: null })).toBe(false);
+  });
+
+  it("leaves Ctrl+Shift+V and other chords alone", () => {
+    expect(wantsRemoteImagePaste({ ...ctrlV, shiftKey: true }, { remote: "h", agent })).toBe(false);
+    expect(wantsRemoteImagePaste({ ...ctrlV, code: "KeyC" }, { remote: "h", agent })).toBe(false);
+    expect(wantsRemoteImagePaste({ ...ctrlV, ctrlKey: false }, { remote: "h", agent })).toBe(false);
   });
 });

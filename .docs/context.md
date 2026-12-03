@@ -7,6 +7,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Término | Código | Definición |
 | --- | --- | --- |
 | Espacio | `space` (`newSpace`, `app/src/layout/workspace.js`) | Una carpeta raíz con sus pestañas y un `host` SSH opcional (`null` en local). El explorador, la búsqueda, git y las terminales nuevas usan la carpeta y el host del espacio activo. Un espacio nunca queda vacío: si pierde su última pestaña recibe una terminal nueva. Ver [domain-model.md §1](domain-model.md#1-espacio-de-trabajo). |
+| Espacio archivado | `space.archived`, `archiveSpace`, `selectSpace` | Espacio oculto de la barra lateral sin cerrarlo: sus terminales siguen vivas, el ciclo `Ctrl+PgUp/PgDn` lo salta y seleccionarlo lo desarchiva. Ver [domain-model.md §1](domain-model.md#1-espacio-de-trabajo). |
 | Espacio remoto | `space.host`, `RemotePool`, `DaemonPool` | Espacio conectado por `ssh` (`ControlMaster`) a un `capyd` remoto (`--stdio` + `--workspace-stdio`), con auto-bootstrap y `capy --askpass` nativo ([architecture.md D30](architecture.md#5-decisiones-d1dn)). |
 | Suscripción remota | `FsWatch`, `FileWatch`, `GitWatch`, `RpcClient` | Último valor de cada watch del worker remoto, que el cliente reenvía al reconectar para que el explorador, el editor y git no dejen de refrescarse ([architecture.md D31](architecture.md#5-decisiones-d1dn)). |
 | Selector de carpetas | `FolderPicker`, `FolderTree` | Modal propio de capy para elegir la carpeta de un espacio, local o SSH: árbol del explorador solo con carpetas sobre `fs_list`, sin `fs_watch` para no pisar las carpetas vigiladas del explorador. |
@@ -33,6 +34,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Agente | `AgentSpec` | CLI de IA reconocido en el proceso en primer plano de una terminal (`claude`, `codex`, `agy`, `gemini`, `opencode`, `aider`, más los de `agents.json`). |
 | Estado del agente | `AgentState` | `Idle`, `Working`, `Waiting`, `Done`. Ver la máquina de estados en [domain-model.md §3](domain-model.md#3-estado-de-un-agente). |
 | Recuperación de terminales | `SavedTerminalSession`, `RecoveryStore`, `TerminalRecoveryStore` | Metadatos de agentes activos (`sessions.json`) y salida ANSI (`<id>.ansi`) guardados en `$XDG_STATE_HOME/capy/terminals/` para retomar sesiones tras un reinicio. Ver [daemon.md §1](daemon.md#1-ciclo-de-vida). |
+| Imagen pegada remota | `term_paste_image`, `wantsRemoteImagePaste`, `capy_core::paste` | `Ctrl+V` en un agente de un espacio SSH con una imagen en el portapapeles local: capy la escribe como PNG en `/tmp/capy-prompts/` del servidor y pega su ruta. |
 | Passthrough | `Ctrl+Alt+Shift+K` | Modo en que todas las teclas van a la terminal (vim o tmux anidados). |
 
 ## Editor y archivos

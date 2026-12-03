@@ -81,7 +81,7 @@ export function renameTab(ws, tabId, title) {
 export function selectTab(ws, tabId) {
   const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
   if (!space) return ws;
-  return { ...mapSpace(ws, space.id, (s) => ({ ...s, activeTab: tabId, mru: touchMru(s.mru, tabId) })), activeSpace: space.id };
+  return selectSpace(mapSpace(ws, space.id, (s) => ({ ...s, activeTab: tabId, mru: touchMru(s.mru, tabId) })), space.id);
 }
 
 export function addTab(ws, tab) {
@@ -178,10 +178,49 @@ export function updateSpace(ws, spaceId, fn) {
   return mapSpace(ws, spaceId, fn);
 }
 
+/** Cycles through the spaces shown in the sidebar; archived ones are skipped. */
 export function cycleSpace(ws, step) {
-  const i = ws.spaces.findIndex((s) => s.id === ws.activeSpace);
-  const next = ws.spaces[(i + step + ws.spaces.length) % ws.spaces.length];
+  const shown = ws.spaces.filter((s) => !s.archived || s.id === ws.activeSpace);
+  const i = shown.findIndex((s) => s.id === ws.activeSpace);
+  const next = shown[(i + step + shown.length) % shown.length];
   return { ...ws, activeSpace: next.id };
+}
+
+/** Makes a space active; opening an archived space brings it back to the sidebar. */
+export function selectSpace(ws, spaceId) {
+  if (!ws.spaces.some((s) => s.id === spaceId)) return ws;
+  return { ...mapSpace(ws, spaceId, ({ archived, ...rest }) => rest), activeSpace: spaceId };
+}
+
+/**
+ * Hides a space from the sidebar without closing it: its terminals and agents keep running.
+ * When it was active, the nearest shown space takes over (a fresh one if every space is archived).
+ */
+export function archiveSpace(ws, spaceId, home) {
+  const index = ws.spaces.findIndex((s) => s.id === spaceId);
+  if (index < 0) return ws;
+  const next = mapSpace(ws, spaceId, (s) => ({ ...s, archived: true }));
+  if (ws.activeSpace !== spaceId) return next;
+  const shown = next.spaces.filter((s) => !s.archived);
+  if (!shown.length) {
+    const fresh = newSpace("main", home);
+    return { ...next, spaces: [...next.spaces, fresh], activeSpace: fresh.id };
+  }
+  const before = next.spaces.slice(0, index).filter((s) => !s.archived);
+  return { ...next, activeSpace: (before[before.length - 1] ?? shown[0]).id };
+}
+
+/** Moves a space one place up (`-1`) or down (`1`) among the shown spaces. */
+export function stepSpace(ws, spaceId, step) {
+  const shown = ws.spaces.filter((s) => !s.archived);
+  const i = shown.findIndex((s) => s.id === spaceId);
+  const neighbor = shown[i + step];
+  if (i < 0 || !neighbor) return ws;
+  const a = ws.spaces.findIndex((s) => s.id === spaceId);
+  const b = ws.spaces.findIndex((s) => s.id === neighbor.id);
+  const spaces = [...ws.spaces];
+  [spaces[a], spaces[b]] = [spaces[b], spaces[a]];
+  return { ...ws, spaces };
 }
 
 /** Inserts `newPanel` next to the focused panel and focuses it. */
@@ -292,7 +331,7 @@ export function deserialize(json, home) {
       const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
       const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
       const host = cleanSshHost(s.host);
-      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, ...(host ? { host } : {}), ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}), tabs, activeTab, mru, explorer };
+      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, ...(host ? { host } : {}), ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}), ...(s.archived === true ? { archived: true } : {}), tabs, activeTab, mru, explorer };
     })
     .filter(Boolean);
   if (!spaces.length) return emptyWorkspace(home);

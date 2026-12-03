@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
-  activeSpace, activeTab, addSpace, addTab, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, renameTab, newTab, reopenTab, selectTab, serialize, splitFocused, terminalPanel,
+  activeSpace, activeTab, addSpace, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
+  gotoTab, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, splitFocused, stepSpace, terminalPanel,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -251,5 +251,66 @@ describe("spaces and persistence", () => {
     saved.spaces[1].host = "-oProxyCommand=sh";
     const parsed = deserialize(JSON.stringify(saved), "/h");
     expect(parsed.spaces[1].host).toBeUndefined();
+  });
+});
+
+describe("archived spaces", () => {
+  const three = () => addSpace(addSpace(base(), "b", "/b"), "c", "/c");
+  const names = (ws) => ws.spaces.map((s) => s.name);
+
+  it("archiving hides a space, keeps its tabs and moves focus to the nearest shown one", () => {
+    let ws = three();
+    const [a, b, c] = ws.spaces;
+    ws = archiveSpace(ws, c.id, "/h");
+    expect(ws.spaces.find((s) => s.id === c.id)).toMatchObject({ archived: true, tabs: c.tabs });
+    expect(ws.activeSpace).toBe(b.id);
+    ws = archiveSpace(selectSpace(ws, a.id), b.id, "/h");
+    expect(ws.activeSpace).toBe(a.id);
+  });
+
+  it("archiving the last shown space opens a fresh one instead of an empty sidebar", () => {
+    const ws = archiveSpace(base(), base().spaces[0].id, "/h");
+    const shown = ws.spaces.filter((s) => !s.archived);
+    expect(shown).toHaveLength(1);
+    expect(ws.activeSpace).toBe(shown[0].id);
+  });
+
+  it("selecting an archived space brings it back", () => {
+    let ws = three();
+    const b = ws.spaces[1].id;
+    ws = selectSpace(archiveSpace(ws, b, "/h"), b);
+    expect(ws.activeSpace).toBe(b);
+    expect(ws.spaces[1].archived).toBeUndefined();
+    expect(selectSpace(ws, "missing")).toBe(ws);
+    const c = ws.spaces[2];
+    const viaTab = selectTab(archiveSpace(ws, c.id, "/h"), c.tabs[0].id);
+    expect(viaTab.activeSpace).toBe(c.id);
+    expect(viaTab.spaces[2].archived).toBeUndefined();
+  });
+
+  it("cycling skips archived spaces", () => {
+    let ws = three();
+    const [a, b, c] = ws.spaces;
+    ws = archiveSpace(selectSpace(ws, a.id), b.id, "/h");
+    expect(cycleSpace(ws, 1).activeSpace).toBe(c.id);
+    expect(cycleSpace(cycleSpace(ws, 1), 1).activeSpace).toBe(a.id);
+  });
+
+  it("steps a space past archived neighbors and stops at the ends", () => {
+    let ws = three();
+    const [a, b] = ws.spaces;
+    ws = archiveSpace(ws, b.id, "/h");
+    expect(names(stepSpace(ws, a.id, 1))).toEqual(["c", "b", "main"]);
+    expect(stepSpace(ws, a.id, -1)).toBe(ws);
+    expect(stepSpace(ws, "missing", 1)).toBe(ws);
+  });
+
+  it("survives a save and restore", () => {
+    const start = three();
+    const ws = archiveSpace(start, start.spaces[0].id, "/h");
+    const archivedId = ws.spaces.find((s) => s.archived).id;
+    const parsed = deserialize(serialize(ws), "/h");
+    expect(parsed.spaces.find((s) => s.id === archivedId).archived).toBe(true);
+    expect(parsed.spaces.filter((s) => s.archived)).toHaveLength(1);
   });
 });

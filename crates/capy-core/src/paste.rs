@@ -1,0 +1,59 @@
+//! Clipboard images pasted into terminals of SSH spaces: the agent there cannot read the user's
+//! clipboard, so capy writes the image on that machine and pastes its path instead.
+
+/// Largest image accepted from the clipboard (pixels), so a huge screenshot cannot balloon the
+/// upload or the UI process memory.
+pub const MAX_PASTE_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// Encodes an RGBA buffer as PNG. Fails on empty, oversized or inconsistent input.
+pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > MAX_PASTE_PIXELS {
+        return Err("La imagen del portapapeles está vacía o es demasiado grande".into());
+    }
+    if rgba.len() as u64 != pixels * 4 {
+        return Err("La imagen del portapapeles tiene un formato inesperado".into());
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// File name for a pasted image, unique per millisecond (`paste-<ms>.png`).
+pub fn paste_file_name(unix_millis: u128) -> String {
+    format!("paste-{unix_millis}.png")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_rgba_as_a_decodable_png() {
+        let rgba = [255, 0, 0, 255, 0, 255, 0, 255];
+        let bytes = encode_png(&rgba, 2, 1).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width, info.height), (2, 1));
+        assert_eq!(&buf[..info.buffer_size()], &rgba);
+    }
+
+    #[test]
+    fn rejects_empty_oversized_or_mismatched_buffers() {
+        assert!(encode_png(&[], 0, 0).is_err());
+        assert!(encode_png(&[0; 4], 1, 2).is_err());
+        assert!(encode_png(&[0; 4], 1 << 16, 1 << 11).is_err());
+    }
+
+    #[test]
+    fn names_are_plain_png_files() {
+        assert_eq!(paste_file_name(1_733_200_000_123), "paste-1733200000123.png");
+    }
+}
