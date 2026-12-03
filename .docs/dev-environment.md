@@ -35,7 +35,8 @@ Los binarios quedan en `target/release/capy` y `target/release/capyd`. `capy` co
 
 - Relanzar la UI está permitido: `pkill -x capy` y volver a abrir `target/release/capy`. **Nunca** `pkill -f` con rutas (mataría otros procesos).
 - **Nunca matar ni reiniciar `capyd` sin preguntar:** cierra todas las terminales y agentes del usuario. Si un cambio de protocolo lo exige, pedirlo explícitamente.
-- Un build local nunca se auto-actualiza (no tiene `CAPY_RELEASE`), usa siempre el ícono de ventana de pruebas con casco (`assets/app-icons/testing.svg`) y nunca sobrescribe los íconos de escritorio instalados.
+- Un build local nunca se auto-actualiza (no tiene `CAPY_RELEASE`), usa siempre el ícono de pruebas con casquito de obra (`assets/app-icons/testing.svg` para la ventana y `assets/capy-testing.svg` en la UI), fija `WM_CLASS = "capy-testing"` y título `"capy (testing)"` para distinguirse en Alt-Tab/panel, y nunca sobrescribe los íconos de escritorio instalados.
+- Para levantar una instancia temporal sin tocar el `capy`/`capyd` principal del usuario, aislar `XDG_RUNTIME_DIR` (`chmod 700`), `XDG_STATE_HOME` y `XDG_CONFIG_HOME` en una carpeta temporal (`/tmp/capy-test-…`). Ver [testing.md §4](testing.md#4-instancias-temporales-y-builds-locales).
 
 ## 5. Variables de entorno
 

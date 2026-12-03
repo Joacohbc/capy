@@ -187,7 +187,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 | Prefijo | Modo |
 | --- | --- |
 | *(nada)* | Comandos, con su atajo y ordenados por uso reciente |
-| `@` (`Ctrl+Shift+O`) | Cambiar de espacio o pestaña; `Tab` alterna los filtros All / Spaces / Tabs |
+| `@` (`Ctrl+Shift+O`) | Cambiar de espacio o pestaña; `@s` filtra espacios, `@t` filtra pestañas (con un espacio detrás para buscar) y `Tab` alterna All / Spaces / Tabs |
 | `>` (`Ctrl+Shift+R`) | Ejecutar un alias de `aliases.json` o lo que escribas en una terminal nueva |
 | `/` o `~` | Archivos y rutas (llega con el editor) |
 

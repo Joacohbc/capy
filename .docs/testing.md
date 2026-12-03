@@ -29,6 +29,7 @@ Todo se compila y prueba **dentro del devcontainer**; nada se instala en el host
 | Imports | `app/src/imports.test.js` | Ningún import relativo en `app/src` (solo alias `@/`, `@assets/`, `@plugins/`) |
 | Plugins | `app/src-tauri/src/plugins.rs` (tests), `app/src/plugins/plugins.test.js` | Rutas que no escapan de la carpeta; manifiestos incluidos válidos (con sus sprites y SVG vivos); parsers; `pluginPets` |
 | Mascotas | `app/src/pets/pets.test.js` | Validación de `contributes.pets` y `contributes.tiles`, máquina de estados con `rng` fijo, pisos, caídas, saltos, escalones, vuelo y plataformas, comida, mundo de tiles, estructuras, deshacer, instancias. Además, que `skills/pet-creator` valide con los mismos límites, que `compose.mjs` genere un sheet válido y que los SVG vivos incluidos tengan el tamaño del frame, sin scripts ni referencias externas y con la primera pose en cada parte |
+| Ícono de app | `app/src-tauri/src/app_icon.rs` | Selección de variante por defecto (`peek`), que los builds locales (sin `CAPY_RELEASE`) usen siempre `testing` sin tocar íconos del escritorio |
 
 **Reglas**
 
@@ -48,3 +49,11 @@ Todo se compila y prueba **dentro del devcontainer**; nada se instala en el host
 | `bench/drive.sh <salida.png> <acción>…` | Lanza capy, manda acciones `xdotool` (`key:`, `type:`, `click:`…) y captura. Sirve para revisar la UI. |
 
 Variables de bench que lee `app/src-tauri/src/main.rs`: `CAPY_BENCH`, `CAPY_BENCH_CMD`, `CAPY_BENCH_EXPECT`, `CAPY_BENCH_LATENCY`, `CAPY_BENCH_OPEN`, `CAPY_BENCH_TERMINALS`.
+
+## 4. Instancias temporales y builds locales
+
+Todo build local (sin `CAPY_RELEASE`) debe distinguirse siempre a simple vista de la instalación de producción:
+
+- **Ícono de testing obligatorio:** usa siempre el logo con casquito de obra (`assets/app-icons/testing.svg` para la ventana y `assets/capy-testing.svg` dentro de la UI), ignorando `ui.appIcon` y sin sobrescribir nunca los íconos instalados en `~/.local/share/icons/hicolor`.
+- **Clase y título propios:** antes de iniciar GTK fija `WM_CLASS = "capy-testing"` (`g_set_prgname`) y el título `"capy (testing)"`, para que el Alt-Tab y el panel del escritorio no lo agrupen ni lo reemplacen con el ícono de `capy.desktop`.
+- **Aislamiento de instancia temporal:** para probar en el host sin tocar el `capy`/`capyd` principal del usuario, lanzar `target/release/capy` con `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` y `XDG_CONFIG_HOME` apuntando a una carpeta temporal en `/tmp/capy-test-…` (con permisos `0700` en el runtime dir).
