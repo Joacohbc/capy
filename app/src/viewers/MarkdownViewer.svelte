@@ -4,6 +4,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import {
     clampDiagramZoom,
     fitDiagramZoom,
@@ -14,6 +15,7 @@
     parseViewBox,
     renderMarkdown,
     resolveRelative,
+    sanitizeGithubHtml,
     selectAllContents,
     slugifyHeading,
     stepDiagramZoom,
@@ -23,7 +25,27 @@
   import { t } from "@/lib/i18n.js";
 
   const MAX_IMAGES = 50;
+  const GITHUB_DEBOUNCE_MS = 700;
+  const GH_STYLE_ID = "capy-gh-md-css";
   let mermaidSeq = 0;
+
+  async function ensureGithubCss() {
+    const isLight = document.documentElement.dataset.light === "1";
+    const variant = isLight ? "light" : "dark";
+    let el = document.getElementById(GH_STYLE_ID);
+    if (el && el.dataset.variant === variant) return;
+    const mod = isLight
+      ? await import("github-markdown-css/github-markdown-light.css?inline")
+      : await import("github-markdown-css/github-markdown-dark.css?inline");
+    el = document.getElementById(GH_STYLE_ID);
+    if (!el) {
+      el = document.createElement("style");
+      el.id = GH_STYLE_ID;
+      document.head.appendChild(el);
+    }
+    el.dataset.variant = variant;
+    el.textContent = mod.default;
+  }
 
   let {
     path,
@@ -42,12 +64,17 @@
 
   let html = $state("");
   let error = $state("");
+  let mode = $state("local");
+  let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
   let article;
   let blobs = [];
   let stopWatch;
   let renderGen = 0;
+  let loadGen = 0;
+  let reloadTimer = null;
+  let lastText = null;
 
   function alertLabels() {
     return {
@@ -87,7 +114,7 @@
     if (!article) return;
     const blocks = [...article.querySelectorAll(".code-block")];
     for (const block of blocks) {
-      const codeEl = block.querySelector("code");
+      const codeEl = block.querySelector("code") ?? block.querySelector("pre");
       if (!codeEl) continue;
       const raw = block.dataset.source ?? codeEl.textContent ?? "";
       block.dataset.source = raw;
@@ -321,35 +348,79 @@
   async function enhance() {
     const gen = ++renderGen;
     await tick();
-    if (gen !== renderGen) return;
     loadImages();
+    if (gen !== renderGen) return;
     enhanceCodeBlocks(gen);
     renderMermaid(gen);
   }
 
-  async function load() {
+  async function load({ forceRead = true } = {}) {
+    const req = ++loadGen;
     try {
-      const file = await invoke("file_read", { path, host: remoteHost });
-      html = renderMarkdown(file.text, { alertLabels: alertLabels(), backLabel: t("Volver") });
-      error = "";
+      let text = lastText;
+      if (forceRead || text === null) {
+        const file = await invoke("file_read", { path, host: remoteHost });
+        if (req !== loadGen) return;
+        text = file.text;
+        lastText = text;
+      }
+      if (mode === "github") {
+        loading = true;
+        error = "";
+        try {
+          const [res] = await Promise.all([
+            invoke("gh_render_markdown", { text, path, host: remoteHost }),
+            ensureGithubCss(),
+          ]);
+          if (req !== loadGen) return;
+          html = sanitizeGithubHtml(res.html);
+          error = "";
+        } finally {
+          if (req === loadGen) loading = false;
+        }
+      } else {
+        loading = false;
+        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver") });
+        error = "";
+      }
       await enhance();
     } catch (e) {
+      if (req !== loadGen) return;
+      loading = false;
       error = String(e?.message ?? e?.kind ?? e);
+    }
+  }
+
+  function toggleGithub() {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+    mode = mode === "github" ? "local" : "github";
+    load({ forceRead: false });
+  }
+
+  function scheduleReload() {
+    clearTimeout(reloadTimer);
+    if (mode === "github") {
+      reloadTimer = setTimeout(() => { reloadTimer = null; load({ forceRead: true }); }, GITHUB_DEBOUNCE_MS);
+    } else {
+      load({ forceRead: true });
     }
   }
 
   $effect(() => {
     void themeTick;
     void tokenColors;
+    if (mode === "github") ensureGithubCss();
     if (!html || !article) return;
     const gen = ++renderGen;
+    loadImages();
     enhanceCodeBlocks(gen);
     renderMermaid(gen);
   });
 
   async function copyCode(btn) {
     const block = btn.closest(".code-block");
-    const text = block?.dataset.source ?? block?.querySelector("code")?.textContent ?? "";
+    const text = block?.dataset.source ?? block?.querySelector("code")?.textContent ?? block?.querySelector("pre")?.textContent ?? "";
     if (!text) return;
     try {
       await writeText(text);
@@ -412,11 +483,13 @@
 
   onMount(async () => {
     load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
+    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) scheduleReload(); });
   });
 
   onDestroy(() => {
     renderGen++;
+    loadGen++;
+    clearTimeout(reloadTimer);
     stopWatch?.();
     releaseImages();
   });
@@ -424,13 +497,43 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape" && expanded) { e.preventDefault(); expanded = null; } }} />
 
-<ViewerShell {path} {relativePath} {zoom} {onZoom} {onFocusRequest} {controls} info={t("vista previa")}>
+<ViewerShell
+  {path}
+  {relativePath}
+  {zoom}
+  {onZoom}
+  {onFocusRequest}
+  {controls}
+  info={mode === "github" ? (loading ? t("GitHub…") : t("GitHub")) : t("vista previa")}
+>
   {#snippet actions()}
+    <button
+      type="button"
+      class="gh-btn"
+      class:on={mode === "github"}
+      title={mode === "github" ? t("Volver a la vista previa local") : t("Vista previa con la API de GitHub")}
+      onclick={toggleGithub}
+    >
+      <Icon name="globe" size={12} />
+      <span class="lbl">{t("GitHub")}</span>
+    </button>
+    {#if mode === "github"}
+      <button
+        type="button"
+        class="gh-btn minor"
+        disabled={loading}
+        title={t("Actualizar vista previa de GitHub")}
+        aria-label={t("Actualizar vista previa de GitHub")}
+        onclick={() => load({ forceRead: true })}
+      >
+        <Icon name="refresh" size={12} />
+      </button>
+    {/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
-  <div class="scroll" style="--md-zoom:{zoom}" tabindex="-1" onclick={onClick} onkeydown={onKeyDown}>
+  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" onclick={onClick} onkeydown={onKeyDown}>
     {#if error}<p class="error">{error}</p>{/if}
-    <article class="md" bind:this={article}>{@html html}</article>
+    <article class={mode === "github" ? "markdown-body" : "md"} bind:this={article}>{@html html}</article>
   </div>
   {#if expanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -516,6 +619,45 @@
   .md :global(.md-alert-warning .md-alert-title) { color: var(--warning); }
   .md :global(.md-alert-caution) { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); }
   .md :global(.md-alert-caution .md-alert-title) { color: var(--danger); }
+
+  .gh-btn { display: inline-flex; align-items: center; gap: 4px; }
+  .scroll.gh-mode { background: #0d1117; }
+  :global(html[data-light="1"]) .scroll.gh-mode { background: #ffffff; }
+  .scroll.gh-mode :global(.markdown-body) {
+    box-sizing: border-box;
+    max-width: 1012px;
+    margin: 0 auto;
+    padding: 32px 40px 64px;
+    font-size: calc(16px * var(--md-zoom, 1));
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+  .scroll.gh-mode :global(.markdown-body .code-block) { position: relative; }
+  .scroll.gh-mode :global(.markdown-body .code-toolbar) {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    opacity: 0;
+    transition: opacity var(--ease);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .scroll.gh-mode :global(.markdown-body .code-block:hover .code-toolbar),
+  .scroll.gh-mode :global(.markdown-body .code-block:focus-within .code-toolbar) { opacity: 1; }
+  .scroll.gh-mode :global(.markdown-body .code-lang) { font-size: 11px; opacity: 0.65; }
+  .scroll.gh-mode :global(.markdown-body .copy-btn) {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-raised);
+    color: var(--fg-muted);
+    font-size: 11px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
 
   /* Inline code & code blocks */
   .md :global(code) {

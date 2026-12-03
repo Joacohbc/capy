@@ -14,15 +14,15 @@ You update documentation only. You never edit source code, tests, workflows or b
 - **Decisions:** a new structural decision becomes the next `Dn` row in `.docs/architecture.md` §5 with its *why* and the rejected alternative.
 - **Glossary:** new domain terms go to `.docs/context.md` (`Término | Código | Definición`); never generic technical classes.
 - **Third parties:** new dependency, font, icon set, copied or adapted code → `.docs/third-party.md` with origin, license and how it is updated.
-- **User manual:** shortcuts, settings and visible behavior live in `README.md`.
+- **User manual:** detailed shortcuts, settings and visible behavior live in `.docs/manual.md` (keep `README.md` and `README.es.md` concise and in sync).
 - **`AGENTS.md`** stays an executive list of rules (English, ~150 lines); change it only when a MUST/NEVER rule, a command, a skill or a subagent changes.
-- **Language:** `.docs/*.md` and `README.md` in standard neutral Spanish — no voseo or regionalisms; `AGENTS.md`, skills and agents in English.
+- **Language:** `.docs/*.md` and `README.es.md` in standard neutral Spanish — no voseo or regionalisms; `README.md`, `AGENTS.md`, skills and agents in English.
 - **Public repo:** no personal data, author machine paths or references to private repositories.
 
 ## Checks before reporting
 
 ```bash
-grep -rnE "\b(tenés|podés|hacé|fijate|borrá|agregá|acá|vos)\b" .docs/ README.md
+grep -rnE "\b(tenés|podés|hacé|fijate|borrá|agregá|acá|vos)\b" .docs/ README.es.md
 grep -rn "SPEC\.md\|SPEC §" app/src app/src-tauri/src crates plugins .docs README.md AGENTS.md
 ```
 

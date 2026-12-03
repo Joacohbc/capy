@@ -1,0 +1,355 @@
+# Manual de uso de capy
+
+Referencia detallada de instalación avanzada, CLI, atajos, configuración y funciones de capy. Para una introducción breve, consulta [`README.es.md`](../README.es.md) o [`README.md`](../README.md).
+
+## Instalación, desinstalación y CLI
+
+### Instalación y dependencias
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
+```
+
+Descarga el último release, verifica el `sha256`, instala `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a ejecutarlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta.
+
+El script revisa las dependencias y nunca usa `sudo`; si falta algo, muestra el comando para instalarlo (`apt`, `dnf` o `pacman`). `… | sh -s -- --check` solo realiza la revisión.
+
+| Tipo | Qué | Si falta |
+| --- | --- | --- |
+| Necesarias | `libwebkit2gtk-4.1` y las librerías que trae (GTK 3, libsoup 3); `tar`, `sha256sum` y `curl` (o `gh`) | No instala nada. `CAPY_SKIP_DEPS=1` instala igual |
+| Recomendadas | `git` (cliente git, historial de notas), `curl` (actualizaciones), `xdg-open` (enlaces y archivos), `fc-list` (fuentes en Ajustes) | Avisa |
+| Opcionales | `docker` (plugin Docker), `node` (plugin AI Usage), `gh` (checkout de PRs), `code` («Abrir en VS Code») | Avisa |
+
+### Desinstalar
+
+```bash
+sh ~/.local/share/capy/uninstall.sh            # o: curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/uninstall.sh | sh
+```
+
+Sin opciones borra `capy`, `capyd`, la entrada de menú, los íconos y la caché de binarios para servidores SSH (`~/.cache/capy`), y conserva `~/.config/capy` y `~/.local/state/capy`. Si capy está abierto, se detiene y pide `--stop`, porque cerrar `capyd` cierra todas las terminales y agentes. `--dry-run` muestra lo que borraría sin tocar nada.
+
+Para que no quede **nada** de capy en este equipo:
+
+```bash
+sh ~/.local/share/capy/uninstall.sh --stop --purge
+```
+
+`--purge` además borra:
+
+- ajustes (`~/.config/capy`);
+- estado: workspace, backups de archivos sin guardar, staging de notas y terminales guardadas (`~/.local/state/capy`);
+- sockets (`$XDG_RUNTIME_DIR/capy`);
+- las conexiones SSH maestras de los espacios remotos;
+- los prompts exportados (`/tmp/capy-prompts`).
+
+Los archivos de tus proyectos y las notas `.capynote` que guardaste en ellos no se tocan.
+
+**En un servidor SSH** capy solo instala `~/.local/bin/capyd`. Ese `capyd` mantiene vivas las terminales del espacio remoto y guarda su estado en `~/.local/state/capy`. Para limpiarlo, desinstala **primero** cada servidor, desde este equipo y antes de desinstalar capy en local (el script se borra al desinstalar):
+
+```bash
+sh ~/.local/share/capy/uninstall.sh --remote mi-servidor --stop --purge
+```
+
+`--remote HOST` ejecuta el mismo script en el servidor por SSH, con el mismo alias o `usuario@host` que usas en capy, y no cambia nada en este equipo. `--stop` cierra el `capyd` remoto y sus terminales. Con `--dry-run` muestra antes lo que borraría allá. Si ya no tienes el script en local, copia `uninstall.sh` al servidor y ejecútalo ahí con `sh uninstall.sh --stop --purge`.
+
+### Línea de comandos y atajos del sistema
+
+```bash
+capy                           # abre una ventana nueva
+capy --focus                   # trae al frente la ventana de capy abierta (aunque esté minimizada); si no hay ninguna, abre una
+capy --version
+capy pet list                  # mascotas de la ventana abierta (* la vinculada a esta terminal)
+capy pet say "listo el build"  # globo de texto sobre la mascota
+capy pet emote happy           # happy | jump | sit | sleep | wake
+capy pet link --pet Lola       # Lola sigue al agente de esta terminal (unlink la suelta)
+```
+
+`capy pet` sirve para que un agente avise algo a través de su mascota. Sin `--pet`, usa la mascota vinculada a la terminal o la única que hay. Solo funciona en terminales locales.
+
+`--resume` es sinónimo de `--focus`. Para dos atajos de teclado (en Cinnamon: Configuración -> Teclado -> Atajos -> Atajos personalizados), uno con `~/.local/bin/capy` para abrir otra ventana y otro con `~/.local/bin/capy --focus` para volver a la que ya estaba.
+
+### Ícono de la aplicación
+
+En Ajustes -> Apariencia -> «Ícono de la app» se elige entre Asoma (por defecto), Onsen y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran recién al reabrir la app).
+
+### Actualizaciones
+
+Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. Por defecto la instalan solos (mismo reemplazo que `install.sh`) y en la barra de estado aparece «Reiniciar para vX»: reinicia la ventana y las terminales siguen abiertas. Si hay archivos sin guardar, los nombra y ofrece «Guardar y reiniciar». Si la versión nueva cambia el protocolo con `capyd`, avisa antes que al reiniciar se cierran las terminales. `"updates.mode"` en `settings.json` (o Ajustes -> Actualizaciones): `"notify"` solo avisa, `"off"` no busca. La paleta tiene «capy: buscar actualizaciones». Una compilación local (`cargo build`) nunca se actualiza sola.
+
+### Variables de entorno
+
+| Variable | Efecto |
+| --- | --- |
+| `CAPY_GPU_COMPOSITING=1` | Reactiva el compositing acelerado de WebKit (desactivado por defecto: ~100 MB menos con NVIDIA) |
+| `CAPY_BENCH=1` | Imprime marcas de tiempo para `bench/` |
+
+## Terminales persistentes
+
+`capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.
+
+Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, `aider`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
+
+- Los paneles que tenían un agente ofrecen **Retomar `<agente>`** (o **Nueva shell**). El agente se retoma dentro de tu shell de login, con el mismo entorno que si lo abrieras a mano, y al salir de él queda la shell.
+- Las consolas restauran su salida anterior antes del prompt (desactivable con `"terminal.restoreScrollback": false`).
+- Todo el caché se puede limpiar desde la paleta (**Terminal: limpiar historial guardado**) o borrando `~/.local/state/capy/terminals/`.
+
+| Atajo en la terminal | Acción |
+| --- | --- |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copiar selección / pegar (pegado seguro con *bracketed paste*) |
+| `Ctrl+V` con una imagen copiada (agente en un espacio SSH) | Sube la imagen al servidor (`/tmp/capy-prompts/`) y pega su ruta, porque el agente remoto no puede leer tu portapapeles |
+| Clic / doble clic / triple clic + arrastrar | Seleccionar caracteres / palabras / líneas |
+| Rueda, `Shift+PgUp/PgDn` | Historial (10 000 líneas) |
+| `Shift` + clic | Seleccionar aunque la app capture el mouse (vim, htop) |
+| `Ctrl` + clic sobre un enlace | Abrir el enlace: los `https://` (y `http://localhost:puerto`) en el navegador, los `file://` locales en el editor de capy. Reconoce los enlaces OSC 8 que imprimen Claude Code y otras CLI y las URL escritas como texto; con `Ctrl` apretado el enlace se subraya al pasar el mouse y un tooltip muestra a dónde va |
+
+Si una app pide seguimiento del mouse (modos 1002/1003, como Claude Code), capy le reenvía el movimiento del puntero para que pueda resaltar lo que hay debajo. Los enlaces OSC 8 necesitan un `capyd` de esta versión o posterior; con uno anterior solo se detectan las URL escritas como texto.
+
+## Paneles, pestañas y espacios
+
+Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una terminal nueva parte el panel enfocado por su lado más largo. Todo (espacios, pestañas, splits, tamaños y terminales vivas) se restaura al reabrir.
+
+| Atajo | Acción |
+| --- | --- |
+| `Alt+←↓↑→` / `Alt+Shift+←↓↑→` | Enfocar / intercambiar panel |
+| `Alt+N` / ``Ctrl+` `` / `Alt+Shift+Enter` | Nueva terminal / duplicar en la carpeta actual (`Alt+Enter` queda para la terminal: Claude Code lo usa para saltar de línea) |
+| `Alt+Shift+Backspace` | Cerrar panel |
+| `Alt+\` | Maximizar el panel |
+| `Ctrl+rueda` sobre un panel | Agrandar o achicar el texto de esa terminal o editor; también con «− 100% +» en su header (clic en el % vuelve a 100%) |
+| `Alt+=` | Modo resize: las flechas mueven el borde; `Esc`/`Enter` salen |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Nueva / cerrar / reabrir pestaña |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña por uso reciente |
+| `Ctrl+1..9` | Ir a la pestaña N (`9` = última) |
+| `Ctrl+Shift+N` / `Ctrl+PgUp/PgDn` | Nuevo espacio desde carpeta / cambiar de espacio |
+| `Ctrl+Shift+B` | Mostrar u ocultar la barra de espacios |
+| `Ctrl+Shift+M` | Alternar modo Editor (explorador fijo) / Normal (explorador ocultable) |
+| `Ctrl+Alt+Shift+K` | Passthrough: todas las teclas van a la terminal |
+
+**Panel flotante:** el botón «Dejar flotante» del header saca el panel del layout y lo pone encima, como una ventana: se mueve arrastrando el header y se redimensiona desde la esquina inferior derecha. El mismo botón lo devuelve a su lugar. La posición se guarda con la pestaña. Si se cierran todos los paneles fijos, los flotantes vuelven al layout.
+
+**Mover paneles arrastrando el header:** soltarlo sobre otro panel lo pone a ese lado (izquierda, derecha, arriba o abajo, según el borde más cercano), y en el centro los intercambia. Soltarlo sobre una pestaña lo lleva a esa pestaña, sobre «+» abre una pestaña nueva con él, y sobre un espacio de la barra lateral lo lleva a la pestaña activa de ese espacio. Mientras se arrastra se resalta el destino. Las terminales conservan su sesión. Una pestaña que queda vacía se cierra, y un espacio sin pestañas recibe una terminal nueva.
+
+**Paneles angostos:** por debajo de unos 340 px de ancho, los botones del header se juntan en un menú «...» y se ocultan la carpeta y el zoom (que vuelve a aparecer si no está en 100%). Sigue funcionando `Ctrl+rueda`. En los visores y las notas, que tienen botones propios en el header, se pliega por pasos según lo que haga falta para que entre en una línea: primero las acciones quedan solo con ícono, después los botones del panel pasan a «...» y al final se ocultan deshacer/rehacer. En una nota angosta el título pasa a su propia fila y la barra de formato queda en una sola fila que se desplaza de costado (también con la rueda).
+
+Los atajos se buscan por **tecla física**, así funcionan igual con teclado US o ES.
+
+### `~/.config/capy/keys.json`
+
+Se recarga al guardar. Cada entrada reemplaza o, con `"-"`, desactiva un atajo:
+
+```json
+{
+  "alt+z": "pane.zoom",
+  "ctrl+w": "-"
+}
+```
+
+También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resizeMode" }] }`. `Ctrl+W` cierra pestaña también dentro de la terminal; si lo usas para borrar palabras en la shell, desactívalo con `"ctrl+w": "-"`.
+
+## Paleta `Ctrl+Shift+P`
+
+| Prefijo | Modo |
+| --- | --- |
+| *(nada)* | Comandos, con su atajo y ordenados por uso reciente |
+| `@` (`Ctrl+Shift+O`) | Cambiar de espacio o pestaña; `@s` filtra espacios, `@t` filtra pestañas (con un espacio detrás para buscar) y `Tab` alterna All / Spaces / Tabs |
+| `>` (`Ctrl+Shift+R`) | Ejecutar un alias de `aliases.json` o lo que escribas en una terminal nueva |
+| `/` o `~` | Archivos y rutas |
+
+**Abrir en navegador** (paleta -> «Web: abrir en navegador», o pegar un enlace `http(s)://` o `localhost:puerto` en la paleta y `Enter`): elige navegador Chromium, perfil, ventana normal, app (`Ctrl+Enter`) o sesión limpia. Recuerda el navegador y el perfil que usaste por última vez en cada dominio (`github.com` y `www.github.com` cuentan como el mismo) y los preselecciona la próxima vez; para un dominio nuevo usa la última elección general.
+
+`~/.config/capy/aliases.json` usa este formato (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.
+
+## Explorador, íconos y temas
+
+- `Ctrl+Shift+E` muestra u oculta el explorador del espacio (carga perezosa, se actualiza solo al cambiar archivos). Clic derecho: nuevo archivo o carpeta (acepta `a/b/c.txt`), renombrar (`F2`), mover a la papelera (`Supr`, con confirmación), copiar ruta y abrir una terminal ahí.
+- **Carpetas compactas:** las carpetas cuyo único contenido es otra carpeta se muestran en una sola fila (`src/main/java/com`), como en VS Code. Abrirla abre toda la cadena; cerrarla deja la fila compacta. Se desactiva con `"explorer.compactFolders": false`.
+- Paleta -> **Espacio: usar la carpeta de la terminal como raíz** fija la raíz del espacio en la carpeta donde está la shell enfocada.
+- Íconos: **Material Icon Theme** (MIT), mismo mapeo que la extensión de VS Code; los SVG se cargan solo cuando se ven.
+- Temas: paleta -> **Tema: elegir tema de color** lista los temas de tus extensiones de VS Code (`~/.vscode/extensions`, también VSCodium, Cursor y Windsurf) y los JSON de `~/.config/capy/themes/`. El tema pinta la UI y la paleta ANSI de la terminal.
+
+### Espacios y modos
+
+Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar, mover arriba o abajo, archivar o cerrar; doble clic renombra y se pueden reordenar arrastrando. **Archivar** oculta el espacio de la lista sin cerrarlo: sus terminales y agentes siguen vivos. Los archivados quedan en «Archivados (N)», al final de la lista; abrir uno (desde ahí, la paleta `@` o un agente) lo desarchiva. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
+
+El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
+
+En la barra de pestañas, doble clic o clic derecho sobre una pestaña (o paleta -> **Pestaña: renombrar**) permite ponerle un nombre propio. Dejar el nombre vacío o elegir **Restablecer nombre** en el menú contextual vuelve al título automático.
+
+### Íconos de espacios
+
+Clic derecho en un espacio -> «Elegir ícono…» (o el comando «Espacio: elegir ícono…») cambia la letra por cualquier ícono de Material Icon Theme.
+
+### Abrir en una pestaña nueva
+
+Clic abre archivos y diffs en la pestaña actual; `Ctrl+clic` (o `Ctrl+Enter` en la paleta) los abre en una pestaña nueva, desde el explorador, la búsqueda, git o la paleta.
+
+## Módulos laterales (plugins)
+
+Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos (el plugin `pets` no tiene sección: aporta las [mascotas](#mascotas)). Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.
+
+- **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema y su memoria real (PSS: la compartida se reparte entre procesos, así que las filas suman lo que de verdad se usa), agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera.
+- **Ports**: puertos en escucha con el programa dueño y su ícono, filtrables por `HTTP`, `DB`, `TCP` y `UDP`; los HTTP se abren en el navegador con un clic. `Sys` muestra los de procesos del sistema.
+- **Docker**: contenedores agrupados por proyecto de compose con CPU (de la máquina entera) y memoria. Clic en un contenedor abre su ficha: puertos, memoria contra su límite, historial de CPU y acciones `Logs`, `Shell`, `Restart`, `Stop`/`Start` y `Remove` (estas dos piden confirmación). Requiere `docker`.
+- **AI Usage**: cuota de Claude Code (`claude -p /usage`) y Antigravity (`agy -p /usage`), sin gastar tokens, cada 5 minutos. Requiere Node.js.
+
+Un plugin es una carpeta con `plugin.json` e `index.js` (módulo ES que exporta `mount(sección, elemento, capy)`). Los propios van en `~/.config/capy/plugins/<id>/` y reemplazan a uno incluido con el mismo id. `exec` solo corre programas declarados como `"exec:<programa>"` en `permissions`, sin pasar por una shell. Para desactivar uno: `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
+
+## Mascotas
+
+Capibaras, gatos (naranja, negro y vaca), perros, zorros, conejos, patitos, ranas y caracoles, o cualquier otra mascota, que pasean sobre el borde inferior de los paneles y sobre lo que construyas en cualquier parte de la ventana. Están desactivadas por defecto.
+
+- **Agregar:** «Mascotas: agregar…» en la paleta: eliges el animal y le das un nombre (Enter con el campo vacío la deja sin nombre). Puedes tener hasta 20, y agregar la primera las activa.
+- **Mover:** arrástralas con el mouse. Se balancean y patalean al moverlas, y si las sueltas con impulso salen lanzadas, rebotan en los bordes y caen al panel de abajo. Un clic las hace saltar.
+- **Renombrar o quitar:** clic derecho sobre la mascota.
+- **Seguir a un agente:** clic derecho -> «Seguir a un agente…». La mascota camina mientras el agente trabaja, salta con un «!» cuando te espera (un clic en ella te lleva a su terminal) y festeja cuando termina.
+- **Acariciar:** «Mascotas: acariciar» en la paleta y pasa el mouse de un lado a otro sobre una mascota; `Esc` sale.
+- **Agua y descanso:** las que nadan se meten al agua; las demás la evitan y, si caen, nadan a la orilla. En un almohadón, una canasta o una alfombra se acurrucan.
+- **Mostrar u ocultar todas:** «Mascotas: mostrar u ocultar» en la paleta, o `"pets.enabled"` en `settings.json`.
+- **Tamaño:** Ajustes -> Mascotas -> «Tamaño de las mascotas» (`"pets.size"`, de 0.5x a 3x) agranda o achica todas al instante, junto con los tiles y las construcciones.
+- **Quitar:** «Mascotas: quitar una mascota…» elige cuál, «Mascotas: quitar mascotas» las borra, «Mascotas: borrar construcciones» borra solo los tiles (con confirmación) y «Mascotas: quitar todas y borrar las construcciones» quita todo (las estructuras guardadas se conservan).
+
+Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema solo se sientan.
+
+**Construir:** «Mascotas: construir (tiles)» abre el modo construcción.
+
+- Pintas con el lápiz (clic o arrastre) plataformas de pasto, madera, piedra, ladrillo, puente, nube u hojas, agua, decoraciones (flores, hongos, troncos, maceta, cerca, farol, roca), agua con nenúfar, lugares para descansar (almohadón, canasta, alfombra) y comida (yuzu, sandía, zanahoria, manzana, maíz, lechuga).
+- La barra agrupa los tiles en Plataformas (sólidas, subrayadas en verde), Decoración (se atraviesa), Agua, Descanso y Comida; en el modo construcción una línea verde marca por dónde se camina.
+- El lápiz y la goma tienen pincel de 1, 2, 3 o 5 celdas. La goma o el clic derecho borra y el tacho borra todo.
+- Con la selección marcas una zona y la arrastras para moverla; `Supr` la borra.
+- Se construye sobre toda la ventana. Al cambiarle el tamaño, cada construcción se mueve entera y conserva su lugar relativo (lo que estaba a la derecha sigue a la derecha), y al volver al tamaño anterior queda como estaba.
+- `Esc` sale del modo construcción (si está abierto el menú de estructuras o el nombre, primero lo cierra).
+- `Ctrl+Z` deshace y `Ctrl+Shift+Z` (o `Ctrl+Y`) rehace, también desde la barra.
+- Atajos (tecla física, igual en teclado US o ES): `B` lápiz, `E` goma, `S` selección, `T` menú de estructuras, `I` toma el tile que está bajo el cursor, `1`–`4` tamaño del pincel (1, 2, 3 o 5 celdas), `[` y `]` tile anterior o siguiente. Cada botón muestra su tecla.
+- **Estructuras:** el botón de bloques abre las ya hechas (casita, árbol, isla flotante, escalera, puente, nubes, huerta, rincón del gato, estanque, rincón para dormir, comedero) y las tuyas. Elige una, mírala en el cursor y haz clic para colocarla. Con una zona seleccionada, «Guardar la selección como estructura» la guarda con nombre.
+- Las mascotas caminan sobre las plataformas (basta con que tengan las patas encima), suben y bajan escalones de un tile con un saltito y a veces saltan para subir a una cercana. En un borde con caída se asoman a mirar hacia abajo; solo se tiran si abajo hay otra plataforma, así que no se escapan de lo que construyes.
+- Si hay comida en su piso, van a comerla y desaparece. Cada una come lo suyo: la capibara, el conejo y el caracol frutas y verduras; los gatos pescado, leche, atún, pollo y huesos; el perro pollo y huesos; el zorro pollo, huesos, gusanos y moscas; el patito frutas y verduras, semillas, gusanos y moscas, y la rana gusanos y moscas.
+- Una mascota propia con `"flies": true` vuela seguido por toda la pantalla y se posa en cualquier plataforma o panel.
+- Lo que construyes es uno solo para todos los espacios y queda guardado.
+
+**Mascotas propias:** son un plugin sin código, con `plugin.json` (`contributes.pets`) y un sprite sheet PNG o SVG, o un SVG animado por estado, en `~/.config/capy/plugins/<id>/` ([formato](plugins.md#mascotas-contributespets)); un plugin también puede traer tiles ([formato](plugins.md#tiles-contributestiles)) y estructuras ([formato](plugins.md#estructuras-contributesstructures)); `"flies": true` hace que vuele, `"diet"` elige qué comida come y los nombres pueden venir en español e inglés. La skill [`skills/pet-creator`](../skills/pet-creator/SKILL.md) hace el trabajo con un agente de IA:
+
+- dibuja una mascota original o arma el sprite sheet con tus imágenes, frames o GIF;
+- escribe el manifiesto y lo valida.
+
+Para instalarla, copia la carpeta a `~/.claude/skills/` (o a la carpeta de skills de tu agente) y pídele, por ejemplo, «crea una mascota de un gato naranja para capy».
+
+## Configuración (`~/.config/capy/settings.json`)
+
+Acepta comentarios y se recarga al guardar:
+
+```jsonc
+{
+  "theme": "One Dark Pro",        // nombre del tema o ruta a su JSON
+  "ui.language": null,            // "es", "en" o null (idioma del sistema)
+  "ui.appIcon": null,             // ícono de la app: null (Asoma), "onsen" o "yuzu"
+  "ui.fontSize": 13,
+  "terminal.fontSize": 14,
+  "terminal.fontFamily": "JetBrains Mono",
+  "terminal.lineHeight": 1.25,
+  "terminal.restoreScrollback": true, // restaura salida ANSI guardada tras reiniciar
+  "editor.fontSize": 14,
+  "editor.tabSize": 4,
+  "editor.wordWrap": false,
+  "editor.vim": false,
+  "editor.gitGutter": true,         // marcas de líneas nuevas/modificadas/eliminadas respecto del index
+  "editor.bracketColors": true,     // colorea (), [] y {} por nivel de anidamiento
+  "editor.indentColors": true,      // fondo de color por nivel de sangría
+  "explorer.showHidden": true,      // también con el ojo del explorador
+  "explorer.compactFolders": true,  // une src/main/java/com en una fila, como VS Code
+  "explorer.exclude": ["node_modules", "*.pyc", "target"],
+  "git.scanDepth": 3,               // niveles de subcarpetas al buscar repositorios desde Cambios (1–8)
+  "pets.enabled": false,            // mascotas que pasean sobre los paneles
+  "pets.size": 1                    // tamaño de las mascotas y los tiles, 0.5-3x
+}
+```
+
+capy incluye las 5 variantes de [Monaspace](https://monaspace.githubnext.com) con el parche Nerd Font, más FiraCode Nerd Font Mono, así se ve igual en cualquier equipo. Por defecto usa **Xenon** en la interfaz, **Radon** en la terminal y **Krypton** en el editor. Si dejas vacía una fuente, se usa la incluida correspondiente, y las incluidas aparecen primero en los selectores.
+
+Las fuentes también se eligen desde la paleta («Fuente: elegir fuente de la terminal / del editor / de la interfaz»), que lista las instaladas. Detrás de la fuente elegida siempre van FiraCode Nerd Font Mono (incluida) y las Nerd Font comunes (Symbols, JetBrainsMono, MesloLGS, Hack), así los íconos del prompt se ven aunque la fuente principal no los tenga.
+
+El tema de color solo pinta la terminal, el código, git y los diffs. La interfaz (paneles en tarjetas, tabs, sidebar y barra de estado) mantiene siempre la paleta neutra de capy (ver [`design.md`](design.md)).
+
+La interfaz está en español e inglés. Con `ui.language` en `null` sigue el idioma del sistema (español si empieza con `es`, si no inglés). Cambiarlo en Ajustes -> Apariencia -> Idioma, o en el JSON, recarga la ventana; las terminales siguen abiertas. Los mensajes de error que vienen del backend (Rust) siguen en español.
+
+Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene comentarios; si los tiene, se aplica para la sesión y te avisa que lo edites a mano.
+
+## Editor
+
+- `Ctrl+P` busca archivos del espacio con un índice difuso que respeta `.gitignore` (hasta 200 000 rutas). Si escribes una ruta que empieza con `/` o `~`, autocompleta carpetas y ofrece crear el archivo si no existe.
+- Abrir un archivo reutiliza un editor sin cambios de la pestaña; si no hay, abre un split. `Ctrl+S` guarda; `Ctrl+G` va a una línea; `Ctrl+F` / `Ctrl+H` buscan y reemplazan; `Alt+clic` y `Ctrl+D` agregan cursores.
+- **Guardar con versión esperada:** si el archivo cambió en disco desde que lo abriste, no se pisa: puedes sobrescribir, recargar o cancelar. Si cambia fuera y no tienes cambios, se recarga solo; si los tienes, aparece un aviso.
+- **Hot exit:** los cambios sin guardar se respaldan cada segundo en `~/.local/state/capy/backups/` (máx. 50 archivos y 20 MB) y vuelven marcados al reabrir.
+- **Hibernación:** un editor oculto más de 45 s y sin cambios libera su memoria; uno con cambios nunca.
+- Límites: más de 2 MB sin resaltado, más de 20 MB solo lectura, más de 100 MB se ofrece abrirlo con `less` en una terminal.
+- Modo vim opcional con `"editor.vim": true` en `settings.json`.
+- **Cambios de git en el margen:** en el margen del editor, junto al texto, una barra verde marca las líneas nuevas, una azul las modificadas y un triángulo rojo dónde se eliminaron líneas, comparando el buffer (aunque no esté guardado) con el index de git, como en VS Code. Al hacer stage desaparecen. No aparecen en archivos sin seguimiento ni fuera del repo. Se apagan con `"editor.gitGutter": false`.
+- **Colores de corchetes e indentación:** `()`, `[]` y `{}` toman un color por nivel de anidamiento (los de dentro de strings y comentarios no cuentan) y cada nivel de sangría lleva un fondo suave de esos mismos colores; el ancho de un nivel se detecta del archivo (2, 4… espacios o tabs). Se apagan con `"editor.bracketColors": false` y `"editor.indentColors": false`. Los colores salen del tema de VS Code (`editorBracketHighlight.foreground1..3`, `editorGutter.*Background`).
+- `Ctrl+P` también funciona con el foco en una terminal, como en VS Code; si lo prefieres en la shell, agrega `"ctrl+p": "-"` a `keys.json`.
+
+## Búsqueda
+
+- `Ctrl+Shift+F` abre la búsqueda en el sidebar izquierdo (`Ctrl+Shift+E` vuelve al explorador). Busca en la carpeta del espacio respetando `.gitignore`, con las librerías de ripgrep.
+- Botones `Aa` (mayúsculas), `ab` (palabra completa) y `.*` (expresión regular), y campos para incluir/excluir globs separados por coma (`src/**, *.rs`).
+- Los resultados llegan mientras se busca. `Esc` o «Detener» cancelan la búsqueda; si escribes de nuevo, la anterior se cancela sola. Tope: 5000 coincidencias (200 por archivo); archivos de más de 20 MB y binarios se omiten.
+- Clic en una coincidencia abre el archivo en esa línea y columna.
+
+## Git
+
+- `Ctrl+Shift+G` (o el botón de rama arriba a la derecha, con la cantidad de cambios) abre el panel de git a la derecha. Usa tu `git` (config, hooks y credenciales incluidos) y se actualiza solo cuando cambian archivos del repo.
+- **Sub-repositorios y worktrees:** si la carpeta del espacio no es un repo git (o tiene repos más abajo), desde **Cambios** puedes buscar repositorios en subcarpetas (profundidad configurable, 3 por defecto, ajuste `"git.scanDepth"`) y agregarlos al espacio. El selector arriba del panel Git cambia entre los repositorios del espacio, permite quitar los agregados y muestra los **worktrees** vinculados del repo activo para agregarlos con un clic; el explorador y el margen del editor reflejan todos los repositorios agregados.
+- Secciones **Merge**, **Staged** y **Cambios** con los colores de VS Code. Por archivo: abrir, stage (`+`), unstage (`−`) y descartar; los archivos sin versionar van a la papelera.
+- Clic en un archivo abre el diff (lado a lado o en línea). Con `↑`/`↓` navegas los bloques y puedes hacer stage, unstage o revertir un bloque.
+- Commit con botón dividido: **Commit** (si no hay nada en stage, incluye todo), solo staged, commit y push, y amend. `Ctrl+Enter` en el mensaje hace commit. Push y pull desde la barra de la rama.
+- Descartar, borrar sin versionar, revertir un bloque y hacer amend de un commit ya publicado piden confirmación en rojo.
+- En el editor, «Comparar» (cuando el archivo cambió en disco) abre un diff entre el disco y tu versión sin guardar.
+- **Stash:** guardar todo (`-u`), solo versionados o solo staged, con mensaje opcional; aplicar, pop, borrar uno o borrar todos (estos dos con confirmación).
+- **Historial:** grafo de ramas con referencias, búsqueda literal en los mensajes (sin distinguir mayúsculas) y filtro por rama. Carga de a 300 commits al hacer scroll (máx. 3000). Clic en un commit muestra sus archivos; clic en un archivo abre su diff.
+- **PRs:** lista los pull requests con `gh` (abiertos, mergeados, cerrados o todos, con la búsqueda de GitHub). Clic abre el PR en el navegador; «Checkout» hace `gh pr checkout`. Sin `gh` instalado, la pestaña muestra `no gh`.
+- «Git: abrir en VS Code» (paleta o botón `VS`) abre el repositorio con `code`.
+
+## Agentes
+
+- `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode` y `aider` (también si corren con `node`).
+- Estados: **trabajando** (imprimió algo en los últimos 3 s), **esperando** (campana, notificación OSC 9/777, un prompt conocido como «Do you want to proceed?», o se quedó en silencio), **terminó** (el agente salió; vuelve a inactivo cuando escribes).
+- `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
+- Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
+- `~/.config/capy/agents.json` agrega o cambia agentes:
+
+```json
+{ "agents": [
+  { "name": "goose", "matches": ["goose"], "prompts": ["Approve?"] },
+  { "name": "aider", "disabled": true }
+] }
+```
+
+> Esta versión cambia el protocolo con `capyd` (v4). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
+
+## Visores
+
+- Abrir un archivo elige el visor por extensión; el resto va al editor.
+  - **Markdown** (`.md`): vista previa con selección y copia de texto, GFM (tablas, listas de tareas, alertas, notas al pie), resaltado de código con botón «Copiar», diagramas Mermaid (cargados bajo demanda), zoom del panel (`Ctrl+rueda`) y botón **GitHub** opcional en la cabecera para renderizar con la API de GitHub (`POST /markdown`, usando `gh api` si está autenticado o `curl` como respaldo, hasta 400 KB) y su hoja de estilos oficial (`github-markdown-css`). Del HTML crudo solo pasan etiquetas de maquetación seguras, nunca scripts. Los enlaces locales se abren en capy y los `https` en el navegador.
+  - **Imágenes y SVG**: modos «Ajustar» y 100%, con zoom por `Ctrl+rueda`. En los SVG, «Ver código».
+  - **CSV/TSV**: tabla virtualizada que detecta el separador. Muestra hasta 5000 filas x 60 columnas. «Editar como texto» lo abre en el editor.
+  - **PDF**: pdf.js se carga solo al abrir un PDF y dibuja una página a la vez. Se navega con los botones de página o `PageUp`/`PageDown`, con zoom y ajuste al ancho.
+- En el editor, «Vista previa» (barra inferior) abre el visor al lado. Si el editor rechaza un binario, ofrece abrirlo en el visor o con la aplicación del sistema.
+- Los visores se recargan solos cuando el archivo cambia en disco.
+
+## Notas (`.capynote`)
+
+Una nota es texto con formato, imágenes, tablas e historial en un solo archivo. El formato es el mismo zip que el `.hnote` de Herdr ([`notes.md`](notes.md)).
+
+- **Crear:** «Nueva nota…» en el menú contextual de una carpeta del explorador crea el archivo ahí. «Nueva nota» en la paleta abre una nota sin guardar: vive solo en su carpeta temporal (sobrevive a reiniciar capy) y `Ctrl+S` pregunta dónde guardarla. No tiene atajo.
+- **Abrir un `.hnote`:** se abre igual. Al guardar se escribe un `.capynote` al lado; el `.hnote` no se modifica.
+- **Formato** (con el foco en la nota):
+  - `Ctrl+B`, `Ctrl+I`, `Ctrl+U` y `Ctrl+E`: negrita, itálica, subrayado y código. `Alt+Shift+5` tacha.
+  - `Ctrl+K` pone un enlace y `Ctrl+\` limpia el formato.
+  - `Ctrl+Alt+0..6` cambia entre párrafo y títulos.
+  - `Ctrl+Shift+7`, `Ctrl+Shift+8` y `Ctrl+Shift+9`: lista numerada, de viñetas y de checks.
+  - `Tab` y `Shift+Tab` (o `Ctrl+]` y `Ctrl+[`) sangran las listas.
+- **Markdown al escribir:** `# `, `- `, `1. `, `[] `, `> `, `` ``` `` y `---` al inicio de un bloque, y `**x**`, `*x*`, `~~x~~` y `` `x` `` en línea.
+- **Imágenes:** pegarlas, arrastrarlas (desde el sistema o el explorador) o usar el botón «Imagen». En el texto se ven como «Imagen #N»; al pasar el mouse se muestra la vista previa. «Ver imágenes» las muestra a tamaño completo. Un clic edita el pie y doble clic la abre en el visor. Máximo 20 imágenes de 10 MB.
+- **Video y audio:** se insertan igual que las imágenes (botón «Imagen», pegar o arrastrar) y se ven como «Video #N» o «Audio #N». Al pasar el mouse el video se reproduce mudo; con doble clic o «Reproducir» se abre un reproductor. Límites: video 50 MB, audio 20 MB. Una nota con video o audio pasa al formato v4 y Herdr ya no la abre.
+- **Adjuntos:** lista las imágenes, videos, audios y textos pegados con su número, miniatura y tamaño. Un clic lleva al adjunto.
+- **Pegar:** el HTML y el markdown de varias líneas se convierten en bloques. `Ctrl+Shift+V` pega texto plano. Un texto plano de 8 líneas o más (o más de 1200 caracteres) queda plegado como «Texto pegado #N · X líneas»; un clic lo despliega. En el markdown y el prompt sale como bloque de código.
+- **Guardar** (`Ctrl+S`) y **Deshacer** (`Ctrl+Z`, `Ctrl+Y`). Si se cierra capy sin guardar, la nota se recupera al reabrirlo.
+- **Historial:** se guarda un checkpoint en git a los 700 ms sin escribir, hasta 80, y viaja dentro del archivo. Desde «Historial» se salta a cualquiera, también de sesiones anteriores. Sin `git` instalado, el historial se desactiva.
+- **Exportar prompt:** escribe `prompt.md` con sus imágenes en `/tmp/capy-prompts/`. Puedes copiar la ruta o el markdown, o pegarlo en la terminal de un agente (pide confirmación y no envía Enter).

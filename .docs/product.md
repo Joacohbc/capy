@@ -23,7 +23,7 @@ Un único actor: **el desarrollador dueño de la máquina**, en Linux (referenci
 | Ver archivos | Visores de Markdown, imágenes/SVG, CSV/TSV y PDF. |
 | Vigilar la máquina | Plugins del sidebar: sistema, puertos, Docker y cuota de IA. |
 
-El manual de uso (atajos, ajustes, comportamiento de cada vista) vive en el [README](../README.md).
+El manual de uso (atajos, ajustes, comportamiento de cada vista) vive en [`manual.md`](manual.md).
 
 ## 4. Criterios de aceptación de la v1
 

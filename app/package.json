@@ -24,6 +24,7 @@
     "@tauri-apps/plugin-clipboard-manager": "2.5.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "codemirror": "6.0.2",
+    "github-markdown-css": "^5.9.0",
     "marked": "15.0.12",
     "mermaid": "^12.4.0",
     "pdfjs-dist": "4.10.38"

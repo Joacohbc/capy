@@ -41,10 +41,10 @@ Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vist
 
 | Qué | Idioma |
 | --- | --- |
-| Código, identificadores, comentarios, logs (`eprintln!`), commits, `AGENTS.md`, skills y subagentes | Inglés |
+| Código, identificadores, comentarios, logs (`eprintln!`), commits, `README.md`, `AGENTS.md`, skills y subagentes | Inglés |
 | Mensajes de error al usuario desde Rust | Español |
 | Textos de la UI | Español como clave, inglés en `locales/en.js` |
-| `.docs/`, `README.md`, conversación | Español neutro, sin voseo ni regionalismos |
+| `.docs/`, `README.es.md`, conversación | Español neutro, sin voseo ni regionalismos |
 
 Términos de dominio con el nombre del glosario ([context.md](context.md)): `space`, `tab`, `panel`, `session`, `agent`, `note`, `chip`.
 
