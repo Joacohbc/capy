@@ -39,6 +39,7 @@
   let fileRequest = 0;
 
   const parsed = $derived(picker ? { mode: "pick", query: text } : filesOnly ? { mode: "files", query: text } : detectMode(text));
+  const activeFilter = $derived(parsed.mode === "switch" ? (parsed.filter ?? filter) : filter);
 
   const results = $derived.by(() => {
     const { mode, query } = parsed;
@@ -60,7 +61,7 @@
       return link ? [{ key: "link", label: link, positions: [], detail: t("abrir en el navegador"), icon: "↗", run: () => onOpenLink(link) }, ...ranked] : ranked;
     }
     if (mode === "switch") {
-      return rank(switchEntries(ws, titleOf, filter), query, (e) => `${e.label} ${e.detail}`, MAX_VISIBLE).map(({ item, positions }) => ({
+      return rank(switchEntries(ws, titleOf, activeFilter), query, (e) => `${e.label} ${e.detail}`, MAX_VISIBLE).map(({ item, positions }) => ({
         key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "◫" : "▭", ...switchIcon(item), active: item.active, run: () => onSwitch(item),
       }));
     }
@@ -102,6 +103,14 @@
     item.run();
   }
 
+  function setSwitchFilter(next) {
+    filter = next;
+    if (parsed.mode === "switch" && parsed.filter) {
+      const q = parsed.query;
+      text = next === "all" ? `@${q}` : `@${next[0]}${q ? ` ${q}` : ""}`;
+    }
+  }
+
   function onKeyDown(e) {
     if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
     if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); selected = Math.min(results.length - 1, selected + 1); scrollIntoView(); return; }
@@ -109,7 +118,7 @@
     if (e.key === "PageDown") { e.preventDefault(); selected = Math.min(results.length - 1, selected + 10); scrollIntoView(); return; }
     if (e.key === "PageUp") { e.preventDefault(); selected = Math.max(0, selected - 10); scrollIntoView(); return; }
     if (e.key === "Enter") { e.preventDefault(); accept(results[selected]); return; }
-    if (e.key === "Tab" && parsed.mode === "switch") { e.preventDefault(); const order = ["all", "spaces", "tabs"]; filter = order[(order.indexOf(filter) + (e.shiftKey ? 2 : 1)) % 3]; }
+    if (e.key === "Tab" && parsed.mode === "switch") { e.preventDefault(); const order = ["all", "spaces", "tabs"]; setSwitchFilter(order[(order.indexOf(activeFilter) + (e.shiftKey ? 2 : 1)) % 3]); }
   }
 
   onMount(() => {
@@ -128,7 +137,7 @@
     {#if parsed.mode === "switch"}
       <div class="chips">
         {#each [["all", t("Todo")], ["spaces", t("Espacios")], ["tabs", t("Pestañas")]] as [value, label]}
-          <button class="chip" class:on={filter === value} onclick={() => { filter = value; input.focus(); }}>{label}</button>
+          <button class="chip" class:on={activeFilter === value} onclick={() => { setSwitchFilter(value); input.focus(); }}>{label}</button>
         {/each}
         <span class="tip"><kbd>Tab</kbd> {t("cambia el filtro")}</span>
       </div>

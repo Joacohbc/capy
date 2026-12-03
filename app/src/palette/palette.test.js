@@ -20,7 +20,12 @@ describe("fuzzy", () => {
 describe("modes", () => {
   it("detects prefixes", () => {
     expect(detectMode(">ls")).toEqual({ mode: "run", query: "ls" });
-    expect(detectMode("@ main").mode).toBe("switch");
+    expect(detectMode("@ main")).toEqual({ mode: "switch", filter: null, query: "main" });
+    expect(detectMode("@s")).toEqual({ mode: "switch", filter: "spaces", query: "" });
+    expect(detectMode("@s capy")).toEqual({ mode: "switch", filter: "spaces", query: "capy" });
+    expect(detectMode("@t")).toEqual({ mode: "switch", filter: "tabs", query: "" });
+    expect(detectMode("@t agy")).toEqual({ mode: "switch", filter: "tabs", query: "agy" });
+    expect(detectMode("@sistema")).toEqual({ mode: "switch", filter: null, query: "sistema" });
     expect(detectMode("~/x").mode).toBe("files");
     expect(detectMode("zoom").mode).toBe("commands");
   });

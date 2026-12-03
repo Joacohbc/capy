@@ -9,7 +9,18 @@ export const MAX_RECENT_RUNS = 10;
 
 export function detectMode(text) {
   if (text.startsWith(">")) return { mode: "run", query: text.slice(1).trimStart() };
-  if (text.startsWith("@")) return { mode: "switch", query: text.slice(1).trimStart() };
+  if (text.startsWith("@")) {
+    const rest = text.slice(1);
+    const prefixed = /^([st])(?:\s+(.*))?$/i.exec(rest);
+    if (prefixed) {
+      return {
+        mode: "switch",
+        filter: prefixed[1].toLowerCase() === "s" ? "spaces" : "tabs",
+        query: (prefixed[2] ?? "").trimStart(),
+      };
+    }
+    return { mode: "switch", filter: null, query: rest.trimStart() };
+  }
   if (text.startsWith("/") || text.startsWith("~")) return { mode: "files", query: text };
   return { mode: "commands", query: text };
 }
