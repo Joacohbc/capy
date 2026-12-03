@@ -1,6 +1,7 @@
 <script>
   import { onDestroy, untrack } from "svelte";
   import Combo from "@/lib/Combo.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { iconUrl } from "@/icons/icons.js";
   import { layoutGraph } from "@/git/graph.js";
@@ -73,12 +74,18 @@
     timer = setTimeout(() => load(true), 300);
   }
 
+  function loadBranches() {
+    invoke("git_branches", { root, host: remoteHost }).then((b) => (branches = b)).catch(() => {});
+  }
+
+  function reload() {
+    load(true);
+    loadBranches();
+  }
+
   $effect(() => {
     void refresh;
-    untrack(() => {
-      load(true);
-      invoke("git_branches", { root, host: remoteHost }).then((b) => (branches = b)).catch(() => {});
-    });
+    untrack(reload);
   });
 
   onDestroy(() => clearTimeout(timer));
@@ -100,7 +107,10 @@
 
 <div class="history">
   <div class="filters">
-    <input bind:value={model.query} oninput={schedule} placeholder={t("Buscar en mensajes")} spellcheck="false" />
+    <div class="search-row">
+      <input bind:value={model.query} oninput={schedule} placeholder={t("Buscar en mensajes")} spellcheck="false" />
+      <button class="refresh" disabled={loading} title={t("Actualizar")} onclick={reload}><Icon name="refresh" size={14} /></button>
+    </div>
     <Combo
       wide
       value={model.branch}
@@ -140,6 +150,11 @@
 <style>
   .history { flex: 1; min-height: 0; display: flex; flex-direction: column; --lane-0: #4fc1ff; --lane-1: #c586c0; --lane-2: #73c991; --lane-3: #e2c08d; --lane-4: #f48771; --lane-5: #b5cea8; }
   .filters { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 8px; }
+  .search-row { display: flex; align-items: center; gap: 4px; }
+  .search-row input { flex: 1; min-width: 0; }
+  .refresh { width: 28px; height: 28px; display: grid; place-items: center; background: none; border: 0; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; flex-shrink: 0; padding: 0; }
+  .refresh:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  .refresh:disabled { opacity: 0.5; cursor: default; }
   input { height: 28px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 0 10px; font: inherit; outline: none; }
   input::placeholder { color: var(--fg-faint); }
   input:focus { border-color: var(--accent); }

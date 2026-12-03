@@ -1,6 +1,7 @@
 <script>
   import { untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import Icon from "@/lib/Icon.svelte";
   import { relativeTime } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
@@ -47,7 +48,10 @@
 
 <div class="stash">
   <div class="form">
-    <input bind:value={message} placeholder={t("Mensaje del stash (opcional)")} spellcheck="false" />
+    <div class="input-row">
+      <input bind:value={message} placeholder={t("Mensaje del stash (opcional)")} spellcheck="false" />
+      <button class="refresh" disabled={busy} title={t("Actualizar")} onclick={load}><Icon name="refresh" size={14} /></button>
+    </div>
     <div class="buttons">
       <button disabled={busy} title="git stash -u" onclick={() => push("all")}>{t("Todo")}</button>
       <button disabled={busy} title={t("git stash (sin archivos nuevos)")} onclick={() => push("tracked")}>{t("Solo versionados")}</button>
@@ -79,6 +83,9 @@
 <style>
   .stash { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .form { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+  .input-row { display: flex; align-items: center; gap: 4px; }
+  .input-row input { flex: 1; min-width: 0; }
+  .refresh { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; flex-shrink: 0; }
   input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 3px 6px; font: inherit; outline: none; }
   input:focus { border-color: var(--accent); }
   .buttons { display: flex; gap: 4px; }

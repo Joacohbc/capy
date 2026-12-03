@@ -1,6 +1,7 @@
 <script>
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import Icon from "@/lib/Icon.svelte";
   import { relativeTime } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
@@ -62,7 +63,10 @@
     <p class="empty"><span class="nogh">no gh</span> {t("Instala y autentica la CLI de GitHub ({cmd}) para ver los pull requests.", { cmd: "gh auth login" })}</p>
   {:else}
     <div class="filters">
-      <input bind:value={model.query} oninput={schedule} placeholder={t("Buscar (sintaxis de GitHub)")} spellcheck="false" />
+      <div class="search-row">
+        <input bind:value={model.query} oninput={schedule} placeholder={t("Buscar (sintaxis de GitHub)")} spellcheck="false" />
+        <button class="refresh" disabled={loading} title={t("Actualizar")} onclick={load}><Icon name="refresh" size={14} /></button>
+      </div>
       <div class="chips">
         {#each STATES as [value, label]}
           <button class:on={model.state === value} onclick={() => { model.state = value; load(); }}>{label}</button>
@@ -91,11 +95,15 @@
 <style>
   .prs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .filters { display: flex; flex-direction: column; gap: 4px; padding: 0 8px 6px; }
+  .search-row { display: flex; align-items: center; gap: 4px; }
+  .search-row input { flex: 1; min-width: 0; }
+  .refresh { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; flex-shrink: 0; }
   input { background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 3px 6px; font: inherit; outline: none; }
   input:focus { border-color: var(--accent); }
   .chips { display: flex; gap: 2px; }
   button { background: none; border: 1px solid transparent; color: var(--fg-muted); cursor: pointer; border-radius: var(--radius-ctl); font: inherit; font-size: 11px; padding: 1px 6px; }
-  button:hover { background: var(--bg-hover); color: var(--fg); }
+  button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  button:disabled { opacity: 0.5; cursor: default; }
   .chips button.on { border-color: var(--accent); color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
   .row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
