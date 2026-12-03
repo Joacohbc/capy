@@ -80,8 +80,9 @@ export function appendRuns(parent, runs, token) {
   const list = runs ?? [];
   list.forEach((run, i) => {
     if (isChip(run)) {
+      // WebKit cannot rest the caret before a leading non-editable atom or after a trailing one.
+      if (i === 0) parent.append(doc.createTextNode("\u200b"));
       parent.append(chipElement(doc, run, token));
-      // WebKit cannot rest the caret after a non-editable atom with no text behind it.
       const next = list[i + 1];
       if (!next || isChip(next)) parent.append(doc.createTextNode("\u200b"));
       return;
@@ -299,3 +300,63 @@ export function blocksFromDom(root, { token = null, foreign = false, assignIds =
 
 /** Plain text of a block's runs, with chips as CHIP_CHAR (for live markdown checks). */
 export const plainText = (runs) => runs.map((r) => (isChip(r) ? CHIP_CHAR : r.text)).join("");
+
+const isZwspOnly = (node) => node?.nodeType === 3 && !node.data.replace(ZWSP, "").length;
+
+/**
+ * Finds a `.nchip` immediately adjacent to `(container, offset)` inside `block` in direction
+ * `dir` (-1 for Backspace, 1 for Delete), treating zero-width caret-slot text nodes as transparent.
+ */
+export function adjacentChip(block, container, offset, dir) {
+  if (!block || !container || !block.contains(container)) return null;
+  let cur;
+  if (container.nodeType === 3) {
+    const slice = dir < 0 ? container.data.slice(0, offset) : container.data.slice(offset);
+    if (slice.replace(ZWSP, "").length) return null;
+    cur = container;
+  } else {
+    const child = dir < 0 ? container.childNodes[offset - 1] : container.childNodes[offset];
+    if (child) return inspectNode(child, block, dir);
+    cur = container;
+  }
+  while (cur && cur !== block) {
+    const sib = dir < 0 ? cur.previousSibling : cur.nextSibling;
+    if (sib) return inspectNode(sib, block, dir);
+    cur = cur.parentNode;
+  }
+  return null;
+}
+
+function inspectNode(node, block, dir) {
+  let cur = node;
+  while (cur) {
+    if (isChipNode(cur)) return cur;
+    if (cur.nodeType === 3) {
+      if (!isZwspOnly(cur)) return null;
+    } else if (cur.nodeType === 1) {
+      if (cur.tagName === "BR" || cur.tagName === "IMG") return null;
+      const edge = dir < 0 ? cur.lastChild : cur.firstChild;
+      if (edge) { cur = edge; continue; }
+    }
+    let next = dir < 0 ? cur.previousSibling : cur.nextSibling;
+    while (!next && cur.parentNode && cur.parentNode !== block) {
+      cur = cur.parentNode;
+      next = dir < 0 ? cur.previousSibling : cur.nextSibling;
+    }
+    cur = next;
+  }
+  return null;
+}
+
+/** Removes `chip` from `block`, cleans up orphaned zero-width caret slots, and returns a caret spot. */
+export function removeChipNode(chip, block) {
+  const prev = chip.previousSibling;
+  const next = chip.nextSibling;
+  chip.remove();
+  if (isZwspOnly(prev) && !isChipNode(prev.previousSibling)) prev.remove();
+  if (isZwspOnly(next) && (!isChipNode(next.nextSibling) || (prev?.parentNode && isZwspOnly(prev)))) next.remove();
+  ensureCaretSlot(block);
+  if (next?.parentNode && next.nodeType === 3) return { node: next, offset: 0 };
+  if (prev?.parentNode && prev.nodeType === 3) return { node: prev, offset: prev.data.length };
+  return { node: block, offset: 0 };
+}

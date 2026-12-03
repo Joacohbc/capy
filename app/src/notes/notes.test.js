@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { hydrateDocJson, serializeDocJson, serializeToMarkdown } from "@/notes/doc.js";
-import { blocksFromDom, renderBlocks } from "@/notes/dom.js";
+import { adjacentChip, blocksFromDom, removeChipNode, renderBlocks } from "@/notes/dom.js";
 
 const TOKEN = "p1";
 const text = (t, marks = {}) => ({ type: "text", text: t, bold: false, italic: false, underline: false, strike: false, code: false, link: null, ...marks });
@@ -82,15 +82,55 @@ describe("notes dom", () => {
     expect(JSON.parse(serializeDocJson(roundTrip(hydrateDocJson(docJson, lookup)))).version).toBe(3);
   });
 
-  it("leaves a caret slot after a chip that ends a block or sits before another chip", () => {
+  it("leaves caret slots before a leading chip, between chips and after a trailing chip", () => {
     const chip = (id) => ({ type: "chip", id, archivePath: "assets/01-shot.png", assetName: "shot.png", sizeBytes: 9 });
-    const raw = { version: 3, title: "C", blocks: [{ id: "c1", type: "paragraph", children: [text("fin "), chip("n1"), chip("n2")] }] };
+    const raw = { version: 3, title: "C", blocks: [
+      { id: "c1", type: "paragraph", children: [text("fin "), chip("n1"), chip("n2")] },
+      { id: "c2", type: "paragraph", children: [chip("n3"), text(" inicio")] },
+      { id: "c3", type: "paragraph", children: [chip("n4")] },
+    ] };
     const doc = hydrateDocJson(raw, lookup);
     const root = document.createElement("div");
     renderBlocks(root, doc.blocks, TOKEN);
-    const nodes = [...root.firstChild.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.className));
-    expect(nodes).toEqual(["fin ", "nchip", "​", "nchip", "​"]);
+    const nodesOf = (el) => [...el.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.className));
+    expect(nodesOf(root.children[0])).toEqual(["fin ", "nchip", "\u200b", "nchip", "\u200b"]);
+    expect(nodesOf(root.children[1])).toEqual(["\u200b", "nchip", " inicio"]);
+    expect(nodesOf(root.children[2])).toEqual(["\u200b", "nchip", "\u200b"]);
     expect(serializeDocJson(roundTrip(doc))).toBe(serializeDocJson(doc));
+  });
+
+  it("finds and removes adjacent chips at block start or end across zero-width slots", () => {
+    const chip = (id) => ({ type: "chip", id, archivePath: "assets/01-shot.png", assetName: "shot.png", sizeBytes: 9 });
+    const raw = { version: 3, title: "D", blocks: [
+      { id: "d1", type: "paragraph", children: [chip("n1")] },
+      { id: "d2", type: "paragraph", children: [chip("n2"), text(" hola")] },
+    ] };
+    const doc = hydrateDocJson(raw, lookup);
+    const root = document.createElement("div");
+    renderBlocks(root, doc.blocks, TOKEN);
+
+    const solo = root.children[0];
+    const [zwBefore, soloChip, zwAfter] = solo.childNodes;
+    expect(adjacentChip(solo, zwBefore, 0, 1)).toBe(soloChip);
+    expect(adjacentChip(solo, zwBefore, 1, 1)).toBe(soloChip);
+    expect(adjacentChip(solo, zwAfter, 1, -1)).toBe(soloChip);
+    expect(adjacentChip(solo, zwAfter, 0, -1)).toBe(soloChip);
+    expect(adjacentChip(solo, zwBefore, 0, -1)).toBeNull();
+    expect(adjacentChip(solo, zwAfter, 1, 1)).toBeNull();
+
+    const caret = removeChipNode(soloChip, solo);
+    expect(solo.querySelector(".nchip")).toBeNull();
+    expect(solo.querySelector("br")).not.toBeNull();
+    expect(caret).toEqual({ node: solo, offset: 0 });
+
+    const lead = root.children[1];
+    const [leadZw, leadChip, leadText] = lead.childNodes;
+    expect(adjacentChip(lead, leadText, 0, -1)).toBe(leadChip);
+    expect(adjacentChip(lead, leadText, 1, -1)).toBeNull();
+    expect(adjacentChip(lead, leadZw, 1, 1)).toBe(leadChip);
+    const nextCaret = removeChipNode(leadChip, lead);
+    expect(lead.querySelector(".nchip")).toBeNull();
+    expect(nextCaret).toEqual({ node: leadText, offset: 0 });
   });
 
   it("assigns stable ids to new elements", () => {

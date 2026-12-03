@@ -15,7 +15,7 @@
     serializeToMarkdown, slugifyTitle,
   } from "@/notes/doc.js";
   import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "@/notes/editing.js";
-  import { LIST_TYPES, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, renderBlock, renderBlocks, runsOf } from "@/notes/dom.js";
+  import { LIST_TYPES, adjacentChip, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, removeChipNode, renderBlock, renderBlocks, runsOf } from "@/notes/dom.js";
   import { t } from "@/lib/i18n.js";
   import Icon from "@/lib/Icon.svelte";
 
@@ -460,7 +460,12 @@
 
   function atBlockStart(block) {
     const sel = selection();
-    return sel?.isCollapsed && offsetIn(block, sel.anchorNode, sel.anchorOffset) === 0;
+    if (!sel?.isCollapsed) return false;
+    const range = document.createRange();
+    range.setStart(block, 0);
+    range.setEnd(sel.anchorNode, sel.anchorOffset);
+    const frag = range.cloneContents();
+    return !frag.textContent.replace(/\u200b/g, "").length && !frag.querySelector(".nchip, img, br");
   }
 
   function textBeforeCaret(block) {
@@ -635,10 +640,34 @@
     changed("Párrafo");
   }
 
+  function deleteRangeWithChip(e, block, sel) {
+    const range = sel.getRangeAt(0);
+    if (topOf(range.startContainer) !== block || topOf(range.endContainer) !== block) return false;
+    if (!range.cloneContents().querySelector?.(".nchip")) return false;
+    e.preventDefault();
+    record("delete");
+    range.deleteContents();
+    ensureCaretSlot(block);
+    changed("Borrar");
+    return true;
+  }
+
+  function deleteAdjacentChip(e, block, sel, dir) {
+    const chip = adjacentChip(block, sel.anchorNode, sel.anchorOffset, dir);
+    if (!chip) return false;
+    e.preventDefault();
+    record("delete");
+    const caret = removeChipNode(chip, block);
+    placeCaret(caret.node, caret.offset);
+    changed("Borrar");
+    return true;
+  }
+
   function backspace(e) {
     const block = caretBlock();
-    if (!block || !selection().isCollapsed) return;
     const sel = selection();
+    if (!block || !sel) return;
+    if (!sel.isCollapsed) { deleteRangeWithChip(e, block, sel); return; }
     const text = sel.anchorNode.nodeType === 3 ? sel.anchorNode.data : "";
     if (text && isEmptyAutoPair(text, sel.anchorOffset)) {
       e.preventDefault();
@@ -647,6 +676,7 @@
       changed("Borrar");
       return;
     }
+    if (deleteAdjacentChip(e, block, sel, -1)) return;
     if (!atBlockStart(block)) return;
     const type = blockTypeOf(block);
     if (type !== "paragraph" && type !== "table") {
@@ -665,6 +695,14 @@
       else if (isEmptyBlock(block)) { block.remove(); placeCaret(prev.querySelector("td:last-child") ?? prev, 0); }
       changed("Borrar");
     }
+  }
+
+  function forwardDelete(e) {
+    const block = caretBlock();
+    const sel = selection();
+    if (!block || !sel) return;
+    if (!sel.isCollapsed) { deleteRangeWithChip(e, block, sel); return; }
+    deleteAdjacentChip(e, block, sel, 1);
   }
 
   function tab(e) {
@@ -856,7 +894,15 @@
 
   // ---- chips ----
 
+  $effect(() => {
+    const img = chipBar?.img;
+    if (!img) return;
+    img.classList.add("selected");
+    return () => img.classList.remove("selected");
+  });
+
   function selectChip(img) {
+    root?.focus({ preventScroll: true });
     const range = document.createRange();
     range.selectNode(img);
     const sel = getSelection();
@@ -878,9 +924,16 @@
 
   function removeChip() {
     if (!chipBar) return;
+    const img = chipBar.img;
+    const block = topOf(img);
     record("image");
-    chipBar.img.remove();
     chipBar = null;
+    if (block) {
+      const caret = removeChipNode(img, block);
+      placeCaret(caret.node, caret.offset);
+    } else {
+      img.remove();
+    }
     changed("Quitar imagen");
   }
 
@@ -961,9 +1014,14 @@
     const block = topOf(range.startContainer);
     if (block && (block.tagName === "HR")) placeCaret(ensureParagraphAfter(block), 0);
     const r = getSelection().getRangeAt(0);
+    const firstNode = frag.firstChild;
     const lastNode = frag.lastChild;
     r.insertNode(frag);
     if (!lastNode) return;
+    if (isChipNode(firstNode)) {
+      const prev = firstNode.previousSibling;
+      if (!prev || isChipNode(prev)) firstNode.parentNode.insertBefore(document.createTextNode("\u200b"), firstNode);
+    }
     if (isChipNode(lastNode)) {
       // WebKit cannot rest the caret right after a non-editable atom; a zero-width slot can (runsOf drops it).
       const next = lastNode.nextSibling;
@@ -1259,7 +1317,10 @@
     }
     if (e.key === "Enter" && !ctrl && !e.altKey) return run(() => enter(e));
     if ((e.key === "Tab" || e.code === "Tab" || e.key === "ISO_Left_Tab") && !ctrl && !e.altKey) return tab(e);
-    if (e.key === "Backspace" && !ctrl && !e.altKey) return backspace(e);
+    if ((e.key === "Backspace" || e.key === "Delete") && !ctrl && !e.altKey) {
+      if (chipBar?.img?.isConnected) return run(removeChip);
+      return e.key === "Backspace" ? backspace(e) : forwardDelete(e);
+    }
   }
 
   function onMouseDown(e) {
@@ -1630,6 +1691,7 @@
   .doc :global(.nchip[data-media="audio"]::before) { content: "♪ Audio #" counter(chip); }
   .doc :global(.nchip[data-caption]:not([data-caption=""])::after) { content: attr(data-caption); color: var(--fg-muted); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
   .doc :global(.nchip:hover), .doc :global(.nchip.flash) { border-color: var(--accent); }
+  .doc :global(.nchip.selected) { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 1px; background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); }
   .doc :global(.nchip.broken) { border-style: dashed; border-color: var(--danger); }
   .doc.big :global(.nchip:not([data-media])) { width: var(--w); height: var(--h); max-width: 100%; padding: 0; margin: 4px 2px; vertical-align: middle; background-image: var(--img); background-size: contain; background-repeat: no-repeat; background-position: center; border-radius: var(--radius-ctl); }
   .doc.big :global(.nchip:not([data-media])::before), .doc.big :global(.nchip:not([data-media])::after) { content: none; }
