@@ -20,6 +20,7 @@
   import { benchConfig, mark, percentile } from "@/lib/bench.js";
   import { resumeArgv, resumeCommand, shortConversationId } from "@/agents/recovery.js";
   import { t } from "@/lib/i18n.js";
+  import Icon from "@/lib/Icon.svelte";
 
   const MIN_PULL_INTERVAL_MS = 8;
   const RESIZE_DEBOUNCE_MS = 30;
@@ -37,6 +38,7 @@
     themeTick = 0,
     zoom = 1,
     passthrough = false,
+    onExitPassthrough = () => {},
     agent = null,
     restoreScrollback = true,
     onSession = () => {},
@@ -563,7 +565,16 @@
   {/if}
 
   {#if passthrough && focused}
-    <div class="badge">PASSTHROUGH</div>
+    <div class="badge" onmousedown={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+      <span>PASSTHROUGH</span>
+      <button
+        type="button"
+        class="badge-close"
+        aria-label={t("Desactivar passthrough")}
+        title={t("Desactivar passthrough")}
+        onclick={() => onExitPassthrough()}
+      ><Icon name="close" size={10} /></button>
+    </div>
   {/if}
 
   {#if scrollOffset > 0}
@@ -616,7 +627,10 @@
   .agent.waiting .dot { background: var(--warning); }
   .agent.done .dot { background: var(--success, #73c991); }
   @keyframes agent-pulse { 50% { opacity: 0.3; } }
-  .badge { position: absolute; right: 8px; top: 6px; font-size: 10px; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 3px; background: var(--warning); color: #000; pointer-events: none; }
+  .badge { position: absolute; right: 8px; top: 6px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; letter-spacing: 0.05em; padding: 1px 3px 1px 6px; border-radius: 3px; background: var(--warning); color: #000; }
+  .badge-close { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 2px; background: transparent; color: inherit; cursor: pointer; opacity: 0.7; transition: background var(--ease), opacity var(--ease); }
+  .badge-close:hover { background: rgb(0 0 0 / 0.14); opacity: 1; }
+  .badge-close:focus-visible { outline: 1px solid #000; outline-offset: 1px; }
   .pill { position: absolute; right: 12px; bottom: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
   .banner { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: var(--bg-elevated); border-top: 1px solid var(--border); color: var(--fg-muted); }
   .banner.recovery { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); flex-wrap: wrap; color: var(--fg); }

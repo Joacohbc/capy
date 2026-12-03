@@ -382,6 +382,7 @@ export default {
   "Espacio: anterior": "Space: previous",
   "Espacio: siguiente": "Space: next",
   "Terminal: passthrough de teclas": "Terminal: key passthrough",
+  "Desactivar passthrough": "Disable passthrough",
   "Terminal: limpiar historial guardado": "Terminal: clear saved history",
   "Se limpió 1 archivo de historial guardado": "Cleared 1 saved history file",
   "Se limpiaron {n} archivos de historial guardado": "Cleared {n} saved history files",

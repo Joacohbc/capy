@@ -1507,6 +1507,7 @@
                 restoreScrollback={settings["terminal.restoreScrollback"]}
                 zoom={p.state.zoom ?? 1}
                 passthrough={passthrough}
+                onExitPassthrough={() => (passthrough = false)}
                 agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, ran: p.state.ran || !!p.state.run })}
