@@ -234,7 +234,7 @@ Capibaras, gatos (naranja, negro y vaca), perros, zorros, conejos, patitos, rana
 - **Agua y descanso:** las que nadan se meten al agua; las demás la evitan y, si caen, nadan a la orilla. En un almohadón, una canasta o una alfombra se acurrucan.
 - **Mostrar u ocultar todas:** «Mascotas: mostrar u ocultar» en la paleta, o `"pets.enabled"` en `settings.json`.
 - **Tamaño:** Ajustes → Mascotas → «Tamaño de las mascotas» (`"pets.size"`, de 0.5× a 3×) agranda o achica todas al instante, junto con los tiles y las construcciones.
-- **Quitar:** «Mascotas: quitar una…» elige cuál, «Mascotas: quitar todas» las borra y «Mascotas: quitar todas y borrar las construcciones» además borra los tiles (pide confirmación; las estructuras guardadas se conservan).
+- **Quitar:** «Mascotas: quitar una mascota…» elige cuál, «Mascotas: quitar mascotas» las borra, «Mascotas: borrar construcciones» borra solo los tiles (con confirmación) y «Mascotas: quitar todas y borrar las construcciones» quita todo (las estructuras guardadas se conservan).
 
 Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema solo se sientan.
 

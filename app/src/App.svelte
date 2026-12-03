@@ -786,6 +786,11 @@
     });
   }
 
+  function removeBuilds() {
+    if (!worldBase.tiles.size) return (notice = t("No hay construcciones"));
+    clearWorld();
+  }
+
   function pickPetToRemove() {
     if (!pets.length) return (notice = t("No hay mascotas"));
     palette = {
@@ -1081,8 +1086,9 @@
     commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
     commands.register("pets.add", t("Mascotas: agregar…"), pickPet);
     commands.register("pets.toggle", t("Mascotas: mostrar u ocultar"), () => setSetting("pets.enabled", !settings["pets.enabled"]));
-    commands.register("pets.remove", t("Mascotas: quitar una…"), pickPetToRemove);
-    commands.register("pets.removeAll", t("Mascotas: quitar todas"), () => setPets([]));
+    commands.register("pets.remove", t("Mascotas: quitar una mascota…"), pickPetToRemove);
+    commands.register("pets.removeAll", t("Mascotas: quitar mascotas"), () => (pets.length ? setPets([]) : (notice = t("No hay mascotas"))));
+    commands.register("pets.removeBuilds", t("Mascotas: borrar construcciones"), removeBuilds);
     commands.register("pets.removeEverything", t("Mascotas: quitar todas y borrar las construcciones"), removeEverything);
     commands.register("pets.build", t("Mascotas: construir (tiles)"), toggleBuild);
     commands.register("pets.petting", t("Mascotas: acariciar"), togglePetting);
