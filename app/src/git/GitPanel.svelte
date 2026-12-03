@@ -38,7 +38,6 @@
   const TABS = [["changes", t("Cambios")], ["stash", "Stash"], ["history", t("Historial")], ["prs", "PRs"]];
 
   const addedSet = $derived(new Set(addedRepos));
-  const linkedWorktrees = $derived(new Set(worktrees.filter((w) => !w.main).map((w) => w.path)));
   const extraWorktrees = $derived(worktrees.filter((w) => !w.bare && !statuses.some((s) => s.root === w.path)));
   const showRepoBar = $derived(Boolean(status) && (statuses.length > 1 || addedRepos.length > 0 || extraWorktrees.length > 0));
 
@@ -48,17 +47,28 @@
   });
 
   $effect(() => {
-    const root = status?.root;
+    const roots = statuses.map((s) => s.root);
     const h = remoteHost;
     void gitTick;
-    if (!root) {
+    if (!roots.length) {
       worktrees = [];
       return;
     }
     let cancelled = false;
-    invoke("git_worktrees", { root, host: h })
-      .then((list) => { if (!cancelled) worktrees = Array.isArray(list) ? list : []; })
-      .catch(() => { if (!cancelled) worktrees = []; });
+    Promise.all(roots.map((root) => invoke("git_worktrees", { root, host: h }).catch(() => [])))
+      .then((lists) => {
+        if (cancelled) return;
+        const seen = new Set();
+        const merged = [];
+        for (const list of lists) {
+          for (const wt of Array.isArray(list) ? list : []) {
+            if (!wt?.path || seen.has(wt.path)) continue;
+            seen.add(wt.path);
+            merged.push(wt);
+          }
+        }
+        worktrees = merged;
+      });
     return () => { cancelled = true; };
   });
 
@@ -78,7 +88,7 @@
     <div class="repo-bar">
       <button class="repo-trigger" title={status.root} onclick={() => (repoMenuOpen = !repoMenuOpen)}>
         <span class="repo-name">{repoLabel(status.root, spaceCwd)}</span>
-        {#if linkedWorktrees.has(status.root)}<span class="wt-chip">worktree</span>{/if}
+        {#if status.worktree}<span class="wt-chip">worktree</span>{/if}
         {#if status.entries.length}<span class="repo-count">{status.entries.length}</span>{/if}
         <Icon name="chevronDown" size={13} />
       </button>
@@ -95,7 +105,7 @@
                 <span class="repo-item-name">{repoLabel(s.root, spaceCwd)}</span>
                 <span class="repo-item-branch">{s.branch ?? t("HEAD separado")}</span>
               </span>
-              {#if linkedWorktrees.has(s.root)}<span class="wt-chip">worktree</span>{/if}
+              {#if s.worktree}<span class="wt-chip">worktree</span>{/if}
               {#if s.entries.length}<span class="repo-count">{s.entries.length}</span>{/if}
               {#if addedSet.has(s.root)}
                 <button class="item-rm" title={t("Quitar repositorio del espacio")} onclick={(e) => { e.stopPropagation(); repoMenuOpen = false; onRemoveRepo(s.root); }}>

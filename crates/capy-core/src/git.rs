@@ -73,6 +73,16 @@ fn resolve_git_dir(root: &Path) -> PathBuf {
     dot_git
 }
 
+/// True when `root` is a linked git worktree (`.git` file pointing into `.git/worktrees/<name>`).
+pub fn is_linked_worktree(root: &Path) -> bool {
+    let dot_git = root.join(".git");
+    if !dot_git.is_file() {
+        return false;
+    }
+    let resolved = resolve_git_dir(root);
+    resolved.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "worktrees")
+}
+
 /// Directories to watch for status changes: `.git` plus every non-ignored folder, capped.
 pub fn watch_dirs(root: &Path) -> Vec<PathBuf> {
     watch_dirs_many(&[root.to_path_buf()])
@@ -239,6 +249,7 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub has_head: bool,
+    pub worktree: bool,
     pub entries: Vec<Entry>,
 }
 
@@ -301,6 +312,7 @@ pub fn status(dir: &Path) -> Result<Option<Status>, String> {
     })?;
     let mut status = parse_status(&text(out));
     status.root = root.to_string_lossy().into_owned();
+    status.worktree = is_linked_worktree(&root);
     Ok(Some(status))
 }
 
@@ -1016,6 +1028,10 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
 
         let resolved = resolve_git_dir(&wt_dir);
         assert!(resolved.is_dir(), "worktree .git file resolves to real gitdir");
+        assert!(!is_linked_worktree(&repo.0));
+        assert!(is_linked_worktree(&wt_dir));
+        assert!(!status(&repo.0).unwrap().unwrap().worktree);
+        assert!(status(&wt_dir).unwrap().unwrap().worktree);
         let watched = watch_dirs_many(&[repo.0.clone(), wt_dir.clone()]);
         assert!(watched.contains(&repo.0.join(".git")));
         assert!(watched.contains(&resolved));
