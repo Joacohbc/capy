@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, fileDecorations, hunkAt, pickActiveRepo, repoLabel, sections, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sections, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -79,5 +79,35 @@ describe("history helpers", () => {
     expect(d.get("/ws/top.js")).toContain("modified");
     expect(d.get("/ws/services/api/src/a.js")).toContain("untracked");
     expect(d.get("/ws/services/api")).toContain("modified");
+  });
+
+  it("groups added and available worktrees under their parent repository", () => {
+    const fe = { root: "/ws/frontend", branch: "main", worktree: false, entries: [] };
+    const feWt = { root: "/ws/wt/fe-ui", branch: "feat/ui", worktree: true, entries: [] };
+    const api = { root: "/ws/api", branch: "main", worktree: false, entries: [] };
+    const worktreesByRoot = {
+      "/ws/frontend": [
+        { path: "/ws/frontend", branch: "main", bare: false, detached: false, main: true },
+        { path: "/ws/wt/fe-ui", branch: "feat/ui", bare: false, detached: false, main: false },
+      ],
+      "/ws/api": [
+        { path: "/ws/api", branch: "main", bare: false, detached: false, main: true },
+        { path: "/tmp/api-auth", branch: "feat/auth", bare: false, detached: false, main: false },
+      ],
+    };
+
+    const groups = groupReposWithWorktrees([fe, api, feWt], worktreesByRoot);
+    expect(groups.map((g) => g.status.root)).toEqual(["/ws/frontend", "/ws/api"]);
+    expect(groups[0].children).toEqual([
+      { kind: "added", status: feWt, wt: worktreesByRoot["/ws/frontend"][1] },
+    ]);
+    expect(groups[1].children).toEqual([
+      { kind: "available", wt: worktreesByRoot["/ws/api"][1] },
+    ]);
+
+    const orphan = groupReposWithWorktrees([feWt], { "/ws/wt/fe-ui": worktreesByRoot["/ws/frontend"] });
+    expect(orphan).toHaveLength(1);
+    expect(orphan[0].status.root).toBe("/ws/wt/fe-ui");
+    expect(orphan[0].children.map((c) => c.wt.path)).toEqual(["/ws/frontend"]);
   });
 });

@@ -86,7 +86,7 @@ export default {
   "Profundidad al buscar repositorios": "Repository scan depth",
   "Niveles de subcarpetas que se recorren al buscar repositorios git desde el panel de Cambios.": "Subdirectory levels traversed when scanning for git repositories from the Changes panel.",
   "Quitar repositorio del espacio": "Remove repository from space",
-  "Worktrees disponibles": "Available worktrees",
+  "Agregar worktree al espacio": "Add worktree to space",
   "Profundidad": "Depth",
   "Buscando…": "Scanning…",
   "Buscar repositorios": "Scan repositories",

@@ -5,7 +5,7 @@
   import StashView from "@/git/StashView.svelte";
   import HistoryView from "@/git/HistoryView.svelte";
   import PrView from "@/git/PrView.svelte";
-  import { repoLabel } from "@/git/model.js";
+  import { groupReposWithWorktrees, repoLabel } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
   let {
@@ -32,14 +32,15 @@
   } = $props();
 
   let gh = $state(true);
-  let worktrees = $state([]);
+  let worktreesByRoot = $state({});
   let repoMenuOpen = $state(false);
 
   const TABS = [["changes", t("Cambios")], ["stash", "Stash"], ["history", t("Historial")], ["prs", "PRs"]];
 
   const addedSet = $derived(new Set(addedRepos));
-  const extraWorktrees = $derived(worktrees.filter((w) => !w.bare && !statuses.some((s) => s.root === w.path)));
-  const showRepoBar = $derived(Boolean(status) && (statuses.length > 1 || addedRepos.length > 0 || extraWorktrees.length > 0));
+  const repoGroups = $derived(groupReposWithWorktrees(statuses, worktreesByRoot));
+  const hasAvailableWorktrees = $derived(repoGroups.some((g) => g.children.some((c) => c.kind === "available")));
+  const showRepoBar = $derived(Boolean(status) && (statuses.length > 1 || addedRepos.length > 0 || hasAvailableWorktrees));
 
   $effect(() => {
     const h = remoteHost;
@@ -51,23 +52,13 @@
     const h = remoteHost;
     void gitTick;
     if (!roots.length) {
-      worktrees = [];
+      worktreesByRoot = {};
       return;
     }
     let cancelled = false;
-    Promise.all(roots.map((root) => invoke("git_worktrees", { root, host: h }).catch(() => [])))
-      .then((lists) => {
-        if (cancelled) return;
-        const seen = new Set();
-        const merged = [];
-        for (const list of lists) {
-          for (const wt of Array.isArray(list) ? list : []) {
-            if (!wt?.path || seen.has(wt.path)) continue;
-            seen.add(wt.path);
-            merged.push(wt);
-          }
-        }
-        worktrees = merged;
+    Promise.all(roots.map((root) => invoke("git_worktrees", { root, host: h }).then((list) => [root, Array.isArray(list) ? list : []]).catch(() => [root, []])))
+      .then((entries) => {
+        if (!cancelled) worktreesByRoot = Object.fromEntries(entries);
       });
     return () => { cancelled = true; };
   });
@@ -99,7 +90,8 @@
       {/if}
       {#if repoMenuOpen}
         <div class="repo-menu">
-          {#each statuses as s (s.root)}
+          {#each repoGroups as group (group.status.root)}
+            {@const s = group.status}
             <div class="repo-item" class:active={s.root === status.root} role="button" tabindex="-1" title={s.root} onclick={() => chooseRepo(s.root)} onkeydown={() => {}}>
               <span class="repo-item-main">
                 <span class="repo-item-name">{repoLabel(s.root, spaceCwd)}</span>
@@ -113,20 +105,38 @@
                 </button>
               {/if}
             </div>
-          {/each}
-          {#if extraWorktrees.length}
-            <div class="repo-sep">{t("Worktrees disponibles")}</div>
-            {#each extraWorktrees as wt (wt.path)}
-              <div class="repo-item" role="button" tabindex="-1" title={wt.path} onclick={() => addWorktree(wt.path)} onkeydown={() => {}}>
-                <span class="repo-item-main">
-                  <span class="repo-item-name">{repoLabel(wt.path, spaceCwd)}</span>
-                  <span class="repo-item-branch">{wt.branch ?? t("HEAD separado")}</span>
-                </span>
-                <span class="wt-chip">worktree</span>
-                <Icon name="plus" size={13} />
+            {#if group.children.length}
+              <div class="wt-children">
+                {#each group.children as child (child.wt.path)}
+                  {#if child.kind === "added"}
+                    {@const cs = child.status}
+                    <div class="repo-item wt-item" class:active={cs.root === status.root} role="button" tabindex="-1" title={cs.root} onclick={() => chooseRepo(cs.root)} onkeydown={() => {}}>
+                      <span class="repo-item-main">
+                        <span class="repo-item-name">{repoLabel(cs.root, spaceCwd)}</span>
+                        <span class="repo-item-branch">{cs.branch ?? t("HEAD separado")}</span>
+                      </span>
+                      <span class="wt-chip">worktree</span>
+                      {#if cs.entries.length}<span class="repo-count">{cs.entries.length}</span>{/if}
+                      {#if addedSet.has(cs.root)}
+                        <button class="item-rm" title={t("Quitar repositorio del espacio")} onclick={(e) => { e.stopPropagation(); repoMenuOpen = false; onRemoveRepo(cs.root); }}>
+                          <Icon name="close" size={12} />
+                        </button>
+                      {/if}
+                    </div>
+                  {:else}
+                    <div class="repo-item wt-item wt-avail" role="button" tabindex="-1" title={`${t("Agregar worktree al espacio")}: ${child.wt.path}`} onclick={() => addWorktree(child.wt.path)} onkeydown={() => {}}>
+                      <span class="repo-item-main">
+                        <span class="repo-item-name">{repoLabel(child.wt.path, spaceCwd)}</span>
+                        <span class="repo-item-branch">{child.wt.branch ?? t("HEAD separado")}</span>
+                      </span>
+                      <span class="wt-chip">worktree</span>
+                      <Icon name="plus" size={13} />
+                    </div>
+                  {/if}
+                {/each}
               </div>
-            {/each}
-          {/if}
+            {/if}
+          {/each}
         </div>
       {/if}
     </div>
@@ -163,7 +173,9 @@
   .repo-count { font-size: 10px; padding: 0 5px; border-radius: 8px; background: var(--bg-selected); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
   .wt-chip { font-size: 9px; padding: 1px 4px; border-radius: var(--radius-chip); border: 1px solid var(--line-focus); color: var(--fg-muted); flex-shrink: 0; }
   .repo-menu { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); padding: 4px; display: flex; flex-direction: column; gap: 2px; z-index: 6; max-height: 260px; overflow-y: auto; }
-  .repo-sep { font-size: 10px; font-weight: 600; color: var(--fg-muted); padding: 6px 6px 2px; border-top: 1px solid var(--line); margin-top: 2px; }
+  .wt-children { margin-left: 10px; padding-left: 8px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  .wt-avail { color: var(--fg-muted); }
+  .wt-avail:hover { color: var(--fg); }
   .repo-item { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: var(--radius-chip); cursor: pointer; font-size: 12px; color: var(--fg); }
   .repo-item:hover { background: var(--bg-hover); }
   .repo-item.active { background: var(--bg-selected); }

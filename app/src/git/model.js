@@ -33,6 +33,59 @@ export const changeCount = (status) => status?.entries.length ?? 0;
 
 export const totalChangeCount = (statuses) => (Array.isArray(statuses) ? statuses.reduce((sum, s) => sum + changeCount(s), 0) : changeCount(statuses));
 
+/**
+ * Groups space repositories with their linked worktrees (both already added and available to add).
+ * Linked worktrees whose main repository is also in `statuses` appear indented under their parent.
+ */
+export function groupReposWithWorktrees(statuses, worktreesByRoot = {}) {
+  if (!Array.isArray(statuses) || !statuses.length) return [];
+  const statusByRoot = new Map(statuses.map((s) => [s.root, s]));
+  const mainOf = new Map();
+  const linkedOf = new Map();
+
+  for (const list of Object.values(worktreesByRoot ?? {})) {
+    if (!Array.isArray(list) || !list.length) continue;
+    const main = list.find((w) => w.main) ?? list[0];
+    if (!main?.path) continue;
+    let bucket = linkedOf.get(main.path);
+    if (!bucket) {
+      bucket = new Map();
+      linkedOf.set(main.path, bucket);
+    }
+    for (const wt of list) {
+      if (!wt?.path || wt.bare || wt.main) continue;
+      mainOf.set(wt.path, main.path);
+      if (!bucket.has(wt.path)) bucket.set(wt.path, wt);
+    }
+  }
+
+  const groups = [];
+  for (const s of statuses) {
+    const parent = mainOf.get(s.root);
+    if (s.worktree && parent && statusByRoot.has(parent)) continue;
+    const children = [];
+    if (!s.worktree) {
+      const bucket = linkedOf.get(s.root);
+      if (bucket) {
+        for (const wt of bucket.values()) {
+          const added = statusByRoot.get(wt.path);
+          children.push(added ? { kind: "added", status: added, wt } : { kind: "available", wt });
+        }
+      }
+    } else {
+      const list = worktreesByRoot?.[s.root];
+      if (Array.isArray(list)) {
+        for (const wt of list) {
+          if (!wt?.path || wt.bare || wt.path === s.root || statusByRoot.has(wt.path)) continue;
+          children.push({ kind: "available", wt });
+        }
+      }
+    }
+    groups.push({ status: s, children });
+  }
+  return groups;
+}
+
 const trimSlash = (p) => (typeof p === "string" && p.length > 1 ? p.replace(/\/+$/, "") : (p ?? ""));
 
 /** Short display label for a repo root relative to the space folder. */
