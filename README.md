@@ -359,7 +359,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 ## Visores
 
 - Abrir un archivo elige el visor por extensión; el resto va al editor.
-  - **Markdown** (`.md`): vista previa con selección y copia de texto, GFM (tablas, listas de tareas, alertas, notas al pie), resaltado de código con botón «Copiar», diagramas Mermaid (cargados bajo demanda) y zoom del panel (`Ctrl+rueda`). Del HTML crudo solo pasan etiquetas de maquetación seguras, nunca scripts. Los enlaces locales se abren en capy y los `https` en el navegador.
+  - **Markdown** (`.md`): vista previa con selección y copia de texto, GFM (tablas, listas de tareas, alertas, notas al pie), resaltado de código con botón «Copiar», diagramas Mermaid (cargados bajo demanda), zoom del panel (`Ctrl+rueda`) y botón **GitHub** opcional en la cabecera para renderizar con la API de GitHub (`POST /markdown`, usando `gh api` si está autenticado o `curl` como respaldo, hasta 400 KB). Del HTML crudo solo pasan etiquetas de maquetación seguras, nunca scripts. Los enlaces locales se abren en capy y los `https` en el navegador.
   - **Imágenes y SVG**: modos «Ajustar» y 100%, con zoom por `Ctrl+rueda`. En los SVG, «Ver código».
   - **CSV/TSV**: tabla virtualizada que detecta el separador. Muestra hasta 5000 filas × 60 columnas. «Editar como texto» lo abre en el editor.
   - **PDF**: pdf.js se carga solo al abrir un PDF y dibuja una página a la vez. Se navega con `◀ ▶` o `PageUp/PageDown`, con zoom y ajuste al ancho.

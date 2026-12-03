@@ -4,6 +4,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import {
     clampDiagramZoom,
     fitDiagramZoom,
@@ -14,6 +15,7 @@
     parseViewBox,
     renderMarkdown,
     resolveRelative,
+    sanitizeGithubHtml,
     selectAllContents,
     slugifyHeading,
     stepDiagramZoom,
@@ -23,6 +25,7 @@
   import { t } from "@/lib/i18n.js";
 
   const MAX_IMAGES = 50;
+  const GITHUB_DEBOUNCE_MS = 700;
   let mermaidSeq = 0;
 
   let {
@@ -42,12 +45,17 @@
 
   let html = $state("");
   let error = $state("");
+  let mode = $state("local");
+  let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
   let article;
   let blobs = [];
   let stopWatch;
   let renderGen = 0;
+  let loadGen = 0;
+  let reloadTimer = null;
+  let lastText = null;
 
   function alertLabels() {
     return {
@@ -87,7 +95,7 @@
     if (!article) return;
     const blocks = [...article.querySelectorAll(".code-block")];
     for (const block of blocks) {
-      const codeEl = block.querySelector("code");
+      const codeEl = block.querySelector("code") ?? block.querySelector("pre");
       if (!codeEl) continue;
       const raw = block.dataset.source ?? codeEl.textContent ?? "";
       block.dataset.source = raw;
@@ -327,14 +335,53 @@
     renderMermaid(gen);
   }
 
-  async function load() {
+  async function load({ forceRead = true } = {}) {
+    const req = ++loadGen;
     try {
-      const file = await invoke("file_read", { path, host: remoteHost });
-      html = renderMarkdown(file.text, { alertLabels: alertLabels(), backLabel: t("Volver") });
-      error = "";
+      let text = lastText;
+      if (forceRead || text === null) {
+        const file = await invoke("file_read", { path, host: remoteHost });
+        if (req !== loadGen) return;
+        text = file.text;
+        lastText = text;
+      }
+      if (mode === "github") {
+        loading = true;
+        error = "";
+        try {
+          const res = await invoke("gh_render_markdown", { text, path, host: remoteHost });
+          if (req !== loadGen) return;
+          html = sanitizeGithubHtml(res.html);
+          error = "";
+        } finally {
+          if (req === loadGen) loading = false;
+        }
+      } else {
+        loading = false;
+        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver") });
+        error = "";
+      }
       await enhance();
     } catch (e) {
+      if (req !== loadGen) return;
+      loading = false;
       error = String(e?.message ?? e?.kind ?? e);
+    }
+  }
+
+  function toggleGithub() {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+    mode = mode === "github" ? "local" : "github";
+    load({ forceRead: false });
+  }
+
+  function scheduleReload() {
+    clearTimeout(reloadTimer);
+    if (mode === "github") {
+      reloadTimer = setTimeout(() => { reloadTimer = null; load({ forceRead: true }); }, GITHUB_DEBOUNCE_MS);
+    } else {
+      load({ forceRead: true });
     }
   }
 
@@ -349,7 +396,7 @@
 
   async function copyCode(btn) {
     const block = btn.closest(".code-block");
-    const text = block?.dataset.source ?? block?.querySelector("code")?.textContent ?? "";
+    const text = block?.dataset.source ?? block?.querySelector("code")?.textContent ?? block?.querySelector("pre")?.textContent ?? "";
     if (!text) return;
     try {
       await writeText(text);
@@ -412,11 +459,13 @@
 
   onMount(async () => {
     load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
+    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) scheduleReload(); });
   });
 
   onDestroy(() => {
     renderGen++;
+    loadGen++;
+    clearTimeout(reloadTimer);
     stopWatch?.();
     releaseImages();
   });
@@ -424,13 +473,43 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape" && expanded) { e.preventDefault(); expanded = null; } }} />
 
-<ViewerShell {path} {relativePath} {zoom} {onZoom} {onFocusRequest} {controls} info={t("vista previa")}>
+<ViewerShell
+  {path}
+  {relativePath}
+  {zoom}
+  {onZoom}
+  {onFocusRequest}
+  {controls}
+  info={mode === "github" ? (loading ? t("GitHub…") : t("GitHub")) : t("vista previa")}
+>
   {#snippet actions()}
+    <button
+      type="button"
+      class="gh-btn"
+      class:on={mode === "github"}
+      title={mode === "github" ? t("Volver a la vista previa local") : t("Vista previa con la API de GitHub")}
+      onclick={toggleGithub}
+    >
+      <Icon name="globe" size={12} />
+      <span class="lbl">{t("GitHub")}</span>
+    </button>
+    {#if mode === "github"}
+      <button
+        type="button"
+        class="gh-btn minor"
+        disabled={loading}
+        title={t("Actualizar vista previa de GitHub")}
+        aria-label={t("Actualizar vista previa de GitHub")}
+        onclick={() => load({ forceRead: true })}
+      >
+        <Icon name="refresh" size={12} />
+      </button>
+    {/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
   <div class="scroll" style="--md-zoom:{zoom}" tabindex="-1" onclick={onClick} onkeydown={onKeyDown}>
     {#if error}<p class="error">{error}</p>{/if}
-    <article class="md" bind:this={article}>{@html html}</article>
+    <article class="md" class:gh={mode === "github"} bind:this={article}>{@html html}</article>
   </div>
   {#if expanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -516,6 +595,34 @@
   .md :global(.md-alert-warning .md-alert-title) { color: var(--warning); }
   .md :global(.md-alert-caution) { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); }
   .md :global(.md-alert-caution .md-alert-title) { color: var(--danger); }
+
+  /* GitHub API alert and syntax classes (theme.css tokens only) */
+  .md :global(.markdown-alert) {
+    margin: 1em 0;
+    padding: 0.75em 1em;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 var(--radius-ctl) var(--radius-ctl) 0;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .md :global(.markdown-alert > :last-child) { margin-bottom: 0; }
+  .md :global(.markdown-alert-title) { margin: 0 0 0.4em; font-weight: 600; font-size: 0.9em; color: var(--accent); }
+  .md :global(.markdown-alert-tip) { border-left-color: var(--success); background: color-mix(in srgb, var(--success) 8%, transparent); }
+  .md :global(.markdown-alert-tip .markdown-alert-title) { color: var(--success); }
+  .md :global(.markdown-alert-warning) { border-left-color: var(--warning); background: color-mix(in srgb, var(--warning) 9%, transparent); }
+  .md :global(.markdown-alert-warning .markdown-alert-title) { color: var(--warning); }
+  .md :global(.markdown-alert-caution) { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); }
+  .md :global(.markdown-alert-caution .markdown-alert-title) { color: var(--danger); }
+  .md :global(.contains-task-list) { list-style: none; padding-left: 0.5em; }
+  .md :global(.task-list-item input[type="checkbox"]) { margin-right: 0.45em; accent-color: var(--accent); }
+  .md :global(.sr-only) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .md :global(.pl-c) { color: var(--fg-faint); font-style: italic; }
+  .md :global(.pl-k), .md :global(.pl-smi) { color: var(--accent); }
+  .md :global(.pl-s), .md :global(.pl-pds), .md :global(.pl-sr) { color: var(--success); }
+  .md :global(.pl-c1), .md :global(.pl-en), .md :global(.pl-ent) { color: var(--warning); }
+  .md :global(.pl-md) { color: var(--danger); }
+  .md :global(.pl-mi1) { color: var(--success); }
+
+  .gh-btn { display: inline-flex; align-items: center; gap: 4px; }
 
   /* Inline code & code blocks */
   .md :global(code) {

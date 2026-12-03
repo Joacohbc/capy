@@ -1,5 +1,6 @@
 //! GitHub CLI (`gh`) pull requests for the Git view: list and checkout, never prompting.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -8,6 +9,17 @@ use serde::{Deserialize, Serialize};
 pub const PR_STATES: [&str; 4] = ["open", "closed", "merged", "all"];
 const PR_FIELDS: &str = "number,title,author,state,isDraft,headRefName,updatedAt,url";
 const PR_LIMIT: &str = "50";
+pub const MAX_MARKDOWN_BYTES: usize = 400 * 1024;
+pub const MAX_MARKDOWN_HTML_BYTES: usize = 4 * 1024 * 1024;
+const GITHUB_MARKDOWN_URL: &str = "https://api.github.com/markdown";
+const CURL_TIMEOUT_SECS: &str = "15";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubMarkdown {
+    pub html: String,
+    pub authenticated: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {
@@ -73,6 +85,170 @@ pub fn checkout(root: &Path, number: u32) -> Result<(), String> {
     }
 }
 
+/// Extracts `owner/repo` from a GitHub git remote URL (SSH or HTTPS).
+pub fn parse_github_repo(remote_url: &str) -> Option<String> {
+    let trimmed = remote_url.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("git@github.com:")
+        .or_else(|| trimmed.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| trimmed.strip_prefix("https://github.com/"))
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))?;
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let mut parts = rest.split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    if parts.next().is_some() || owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    let valid = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !valid(owner) || !valid(repo) {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+/// Best-effort detection of `owner/repo` from `git remote get-url origin` near `path`.
+pub fn detect_github_context(path: &Path) -> Option<String> {
+    let dir = if path.is_dir() { path } else { path.parent()? };
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .args(["remote", "get-url", "origin"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    crate::env::scrub_agent_markers(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_github_repo(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Builds the JSON payload for `POST /markdown` (mode `gfm`), enforcing GitHub's 400 KB limit.
+pub fn build_markdown_payload(text: &str, context: Option<&str>) -> Result<Vec<u8>, String> {
+    if text.len() > MAX_MARKDOWN_BYTES {
+        return Err(format!(
+            "el archivo supera el límite de {} KB de la API de GitHub",
+            MAX_MARKDOWN_BYTES / 1024
+        ));
+    }
+    let mut body = serde_json::Map::new();
+    body.insert("text".into(), serde_json::Value::String(text.to_string()));
+    body.insert("mode".into(), serde_json::Value::String("gfm".into()));
+    if let Some(ctx) = context.map(str::trim).filter(|c| !c.is_empty()) {
+        body.insert("context".into(), serde_json::Value::String(ctx.to_string()));
+    }
+    serde_json::to_vec(&body).map_err(|e| format!("no se pudo serializar el pedido: {e}"))
+}
+
+fn check_html_size(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_MARKDOWN_HTML_BYTES {
+        return Err("la respuesta de la API de GitHub es demasiado grande".into());
+    }
+    Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// Parses `curl -w "\n%{http_code}"` stdout into rendered HTML or a Spanish error message.
+pub fn parse_curl_markdown_response(raw: &[u8]) -> Result<String, String> {
+    let split = raw.iter().rposition(|&b| b == b'\n').ok_or_else(|| "respuesta inesperada de GitHub".to_string())?;
+    let (body, code_bytes) = (&raw[..split], &raw[split + 1..]);
+    let status: u16 = std::str::from_utf8(code_bytes)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or_else(|| "respuesta inesperada de GitHub".to_string())?;
+    match status {
+        200 => check_html_size(body),
+        403 | 429 => Err("límite de la API de GitHub alcanzado; inicia sesión con «gh auth login» para ampliarlo".into()),
+        422 => Err("GitHub rechazó el contenido Markdown (HTTP 422)".into()),
+        _ => Err(format!("la API de GitHub devolvió HTTP {status}")),
+    }
+}
+
+fn run_with_stdin(cmd: &mut Command, payload: &[u8]) -> Result<std::process::Output, std::io::Error> {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::env::scrub_agent_markers(cmd);
+    let mut child = cmd.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload);
+    }
+    child.wait_with_output()
+}
+
+fn render_via_gh(payload: &[u8]) -> Result<Option<String>, String> {
+    let mut cmd = Command::new("gh");
+    cmd.env("GH_PROMPT_DISABLED", "1").args([
+        "api",
+        "-X",
+        "POST",
+        "/markdown",
+        "-H",
+        "Accept: text/html",
+        "--input",
+        "-",
+    ]);
+    let out = match run_with_stdin(&mut cmd, payload) {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Ok(None),
+    };
+    if out.status.success() {
+        return check_html_size(&out.stdout).map(Some);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // Unauthenticated `gh` should fall back cleanly to `curl`.
+    if stderr.contains("gh auth login") || stderr.contains("not logged") || stderr.contains("401") {
+        return Ok(None);
+    }
+    if stderr.contains("403") || stderr.contains("429") || stderr.to_lowercase().contains("rate limit") {
+        return Err("límite de la API de GitHub alcanzado".into());
+    }
+    Err(format!("error de la API de GitHub: {}", stderr.trim()))
+}
+
+fn render_via_curl(payload: &[u8]) -> Result<String, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        CURL_TIMEOUT_SECS,
+        "-X",
+        "POST",
+        "-H",
+        "Accept: text/html",
+        "-H",
+        "Content-Type: application/json",
+        "-A",
+        "capy",
+        "--data-binary",
+        "@-",
+        "-w",
+        "\n%{http_code}",
+        GITHUB_MARKDOWN_URL,
+    ]);
+    let out = run_with_stdin(&mut cmd, payload).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "se requiere «gh» o «curl» para la vista previa de GitHub".into()
+        } else {
+            format!("no se pudo ejecutar curl: {e}")
+        }
+    })?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("no se pudo conectar con GitHub: {}", err.trim()));
+    }
+    parse_curl_markdown_response(&out.stdout)
+}
+
+/// Renders Markdown using GitHub's `POST /markdown` API (mode `gfm`).
+/// Prefers authenticated `gh api` (5000 req/h) and falls back to unauthenticated `curl` (60 req/h).
+pub fn render_markdown(text: &str, context: Option<&str>) -> Result<GithubMarkdown, String> {
+    let payload = build_markdown_payload(text, context)?;
+    if let Some(html) = render_via_gh(&payload)? {
+        return Ok(GithubMarkdown { html, authenticated: true });
+    }
+    let html = render_via_curl(&payload)?;
+    Ok(GithubMarkdown { html, authenticated: false })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +265,42 @@ mod tests {
         assert_eq!(back["isDraft"], true);
         assert_eq!(back["author"]["login"], "octo");
         assert!(parse_prs(b"not json").is_err());
+    }
+
+    #[test]
+    fn parses_github_remote_urls_and_rejects_others() {
+        assert_eq!(parse_github_repo("git@github.com:Joacohbc/capy.git").as_deref(), Some("Joacohbc/capy"));
+        assert_eq!(parse_github_repo("https://github.com/Joacohbc/capy.git").as_deref(), Some("Joacohbc/capy"));
+        assert_eq!(parse_github_repo("https://github.com/octo-org/my.repo/").as_deref(), Some("octo-org/my.repo"));
+        assert_eq!(parse_github_repo("ssh://git@github.com/a/b.git").as_deref(), Some("a/b"));
+        assert_eq!(parse_github_repo("https://gitlab.com/a/b.git"), None);
+        assert_eq!(parse_github_repo("https://github.com/only-owner"), None);
+        assert_eq!(parse_github_repo("https://github.com/a/b/extra"), None);
+    }
+
+    #[test]
+    fn builds_markdown_payload_and_enforces_size_limit() {
+        let bytes = build_markdown_payload("# hi", Some("o/r")).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["text"], "# hi");
+        assert_eq!(v["mode"], "gfm");
+        assert_eq!(v["context"], "o/r");
+
+        let no_ctx = build_markdown_payload("plain", None).unwrap();
+        let v2: serde_json::Value = serde_json::from_slice(&no_ctx).unwrap();
+        assert!(v2.get("context").is_none());
+
+        let too_big = "a".repeat(MAX_MARKDOWN_BYTES + 1);
+        assert!(build_markdown_payload(&too_big, None).is_err());
+    }
+
+    #[test]
+    fn parses_curl_markdown_responses() {
+        assert_eq!(parse_curl_markdown_response(b"<p>hi</p>\n200").unwrap(), "<p>hi</p>");
+        let rate = parse_curl_markdown_response(b"{\"message\":\"rate limit\"}\n403").unwrap_err();
+        assert!(rate.contains("gh auth login"));
+        let err500 = parse_curl_markdown_response(b"boom\n500").unwrap_err();
+        assert!(err500.contains("500"));
+        assert!(parse_curl_markdown_response(b"no-status").is_err());
     }
 }

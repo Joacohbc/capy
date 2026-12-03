@@ -13,6 +13,7 @@ import {
   parseViewBox,
   renderMarkdown,
   resolveRelative,
+  sanitizeGithubHtml,
   selectAllContents,
   slugifyHeading,
   stepDiagramZoom,
@@ -175,6 +176,35 @@ describe("markdown", () => {
     expect(stepDiagramZoom(1, -1)).toBe(0.8);
     expect(fitDiagramZoom(2000, 800)).toBe(0.4);
     expect(fitDiagramZoom(400, 800)).toBe(1);
+  });
+
+  it("sanitizes GitHub API HTML, rewrites images, normalizes ids/mermaid, and strips scripts/svgs", () => {
+    const raw = `
+      <div class="markdown-heading">
+        <h1 class="heading-element">Intro</h1>
+        <a id="user-content-intro" class="anchor" href="#intro"><svg class="octicon"><path d="M0 0"/></svg></a>
+      </div>
+      <div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title"><svg></svg>Note</p><p>Hi</p></div>
+      <ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" checked onclick="evil()"> Done</li></ul>
+      <p><img src="assets/logo.svg" width="88" onerror="evil()" style="color:red"><a href="javascript:alert(1)">bad</a></p>
+      <div class="highlight highlight-source-rust"><pre><span class="pl-k">fn</span> main()</pre></div>
+      <pre lang="mermaid"><code>graph TD; A-->B</code></pre>
+      <script>alert(1)</script><iframe src="https://evil.test"></iframe>
+    `;
+    const clean = sanitizeGithubHtml(raw);
+    expect(clean).toContain('class="markdown-alert markdown-alert-note"');
+    expect(clean).toContain('<input type="checkbox" disabled checked>');
+    expect(clean).toContain('data-src="assets/logo.svg"');
+    expect(clean).not.toContain(' src="assets/logo.svg"');
+    expect(clean).not.toContain("<script");
+    expect(clean).not.toContain("<iframe");
+    expect(clean).not.toContain("<svg");
+    expect(clean).not.toContain("onerror");
+    expect(clean).not.toContain("onclick");
+    expect(clean).not.toContain("style=");
+    expect(clean).not.toContain("javascript:");
+    expect(clean).toContain('class="code-block highlight highlight-source-rust" data-lang="rust"');
+    expect(clean).toContain('<div class="mermaid-block"><pre><code class="language-mermaid">graph TD; A--&gt;B</code></pre></div>');
   });
 });
 
