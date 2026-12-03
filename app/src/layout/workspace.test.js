@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, splitFocused, stepSpace, terminalPanel,
+  gotoTab, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, splitFocused, stepSpace, terminalPanel, unsavedPanels,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -312,5 +312,15 @@ describe("archived spaces", () => {
     const parsed = deserialize(serialize(ws), "/h");
     expect(parsed.spaces.find((s) => s.id === archivedId).archived).toBe(true);
     expect(parsed.spaces.filter((s) => s.archived)).toHaveLength(1);
+  });
+});
+
+describe("unsaved panels", () => {
+  it("counts only open panels whose dirty flag is still set", () => {
+    const a = terminalPanel("/a");
+    const b = terminalPanel("/b");
+    const ws = splitFocused(splitFocused(base(), a, "row"), b, "row");
+    expect(unsavedPanels(ws, { [a.id]: false, gone: true })).toEqual([]);
+    expect(unsavedPanels(ws, { [a.id]: false, [b.id]: true }).map((u) => u.panel.id)).toEqual([b.id]);
   });
 });

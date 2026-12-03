@@ -413,7 +413,20 @@
   /** Restarts into the installed version; terminals survive unless the daemon protocol changed. */
   function restartForUpdate() {
     if (update?.state !== "ready") return;
-    if (Object.keys(dirtyPanels).length) return (notice = t("Guarda los archivos modificados antes de reiniciar."));
+    const pending = W.unsavedPanels(ws, dirtyPanels);
+    if (pending.length) {
+      const names = pending.map(({ space, panel }) => (ws.spaces.length > 1 ? `${nameOf(panel)} (${space.name})` : nameOf(panel))).join(", ");
+      return askConfirm({
+        message: tn(pending.length, "Hay 1 archivo sin guardar", "Hay {n} archivos sin guardar"),
+        detail: t("{files}. Se guardan antes de reiniciar en la v{version}.", { files: names, version: update.version }),
+        action: t("Guardar y reiniciar"),
+        run: async () => {
+          await Promise.all(pending.map(({ panel }) => editorRefs[panel.id]?.saveNow()));
+          if (W.unsavedPanels(latestWs, dirtyPanels).length) return (notice = t("No se pudieron guardar todos los archivos: revisa los marcados con ●."));
+          restartForUpdate();
+        },
+      });
+    }
     const restart = async () => {
       clearTimeout(saveTimer);
       await invoke("state_save", { name: "workspace", json: W.serialize(ws) }).catch(() => {});

@@ -339,3 +339,13 @@ export function deserialize(json, home) {
   const closedTabs = (Array.isArray(raw.closedTabs) ? raw.closedTabs : []).slice(0, MAX_CLOSED_TABS);
   return { version: WORKSPACE_VERSION, spaces, activeSpace: active, closedTabs };
 }
+
+/**
+ * Open file panels with unsaved changes, by the editors' dirty flags. A flag set back to false
+ * after a save, or left behind by a panel that no longer exists, does not count.
+ */
+export function unsavedPanels(ws, dirty) {
+  return ws.spaces.flatMap((space) =>
+    space.tabs.flatMap((tab) => panels(tab.tree).filter((p) => dirty[p.id]).map((p) => ({ space, tab, panel: p }))),
+  );
+}
