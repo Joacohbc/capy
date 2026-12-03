@@ -1439,6 +1439,7 @@
     syncFmtArrows();
     const ro = new ResizeObserver(syncFmtArrows);
     ro.observe(fmtEl);
+    if (fmtEl.parentElement) ro.observe(fmtEl.parentElement);
     return () => ro.disconnect();
   });
 
@@ -1662,10 +1663,10 @@
   /* Narrow panel: the title takes its own row, the formatting row scrolls, and the header keeps
      icons only, so nothing wraps (.docs/design.md). */
   @container pane (max-width: 620px) {
-    .toolbar { flex-direction: column; align-items: stretch; gap: 4px; }
+    .toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 4px; }
     .toolbar .title { flex: none; width: 100%; }
     .wide-only { display: none; }
-    .fmt-wrap { flex: none; }
+    .fmt-wrap { flex: none; width: 100%; max-width: 100%; }
     .toolbar .lbl { display: none; }
   }
   .toolbar button, .subbar button, .popover button { background: none; border: 1px solid transparent; color: var(--fg-muted); border-radius: var(--radius-ctl); padding: 2px 7px; font: inherit; font-size: 12px; cursor: pointer; min-width: 26px; height: 26px; transition: background var(--ease), color var(--ease); }
