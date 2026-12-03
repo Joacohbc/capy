@@ -54,7 +54,8 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | Svelte 5, Vite, Vitest, happy-dom | MIT | Frontend y tests |
 | CodeMirror 6 (`codemirror`, `@codemirror/*`, `@lezer/highlight`) | MIT | Editor y diff (`@codemirror/merge`) |
 | `@replit/codemirror-vim` | MIT | Modo vim opcional |
-| `marked` | MIT | Visor de Markdown |
+| `marked` | MIT | Visor de Markdown local |
+| `github-markdown-css` | MIT | Hoja de estilos oficial de GitHub para la vista previa con la API de GitHub (cargada bajo demanda) |
 | `mermaid` | MIT | Diagramas Mermaid en el visor de Markdown (cargado bajo demanda) |
 | `pdfjs-dist` | Apache-2.0 | Visor de PDF (cargado bajo demanda) |
 | `alacritty_terminal` | Apache-2.0 | Emulación de terminal (D2) |

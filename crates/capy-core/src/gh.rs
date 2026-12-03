@@ -123,7 +123,8 @@ pub fn detect_github_context(path: &Path) -> Option<String> {
     parse_github_repo(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Builds the JSON payload for `POST /markdown` (mode `gfm`), enforcing GitHub's 400 KB limit.
+/// Builds the JSON payload for `POST /markdown` (mode `markdown`, matching GitHub repo files/READMEs),
+/// enforcing GitHub's 400 KB limit.
 pub fn build_markdown_payload(text: &str, context: Option<&str>) -> Result<Vec<u8>, String> {
     if text.len() > MAX_MARKDOWN_BYTES {
         return Err(format!(
@@ -133,7 +134,7 @@ pub fn build_markdown_payload(text: &str, context: Option<&str>) -> Result<Vec<u
     }
     let mut body = serde_json::Map::new();
     body.insert("text".into(), serde_json::Value::String(text.to_string()));
-    body.insert("mode".into(), serde_json::Value::String("gfm".into()));
+    body.insert("mode".into(), serde_json::Value::String("markdown".into()));
     if let Some(ctx) = context.map(str::trim).filter(|c| !c.is_empty()) {
         body.insert("context".into(), serde_json::Value::String(ctx.to_string()));
     }
@@ -283,7 +284,7 @@ mod tests {
         let bytes = build_markdown_payload("# hi", Some("o/r")).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["text"], "# hi");
-        assert_eq!(v["mode"], "gfm");
+        assert_eq!(v["mode"], "markdown");
         assert_eq!(v["context"], "o/r");
 
         let no_ctx = build_markdown_payload("plain", None).unwrap();
