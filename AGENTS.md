@@ -24,7 +24,7 @@ This file holds the rules an agent must follow. Detailed documentation lives in 
 | CI, releases, self-update, installer | `.docs/releases.md` |
 | What comes from other projects (Material Icon Theme, fonts, adapted code, licenses) | `.docs/third-party.md` |
 | Domain vocabulary | `.docs/context.md` |
-| User manual (shortcuts, settings, features) | `README.md` |
+| User manual (shortcuts, settings, features) | `.docs/manual.md` (short intro in `README.md` / `README.es.md`) |
 
 ## Commands
 
@@ -81,9 +81,9 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 
 ## Languages
 
-- Code, identifiers, comments, logs, commits, `AGENTS.md`, skills, subagents: **English**.
+- Code, identifiers, comments, logs, commits, `README.md`, `AGENTS.md`, skills, subagents: **English**.
 - Error messages returned from Rust to the UI: **Spanish**.
-- `.docs/*.md`, `README.md`, conversation: **Spanish** (standard neutral Spanish; no voseo or regionalisms).
+- `.docs/*.md`, `README.es.md`, conversation: **Spanish** (standard neutral Spanish; no voseo or regionalisms).
 - Commits follow Conventional Commits with a scope (`feat(notes):`, `fix(terminal):`, `docs:`, `ci:`) and explain the *why*.
 
 ## Skills (`.agents/skills/`)
