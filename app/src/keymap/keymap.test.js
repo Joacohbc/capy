@@ -30,6 +30,7 @@ describe("Keymap", () => {
   it("leaves Alt+Enter to the terminal so agents like Claude Code can insert a newline", () => {
     expect(km.resolve("alt+enter", { terminalFocus: true })).toBeNull();
     expect(km.resolve(chordFromEvent(ev("KeyN", { altKey: true })))).toBe("pane.newTerminal");
+    expect(km.resolve(chordFromEvent(ev("Backquote", { ctrlKey: true })))).toBe("pane.newTerminal");
   });
 
   it("opens files with Ctrl+P everywhere, like VS Code", () => {

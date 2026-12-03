@@ -52,6 +52,7 @@ export const DEFAULT_BINDINGS = [
   { key: "alt+shift+up", command: "pane.swap.up" },
   { key: "alt+shift+down", command: "pane.swap.down" },
   { key: "alt+n", command: "pane.newTerminal" },
+  { key: "ctrl+`", command: "pane.newTerminal" },
   { key: "alt+shift+enter", command: "pane.duplicate" },
   { key: "alt+shift+backspace", command: "pane.close" },
   { key: "alt+\\", command: "pane.zoom" },
