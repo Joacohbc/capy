@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use capy_core::fs::DirWatcher;
-use capy_core::gh::PullRequest;
+use capy_core::gh::{self, GithubMarkdown, PullRequest};
 use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status};
 use capy_rpc::RpcRequest;
 use tauri::State;
@@ -138,6 +138,20 @@ pub async fn gh_prs(root: String, state: String, query: String, host: Option<Str
 #[tauri::command]
 pub async fn gh_pr_checkout(root: String, number: u32, host: Option<String>, ws: Ws<'_>) -> Result<(), String> {
     on(&ws, host, move |w| w.gh_pr_checkout(root, number)).await
+}
+
+#[tauri::command]
+pub async fn gh_render_markdown(text: String, path: Option<String>, host: Option<String>) -> Result<GithubMarkdown, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let context = if host.as_deref().is_none_or(|h| h.is_empty()) {
+            path.as_deref().and_then(|p| gh::detect_github_context(std::path::Path::new(p)))
+        } else {
+            None
+        };
+        gh::render_markdown(&text, context.as_deref())
+    })
+    .await
+    .map_err(|e| format!("tarea cancelada: {e}"))?
 }
 
 /// Starts a GUI program without waiting for it; a thread reaps it so it never lingers as a zombie.

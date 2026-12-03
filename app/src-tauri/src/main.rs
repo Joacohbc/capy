@@ -286,6 +286,7 @@ fn main() {
             git::gh_prs,
             git::gh_available_cmd,
             git::gh_pr_checkout,
+            git::gh_render_markdown,
             git::open_url,
             git::open_in_vscode,
             web::web_browsers,

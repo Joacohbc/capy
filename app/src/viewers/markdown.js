@@ -18,7 +18,12 @@ const ALLOWED_TAGS = new Set([
   "code", "kbd", "pre", "sub", "sup", "small", "details", "summary", "h1", "h2", "h3", "h4", "h5", "h6",
   "ul", "ol", "li", "table", "thead", "tbody", "tr", "td", "th", "blockquote", "picture", "center",
 ]);
-const VOID_TAGS = new Set(["img", "br", "hr"]);
+const VOID_TAGS = new Set(["img", "br", "hr", "input"]);
+const GITHUB_EXTRA_TAGS = new Set(["section", "input", "dl", "dt", "dd", "abbr", "var", "samp", "q", "figure", "figcaption"]);
+const GITHUB_STRIP_BLOCK = /<(script|style|iframe|object|embed|svg)\b[^>]*>[\s\S]*?<\/\1>/gi;
+const GITHUB_SAFE_ID = /^[A-Za-z0-9_.:-]+$/;
+const GITHUB_SAFE_LANG = /^[a-z0-9_+-]+$/i;
+const GITHUB_SAFE_CLASS = /^(?:markdown-[a-z0-9-]+|heading-element|anchor|highlight(?:-[a-z0-9-]+)?|pl-[a-z0-9-]+|contains-task-list|task-list-item(?:-checkbox)?|footnotes|sr-only|issue-link|notranslate|code-block|mermaid-block|language-[a-z0-9-]+)$/i;
 const ALLOWED_ATTRS = {
   align: (v) => ALIGN.test(v),
   width: (v) => SIZE.test(v),
@@ -67,6 +72,93 @@ export function sanitizeHtml(html) {
     else out += `<${tag}${allowedAttrs(tag, attrs)}>`;
   }
   return out + escapeText(html.slice(last));
+}
+
+function githubAllowedAttrs(tag, raw) {
+  if (tag === "input") {
+    let isCheckbox = false;
+    let checked = false;
+    for (const [, name, ...values] of raw.matchAll(ATTR)) {
+      const key = name.toLowerCase();
+      const value = unescape(values.find((v) => v !== undefined) ?? "");
+      if (key === "type" && value.toLowerCase() === "checkbox") isCheckbox = true;
+      else if (key === "checked") checked = true;
+    }
+    if (!isCheckbox) return null;
+    return ` type="checkbox" disabled${checked ? " checked" : ""}`;
+  }
+  const out = [];
+  for (const [, name, ...values] of raw.matchAll(ATTR)) {
+    const key = name.toLowerCase();
+    const value = unescape(values.find((v) => v !== undefined) ?? "");
+    if (key === "href" && tag === "a" && SAFE_URL.test(value)) {
+      out.push(`href="${escape(value)}"`);
+    } else if (key === "src" && tag === "img" && SAFE_URL.test(value)) {
+      out.push(`data-src="${escape(value)}"`);
+    } else if (key === "id") {
+      const norm = value.replace(/^user-content-/, "");
+      if (GITHUB_SAFE_ID.test(norm)) out.push(`id="${escape(norm)}"`);
+    } else if (key === "class") {
+      const classes = value.split(/\s+/).filter((c) => GITHUB_SAFE_CLASS.test(c));
+      if (classes.length) out.push(`class="${escape(classes.join(" "))}"`);
+    } else if (key === "lang" && tag === "pre" && GITHUB_SAFE_LANG.test(value)) {
+      out.push(`lang="${escape(value.toLowerCase())}"`);
+    } else if (ALLOWED_ATTRS[key]?.(value)) {
+      out.push(`${key}="${escape(value)}"`);
+    }
+  }
+  return out.length ? " " + out.join(" ") : "";
+}
+
+/**
+ * Sanitizes HTML returned by GitHub's `POST /markdown` API.
+ * Strips script/svg/iframe blocks, keeps only allowlisted tags/classes/attrs, rewrites `img[src]`
+ * to `data-src` for capy's image loader, and normalizes mermaid/code blocks for capy's viewer.
+ */
+export function sanitizeGithubHtml(rawHtml) {
+  const stripped = String(rawHtml ?? "").replace(GITHUB_STRIP_BLOCK, "");
+  let out = "";
+  let last = 0;
+  for (const match of stripped.matchAll(TAG)) {
+    const [whole, closing, rawName = "", attrs = ""] = match;
+    out += escapeText(stripped.slice(last, match.index));
+    last = match.index + whole.length;
+    const tag = rawName.toLowerCase();
+    if (whole.startsWith("<!--")) continue;
+    if (!ALLOWED_TAGS.has(tag) && !GITHUB_EXTRA_TAGS.has(tag)) {
+      out += escape(whole);
+      continue;
+    }
+    if (closing) {
+      out += VOID_TAGS.has(tag) ? "" : `</${tag}>`;
+      continue;
+    }
+    const cleanAttrs = githubAllowedAttrs(tag, attrs);
+    if (cleanAttrs === null) continue;
+    out += `<${tag}${cleanAttrs}>`;
+  }
+  out += escapeText(stripped.slice(last));
+
+  // Remove empty heading anchor links left behind after stripping GitHub's octicon SVGs.
+  out = out.replace(/<a\b[^>]*\bclass="anchor"[^>]*>\s*<\/a>/gi, "");
+
+  // Normalize GitHub mermaid blocks so MarkdownViewer.renderMermaid() handles them interactively.
+  out = out.replace(
+    /<div class="highlight highlight-source-mermaid[^"]*">\s*<pre>([\s\S]*?)<\/pre>\s*<\/div>/gi,
+    (_, inner) => `<div class="mermaid-block"><pre><code class="language-mermaid">${inner.replace(/<[^>]+>/g, "")}</code></pre></div>`,
+  );
+  out = out.replace(
+    /<pre lang="mermaid">\s*<code>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    (_, inner) => `<div class="mermaid-block"><pre><code class="language-mermaid">${inner}</code></pre></div>`,
+  );
+
+  // Tag GitHub highlight blocks with `.code-block` + `data-lang` so the Copy toolbar attaches.
+  out = out.replace(
+    /<div class="highlight highlight-(?:source|text)-([a-z0-9-]+)([^"]*)">/gi,
+    (_, lang, rest) => `<div class="code-block highlight highlight-source-${lang}${rest}" data-lang="${lang}">`,
+  );
+
+  return out;
 }
 
 /** GitHub-style heading slug: lowercase, strip punctuation, collapse whitespace to single hyphens. */
