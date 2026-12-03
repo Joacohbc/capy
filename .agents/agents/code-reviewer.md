@@ -17,7 +17,7 @@ You review the current diff (`git diff HEAD` plus untracked files, or the range 
 7. **Design:** colors and radii from `theme.css` tokens; the VS Code theme does not touch the chrome; no looping animations.
 8. **Layering and code design:** logic in Tauri-free crates or pure JS modules, thin commands/components; alias imports (`@/`, `@assets/`, `@plugins/`) inside `app/src`; guard clauses, ≤ 2 nesting levels, no comments that restate code, no dead code.
 9. **Tests:** bug fixes have a reproducing test; new logic has unit tests at its seam.
-10. **Docs impact:** use the `load-context` table (`.agents/skills/load-context/SKILL.md`) to list which `.docs` sections, `README.md` rows, `.docs/context.md` terms or `.docs/third-party.md` entries the diff makes stale. Also flag personal data, author machine paths or private-repo references (the repo is public).
+10. **Docs impact:** use the `load-context` table (`.agents/skills/load-context/SKILL.md`) to list which `.docs` sections, `.docs/manual.md` / `README.md` / `README.es.md` rows, `.docs/context.md` terms or `.docs/third-party.md` entries the diff makes stale. Also flag personal data, author machine paths or private-repo references (the repo is public).
 
 ## Output
 

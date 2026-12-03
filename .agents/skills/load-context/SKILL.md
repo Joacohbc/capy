@@ -19,7 +19,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Editor, save, hot exit (`app/src/editor/`, `crates/capy-core/src/{fs,backups}.rs`, `app/src-tauri/src/editor.rs`) | `.docs/domain-model.md` §2 | D9, D13 | `add-tauri-command` |
 | Explorer, search, file index (`app/src/explorer/`, `app/src/search/`, `crates/capy-core/src/{files,search,index}.rs`) | `.docs/domain-model.md` §5 | D18 | `add-tauri-command` |
 | Git panel (`app/src/git/`, `crates/capy-core/src/git.rs`, `app/src-tauri/src/git.rs`) | `.docs/domain-model.md` §4, `.docs/security.md` §4 | D11 | `add-tauri-command` |
-| Palette and shortcuts (`app/src/palette/`, `app/src/keymap/`, `app/src/commands/`) | `README.md` (atajos), `.docs/architecture.md` D8, D12 | D8, D12 | `add-command` |
+| Palette and shortcuts (`app/src/palette/`, `app/src/keymap/`, `app/src/commands/`) | `.docs/manual.md` (atajos), `.docs/architecture.md` D8, D12 | D8, D12 | `add-command` |
 | Settings and config files (`app/src/lib/settings.js`, `app/src/settings/`, `crates/capy-core/src/config.rs`) | `.docs/architecture.md` §3 | D16 | `add-setting` |
 | Notes (`app/src/notes/`, `crates/capy-note`, `app/src-tauri/src/notes.rs`) | `.docs/notes.md`, `.docs/third-party.md` §3 | D21–D24 | `change-note-format` |
 | Plugins (`plugins/`, `app/src/plugins/`, `app/src-tauri/src/plugins.rs`, `crates/capy-core/src/sysinfo.rs`) | `.docs/plugins.md`, `.docs/security.md` §2 | D5 | `add-builtin-plugin` |
@@ -36,4 +36,4 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 When reviewing or finishing, every changed area above maps to its "Read" column: those sections must still be true after the change. Also:
 - New term → `.docs/context.md`.
 - New dependency, font, icon set or copied code → `.docs/third-party.md`.
-- New user-visible behavior or shortcut → `README.md`.
+- New user-visible behavior or shortcut → `.docs/manual.md` (and `README.md` / `README.es.md` if headline).

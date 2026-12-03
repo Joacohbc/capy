@@ -33,4 +33,4 @@ description: Change .capynote notes — blocks, runs, chips, limits, staging or 
 
 ## Docs
 
-`.docs/notes.md` (format tables, limits, versions), `.docs/context.md` (Bloque / Run / Chip / Formato), `README.md` (Notas), `.docs/third-party.md` §3 if more code is taken from Herdr.
+`.docs/notes.md` (format tables, limits, versions), `.docs/context.md` (Bloque / Run / Chip / Formato), `.docs/manual.md` (Notas), `.docs/third-party.md` §3 if more code is taken from Herdr.

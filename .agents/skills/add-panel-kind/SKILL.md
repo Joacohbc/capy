@@ -25,4 +25,4 @@ description: Add a new viewer or panel kind to capy's layout (Space → Tab → 
 
 ## Docs
 
-`.docs/domain-model.md` §1 (kinds list), `.docs/context.md` («Tipo de panel»), `README.md` (Visores), `.docs/third-party.md` if a library or icon was added.
+`.docs/domain-model.md` §1 (kinds list), `.docs/context.md` («Tipo de panel»), `.docs/manual.md` (Visores), `.docs/third-party.md` if a library or icon was added.

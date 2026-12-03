@@ -25,4 +25,4 @@ description: Add a palette command and optionally a default keyboard shortcut in
 
 ## Docs
 
-`README.md` shortcut tables (the user manual owns the list of shortcuts). New concept → `.docs/context.md`.
+`.docs/manual.md` shortcut tables (the user manual owns the full list of shortcuts; update `README.md` / `README.es.md` only for essential shortcuts). New concept → `.docs/context.md`.

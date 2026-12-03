@@ -37,6 +37,6 @@ description: Expose a new backend capability (filesystem, git, search, system, n
 
 ## Docs
 
-- Behavior the user sees → `README.md`.
+- Behavior the user sees → `.docs/manual.md` (and `README.md` / `README.es.md` if headline).
 - New concept → `.docs/context.md`; rules or caps → the owning `.docs` section (`domain-model.md` §2/§4/§5, `security.md`).
 - New crate dependency → `.docs/third-party.md` §5 with its license.

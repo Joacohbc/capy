@@ -27,7 +27,7 @@ Prefer designs that avoid a bump (for example, reuse `SetAgents` instead of a ne
 3. Client side: `app/src-tauri/src/daemon.rs` (`dispatch`, `send`) and the commands in `terminal.rs`. Events reach the WebView through the session `Channel`.
 4. Coalescing: output notifies with one `Dirty` per batch (`claim_notification`); do not add per-chunk events.
 5. Agent detection: pure state in `agents.rs::Tracker` with simulated `Instant`s; defaults in `default_agents()`; user overrides come from `agents.json` via `SetAgents`.
-6. If you bumped the version: update the note in `README.md` (Agentes section) that tells users to close an older `capyd`; the updater already compares `capyd --protocol-version`.
+6. If you bumped the version: update the note in `.docs/manual.md` (Agentes section) that tells users to close an older `capyd`; the updater already compares `capyd --protocol-version`.
 
 ## Verification
 

@@ -23,4 +23,4 @@ description: Add a key to capy's settings.json with its default, validation, set
 
 ## Docs
 
-`README.md` → the `settings.json` example block and the section of the affected feature. `.docs/context.md` only if the setting introduces a new concept.
+`.docs/manual.md` → the `settings.json` example block and the section of the affected feature. `.docs/context.md` only if the setting introduces a new concept.

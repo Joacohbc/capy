@@ -32,4 +32,4 @@ description: Create or change a built-in capy plugin under plugins/ (sidebar sec
 
 ## Docs
 
-`.docs/plugins.md` §5 (table of built-ins), `README.md` (Módulos laterales), `.docs/third-party.md` if it ports code from elsewhere, and the `plugins.disabled` description in `settingsSchema()` if a new id appears.
+`.docs/plugins.md` §5 (table of built-ins), `.docs/manual.md` (Módulos laterales), `.docs/third-party.md` if it ports code from elsewhere, and the `plugins.disabled` description in `settingsSchema()` if a new id appears.
