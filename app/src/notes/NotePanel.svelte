@@ -46,6 +46,9 @@
   const MARK_COMMANDS = { bold: "bold", italic: "italic", underline: "underline", strike: "strikeThrough" };
 
   let root = $state();
+  let fmtEl = $state();
+  let fmtCanLeft = $state(false);
+  let fmtCanRight = $state(false);
   let loading = $state(true);
   let error = $state("");
   let title = $state("");
@@ -1419,6 +1422,26 @@
 
   const fmtTime = (ms) => new Date(ms).toLocaleString("es", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
+  function syncFmtArrows() {
+    if (!fmtEl) return;
+    fmtCanLeft = fmtEl.scrollLeft > 1;
+    fmtCanRight = fmtEl.scrollLeft + fmtEl.clientWidth < fmtEl.scrollWidth - 1;
+  }
+
+  function scrollFmt(dir) {
+    if (!fmtEl) return;
+    const step = Math.max(120, Math.round(fmtEl.clientWidth * 0.65));
+    fmtEl.scrollBy({ left: dir * step, behavior: "smooth" });
+  }
+
+  $effect(() => {
+    if (!fmtEl) return;
+    syncFmtArrows();
+    const ro = new ResizeObserver(syncFmtArrows);
+    ro.observe(fmtEl);
+    return () => ro.disconnect();
+  });
+
   function onSelectionChange() {
     if (selection()) refreshState();
   }
@@ -1469,8 +1492,12 @@
     <div class="toolbar" role="toolbar" onfocusin={(e) => e.target.tagName === "BUTTON" && root?.focus()}>
       <input class="title" bind:value={title} oninput={() => changed(t("Título"))} placeholder={t("Título")} spellcheck="false" />
       <span class="sep wide-only"></span>
-      <!-- One row that scrolls sideways when the panel is narrow, instead of wrapping into several. -->
-      <div class="fmt" onwheel={scrollSideways}>
+      <!-- One row that scrolls sideways with arrows when the panel is narrow, instead of wrapping. -->
+      <div class="fmt-wrap">
+        {#if fmtCanLeft}
+          <button class="fmt-arrow" onmousedown={(e) => e.preventDefault()} onclick={() => scrollFmt(-1)} aria-label={t("Desplazar barra a la izquierda")} title={t("Desplazar barra a la izquierda")}><Icon name="chevronLeft" size={12} /></button>
+        {/if}
+        <div class="fmt" bind:this={fmtEl} onwheel={scrollSideways} onscroll={syncFmtArrows}>
       <button class:on={active.type === "paragraph"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("paragraph")} title={t("Texto (Ctrl+Alt+0)")}>P</button>
       {#each [1, 2, 3] as level}
         <button class:on={active.type === "heading" && active.level === level} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("heading", level)} title={t("Título {level} (Ctrl+Alt+{level})", { level })}>H{level}</button>
@@ -1494,6 +1521,10 @@
       <button class:on={bigImages} onmousedown={(e) => e.preventDefault()} onclick={toggleBig} title={t("Mostrar las imágenes dentro del texto en vez de «Imagen #N»")}>{t("Ver imágenes")}</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={insertTable} title={t("Insertar tabla")}>{t("Tabla")}</button>
       <button onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title={t("Insertar divisor")}>―</button>
+        </div>
+        {#if fmtCanRight}
+          <button class="fmt-arrow" onmousedown={(e) => e.preventDefault()} onclick={() => scrollFmt(1)} aria-label={t("Desplazar barra a la derecha")} title={t("Desplazar barra a la derecha")}><Icon name="chevronRight" size={12} /></button>
+        {/if}
       </div>
     </div>
 
@@ -1621,10 +1652,11 @@
 <style>
   .note { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-card); }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 2px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
-  .fmt { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-  .fmt::-webkit-scrollbar { height: 3px; }
-  .fmt::-webkit-scrollbar-thumb { background: var(--line); border-radius: 2px; }
+  .fmt-wrap { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; }
+  .fmt { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .fmt::-webkit-scrollbar { display: none; }
   .fmt > * { flex-shrink: 0; }
+  .toolbar button.fmt-arrow { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 20px; width: 20px; padding: 0; color: var(--fg-muted); }
   .sp { margin-left: 0.35em; }
   :global(.viewer header) .act { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   /* Narrow panel: the title takes its own row, the formatting row scrolls, and the header keeps
@@ -1633,7 +1665,7 @@
     .toolbar { flex-direction: column; align-items: stretch; gap: 4px; }
     .toolbar .title { flex: none; width: 100%; }
     .wide-only { display: none; }
-    .fmt { flex: none; }
+    .fmt-wrap { flex: none; }
     .toolbar .lbl { display: none; }
   }
   .toolbar button, .subbar button, .popover button { background: none; border: 1px solid transparent; color: var(--fg-muted); border-radius: var(--radius-ctl); padding: 2px 7px; font: inherit; font-size: 12px; cursor: pointer; min-width: 26px; height: 26px; transition: background var(--ease), color var(--ease); }

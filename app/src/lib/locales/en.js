@@ -458,6 +458,8 @@ export default {
   "Ver imágenes": "Show images",
   "Insertar tabla": "Insert table",
   "Insertar divisor": "Insert divider",
+  "Desplazar barra a la izquierda": "Scroll toolbar left",
+  "Desplazar barra a la derecha": "Scroll toolbar right",
   "Quitar link": "Remove link",
   "Pie": "Caption",
   "Reproducir": "Play",
