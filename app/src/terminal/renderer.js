@@ -3,6 +3,7 @@ import {
   MODE_CURSOR_VISIBLE, STYLE_BOLD, STYLE_ITALIC, STYLE_SELECTED, STYLE_STRIKE, STYLE_UNDERLINE,
   runWidth,
 } from "@/terminal/frame.js";
+import { linkAt } from "@/terminal/links.js";
 
 const hex = (rgb) => "#" + rgb.toString(16).padStart(6, "0");
 
@@ -12,6 +13,8 @@ export class TerminalRenderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.lines = [];
+    this.links = [];
+    this.hover = null;
     this.cols = 0;
     this.rows = 0;
     this.modes = 0;
@@ -65,6 +68,8 @@ export class TerminalRenderer {
     this.cols = cols;
     this.rows = rows;
     this.lines = new Array(rows).fill(null);
+    this.links = new Array(rows).fill(null);
+    this.hover = null;
     this.canvas.width = Math.ceil(cols * this.cellWidth * dpr);
     this.canvas.height = rows * this.cellHeight * dpr;
     this.canvas.style.width = `${cols * this.cellWidth}px`;
@@ -80,12 +85,34 @@ export class TerminalRenderer {
     this.modes = frame.modes;
     this.cursor = frame.cursor;
     for (const { index, runs } of frame.lines) {
-      if (index < this.rows) this.lines[index] = runs;
+      if (index >= this.rows) continue;
+      this.lines[index] = runs;
+      this.links[index] = frame.links?.filter((l) => l.row === index) ?? null;
+      if (this.hover?.row === index) this.hover = null;
     }
     const dirty = resized ? this.lines.map((_, i) => i) : frame.lines.map((l) => l.index);
     if (previousCursorRow !== this.cursor.row && previousCursorRow < this.rows) dirty.push(previousCursorRow);
     for (const row of new Set(dirty)) this.drawLine(row);
     this.drawCursor();
+  }
+
+  /** The link (OSC 8 or plain-text URL) under a cell, as `{ col, end, uri }`, or null. */
+  linkAt(row, col) {
+    if (row >= this.rows) return null;
+    return linkAt(this.lines[row], this.links[row], col);
+  }
+
+  /** Underlines `link` on `row` as the hovered link; null clears it. */
+  setHover(row, link) {
+    const next = link ? { row, col: link.col, end: link.end } : null;
+    const prev = this.hover;
+    if (prev?.row === next?.row && prev?.col === next?.col && prev?.end === next?.end) return;
+    this.hover = next;
+    for (const r of new Set([prev?.row, next?.row])) {
+      if (r === undefined) continue;
+      this.drawLine(r);
+      if (r === this.cursor.row) this.drawCursor();
+    }
   }
 
   redraw() {
@@ -144,6 +171,10 @@ export class TerminalRenderer {
         ctx.fillRect(x, y + Math.round(this.cellHeight / 2), w, 1);
       }
       col += cells;
+    }
+    if (this.hover?.row === row) {
+      ctx.fillStyle = this.palette.fg;
+      ctx.fillRect(this.hover.col * this.cellWidth, y + this.cellHeight - 2, (this.hover.end - this.hover.col) * this.cellWidth, 1);
     }
     ctx.restore();
   }

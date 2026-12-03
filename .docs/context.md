@@ -28,6 +28,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Daemon | `capyd` (`crates/capyd`) | Proceso que es dueño de las PTY y del estado de cada terminal. Sobrevive a la UI. Ver [daemon.md](daemon.md). |
 | Sesión | `SessionId`, `SessionInfo` (`capy-proto`) | Una terminal viva dentro de `capyd`. Un panel `terminal` guarda su `sessionId` para volver a engancharse. |
 | Frame | `take_frame` (`capy-term`), `DaemonMsg::Frame` | Bytes binarios con las filas modificadas de una terminal. La UI los reenvía al WebView sin decodificarlos. |
+| Enlace de terminal | bloque de links del frame, `app/src/terminal/links.js` | Rango de celdas de una fila que apunta a una URI: un hyperlink OSC 8 enviado en el frame o una URL `http(s)` detectada en el texto. `Ctrl`+clic lo abre con `open_url` (web) o en el editor (`file://`). |
 | Versión de protocolo | `PROTOCOL_VERSION` | Número que la UI y el daemon comparan en el saludo. Si difiere, la UI no habla con ese daemon. |
 | Agente | `AgentSpec` | CLI de IA reconocido en el proceso en primer plano de una terminal (`claude`, `codex`, `agy`, `gemini`, `opencode`, `aider`, más los de `agents.json`). |
 | Estado del agente | `AgentState` | `Idle`, `Working`, `Waiting`, `Done`. Ver la máquina de estados en [domain-model.md §3](domain-model.md#3-estado-de-un-agente). |

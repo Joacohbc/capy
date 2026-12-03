@@ -25,6 +25,7 @@ Inyectar input en una terminal equivale a ejecutar código como el usuario.
 - **Notas:** el zip se rechaza si tiene rutas absolutas o con `..`, supera 250 MB o 300 MB descomprimido, o más adjuntos de los permitidos. Los nombres de assets se validan (`is_plain_name`).
 - **Plugins:** los archivos servidos por `capy-plugin://` no pueden salir de la carpeta del plugin (`inside()`).
 - **Pegado en la terminal:** *bracketed paste*; pegar varias líneas en una shell sin soporte pide confirmación.
+- **Enlaces en la terminal:** la salida de la terminal no es de confianza. Un enlace solo se abre con `Ctrl`+clic, y con `Ctrl`+hover el tooltip muestra la URI real, porque el texto de un OSC 8 puede no coincidir con su destino. `https` y `http` pasan por `open_url`, que en Rust solo acepta `https` y `http` local. `file://` abre el editor de capy, nunca `xdg-open`, y solo sin host o con `localhost`. Cualquier otro esquema se rechaza con un aviso. El bloque de enlaces de cada frame tiene tope: `MAX_FRAME_LINKS` = 512 enlaces, `MAX_FRAME_LINK_BYTES` = 64 KB y 2 048 bytes por URI.
 - **Exportar prompt:** `umask 077` en `/tmp/capy-prompts/` y poda por cantidad y antigüedad. Enviar a un agente pide confirmación y no manda Enter.
 
 ## 4. Datos del usuario

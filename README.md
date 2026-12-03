@@ -136,6 +136,9 @@ Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras 
 | Clic / doble clic / triple clic + arrastrar | Seleccionar caracteres / palabras / líneas |
 | Rueda, `Shift+PgUp/PgDn` | Historial (10 000 líneas) |
 | `Shift` + clic | Seleccionar aunque la app capture el mouse (vim, htop) |
+| `Ctrl` + clic sobre un enlace | Abrir el enlace: los `https://` (y `http://localhost:puerto`) en el navegador, los `file://` locales en el editor de capy. Reconoce los enlaces OSC 8 que imprimen Claude Code y otras CLI y las URL escritas como texto; con `Ctrl` apretado el enlace se subraya al pasar el mouse y un tooltip muestra a dónde va |
+
+Si una app pide seguimiento del mouse (modos 1002/1003, como Claude Code), capy le reenvía el movimiento del puntero para que pueda resaltar lo que hay debajo. Los enlaces OSC 8 necesitan un `capyd` de esta versión o posterior; con uno anterior solo se detectan las URL escritas como texto.
 
 ## Paneles, pestañas y espacios
 

@@ -1498,6 +1498,8 @@
                 onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, ran: p.state.ran || !!p.state.run })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
                 onClosed={() => closePanel(p.id)}
+                onOpenFile={(path) => openFile(path)}
+                onNotice={(text) => (notice = text)}
               />
               </PanelFrame>
             {:else if p.kind === "editor"}

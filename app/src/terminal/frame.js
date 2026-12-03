@@ -6,6 +6,8 @@ export const MODE_MOUSE = 1 << 4;
 export const MODE_SGR_MOUSE = 1 << 5;
 export const MODE_APP_KEYPAD = 1 << 6;
 export const MODE_FOCUS_EVENTS = 1 << 7;
+export const MODE_MOUSE_DRAG = 1 << 8;
+export const MODE_MOUSE_MOTION = 1 << 9;
 
 export const STYLE_BOLD = 1 << 0;
 export const STYLE_ITALIC = 1 << 1;
@@ -51,6 +53,20 @@ export function decodeFrame(buffer) {
       o += len;
     }
     frame.lines.push({ index, runs });
+  }
+  // A daemon older than the links block ends here: `links: null` tells "unknown" from "none".
+  frame.links = null;
+  if (o < bytes.length) {
+    frame.links = [];
+    const linkCount = u16();
+    for (let i = 0; i < linkCount; i++) {
+      const row = u16();
+      const col = u16();
+      const end = u16();
+      const len = u16();
+      frame.links.push({ row, col, end, uri: decoder.decode(bytes.subarray(o, o + len)) });
+      o += len;
+    }
   }
   return frame;
 }

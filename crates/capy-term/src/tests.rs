@@ -1,4 +1,7 @@
-use crate::frame::{Frame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_CURSOR_VISIBLE, STYLE_BOLD, STYLE_SELECTED};
+use crate::frame::{
+    Frame, Link, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_CURSOR_VISIBLE, MODE_MOUSE, MODE_MOUSE_DRAG,
+    MODE_MOUSE_MOTION, MAX_FRAME_LINKS, MAX_FRAME_LINK_BYTES, STYLE_BOLD, STYLE_SELECTED,
+};
 use crate::{ansi, SelectionKind, Size, TermEvent, Terminal, DEFAULT_BG, DEFAULT_FG};
 
 fn term(cols: u16, rows: u16) -> Terminal {
@@ -63,6 +66,58 @@ fn modes_track_alt_screen_app_cursor_and_bracketed_paste() {
     assert!(f.modes & MODE_ALT_SCREEN != 0);
     assert!(f.modes & MODE_APP_CURSOR != 0);
     assert!(f.modes & MODE_BRACKETED_PASTE != 0);
+}
+
+#[test]
+fn mouse_modes_tell_click_drag_and_motion_tracking_apart() {
+    let mut t = term(10, 2);
+    t.feed(b"\x1b[?1000h");
+    let f = frame(&mut t, true);
+    assert_eq!(f.modes & (MODE_MOUSE | MODE_MOUSE_DRAG | MODE_MOUSE_MOTION), MODE_MOUSE);
+    t.feed(b"\x1b[?1002h");
+    assert_eq!(frame(&mut t, true).modes & (MODE_MOUSE_DRAG | MODE_MOUSE_MOTION), MODE_MOUSE_DRAG);
+    t.feed(b"\x1b[?1003h");
+    let f = frame(&mut t, true);
+    assert!(f.modes & MODE_MOUSE != 0);
+    assert_eq!(f.modes & (MODE_MOUSE_DRAG | MODE_MOUSE_MOTION), MODE_MOUSE_MOTION);
+}
+
+#[test]
+fn osc8_hyperlinks_trail_the_rows_as_cell_ranges() {
+    let mut t = term(30, 3);
+    t.feed(b"see \x1b]8;;https://a.dev/x\x1b\\docs\x1b]8;;\x1b\\ and \x1b]8;id=1;file:///tmp/f\x1b\\f\x1b]8;;\x1b\\\r\nplain");
+    let f = frame(&mut t, true);
+    assert_eq!(
+        f.links,
+        vec![
+            Link { row: 0, col: 4, end: 8, uri: "https://a.dev/x".into() },
+            Link { row: 0, col: 13, end: 14, uri: "file:///tmp/f".into() },
+        ]
+    );
+    t.feed(b"\x1b[2;1Hz");
+    assert!(frame(&mut t, false).links.is_empty(), "rows without links send an empty block");
+}
+
+#[test]
+fn hyperlink_spanning_wide_chars_stays_one_range() {
+    let mut t = term(10, 1);
+    t.feed("\x1b]8;;https://a.dev\x1b\\日本\x1b]8;;\x1b\\".as_bytes());
+    let f = frame(&mut t, true);
+    assert_eq!(f.links, vec![Link { row: 0, col: 0, end: 4, uri: "https://a.dev".into() }]);
+}
+
+#[test]
+fn links_block_is_capped_per_frame() {
+    let mut t = term(200, 10);
+    let mut out = Vec::new();
+    for i in 0..2000 {
+        out.extend_from_slice(format!("\x1b]8;;https://a.dev/{i:0>100}\x1b\\x").as_bytes());
+    }
+    t.feed(&out);
+    let f = frame(&mut t, true);
+    assert!(f.links.len() <= MAX_FRAME_LINKS);
+    assert!(f.links.iter().map(|l| l.uri.len()).sum::<usize>() <= MAX_FRAME_LINK_BYTES);
+    assert!(!f.links.is_empty());
 }
 
 #[test]

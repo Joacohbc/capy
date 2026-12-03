@@ -514,6 +514,7 @@ export default {
   "como app": "as app",
   "Abrir en navegador: elige navegador, perfil o un puerto HTTP": "Open in browser: pick the browser, profile or an HTTP port",
   "Abrir link": "Open link",
+  "No se puede abrir este enlace: {uri}": "This link cannot be opened: {uri}",
   "Abrir navegador": "Open browser",
   "Mascotas": "Pets",
   "Mostrar mascotas": "Show pets",

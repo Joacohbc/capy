@@ -9,7 +9,11 @@
   import { onSshConnected } from "@/remote/status.js";
   import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { TerminalRenderer } from "@/terminal/renderer.js";
-  import { decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE } from "@/terminal/frame.js";
+  import {
+    decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE, MODE_MOUSE_DRAG,
+    MODE_MOUSE_MOTION,
+  } from "@/terminal/frame.js";
+  import { linkTarget } from "@/terminal/links.js";
   import { encodeKey, encodePaste } from "@/terminal/keys.js";
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
   import { terminalPalette } from "@/lib/theme.js";
@@ -39,6 +43,8 @@
     onTitle = () => {},
     onClosed = () => {},
     onFocusRequest = () => {},
+    onOpenFile = () => {},
+    onNotice = () => {},
   } = $props();
 
   let host;
@@ -64,7 +70,11 @@
   let selecting = false;
   let selectionMoved = false;
   let mouseDragging = false;
+  let dragButton = 0;
   let lastMouseCell = null;
+  let lastMotionCell = null;
+  let hoverUri = $state(null);
+  let pointer = null;
   let wheelAccumulator = 0;
 
   // Tauri closes a channel's JS callback once its Rust side is dropped (e.g. a failed attach), so
@@ -103,6 +113,7 @@
     try {
       const frame = decodeFrame(await invoke("term_frame", { host: remoteHost, id, full }));
       renderer.apply(frame);
+      refreshLinkHover();
       scrollOffset = frame.displayOffset;
       afterFrame();
     } catch (e) {
@@ -267,14 +278,50 @@
   }
 
   const wantsMouse = (e) => renderer.modes & MODE_MOUSE && !e.shiftKey;
+  const sameCell = (a, b) => a && b && a.col === b.col && a.row === b.row;
+
+  /**
+   * Ctrl+hover underlines the link under the pointer and shows its real URI as a tooltip, since
+   * OSC 8 text can differ from where the link goes.
+   */
+  function refreshLinkHover() {
+    const link = pointer?.ctrl ? renderer.linkAt(pointer.cell.row, pointer.cell.col) : null;
+    renderer.setHover(pointer?.cell.row ?? 0, link);
+    hoverUri = link?.uri ?? null;
+  }
+
+  function trackPointer(e, cell = pointer?.cell) {
+    if (!renderer || !cell) return;
+    pointer = { cell, ctrl: e.ctrlKey };
+    refreshLinkHover();
+  }
+
+  function onCtrlKey(e) {
+    if (e.key === "Control" && pointer) trackPointer(e);
+  }
+
+  function clearLinkHover() {
+    pointer = null;
+    if (renderer) refreshLinkHover();
+  }
+
+  function openLink(uri) {
+    const target = linkTarget(uri);
+    if (!target) return onNotice(t("No se puede abrir este enlace: {uri}", { uri }));
+    if (target.kind === "file") return onOpenFile(target.path);
+    invoke("open_url", { url: target.url }).catch((err) => onNotice(String(err)));
+  }
 
   function onMouseDown(e) {
     onFocusRequest();
     input.focus({ preventScroll: true });
     e.preventDefault();
     const cell = cellFromEvent(e);
+    const link = e.ctrlKey && e.button === 0 ? renderer.linkAt(cell.row, cell.col) : null;
+    if (link) return openLink(link.uri);
     if (wantsMouse(e)) {
       mouseDragging = true;
+      dragButton = e.button;
       lastMouseCell = cell;
       return send(encodeMouse({ kind: "press", button: e.button, ...cell, alt: e.altKey, ctrl: e.ctrlKey }, renderer.modes));
     }
@@ -286,18 +333,31 @@
   }
 
   function onMouseMove(e) {
-    if (!selecting && !mouseDragging) return;
+    if (!renderer) return;
     const cell = cellFromEvent(e);
-    if (lastMouseCell && cell.col === lastMouseCell.col && cell.row === lastMouseCell.row) return;
+    trackPointer(e, cell);
+    if (!selecting && !mouseDragging) return reportMotion(e, cell);
+    if (sameCell(cell, lastMouseCell)) return;
     lastMouseCell = cell;
     if (mouseDragging) {
-      return send(encodeMouse({ kind: "drag", button: 0, ...cell }, renderer.modes));
+      if (!(renderer.modes & (MODE_MOUSE_DRAG | MODE_MOUSE_MOTION))) return;
+      return send(encodeMouse({ kind: "drag", button: dragButton, ...cell }, renderer.modes));
     }
     selectionMoved = true;
     invoke("term_select", { host: remoteHost, id, action: "update", ...cell });
   }
 
+  /** Any-event tracking (1003): apps such as Claude Code highlight what the pointer is over. */
+  function reportMotion(e, cell) {
+    if (!(renderer.modes & MODE_MOUSE_MOTION) || e.shiftKey || sameCell(cell, lastMotionCell)) return;
+    lastMotionCell = cell;
+    send(encodeMouse({ kind: "move", button: 0, ...cell, alt: e.altKey, ctrl: e.ctrlKey }, renderer.modes));
+  }
+
+  // Listens on window so a button released outside the terminal still ends the drag or selection.
   function onMouseUp(e) {
+    if (!mouseDragging && !selecting) return;
+    if (mouseDragging && e.button !== dragButton) return;
     if (mouseDragging) {
       mouseDragging = false;
       send(encodeMouse({ kind: "release", button: e.button, ...cellFromEvent(e) }, renderer.modes));
@@ -420,6 +480,9 @@
     renderer.setFocused(document.activeElement === input);
     const observer = new ResizeObserver(handleResize);
     observer.observe(host);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keydown", onCtrlKey);
+    window.addEventListener("keyup", onCtrlKey);
     document.fonts?.ready.then(() => {
       renderer.setPalette(palette());
       connect();
@@ -437,6 +500,9 @@
       observer.disconnect();
       clearTimeout(pullTimer);
       clearTimeout(resizeTimer);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keydown", onCtrlKey);
+      window.removeEventListener("keyup", onCtrlKey);
       if (id !== null) invoke("term_detach", { host: remoteHost, id });
     };
   });
@@ -445,10 +511,12 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="term"
+  class:link={hoverUri}
+  title={hoverUri ?? undefined}
   bind:this={host}
   onmousedown={onMouseDown}
   onmousemove={onMouseMove}
-  onmouseup={onMouseUp}
+  onmouseleave={() => { clearLinkHover(); lastMotionCell = null; }}
   onwheel={onWheel}
 >
   <canvas bind:this={canvas}></canvas>
@@ -516,6 +584,7 @@
 
 <style>
   .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
+  .term.link { cursor: pointer; }
   canvas { display: block; }
   .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; caret-color: transparent; pointer-events: none; }
   .agent { position: absolute; right: 8px; top: 6px; display: flex; align-items: center; gap: 5px; font-size: 10px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--bg-elevated) 85%, transparent); border: 1px solid var(--border); color: var(--fg-muted); pointer-events: none; z-index: 2; }
