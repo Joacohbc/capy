@@ -1456,7 +1456,6 @@
         onStep={(id, step) => setWs(W.stepSpace(latestWs, id, step))}
         onArchive={(id) => setWs(W.archiveSpace(latestWs, id, home))}
         onPickIcon={pickSpaceIcon}
-        onOpenInCode={(s) => openInCode(s.cwd)}
         onPalette={() => commands.run("palette.open")}
         onHide={() => commands.run("nav.toggle")}
         onSettings={openSettings}

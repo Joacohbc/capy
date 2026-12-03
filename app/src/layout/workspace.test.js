@@ -298,10 +298,11 @@ describe("archived spaces", () => {
 
   it("steps a space past archived neighbors and stops at the ends", () => {
     let ws = three();
-    const [a, b] = ws.spaces;
+    const [a, b, c] = ws.spaces;
     ws = archiveSpace(ws, b.id, "/h");
     expect(names(stepSpace(ws, a.id, 1))).toEqual(["c", "b", "main"]);
     expect(stepSpace(ws, a.id, -1)).toBe(ws);
+    expect(stepSpace(ws, c.id, 1)).toBe(ws);
     expect(stepSpace(ws, "missing", 1)).toBe(ws);
   });
 

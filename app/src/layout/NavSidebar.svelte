@@ -27,7 +27,6 @@
     onStep = () => {},
     onArchive = () => {},
     onPickIcon = () => {},
-    onOpenInCode = () => {},
     onPalette,
     onHide,
     onSettings,
@@ -205,7 +204,7 @@
         <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={15} /></button>
       </span>
     </div>
-    {#each shown as s (s.id)}
+    {#each shown as s, i (s.id)}
       {@const states = agentsOf(s.id)}
       {#if renaming?.id === s.id}
         <!-- svelte-ignore a11y_autofocus -->
@@ -218,7 +217,8 @@
           onblur={commitRename}
         />
       {:else}
-        <button
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
           class="space"
           data-drop-space={s.id}
           class:active={s.id === activeSpace}
@@ -227,23 +227,46 @@
           ondragstart={() => (dragging = s.id)}
           ondragover={(e) => e.preventDefault()}
           ondrop={(e) => drop(e, s)}
-          onclick={() => onSelect(s.id)}
           oncontextmenu={(e) => openMenu(e, s)}
-          ondblclick={() => (renaming = { id: s.id, value: s.name })}
         >
-          <SpaceBadge space={s} />
-          <span class="label">
-            <span class="title">{s.name}</span>
-            <span class="path">
-              {#if s.host}
-                <span class="ssh-dot {sshStatuses[s.host] ?? 'connecting'}"></span>
-                <span class="ssh-host">{s.host}</span>
-              {/if}
-              {home(s.cwd)}
+          <button
+            type="button"
+            class="space-main"
+            onclick={() => onSelect(s.id)}
+            ondblclick={() => (renaming = { id: s.id, value: s.name })}
+          >
+            <SpaceBadge space={s} />
+            <span class="label">
+              <span class="title">{s.name}</span>
+              <span class="path">
+                {#if s.host}
+                  <span class="ssh-dot {sshStatuses[s.host] ?? 'connecting'}"></span>
+                  <span class="ssh-host">{s.host}</span>
+                {/if}
+                {home(s.cwd)}
+              </span>
             </span>
-          </span>
-          {#each states.slice(0, 4) as state}<span class="dot {state}"></span>{/each}
-        </button>
+            {#each states.slice(0, 4) as state}<span class="dot {state}"></span>{/each}
+          </button>
+          {#if shown.length > 1}
+            <span class="space-steps">
+              <button
+                type="button"
+                title={t("Mover arriba")}
+                aria-label={t("Mover arriba")}
+                disabled={i === 0}
+                onclick={() => onStep(s.id, -1)}
+              ><Icon name="up" size={12} /></button>
+              <button
+                type="button"
+                title={t("Mover abajo")}
+                aria-label={t("Mover abajo")}
+                disabled={i === shown.length - 1}
+                onclick={() => onStep(s.id, 1)}
+              ><Icon name="down" size={12} /></button>
+            </span>
+          {/if}
+        </div>
       {/if}
     {/each}
     {#if archived.length}
@@ -307,18 +330,15 @@
 {#if menu}
   <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
     <div class="head">{home(menu.space.cwd)}</div>
-    <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}>{t("Cambiar carpeta…")}</button>
-    <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}>{t("Renombrar")}</button>
-    <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}>{t("Elegir ícono…")}</button>
-    <button role="menuitem" onclick={() => { onOpenInCode(menu.space); menu = null; }}>{t("Abrir en VS Code")}</button>
+    <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}><Icon name="folder" size={14} />{t("Cambiar carpeta…")}</button>
+    <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}><Icon name="pencil" size={14} />{t("Renombrar")}</button>
+    <button role="menuitem" onclick={() => { onPickIcon(menu.space.id); menu = null; }}><Icon name="sparkles" size={14} />{t("Elegir ícono…")}</button>
     {#if menu.space.archived}
-      <button role="menuitem" onclick={() => act((s) => onSelect(s.id))}>{t("Desarchivar")}</button>
+      <button role="menuitem" onclick={() => act((s) => onSelect(s.id))}><Icon name="archiveRestore" size={14} />{t("Desarchivar")}</button>
     {:else}
-      <button role="menuitem" onclick={() => act((s) => onStep(s.id, -1))}>{t("Mover arriba")}</button>
-      <button role="menuitem" onclick={() => act((s) => onStep(s.id, 1))}>{t("Mover abajo")}</button>
-      <button role="menuitem" onclick={() => act((s) => onArchive(s.id))}>{t("Archivar espacio")}</button>
+      <button role="menuitem" onclick={() => act((s) => onArchive(s.id))}><Icon name="archive" size={14} />{t("Archivar espacio")}</button>
     {/if}
-    <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}>{t("Cerrar espacio")}</button>
+    <button role="menuitem" class="danger" onclick={() => { onClose(menu.space.id); menu = null; }}><Icon name="close" size={14} />{t("Cerrar espacio")}</button>
   </div>
 {/if}
 
@@ -336,14 +356,22 @@
   .spaces { display: flex; flex-direction: column; padding-bottom: 6px; overflow-y: auto; max-height: 45%; flex-shrink: 1; min-height: 64px; }
   .divider { height: 7px; margin: -3px 0; flex-shrink: 0; cursor: row-resize; position: relative; z-index: 2; background: linear-gradient(var(--line), var(--line)) center / calc(100% - 24px) 1px no-repeat; }
   .divider:hover { background: color-mix(in srgb, var(--accent) 50%, transparent); }
-  .space { display: flex; align-items: center; gap: 10px; min-height: var(--row-h); margin: 1px 8px; padding: 4px 8px; border-radius: var(--radius-ctl); text-align: left; transition: background var(--ease); }
+  .space { display: flex; align-items: center; min-height: var(--row-h); margin: 1px 8px; border-radius: var(--radius-ctl); transition: background var(--ease); }
   .space:hover { background: var(--bg-hover); }
+  .space:has(> .space-main:focus-visible), .space.archived:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
   .space.active { background: var(--bg-selected); }
+  .space-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--row-h); padding: 4px 8px; text-align: left; outline: none; border-radius: var(--radius-ctl); }
+  .space-steps { display: none; align-items: center; gap: 1px; flex-shrink: 0; padding-right: 4px; }
+  .space:hover .space-steps, .space:has(:focus-visible) .space-steps { display: flex; }
+  .space-steps button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-chip); color: var(--fg-muted); transition: background var(--ease), color var(--ease); }
+  .space-steps button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  .space-steps button:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+  .space-steps button:disabled { opacity: 0.28; cursor: default; }
   .label { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .space:not(.active) .path { display: none; }
-  .space.archived { opacity: 0.6; }
+  .space.archived { gap: 10px; padding: 4px 8px; text-align: left; opacity: 0.6; }
   .space.archived:hover { opacity: 1; }
   .archived-toggle { display: flex; align-items: center; gap: 4px; height: 24px; margin: 4px 8px 0; padding: 0 8px; border-radius: var(--radius-ctl); font-size: 11px; color: var(--fg-muted); }
   .archived-toggle:hover { background: var(--bg-hover); color: var(--fg); }
@@ -396,8 +424,10 @@
   .grip:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
   .menu { position: fixed; z-index: 60; min-width: 190px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
   .menu .head { font-size: 11px; color: var(--fg-muted); padding: 2px 8px 4px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .menu button { text-align: left; height: 28px; padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
+  .menu button { display: flex; align-items: center; gap: 8px; text-align: left; height: 28px; padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); }
+  .menu button :global(.icon) { color: var(--fg-muted); }
   .menu button:hover { background: var(--bg-hover); }
+  .menu button:hover :global(.icon) { color: inherit; }
   .menu button.danger:hover { color: var(--danger); }
   .head-actions { display: flex; align-items: center; gap: 4px; margin-right: -4px; }
   .ssh-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: middle; background: var(--fg-muted); }
