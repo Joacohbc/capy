@@ -270,6 +270,37 @@ fn agents_are_detected_in_the_foreground_and_forgotten_when_they_leave() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A session whose root process is the agent itself (a resumed agent, or a `run` panel that
+/// execs it) must be detected too, not only agents started from a shell.
+#[test]
+fn an_agent_spawned_as_the_session_root_is_detected() {
+    let daemon = start_daemon(60);
+    let dir = std::env::temp_dir().join(format!("capyd-root-agent-{}", rand_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("fakeagent");
+    std::fs::write(&fake, "#!/bin/sh\nprintf 'thinking'\nsleep 30\n").unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let mut c = Client::connect(&daemon.socket);
+    c.send(ClientMsg::SetAgents { agents: vec![capy_proto::AgentSpec { name: "fake".into(), matches: vec!["fakeagent".into()], prompts: vec![] }] });
+    let spec = SpawnSpec { cwd: None, argv: vec![fake.display().to_string()], env: vec![], cols: 40, rows: 10 };
+    c.send(ClientMsg::Spawn { req: 1, spec });
+    let id = c.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    let start = Instant::now();
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(8), "root agent never detected");
+        if let DaemonMsg::Agent { id: a, agent: Some(name), .. } = c.recv() {
+            assert_eq!((a, name.as_str()), (id, "fake"));
+            break;
+        }
+    }
+    c.send(ClientMsg::Kill { id });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn sigterm_saves_agent_conversation_id_and_restores_scrollback() {
     let shared_dir = std::env::temp_dir().join(format!("capyd-shutdown-{}-{}", std::process::id(), rand_suffix()));

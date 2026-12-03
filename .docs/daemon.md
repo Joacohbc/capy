@@ -67,6 +67,6 @@
 
 ## 5. Detección de agentes
 
-Cada `TICK` (1 s), solo para sesiones vivas: grupo de procesos en primer plano de la PTY → `/proc/<pgid>/comm` y los basenames de los primeros 3 argumentos (sin `.js`/`.mjs`, así `node …/gemini` se reconoce) → se compara con `AgentSpec.matches`. Agentes por defecto en `crates/capyd/src/agents.rs::default_agents()`; `agents.json` los amplía o desactiva. La lógica de estado es pura (`Tracker`) y tiene tests en el mismo archivo.
+Cada `TICK` (1 s), solo para sesiones vivas: grupo de procesos en primer plano de la PTY → `/proc/<pgid>/comm` y los basenames de los primeros 3 argumentos (sin `.js`/`.mjs`, así `node …/gemini` se reconoce) → se compara con `AgentSpec.matches`. También cuenta cuando ese grupo es el proceso raíz de la sesión (un agente lanzado sin shell o con `sh -c` que hace `exec`): una shell nunca coincide con un agente. Agentes por defecto en `crates/capyd/src/agents.rs::default_agents()`; `agents.json` los amplía o desactiva. La lógica de estado es pura (`Tracker`) y tiene tests en el mismo archivo.
 
 Para los agentes detectados, `crates/capyd/src/recovery.rs` busca el `conversation_id` (`/proc/<pgid>/cmdline`, `/proc/<pgid>/fd/*`, sesión reciente en disco o comando de reanudación impreso en la PTY al apagar) y lo guarda en `$XDG_STATE_HOME/capy/terminals/sessions.json`.

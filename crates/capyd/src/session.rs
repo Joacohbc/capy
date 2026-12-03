@@ -207,7 +207,9 @@ impl Session {
             return;
         }
         let pgid = lock(&self.master).process_group_leader();
-        let foreground = pgid.filter(|p| Some(*p as u32) != self.pid).and_then(agents::foreground_names);
+        // The root process counts too: an agent resumed directly or exec'd by `sh -c` is the
+        // session's own process, and a plain shell never matches an agent anyway.
+        let foreground = pgid.and_then(agents::foreground_names);
         let spec = foreground.as_deref().and_then(|names| agents::identify(names, specs));
         let prompt_visible = spec.is_some_and(|s| {
             if s.prompts.is_empty() {
