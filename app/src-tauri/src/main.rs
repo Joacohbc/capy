@@ -25,6 +25,7 @@ struct AppInfo {
     version: &'static str,
     gpu_compositing: bool,
     home: Option<String>,
+    is_release: bool,
 }
 
 #[derive(Serialize)]
@@ -43,6 +44,7 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         gpu_compositing: platform::gpu_compositing_enabled(),
         home: std::env::var("HOME").ok(),
+        is_release: app_icon::IS_RELEASE,
     }
 }
 
@@ -142,6 +144,7 @@ fn main() {
     }
     update::remember_exe();
     platform::configure_webkit();
+    app_icon::configure_process_class();
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())

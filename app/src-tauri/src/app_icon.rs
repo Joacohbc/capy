@@ -27,10 +27,25 @@ macro_rules! variant {
 pub const DEFAULT: &str = "peek";
 pub const TESTING: &str = "testing";
 
-const IS_RELEASE: bool = match option_env!("CAPY_RELEASE") {
+pub const IS_RELEASE: bool = match option_env!("CAPY_RELEASE") {
     Some(v) => !v.is_empty(),
     None => false,
 };
+
+/// Gives local (non-release) builds a distinct GTK/X11 `WM_CLASS` (`capy-testing`) before GTK maps
+/// any window, so desktop environments (Cinnamon's Alt-Tab and panel) do not match `capy.desktop`
+/// and instead display the window's testing hard-hat icon.
+pub fn configure_process_class() {
+    #[cfg(target_os = "linux")]
+    if !IS_RELEASE {
+        extern "C" {
+            fn g_set_prgname(prgname: *const libc::c_char);
+        }
+        unsafe {
+            g_set_prgname(c"capy-testing".as_ptr());
+        }
+    }
+}
 
 fn effective_name(requested: Option<&str>, is_release: bool) -> &str {
     if !is_release {
@@ -91,10 +106,13 @@ fn set_window_icons(app: &tauri::AppHandle, v: &Variant) -> Result<(), String> {
     Ok(())
 }
 
-/// Applies the testing hard-hat icon immediately on startup for local (non-release) builds.
+/// Applies the testing hard-hat icon and window title immediately on startup for local builds.
 pub fn apply_initial(app: &tauri::AppHandle) -> Result<(), String> {
     if !IS_RELEASE {
         set_window_icons(app, &variant(TESTING))?;
+        for window in app.webview_windows().values() {
+            let _ = window.set_title("capy (testing)");
+        }
     }
     Ok(())
 }

@@ -62,6 +62,7 @@
   // The workspace is immutable (every change builds a new object), so no deep proxies.
   let ws = $state.raw(null);
   let home = "/";
+  let testingBuild = $state(false);
   let titles = $state({});
   let resizeMode = $state(false);
   let passthrough = $state(false);
@@ -1268,6 +1269,7 @@
       // A corrupt palette history only loses recency ordering.
     }
     home = info.home ?? "/";
+    testingBuild = info.is_release === false;
     let initial = saved ? W.deserialize(saved, home) : W.emptyWorkspace(home);
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
@@ -1377,6 +1379,7 @@
       <NavSidebar
         width={ui.nav.width}
         rail={!!ui.nav.rail}
+        testing={testingBuild}
         onRail={(rail) => saveUi({ ...ui, nav: { ...ui.nav, rail } })}
         spaces={ws.spaces}
         activeSpace={space.id}
@@ -1419,6 +1422,7 @@
       bind:this={tabBar}
       tabs={space.tabs}
       activeTab={tab.id}
+      testing={testingBuild}
       {labelFor}
       iconOf={tabIconUrl}
       agentOf={(t) => {

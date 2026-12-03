@@ -1,11 +1,12 @@
 <script>
   import Icon from "@/lib/Icon.svelte";
   import logo from "@assets/capy.svg?url";
+  import testingLogo from "@assets/capy-testing.svg?url";
   import WindowControls from "@/layout/WindowControls.svelte";
   import { MAX_TAB_TITLE } from "@/layout/workspace.js";
   import { t } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
 
   let menu = $state(null);
   let renaming = $state(null);
@@ -48,7 +49,7 @@
 <svelte:window onclick={() => (menu = null)} onkeydown={(e) => { if (e.key === "Escape" && menu) menu = null; }} />
 
 <header class="bar" data-tauri-drag-region>
-  {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={logo} alt="capy" width="18" height="18" /></button>{/if}
+  {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
   <nav class="tabs" data-tauri-drag-region>
     {#each tabs as tab, i (tab.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->

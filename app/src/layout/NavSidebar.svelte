@@ -1,5 +1,6 @@
 <script>
   import logo from "@assets/capy.svg?url";
+  import testingLogo from "@assets/capy-testing.svg?url";
   import Icon from "@/lib/Icon.svelte";
   import SpaceBadge from "@/layout/SpaceBadge.svelte";
   import { t } from "@/lib/i18n.js";
@@ -7,6 +8,7 @@
   let {
     width,
     rail = false,
+    testing = false,
     spaces,
     activeSpace,
     agentsOf = () => [],
@@ -189,7 +191,7 @@
 {:else}
 <aside class="nav" style="width:{liveWidth ?? width}px">
   <header class="brand" data-tauri-drag-region>
-    <img src={logo} alt="" width="18" height="18" />
+    <img src={testing ? testingLogo : logo} alt="" width="18" height="18" />
     <span class="name">capy</span>
     <button title={t("Paleta de comandos (Ctrl+Shift+P)")} onclick={onPalette}><Icon name="search" size={15} /></button>
     <button title={t("Compactar barra (oculta con Ctrl+Shift+B)")} onclick={() => onRail(true)}><Icon name="panel" size={15} /></button>
