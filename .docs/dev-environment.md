@@ -35,7 +35,7 @@ Los binarios quedan en `target/release/capy` y `target/release/capyd`. `capy` co
 
 - Relanzar la UI está permitido: `pkill -x capy` y volver a abrir `target/release/capy`. **Nunca** `pkill -f` con rutas (mataría otros procesos).
 - **Nunca matar ni reiniciar `capyd` sin preguntar:** cierra todas las terminales y agentes del usuario. Si un cambio de protocolo lo exige, pedirlo explícitamente.
-- Un build local nunca se auto-actualiza (no tiene `CAPY_RELEASE`).
+- Un build local nunca se auto-actualiza (no tiene `CAPY_RELEASE`), usa siempre el ícono de ventana de pruebas con casco (`assets/app-icons/testing.svg`) y nunca sobrescribe los íconos de escritorio instalados.
 
 ## 5. Variables de entorno
 

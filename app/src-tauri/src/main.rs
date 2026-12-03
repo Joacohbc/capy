@@ -204,6 +204,7 @@ fn main() {
             app.manage(remotes);
             app.manage(daemon::DaemonPool::new());
             app.manage(plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins")));
+            let _ = app_icon::apply_initial(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

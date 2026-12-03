@@ -25,11 +25,25 @@ macro_rules! variant {
 }
 
 pub const DEFAULT: &str = "peek";
+pub const TESTING: &str = "testing";
+
+const IS_RELEASE: bool = match option_env!("CAPY_RELEASE") {
+    Some(v) => !v.is_empty(),
+    None => false,
+};
+
+fn effective_name(requested: Option<&str>, is_release: bool) -> &str {
+    if !is_release {
+        return TESTING;
+    }
+    requested.unwrap_or(DEFAULT)
+}
 
 fn variant(name: &str) -> Variant {
     match name {
         "onsen" => variant!("onsen"),
         "yuzu" => variant!("yuzu"),
+        "testing" => variant!("testing"),
         _ => variant!("peek"),
     }
 }
@@ -69,14 +83,30 @@ fn update_desktop_icons(v: &Variant) -> Result<bool, String> {
     Ok(changed)
 }
 
-#[tauri::command]
-pub fn app_icon_apply(app: tauri::AppHandle, name: Option<String>) -> Result<(), String> {
-    let v = variant(name.as_deref().unwrap_or(DEFAULT));
+fn set_window_icons(app: &tauri::AppHandle, v: &Variant) -> Result<(), String> {
     let icon = Image::from_bytes(v.png[2].1).map_err(|e| e.to_string())?;
     for window in app.webview_windows().values() {
         window.set_icon(icon.clone()).map_err(|e| e.to_string())?;
     }
-    update_desktop_icons(&v)?;
+    Ok(())
+}
+
+/// Applies the testing hard-hat icon immediately on startup for local (non-release) builds.
+pub fn apply_initial(app: &tauri::AppHandle) -> Result<(), String> {
+    if !IS_RELEASE {
+        set_window_icons(app, &variant(TESTING))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn app_icon_apply(app: tauri::AppHandle, name: Option<String>) -> Result<(), String> {
+    let v = variant(effective_name(name.as_deref(), IS_RELEASE));
+    set_window_icons(&app, &v)?;
+    // Local/testing builds must never overwrite the installed desktop launcher icons.
+    if IS_RELEASE {
+        update_desktop_icons(&v)?;
+    }
     Ok(())
 }
 
@@ -90,5 +120,17 @@ mod tests {
         assert_eq!(variant(DEFAULT).svg, peek);
         assert_eq!(variant("unknown").svg, peek);
         assert_ne!(variant("onsen").svg, peek);
+    }
+
+    #[test]
+    fn local_builds_always_use_testing_icon() {
+        let testing: &[u8] = include_bytes!("../../../assets/app-icons/testing.svg");
+        let peek: &[u8] = include_bytes!("../../../assets/app-icons/peek.svg");
+        assert_eq!(effective_name(None, false), TESTING);
+        assert_eq!(effective_name(Some("onsen"), false), TESTING);
+        assert_eq!(effective_name(Some("onsen"), true), "onsen");
+        assert_eq!(effective_name(None, true), DEFAULT);
+        assert_eq!(variant(TESTING).svg, testing);
+        assert_ne!(variant(TESTING).svg, peek);
     }
 }
