@@ -196,7 +196,7 @@ fn main() {
             })
             .map_err(|e| eprintln!("capy: git watch disabled: {e}"))
             .ok();
-            app.manage(git::RepoWatcher { watcher: repo_watcher, root: std::sync::Mutex::new(None) });
+            app.manage(git::RepoWatcher { watcher: repo_watcher, roots: std::sync::Mutex::new(Vec::new()) });
             app.manage(config);
             let askpass_server = askpass::AskpassServer::start(app.handle().clone());
             app.manage(askpass_server.clone());
@@ -266,6 +266,8 @@ fn main() {
             search::search_start,
             search::search_cancel,
             git::git_status,
+            git::git_discover,
+            git::git_worktrees,
             git::git_watch,
             git::git_diff,
             git::git_hunk,

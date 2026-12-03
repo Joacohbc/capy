@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 /// v3: plugin `exec` children die with the worker (`PR_SET_PDEATHSIG`).
 /// v4: typed `Call`/`Reply` operations replace per-operation messages and JSON payloads, and
 ///     `Poll` subscriptions push samples instead of the UI polling.
-pub const WORKSPACE_RPC_VERSION: u32 = 4;
+/// v5: `GitDiscover`, `GitWorktrees` and multi-root `GitWatch`.
+pub const WORKSPACE_RPC_VERSION: u32 = 5;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;
@@ -97,7 +98,7 @@ pub enum RpcRequest {
     // Subscriptions: the latest value replaces the previous one (see `client::Subscriptions`).
     FsWatch { dirs: Vec<String> },
     FileWatch { paths: Vec<String> },
-    GitWatch { root: Option<String> },
+    GitWatch { roots: Vec<String> },
     /// Samples the worker takes on its own and pushes as `Polled` when they change (`poll`).
     Poll { specs: Vec<poll::PollSpec> },
     // Streaming search: one at a time, results pushed as they are found.

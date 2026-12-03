@@ -28,7 +28,7 @@ struct WorkerCtx {
     dir_watcher: Option<DirWatcher>,
     file_watcher: Option<DirWatcher>,
     git_watcher: Option<DirWatcher>,
-    git_root: Option<PathBuf>,
+    git_roots: Vec<PathBuf>,
     searches: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
     /// Dropped with the worker, which stops every sampler and its wake command.
     poller: Poller,
@@ -85,7 +85,7 @@ pub fn serve_stdio<R: Read, W: Write + Send + 'static>(reader: R, writer: W) {
         dir_watcher,
         file_watcher,
         git_watcher,
-        git_root: None,
+        git_roots: Vec::new(),
         searches: Arc::new(Mutex::new(HashMap::new())),
     };
 
@@ -150,13 +150,13 @@ fn handle(msg: RpcRequest, ctx: &mut WorkerCtx) {
                 w.set(&capy_core::fs::parent_dirs(&paths));
             }
         }
-        RpcRequest::GitWatch { root } => {
-            let next = root.map(PathBuf::from);
-            if ctx.git_root != next {
+        RpcRequest::GitWatch { roots } => {
+            let next: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
+            if ctx.git_roots != next {
                 if let Some(w) = &ctx.git_watcher {
-                    w.set(&next.as_deref().map(git::watch_dirs).unwrap_or_default());
+                    w.set(&git::watch_dirs_many(&next));
                 }
-                ctx.git_root = next;
+                ctx.git_roots = next;
             }
         }
         RpcRequest::SearchStart { id, root, query, options } => {
@@ -292,6 +292,11 @@ mod tests {
         assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
         std::fs::write(dir.join("a.txt"), "hi\n").unwrap();
 
+        let parent = tmp("git-discover");
+        let sub = parent.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(&sub).status().unwrap().success());
+
         let res = run_session(&[
             RpcRequest::Hello { version: WORKSPACE_RPC_VERSION },
             call(1, Call::GitStatus { dir: s(&dir) }),
@@ -299,12 +304,17 @@ mod tests {
             call(3, Call::Exec { argv: vec!["echo".into(), "ok".into()], cwd: Some(s(&dir)) }),
             call(4, Call::GitFiles { root: s(&dir), paths: vec!["a.txt".into()], action: git::FileAction::Stage }),
             call(5, Call::GitLog { root: s(&dir), branch: "nope-branch".into(), query: String::new(), skip: 0 }),
+            call(6, Call::GitDiscover { dir: s(&parent), max_depth: 3 }),
+            call(7, Call::GitWorktrees { root: s(&dir) }),
         ]);
         assert!(matches!(reply(&res, 1), Reply::GitStatus(Some(st)) if st.entries.len() == 1));
         assert!(matches!(reply(&res, 2), Reply::SysSnapshot(snap) if snap.cores >= 1));
         assert!(matches!(reply(&res, 3), Reply::Exec(r) if r.code == Some(0) && r.stdout.trim() == "ok"));
         assert!(matches!(reply(&res, 4), Reply::GitFiles(())));
         assert!(res.iter().any(|r| matches!(r, RpcResponse::Error { req: Some(5), .. })), "errors keep their request id");
+        assert!(matches!(reply(&res, 6), Reply::GitDiscover(repos) if repos == &vec![s(&sub)]));
+        assert!(matches!(reply(&res, 7), Reply::GitWorktrees(wts) if wts.len() == 1 && wts[0].main));
+        let _ = std::fs::remove_dir_all(&parent);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

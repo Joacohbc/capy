@@ -5,10 +5,22 @@
   import { sections, splitPath } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
-  let { status, remoteHost = null, model, iconsReady = false, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
+  let { status, remoteHost = null, model, iconsReady = false, scanDepth = 3, scanning = false, onScanRepos = () => {}, onOpenDiff, onOpenFile, onRefresh, onNotice, onConfirm } = $props();
 
   let busy = $state("");
   let menuOpen = $state(false);
+  let scanOpen = $state(false);
+  let depth = $state(3);
+
+  $effect(() => {
+    depth = scanDepth;
+  });
+
+  function runScan() {
+    const n = Math.max(1, Math.min(8, Math.round(Number(depth) || scanDepth || 3)));
+    depth = n;
+    onScanRepos(n);
+  }
 
   const groups = $derived(status ? sections(status.entries) : { merge: [], staged: [], changes: [] });
   const root = $derived(status?.root ?? "");
@@ -124,14 +136,34 @@
 <div class="git">
   {#if !status}
     <p class="empty">{t("La carpeta del espacio no es un repositorio git.")}</p>
+    <div class="scan-box">
+      <label class="scan-depth">
+        <span>{t("Profundidad")}</span>
+        <input type="number" min="1" max="8" step="1" bind:value={depth} disabled={scanning} />
+      </label>
+      <button class="scan-btn" disabled={scanning} onclick={runScan}>
+        <Icon name="search" size={14} />
+        {scanning ? t("Buscando…") : t("Buscar repositorios")}
+      </button>
+    </div>
   {:else}
     <div class="branch">
       <span class="name" title={status.upstream ?? t("sin upstream")}><Icon name="branch" size={13} /> {status.branch ?? t("HEAD separado")}</span>
       <button title="Pull" disabled={!!busy} onclick={() => act("pull", () => invoke("git_pull", { root, host: remoteHost }))}><Icon name="pull" size={14} />{status.behind || ""}</button>
       <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root, host: remoteHost }))}><Icon name="push" size={14} />{status.ahead || ""}</button>
+      <button title={t("Buscar repositorios en subcarpetas")} class:on={scanOpen} onclick={() => (scanOpen = !scanOpen)}><Icon name="search" size={14} /></button>
       <button title={t("Actualizar")} onclick={onRefresh}><Icon name="refresh" size={14} /></button>
       <button title={t("Abrir en VS Code")} onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
     </div>
+    {#if scanOpen}
+      <div class="scan-bar">
+        <label class="scan-depth">
+          <span>{t("Profundidad")}</span>
+          <input type="number" min="1" max="8" step="1" bind:value={depth} disabled={scanning} />
+        </label>
+        <button class="scan-go" disabled={scanning} onclick={runScan}>{scanning ? t("Buscando…") : t("Buscar")}</button>
+      </div>
+    {/if}
     <div class="commit">
       <textarea bind:value={model.message} onkeydown={onMessageKey} placeholder={t("Mensaje (Ctrl+Enter para commit)")} rows="3" spellcheck="false"></textarea>
       <div class="split">
@@ -172,6 +204,16 @@
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button:disabled { opacity: 0.5; cursor: default; }
   .branch button { display: flex; align-items: center; gap: 2px; padding: 2px 5px; font-size: 11px; }
+  .branch button.on { background: var(--bg-selected); color: var(--fg); }
+  .scan-box { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 12px; }
+  .scan-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px 6px; }
+  .scan-depth { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-muted); }
+  .scan-depth input { width: 46px; height: 24px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 0 6px; font: inherit; font-variant-numeric: tabular-nums; outline: none; }
+  .scan-depth input:focus { border-color: var(--accent); }
+  .scan-btn { display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg); font-size: 12px; }
+  .scan-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-focus); }
+  .scan-go { height: 24px; padding: 0 8px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg); font-size: 11px; }
+  .scan-go:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-focus); }
   .commit { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
   textarea { resize: vertical; min-height: 40px; background: var(--bg-input, var(--bg)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 4px 6px; font: inherit; outline: none; }
   textarea:focus { border-color: var(--accent); }
