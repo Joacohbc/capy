@@ -5,6 +5,7 @@ app/src-tauri/gen/
 devcontainer.config.json
 .dc_*/
 bench/results/
+.docs/wayfinder/
 TODO.capynote
 
 # Generated from material-icon-theme by app/scripts/icons.mjs; capy's own icons are tracked.

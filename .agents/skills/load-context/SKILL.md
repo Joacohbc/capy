@@ -37,3 +37,11 @@ When reviewing or finishing, every changed area above maps to its "Read" column:
 - New term → `.docs/context.md`.
 - New dependency, font, icon set or copied code → `.docs/third-party.md`.
 - New user-visible behavior or shortcut → `.docs/manual.md` (and `README.md` / `README.es.md` if headline).
+
+## Output
+
+Report in 4–6 lines:
+- the areas and `.docs/` sections read;
+- the domain/architectural invariants and `Dn` decisions that constrain this task;
+- the action skill(s) that apply;
+- any contradiction between `.docs/` and code (the code wins; flag the doc for `doc-editor`).

@@ -77,7 +77,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 - Render raw HTML from user files beyond the Markdown viewer's `sanitizeHtml` allowlist, or let plugin URLs escape their folder.
 - Hardcode colors or user-facing strings.
 - Commit personal data, author machine paths, or references to private repositories: the repo is public.
-- Commit generated files: `app/public/icons/*` (except `antigravity.svg`, `capynote.svg`), `app/dist`, `bench/results/`, `devcontainer.config.json`, `.dc_*/`, `TODO.capynote`.
+- Commit generated or ephemeral files: `app/public/icons/*` (except `antigravity.svg`, `capynote.svg`), `app/dist`, `bench/results/`, `devcontainer.config.json`, `.dc_*/`, `.docs/wayfinder/`, `TODO.capynote`.
 
 ## Languages
 
@@ -91,7 +91,11 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 | Skill | Use when |
 | --- | --- |
 | `load-context` | Starting any task: maps the area you touch to the docs, decisions and skill to read |
-| `task` | `start` / `plan` / `finish` workflow for any change |
+| `task` | `plan` / `approve` / `review` / `finish` workflow for any feature, fix or refactor |
+| `fix` | Small, localized surgical fix (<= 3 files, no contract/security changes); escalates to `/task plan` if larger |
+| `explain` | Read-only high-level explanation of a flow, module or diff with Mermaid diagrams |
+| `validate-idea` | Critically validate a raw product or technical idea against `.docs/` before coding |
+| `big-plan` | Multi-step initiative as a DAG of vertical slices (Stacked PRs + parallel `git worktree`s) |
 | `run-local` | Building, testing, benchmarking or relaunching capy |
 | `add-tauri-command` | Exposing a new backend capability to the UI |
 | `change-daemon-protocol` | Touching `capy-proto`, `capyd` sessions or agent detection |
@@ -114,4 +118,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 
 ## Workflow
 
-`/task start` → `/task plan` → implement → `/task finish`.
+- Standard task: `/task plan` → `/task approve` → `/task review` → `/task finish`
+- Small surgical fix: `/fix`
+- Multi-step / parallel initiative: `/big-plan`
+- Discovery & comprehension: `/validate-idea`, `/explain`
