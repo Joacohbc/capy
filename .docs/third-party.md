@@ -28,27 +28,21 @@ Inventario de recursos, código y formatos que vienen de afuera: de dónde salen
 
 Las fuentes se declaran con `@font-face` en `app/src/theme.css` (primero `local()`, después el woff2) y se listan en `BUNDLED_FONTS` (`app/src/lib/settings.js`). Para agregar una: woff2 + licencia en `assets/fonts/`, `@font-face`, `BUNDLED_FONTS` y esta tabla.
 
-El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/app-icons/`) son propios.
+El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing.svg`, `assets/app-icons/`) son propios.
 
 ## 3. Código adaptado de otros proyectos
 
 | Archivo de capy | Origen | Qué se tomó | Regla |
 | --- | --- | --- | --- |
-| `app/src/notes/doc.js` | Mod `rich-notes` de Herdr (del mismo autor) | Modelo del documento, markdown y dimensiones de imágenes. Agregados de capy: chips de video y audio (v4) | Mantener la salida de `note.md` idéntica byte a byte a la de Herdr para notas v3 (test en `notes.test.js`) |
-| `app/src/notes/editing.js` | Mismo mod | Pares automáticos y markdown en línea | — |
-| Stack de deshacer de notas (`NotePanel.svelte`) | `transactions.js` del mismo mod | Límites: 200 entradas, 4 MB, agrupación de 500 ms | — |
-| Plugins `system-monitor`, `ports-monitor`, `docker-monitor`, `ai-usage` | Mods de Herdr del mismo autor, reescritos sobre la API `capy` | Funcionalidad y reglas de recursos (cachés con tope, sin timers ocultos) | Ver [plugins.md](plugins.md) |
-| `bench/` | Prototipo previo de capy (Tauri + Svelte + terminal en Rust) | Bench en Xvfb y medición de PSS | — |
 | `LANGUAGE_BY_EXTENSION` en `app/scripts/icons.mjs` | Asociaciones de lenguajes de VS Code | Mapa extensión → id de lenguaje | Ver §1 |
 
 ## 4. Formatos y ecosistemas compatibles
 
 | Formato | De dónde | Cómo lo usa capy |
 | --- | --- | --- |
-| `.hnote` (zip v3) | Herdr | Se abre igual que un `.capynote`; los checkpoints `refs/herdr/tip` se importan como `refs/capy/tip` ([notes.md §1](notes.md#compatibilidad-con-herdr)) |
 | Temas de color de VS Code (JSON) | Extensiones instaladas del usuario en `~/.vscode/extensions`, VSCodium, Cursor, Windsurf, más `~/.config/capy/themes/` | Se leen en tiempo de ejecución (`capy-core::theme`); **no se incluye ningún tema en el repo** |
 | Colores SCM de VS Code | VS Code | Colores de las secciones de git |
-| Atajos y comportamiento de VS Code | VS Code | `Ctrl+P`, hot exit, «Abrir en VS Code» (`code`) |
+| Atajos y comportamiento de VS Code | VS Code | `Ctrl+P`, ``Ctrl+` ``, hot exit, «Abrir en VS Code» (`code`) |
 
 ## 5. Dependencias principales
 
