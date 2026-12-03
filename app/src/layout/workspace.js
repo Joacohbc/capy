@@ -6,6 +6,28 @@ export const WORKSPACE_VERSION = 1;
 export const MAX_CLOSED_TABS = 10;
 export const MAX_MRU = 20;
 export const MAX_TAB_TITLE = 80;
+export const MAX_SPACE_GIT_REPOS = 64;
+
+function cleanRepoPath(path) {
+  if (typeof path !== "string") return null;
+  const trimmed = path.trim();
+  if (!trimmed) return null;
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
+}
+
+function cleanGitRepos(repos) {
+  if (!Array.isArray(repos)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const r of repos) {
+    const clean = cleanRepoPath(r);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_SPACE_GIT_REPOS) break;
+  }
+  return out;
+}
 
 function cleanTabTitle(title) {
   if (typeof title !== "string") return null;
@@ -303,6 +325,46 @@ export function movePanel(ws, panelId, target) {
   return selectTab(next, tab.id);
 }
 
+export function addSpaceGitRepos(ws, spaceId, repos) {
+  const space = ws.spaces.find((s) => s.id === spaceId);
+  if (!space) return ws;
+  const next = cleanGitRepos([...(space.gitRepos ?? []), ...(Array.isArray(repos) ? repos : [])]);
+  const prev = space.gitRepos ?? [];
+  if (next.length === prev.length && next.every((r, i) => r === prev[i])) return ws;
+  return mapSpace(ws, spaceId, (s) => ({
+    ...s,
+    gitRepos: next,
+    ...(s.activeGitRepo ? {} : next.length ? { activeGitRepo: next[0] } : {}),
+  }));
+}
+
+export function removeSpaceGitRepo(ws, spaceId, repoPath) {
+  const space = ws.spaces.find((s) => s.id === spaceId);
+  const clean = cleanRepoPath(repoPath);
+  if (!space || !clean || !(space.gitRepos ?? []).includes(clean)) return ws;
+  const next = (space.gitRepos ?? []).filter((r) => r !== clean);
+  return mapSpace(ws, spaceId, (s) => {
+    const { gitRepos: _g, activeGitRepo: _a, ...rest } = s;
+    const active = s.activeGitRepo === clean ? (next[0] ?? null) : (s.activeGitRepo ?? null);
+    return {
+      ...rest,
+      ...(next.length ? { gitRepos: next } : {}),
+      ...(active ? { activeGitRepo: active } : {}),
+    };
+  });
+}
+
+export function setSpaceActiveGitRepo(ws, spaceId, repoPath) {
+  const space = ws.spaces.find((s) => s.id === spaceId);
+  if (!space) return ws;
+  const next = cleanRepoPath(repoPath);
+  if ((space.activeGitRepo ?? null) === next) return ws;
+  return mapSpace(ws, spaceId, (s) => {
+    const { activeGitRepo: _a, ...rest } = s;
+    return next ? { ...rest, activeGitRepo: next } : rest;
+  });
+}
+
 export function serialize(ws) {
   return JSON.stringify(ws);
 }
@@ -331,7 +393,22 @@ export function deserialize(json, home) {
       const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
       const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
       const host = cleanSshHost(s.host);
-      return { id: String(s.id ?? newId("w")), name: String(s.name ?? "space"), cwd: s.cwd ?? home, ...(host ? { host } : {}), ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}), ...(s.archived === true ? { archived: true } : {}), tabs, activeTab, mru, explorer };
+      const gitRepos = cleanGitRepos(s.gitRepos);
+      const activeGitRepo = cleanRepoPath(s.activeGitRepo);
+      return {
+        id: String(s.id ?? newId("w")),
+        name: String(s.name ?? "space"),
+        cwd: s.cwd ?? home,
+        ...(host ? { host } : {}),
+        ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}),
+        ...(s.archived === true ? { archived: true } : {}),
+        ...(gitRepos.length ? { gitRepos } : {}),
+        ...(activeGitRepo ? { activeGitRepo } : {}),
+        tabs,
+        activeTab,
+        mru,
+        explorer,
+      };
     })
     .filter(Boolean);
   if (!spaces.length) return emptyWorkspace(home);

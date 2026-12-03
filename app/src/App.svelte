@@ -41,7 +41,7 @@
   import { relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { changeCount, fileDecorations } from "@/git/model.js";
+  import { fileDecorations, pickActiveRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
@@ -82,7 +82,9 @@
   let ui = $state({ mode: "normal", nav: { open: true, width: 240, sections: {} }, left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
   // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
   const explorerVisible = $derived(ui.mode === "editor" || ui.left.open);
-  let gitStatus = $state.raw(null);
+  let gitStatuses = $state.raw([]);
+  let gitScanning = $state(false);
+  let gitSeq = 0;
   let gitTick = $state(0);
   let gitModel = $state({ tab: "changes", message: "", collapsed: {}, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
   let gitTimer = null;
@@ -239,10 +241,65 @@
       const dir = sp?.cwd;
       if (!dir) return;
       const host = sp.host ?? null;
-      gitStatus = await invoke("git_status", { dir, host }).catch(() => null);
-      invoke("git_watch", { root: gitStatus?.root ?? null, host });
+      const seq = ++gitSeq;
+      const targets = [dir, ...(sp.gitRepos ?? [])];
+      const results = await Promise.all(targets.map((d) => invoke("git_status", { dir: d, host }).catch(() => null)));
+      if (seq !== gitSeq) return;
+      const seen = new Set();
+      const next = [];
+      for (const st of results) {
+        if (!st?.root || seen.has(st.root)) continue;
+        seen.add(st.root);
+        next.push(st);
+      }
+      gitStatuses = next;
+      invoke("git_watch", { roots: next.map((s) => s.root), host });
       gitTick++;
     }, delay);
+  }
+
+  async function scanGitRepos(depth) {
+    const sp = latestWs && W.activeSpace(latestWs);
+    if (!sp?.cwd || gitScanning) return;
+    gitScanning = true;
+    try {
+      const found = await invoke("git_discover", { dir: sp.cwd, maxDepth: depth, host: sp.host ?? null });
+      const existing = new Set([...(sp.gitRepos ?? []), ...gitStatuses.map((s) => s.root)]);
+      const fresh = found.filter((r) => !existing.has(r));
+      if (!fresh.length) {
+        notice = t("No se encontraron repositorios nuevos.");
+        return;
+      }
+      setWs(W.addSpaceGitRepos(latestWs, sp.id, fresh));
+      notice = tn(fresh.length, "Se agregó 1 repositorio.", "Se agregaron {n} repositorios.");
+      refreshGit(0);
+    } catch (e) {
+      notice = String(e);
+    } finally {
+      gitScanning = false;
+    }
+  }
+
+  function addGitRepo(root) {
+    const sp = latestWs && W.activeSpace(latestWs);
+    if (!sp || !root) return;
+    let next = W.addSpaceGitRepos(latestWs, sp.id, [root]);
+    next = W.setSpaceActiveGitRepo(next, sp.id, root);
+    setWs(next);
+    refreshGit(0);
+  }
+
+  function removeGitRepo(root) {
+    const sp = latestWs && W.activeSpace(latestWs);
+    if (!sp || !root) return;
+    setWs(W.removeSpaceGitRepo(latestWs, sp.id, root));
+    refreshGit(0);
+  }
+
+  function selectGitRepo(root) {
+    const sp = latestWs && W.activeSpace(latestWs);
+    if (!sp || !root) return;
+    setWs(W.setSpaceActiveGitRepo(latestWs, sp.id, root));
   }
 
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
@@ -610,7 +667,8 @@
     commands.run(id);
   }
 
-  const gitColors = $derived(fileDecorations(gitStatus));
+  const gitStatus = $derived(pickActiveRepo(gitStatuses, space?.activeGitRepo ?? null));
+  const gitColors = $derived(fileDecorations(gitStatuses));
   let loadedPlugins = $state.raw([]);
   /** Pet kinds from plugins (kind → spec) and the user's pets (.docs/domain-model.md §6). */
   let petKinds = $state.raw(new Map());
@@ -1436,7 +1494,7 @@
       onNewTab={() => commands.run("tab.new")}
       onRenameTab={(id, title) => setWs(W.renameTab(latestWs, id, title))}
       onRenameDone={() => focusTick++}
-      gitCount={changeCount(gitStatus)}
+      gitCount={totalChangeCount(gitStatuses)}
       gitBranch={gitStatus?.branch ?? null}
       gitOpen={ui.right.open}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
@@ -1552,7 +1610,7 @@
                 {themeTick}
                 {tokenColors}
                 {settings}
-                {gitStatus}
+                gitStatus={statusForFile(gitStatuses, p.state.path)}
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
                 onViewState={(v) => patchPanelState(p.id, { view: v, goto: null })}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
@@ -1735,10 +1793,19 @@
         {/snippet}
         <GitPanel
           status={gitStatus}
+          statuses={gitStatuses}
+          addedRepos={space.gitRepos ?? []}
+          spaceCwd={space.cwd}
+          scanDepth={settings["git.scanDepth"]}
+          scanning={gitScanning}
           remoteHost={space.host ?? null}
           model={gitModel}
           {gitTick}
           {iconsReady}
+          onSelectRepo={selectGitRepo}
+          onAddRepo={addGitRepo}
+          onRemoveRepo={removeGitRepo}
+          onScanRepos={scanGitRepos}
           onOpenDiff={(item) => openDiff({ root: gitStatus.root, path: item.path, orig: item.entry.orig, staged: item.staged })}
           onOpenCommitFile={(commit, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, commit: commit.hash, short: commit.short })}
           onOpenFile={(path) => openFile(path)}

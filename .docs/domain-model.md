@@ -8,7 +8,7 @@ Modelo puro en `app/src/layout/model.js` (árbol) y `app/src/layout/workspace.js
 
 ```
 Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
-  └ Space { id, name, cwd, tabs[], activeTab, mru[≤20], explorer[] }
+  └ Space { id, name, cwd, tabs[], activeTab, mru[≤20], explorer[], gitRepos[≤64], activeGitRepo }
       └ Tab { id, title, tree, focus, zoom, floating… }
           └ Node = split { id, dir: row | column, ratio ∈ [0.1, 0.9], a, b }
                  | panel { id, kind, state }
@@ -83,6 +83,7 @@ stateDiagram-v2
 Lógica en `crates/capy-core/src/git.rs`, siempre con el CLI de `git` (D11) y `--porcelain=v2 -z`.
 
 - Secciones `Merge`, `Staged` y `Changes` (`app/src/git/model.js`).
+- **Múltiples repositorios y worktrees por espacio:** desde Cambios se pueden buscar repositorios en subcarpetas (`git_discover`, BFS hasta `git.scanDepth`, 3 por defecto, rango 1–8, tope 64 repos y 5000 directorios, omitiendo `.git`, `node_modules`, `target`, `.venv`, `__pycache__`) y agregarlos al espacio (`space.gitRepos`). El selector del panel Git cambia el repositorio activo (`space.activeGitRepo`), permite quitar repositorios agregados y lista los worktrees vinculados del repositorio activo (`git_worktrees` sobre `git worktree list --porcelain`) para agregarlos con un clic. El explorador y las marcas del editor cubren todos los repositorios del espacio (`fileDecorations`, `statusForFile`), y `git_watch` vigila los metadatos `.git` (siguiendo el archivo `.git` de los worktrees) de todos ellos dentro de `MAX_WATCHED_DIRS`.
 - Stage, unstage y revertir por bloque se aplican con `git apply --cached --unidiff-zero`.
 - **Acciones destructivas con confirmación en rojo** (cancelable con `Esc`): descartar, borrar sin versionar (va a la papelera), revertir un bloque, borrar un stash, limpiar stashes y amend de un HEAD ya publicado (`git_head_pushed`).
 - Historial de a 300 commits (`LOG_PAGE`), máximo 3000.

@@ -31,6 +31,48 @@ export function sections(entries) {
 
 export const changeCount = (status) => status?.entries.length ?? 0;
 
+export const totalChangeCount = (statuses) => (Array.isArray(statuses) ? statuses.reduce((sum, s) => sum + changeCount(s), 0) : changeCount(statuses));
+
+const trimSlash = (p) => (typeof p === "string" && p.length > 1 ? p.replace(/\/+$/, "") : (p ?? ""));
+
+/** Short display label for a repo root relative to the space folder. */
+export function repoLabel(root, spaceCwd = "") {
+  const r = trimSlash(root);
+  const cwd = trimSlash(spaceCwd);
+  if (!r) return "";
+  if (cwd && r.startsWith(`${cwd}/`)) return r.slice(cwd.length + 1);
+  const i = r.lastIndexOf("/");
+  return i >= 0 ? r.slice(i + 1) : r;
+}
+
+/** Selects the active repository status: preferred root if present, otherwise the first one. */
+export function pickActiveRepo(statuses, preferredRoot = null) {
+  if (!Array.isArray(statuses) || !statuses.length) return null;
+  if (preferredRoot) {
+    const clean = trimSlash(preferredRoot);
+    const hit = statuses.find((s) => trimSlash(s.root) === clean);
+    if (hit) return hit;
+  }
+  return statuses[0];
+}
+
+/** Returns the most specific (deepest) repository status that owns `filePath`, or null. */
+export function statusForFile(statuses, filePath) {
+  if (!Array.isArray(statuses) || !statuses.length || !filePath) return null;
+  let best = null;
+  let bestLen = -1;
+  for (const s of statuses) {
+    const root = trimSlash(s?.root);
+    if (!root) continue;
+    const prefix = root === "/" ? "/" : `${root}/`;
+    if (filePath.startsWith(prefix) && root.length > bestLen) {
+      best = s;
+      bestLen = root.length;
+    }
+  }
+  return best;
+}
+
 export function splitPath(path) {
   const i = path.lastIndexOf("/");
   return i < 0 ? { name: path, dir: "" } : { name: path.slice(i + 1), dir: path.slice(0, i) };
@@ -68,24 +110,30 @@ const RANK = { "!": 5, M: 4, T: 4, R: 3, C: 3, A: 2, U: 2, D: 1 };
 /**
  * Explorer colors from git status: absolute path → CSS color, for changed files and every
  * folder above them (a folder takes the most significant change inside it).
+ * Accepts either a single Status or an array of Status objects.
  */
-export function fileDecorations(status) {
+export function fileDecorations(statusOrStatuses) {
   const out = new Map();
-  if (!status?.root) return out;
+  const list = Array.isArray(statusOrStatuses) ? statusOrStatuses : statusOrStatuses ? [statusOrStatuses] : [];
+  if (!list.length) return out;
   const rank = new Map();
-  const root = status.root.replace(/\/$/, "");
   const mark = (path, letter) => {
     if ((rank.get(path) ?? 0) >= RANK[letter]) return;
     rank.set(path, RANK[letter]);
     out.set(path, COLORS[letter]);
   };
-  for (const e of status.entries) {
-    const letter = e.conflict ? "!" : e.untracked ? "U" : e.y !== "." ? e.y : e.x;
-    if (!RANK[letter]) continue;
-    const rel = e.path.replace(/\/$/, "");
-    mark(`${root}/${rel}`, letter);
-    const parts = rel.split("/");
-    for (let i = parts.length - 1; i > 0; i--) mark(`${root}/${parts.slice(0, i).join("/")}`, letter === "D" ? "M" : letter);
+  for (const status of list) {
+    if (!status?.root) continue;
+    const root = trimSlash(status.root);
+    for (const e of status.entries) {
+      const letter = e.conflict ? "!" : e.untracked ? "U" : e.y !== "." ? e.y : e.x;
+      if (!RANK[letter]) continue;
+      const rel = e.path.replace(/\/$/, "");
+      mark(`${root}/${rel}`, letter);
+      const parts = rel.split("/");
+      for (let i = parts.length - 1; i > 0; i--) mark(`${root}/${parts.slice(0, i).join("/")}`, letter === "D" ? "M" : letter);
+      mark(root, letter === "D" ? "M" : letter);
+    }
   }
   return out;
 }

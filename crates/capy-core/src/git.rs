@@ -1,6 +1,7 @@
 //! Git through the user's `git` CLI, so config, hooks and credentials behave exactly as in a shell.
 //! Paths always go after `--` as separate arguments; nothing is interpolated into a shell.
 
+use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -52,20 +53,159 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
 }
 
 pub const MAX_WATCHED_DIRS: usize = 1024;
+pub const DEFAULT_SCAN_DEPTH: u32 = 3;
+pub const MAX_SCAN_DEPTH: u32 = 8;
+pub const MAX_DISCOVERED_REPOS: usize = 64;
+const MAX_SCAN_DIRS: usize = 5000;
+const SKIP_SCAN_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", "target", ".venv", "venv", "__pycache__"];
+
+/// Resolves the actual git metadata directory for `root` (follows `.git` files used by worktrees and submodules).
+fn resolve_git_dir(root: &Path) -> PathBuf {
+    let dot_git = root.join(".git");
+    if dot_git.is_file() {
+        if let Ok(content) = std::fs::read_to_string(&dot_git) {
+            if let Some(raw) = content.lines().next().and_then(|l| l.strip_prefix("gitdir:")) {
+                let target = PathBuf::from(raw.trim());
+                return if target.is_absolute() { target } else { root.join(target) };
+            }
+        }
+    }
+    dot_git
+}
 
 /// Directories to watch for status changes: `.git` plus every non-ignored folder, capped.
 pub fn watch_dirs(root: &Path) -> Vec<PathBuf> {
-    let mut dirs = vec![root.join(".git")];
-    let walker = ignore::WalkBuilder::new(root).hidden(false).filter_entry(|e| e.file_name() != ".git").build();
-    for entry in walker.flatten() {
+    watch_dirs_many(&[root.to_path_buf()])
+}
+
+/// Directories to watch across multiple repositories, prioritizing each repo's git metadata dir within `MAX_WATCHED_DIRS`.
+pub fn watch_dirs_many(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut seen = HashSet::new();
+    for root in roots {
         if dirs.len() >= MAX_WATCHED_DIRS {
             break;
         }
-        if entry.file_type().is_some_and(|t| t.is_dir()) {
-            dirs.push(entry.into_path());
+        let git_dir = resolve_git_dir(root);
+        if seen.insert(git_dir.clone()) {
+            dirs.push(git_dir);
+        }
+    }
+    for root in roots {
+        if dirs.len() >= MAX_WATCHED_DIRS {
+            break;
+        }
+        let walker = ignore::WalkBuilder::new(root).hidden(false).filter_entry(|e| e.file_name() != ".git").build();
+        for entry in walker.flatten() {
+            if dirs.len() >= MAX_WATCHED_DIRS {
+                break;
+            }
+            if entry.file_type().is_some_and(|t| t.is_dir()) {
+                let path = entry.into_path();
+                if seen.insert(path.clone()) {
+                    dirs.push(path);
+                }
+            }
         }
     }
     dirs
+}
+
+/// Scans subdirectories of `dir` up to `max_depth` levels deep for folders containing `.git` (dir or file).
+pub fn discover_repos(dir: &Path, max_depth: u32) -> Result<Vec<String>, String> {
+    if !dir.is_dir() {
+        return Err("la carpeta no existe".into());
+    }
+    let limit = max_depth.clamp(1, MAX_SCAN_DEPTH);
+    let mut queue = VecDeque::from([(dir.to_path_buf(), 0u32)]);
+    let mut visited = 0usize;
+    let mut found = Vec::new();
+
+    while let Some((current, depth)) = queue.pop_front() {
+        if depth > 0 && current.join(".git").exists() {
+            found.push(current.to_string_lossy().into_owned());
+            if found.len() >= MAX_DISCOVERED_REPOS {
+                break;
+            }
+        }
+        if depth >= limit {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&current) else { continue };
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|n| SKIP_SCAN_DIRS.contains(&n)) {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                children.push(entry.path());
+            }
+        }
+        children.sort();
+        for child in children {
+            if visited >= MAX_SCAN_DIRS {
+                break;
+            }
+            visited += 1;
+            queue.push_back((child, depth + 1));
+        }
+    }
+
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: String,
+    pub branch: Option<String>,
+    pub bare: bool,
+    pub detached: bool,
+    pub main: bool,
+}
+
+/// Parses `git worktree list --porcelain`.
+pub fn parse_worktrees(raw: &str) -> Vec<Worktree> {
+    let mut out = Vec::new();
+    let mut current: Option<Worktree> = None;
+    for line in raw.lines() {
+        if line.is_empty() {
+            if let Some(wt) = current.take() {
+                out.push(wt);
+            }
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("worktree ") {
+            if let Some(wt) = current.take() {
+                out.push(wt);
+            }
+            current = Some(Worktree { path: path.to_string(), branch: None, bare: false, detached: false, main: out.is_empty() });
+        } else if let Some(wt) = current.as_mut() {
+            if let Some(b) = line.strip_prefix("branch ") {
+                wt.branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
+            } else if line == "bare" {
+                wt.bare = true;
+            } else if line == "detached" {
+                wt.detached = true;
+            }
+        }
+    }
+    if let Some(wt) = current {
+        out.push(wt);
+    }
+    out
+}
+
+/// Lists all worktrees linked to the repository at `root`.
+pub fn worktrees(root: &Path) -> Result<Vec<Worktree>, String> {
+    let out = run({
+        let mut c = git(root);
+        c.args(["worktree", "list", "--porcelain"]);
+        c
+    })?;
+    Ok(parse_worktrees(&text(out)))
 }
 
 /// Ignores git's own churn (objects, lock files) so a status refresh does not retrigger itself.
@@ -812,5 +952,74 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
     fn untracked_files_go_to_the_trash_only_inside_the_repo() {
         let repo = Repo::new("trash");
         assert!(delete_untracked(&repo.0, &["../escape".into()]).is_err());
+    }
+
+    #[test]
+    fn discover_repos_respects_depth_skips_heavy_dirs_and_finds_git_files() {
+        let base = std::env::temp_dir().join(format!("capy-discover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("a/.git")).unwrap();
+        std::fs::create_dir_all(base.join("lvl1/b/.git")).unwrap();
+        std::fs::create_dir_all(base.join("lvl1/lvl2/c")).unwrap();
+        std::fs::write(base.join("lvl1/lvl2/c/.git"), "gitdir: /tmp/fake\n").unwrap();
+        std::fs::create_dir_all(base.join("lvl1/lvl2/lvl3/too_deep/.git")).unwrap();
+        std::fs::create_dir_all(base.join("node_modules/ignored_pkg/.git")).unwrap();
+        std::fs::create_dir_all(base.join("target/ignored_build/.git")).unwrap();
+
+        let depth1 = discover_repos(&base, 1).unwrap();
+        assert_eq!(depth1, vec![base.join("a").to_string_lossy().into_owned()]);
+
+        let depth3 = discover_repos(&base, DEFAULT_SCAN_DEPTH).unwrap();
+        assert_eq!(
+            depth3,
+            vec![
+                base.join("a").to_string_lossy().into_owned(),
+                base.join("lvl1/b").to_string_lossy().into_owned(),
+                base.join("lvl1/lvl2/c").to_string_lossy().into_owned(),
+            ]
+        );
+
+        let depth4 = discover_repos(&base, 4).unwrap();
+        assert_eq!(depth4.len(), 4);
+        assert!(discover_repos(&base.join("missing"), 3).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_and_lists_git_worktrees_and_resolves_git_dir() {
+        let parsed = parse_worktrees(
+            "worktree /repo/main\nHEAD abc\nbranch refs/heads/main\n\n\
+             worktree /repo/feat\nHEAD def\nbranch refs/heads/feat/ui\n\n\
+             worktree /repo/det\nHEAD 123\ndetached\n",
+        );
+        assert_eq!(
+            parsed,
+            vec![
+                Worktree { path: "/repo/main".into(), branch: Some("main".into()), bare: false, detached: false, main: true },
+                Worktree { path: "/repo/feat".into(), branch: Some("feat/ui".into()), bare: false, detached: false, main: false },
+                Worktree { path: "/repo/det".into(), branch: None, bare: false, detached: true, main: false },
+            ]
+        );
+
+        let repo = Repo::new("worktrees");
+        repo.write("a.txt", "1\n");
+        commit(&repo.0, "init", CommitMode::Smart).unwrap();
+        let wt_dir = std::env::temp_dir().join(format!("capy-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&wt_dir);
+        repo.git(&["worktree", "add", "-b", "wt-branch", wt_dir.to_str().unwrap()]);
+
+        let list = worktrees(&repo.0).unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(list[0].main);
+        assert!(!list[1].main);
+        assert_eq!(list[1].branch.as_deref(), Some("wt-branch"));
+
+        let resolved = resolve_git_dir(&wt_dir);
+        assert!(resolved.is_dir(), "worktree .git file resolves to real gitdir");
+        let watched = watch_dirs_many(&[repo.0.clone(), wt_dir.clone()]);
+        assert!(watched.contains(&repo.0.join(".git")));
+        assert!(watched.contains(&resolved));
+
+        let _ = std::fs::remove_dir_all(&wt_dir);
     }
 }

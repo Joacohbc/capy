@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, fileDecorations, hunkAt, sections, splitPath } from "@/git/model.js";
+import { changeCount, fileDecorations, hunkAt, pickActiveRepo, repoLabel, sections, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -54,5 +54,30 @@ describe("history helpers", () => {
     expect(refChips(["HEAD -> main", "origin/main", "tag: v1", "dev"])).toEqual([
       { label: "main", kind: "head" }, { label: "origin/main", kind: "remote" }, { label: "v1", kind: "tag" }, { label: "dev", kind: "branch" },
     ]);
+  });
+
+  it("handles multi-repo helpers, nested statusForFile and combined decorations", () => {
+    const outer = { root: "/ws", branch: "main", entries: [e("top.js", ".", "M")] };
+    const inner = { root: "/ws/services/api", branch: "feat", entries: [e("src/a.js", "?", "?", { untracked: true }), e("src/b.js", ".", "M")] };
+    const wt = { root: "/other/capy-wt", branch: "wt", entries: [] };
+
+    expect(repoLabel("/ws/services/api", "/ws")).toBe("services/api");
+    expect(repoLabel("/ws", "/ws")).toBe("ws");
+    expect(repoLabel("/other/capy-wt", "/ws")).toBe("capy-wt");
+
+    expect(pickActiveRepo([outer, inner], "/ws/services/api")).toBe(inner);
+    expect(pickActiveRepo([outer, inner], "/missing")).toBe(outer);
+    expect(pickActiveRepo([], "/ws")).toBeNull();
+
+    expect(statusForFile([outer, inner], "/ws/services/api/src/a.js")).toBe(inner);
+    expect(statusForFile([outer, inner], "/ws/top.js")).toBe(outer);
+    expect(statusForFile([outer, inner], "/elsewhere/x.js")).toBeNull();
+
+    expect(totalChangeCount([outer, inner, wt])).toBe(3);
+
+    const d = fileDecorations([outer, inner]);
+    expect(d.get("/ws/top.js")).toContain("modified");
+    expect(d.get("/ws/services/api/src/a.js")).toContain("untracked");
+    expect(d.get("/ws/services/api")).toContain("modified");
   });
 });

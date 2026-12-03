@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
-  activeSpace, activeTab, addSpace, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, splitFocused, stepSpace, terminalPanel, unsavedPanels,
+  activeSpace, activeTab, addSpace, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
+  gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, splitFocused, stepSpace, terminalPanel, unsavedPanels,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -322,5 +322,35 @@ describe("unsaved panels", () => {
     const ws = splitFocused(splitFocused(base(), a, "row"), b, "row");
     expect(unsavedPanels(ws, { [a.id]: false, gone: true })).toEqual([]);
     expect(unsavedPanels(ws, { [a.id]: false, [b.id]: true }).map((u) => u.panel.id)).toEqual([b.id]);
+  });
+});
+
+describe("space git repos", () => {
+  it("adds, deduplicates, selects, removes and sanitizes space git repos", () => {
+    let ws = base();
+    const id = ws.activeSpace;
+    ws = addSpaceGitRepos(ws, id, ["/ws/a/", "/ws/b", "/ws/a", ""]);
+    expect(activeSpace(ws).gitRepos).toEqual(["/ws/a", "/ws/b"]);
+    expect(activeSpace(ws).activeGitRepo).toBe("/ws/a");
+
+    ws = setSpaceActiveGitRepo(ws, id, "/ws/b/");
+    expect(activeSpace(ws).activeGitRepo).toBe("/ws/b");
+
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(activeSpace(restored).gitRepos).toEqual(["/ws/a", "/ws/b"]);
+    expect(activeSpace(restored).activeGitRepo).toBe("/ws/b");
+
+    ws = removeSpaceGitRepo(ws, id, "/ws/b");
+    expect(activeSpace(ws).gitRepos).toEqual(["/ws/a"]);
+    expect(activeSpace(ws).activeGitRepo).toBe("/ws/a");
+
+    ws = removeSpaceGitRepo(ws, id, "/ws/a");
+    expect(activeSpace(ws).gitRepos).toBeUndefined();
+    expect(activeSpace(ws).activeGitRepo).toBeUndefined();
+
+    const many = Array.from({ length: MAX_SPACE_GIT_REPOS + 10 }, (_, i) => `/r/${i}`);
+    const fresh = base();
+    const capped = addSpaceGitRepos(fresh, fresh.activeSpace, many);
+    expect(activeSpace(capped).gitRepos).toHaveLength(MAX_SPACE_GIT_REPOS);
   });
 });

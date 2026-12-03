@@ -21,6 +21,11 @@ describe("settings", () => {
     expect(parseSettings('{"pets.size": 2}')["pets.size"]).toBe(2);
     expect(parseSettings('{"pets.size": 9}')["pets.size"]).toBe(1);
     expect(parseSettings('{"pets.size": "2"}')["pets.size"]).toBe(1);
+    expect(DEFAULT_SETTINGS["git.scanDepth"]).toBe(3);
+    expect(parseSettings('{"git.scanDepth": 5}')["git.scanDepth"]).toBe(5);
+    expect(parseSettings('{"git.scanDepth": 0}')["git.scanDepth"]).toBe(3);
+    expect(parseSettings('{"git.scanDepth": 20}')["git.scanDepth"]).toBe(3);
+    expect(parseSettings('{"git.scanDepth": "3"}')["git.scanDepth"]).toBe(3);
   });
 
   it("keeps pets off by default and accepts only booleans", () => {

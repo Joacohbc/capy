@@ -291,6 +291,7 @@ Acepta comentarios y se recarga al guardar:
   "explorer.showHidden": true,      // también con el ojo del explorador
   "explorer.compactFolders": true,  // une src/main/java/com en una fila, como VS Code
   "explorer.exclude": ["node_modules", "*.pyc", "target"],
+  "git.scanDepth": 3,               // niveles de subcarpetas al buscar repositorios desde Cambios (1–8)
   "pets.enabled": false,            // mascotas que pasean sobre los paneles
   "pets.size": 1                    // tamaño de las mascotas y los tiles, 0.5–3×
 }
@@ -329,6 +330,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 ## Git
 
 - `Ctrl+Shift+G` (o el botón `⎇ rama` arriba a la derecha, con la cantidad de cambios) abre el panel de git a la derecha. Usa tu `git` (config, hooks y credenciales incluidos) y se actualiza solo cuando cambian archivos del repo.
+- **Sub-repositorios y worktrees:** si la carpeta del espacio no es un repo git (o tiene repos más abajo), desde **Cambios** puedes buscar repositorios en subcarpetas (profundidad configurable, 3 por defecto, ajuste `"git.scanDepth"`) y agregarlos al espacio. El selector arriba del panel Git cambia entre los repositorios del espacio, permite quitar los agregados y muestra los **worktrees** vinculados del repo activo para agregarlos con un clic; el explorador y el margen del editor reflejan todos los repositorios agregados.
 - Secciones **Merge**, **Staged** y **Cambios** con los colores de VS Code. Por archivo: abrir, stage (`+`), unstage (`−`) y descartar (`↶`); los archivos sin versionar van a la papelera.
 - Clic en un archivo abre el diff (lado a lado o en línea). Con `↑`/`↓` navegas los bloques y puedes hacer stage, unstage o revertir un bloque.
 - Commit con botón dividido: **Commit** (si no hay nada en stage, incluye todo), solo staged, commit y push, y amend. `Ctrl+Enter` en el mensaje hace commit. Push y pull desde la barra de la rama.

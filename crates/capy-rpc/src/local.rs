@@ -10,7 +10,7 @@ use capy_core::exec::{self, ExecResult};
 use capy_core::files::{self, TextFile, Version};
 use capy_core::fs::{self, Listing};
 use capy_core::gh::{self, PullRequest};
-use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status};
+use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
 use capy_core::index::{FileIndex, Results as IndexResults};
 use capy_core::state::write_atomic;
 use capy_core::sysinfo::{Port, Sampler, Snapshot};
@@ -146,6 +146,14 @@ impl Workspace for LocalWorkspace {
 
     fn git_status(&self, dir: String) -> Result<Option<Status>, String> {
         git::status(Path::new(&dir))
+    }
+
+    fn git_discover(&self, dir: String, max_depth: u32) -> Result<Vec<String>, String> {
+        git::discover_repos(Path::new(&dir), max_depth)
+    }
+
+    fn git_worktrees(&self, root: String) -> Result<Vec<Worktree>, String> {
+        git::worktrees(Path::new(&root))
     }
 
     fn git_diff(&self, root: String, path: String, orig: Option<String>, staged: bool) -> Result<Diff, String> {

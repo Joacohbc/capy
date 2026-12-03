@@ -42,12 +42,13 @@ export const DEFAULT_SETTINGS = {
   "explorer.showHidden": true,
   "explorer.compactFolders": true,
   "explorer.exclude": [],
+  "git.scanDepth": 3,
   "plugins.disabled": [],
   "pets.enabled": false,
   "pets.size": 1,
 };
 
-const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8], "pets.size": [0.5, 3] };
+const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8], "git.scanDepth": [1, 8], "pets.size": [0.5, 3] };
 
 /** Parses settings text (JSON with optional comments already stripped server-side is not assumed). */
 /** Explicit values that name the default, read as null so the settings panel shows the default. */
@@ -143,6 +144,7 @@ export const settingsSchema = () => [
   { section: t("Mascotas"), key: "pets.enabled", label: t("Mostrar mascotas"), type: "boolean", description: t("Mascotas que pasean sobre los paneles. Agrégalas desde la paleta («Mascotas: agregar…»), arrástralas o lánzalas con el mouse y haz clic para que salten. Animan a 30 fps mientras se mueven y nunca con la ventana oculta.") },
   { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
+  { section: "Git", key: "git.scanDepth", label: t("Profundidad al buscar repositorios"), type: "number", min: 1, max: 8, step: 1, description: t("Niveles de subcarpetas que se recorren al buscar repositorios git desde el panel de Cambios.") },
 ];
 
 export function matchesQuery(item, query) {

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use capy_core::fs::DirWatcher;
 use capy_core::gh::PullRequest;
-use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status};
+use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
 use capy_rpc::RpcRequest;
 use tauri::State;
 
@@ -15,10 +15,10 @@ use crate::workspace::{on, Workspaces};
 
 type Ws<'a> = State<'a, Workspaces>;
 
-/// Watches the active repository; `root` remembers which one to avoid re-walking it.
+/// Watches the active repositories; `roots` remembers which ones to avoid re-walking them.
 pub struct RepoWatcher {
     pub watcher: Option<DirWatcher>,
-    pub root: Mutex<Option<PathBuf>>,
+    pub roots: Mutex<Vec<PathBuf>>,
 }
 
 #[tauri::command]
@@ -27,21 +27,31 @@ pub async fn git_status(dir: String, host: Option<String>, ws: Ws<'_>) -> Result
 }
 
 #[tauri::command]
-pub fn git_watch(root: Option<String>, host: Option<String>, watcher: State<RepoWatcher>, remotes: State<Arc<RemotePool>>) {
+pub async fn git_discover(dir: String, max_depth: u32, host: Option<String>, ws: Ws<'_>) -> Result<Vec<String>, String> {
+    on(&ws, host, move |w| w.git_discover(dir, max_depth)).await
+}
+
+#[tauri::command]
+pub async fn git_worktrees(root: String, host: Option<String>, ws: Ws<'_>) -> Result<Vec<Worktree>, String> {
+    on(&ws, host, move |w| w.git_worktrees(root)).await
+}
+
+#[tauri::command]
+pub fn git_watch(roots: Vec<String>, host: Option<String>, watcher: State<RepoWatcher>, remotes: State<Arc<RemotePool>>) {
     if let Some(h) = host.as_deref().filter(|h| !h.is_empty()) {
         if let Ok(worker) = remotes.worker(h) {
-            let _ = worker.send(RpcRequest::GitWatch { root });
+            let _ = worker.send(RpcRequest::GitWatch { roots });
         }
         return;
     }
     let Some(w) = &watcher.watcher else { return };
-    let root = root.map(PathBuf::from);
-    let mut current = watcher.root.lock().unwrap_or_else(|e| e.into_inner());
-    if *current == root {
+    let next: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
+    let mut current = watcher.roots.lock().unwrap_or_else(|e| e.into_inner());
+    if *current == next {
         return;
     }
-    w.set(&root.as_deref().map(git::watch_dirs).unwrap_or_default());
-    *current = root;
+    w.set(&git::watch_dirs_many(&next));
+    *current = next;
 }
 
 #[tauri::command]

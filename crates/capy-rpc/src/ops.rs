@@ -16,7 +16,7 @@ use capy_core::exec::ExecResult;
 use capy_core::files::{TextFile, Version};
 use capy_core::fs::Listing;
 use capy_core::gh::PullRequest;
-use capy_core::git::{CommitMode, Commit, CommitFile, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status};
+use capy_core::git::{CommitMode, Commit, CommitFile, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
 use capy_core::index::Results as IndexResults;
 use capy_core::sysinfo::{Port, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -118,6 +118,8 @@ workspace_ops! {
 
     // Git
     GitStatus => fn git_status(dir: String) -> Option<Status>;
+    GitDiscover => fn git_discover(dir: String, max_depth: u32) -> Vec<String>;
+    GitWorktrees => fn git_worktrees(root: String) -> Vec<Worktree>;
     GitDiff => fn git_diff(root: String, path: String, orig: Option<String>, staged: bool) -> Diff;
     GitHunk => fn git_hunk(root: String, path: String, hunk: Hunk, action: HunkAction) -> ();
     GitFiles => fn git_files(root: String, paths: Vec<String>, action: FileAction) -> ();

@@ -70,7 +70,7 @@ pub enum LinkState {
 struct Subscriptions {
     dirs: Vec<String>,
     files: Vec<String>,
-    git_root: Option<String>,
+    git_roots: Vec<String>,
     polls: Vec<crate::poll::PollSpec>,
 }
 
@@ -80,7 +80,7 @@ impl Subscriptions {
         match msg {
             RpcRequest::FsWatch { dirs } => self.dirs = dirs.clone(),
             RpcRequest::FileWatch { paths } => self.files = paths.clone(),
-            RpcRequest::GitWatch { root } => self.git_root = root.clone(),
+            RpcRequest::GitWatch { roots } => self.git_roots = roots.clone(),
             RpcRequest::Poll { specs } => self.polls = specs.clone(),
             _ => return false,
         }
@@ -95,8 +95,8 @@ impl Subscriptions {
         if !self.files.is_empty() {
             out.push(RpcRequest::FileWatch { paths: self.files.clone() });
         }
-        if self.git_root.is_some() {
-            out.push(RpcRequest::GitWatch { root: self.git_root.clone() });
+        if !self.git_roots.is_empty() {
+            out.push(RpcRequest::GitWatch { roots: self.git_roots.clone() });
         }
         if !self.polls.is_empty() {
             out.push(RpcRequest::Poll { specs: self.polls.clone() });
@@ -108,14 +108,14 @@ impl Subscriptions {
     fn missed_changes(&self) -> Vec<RpcResponse> {
         let mut out: Vec<RpcResponse> = self.dirs.iter().map(|dir| RpcResponse::FsChanged { dir: dir.clone() }).collect();
         out.extend(self.files.iter().map(|path| RpcResponse::FileChanged { path: path.clone() }));
-        if self.git_root.is_some() {
+        if !self.git_roots.is_empty() {
             out.push(RpcResponse::GitChanged);
         }
         out
     }
 
     fn is_empty(&self) -> bool {
-        self.dirs.is_empty() && self.files.is_empty() && self.git_root.is_none() && self.polls.is_empty()
+        self.dirs.is_empty() && self.files.is_empty() && self.git_roots.is_empty() && self.polls.is_empty()
     }
 }
 
@@ -526,7 +526,7 @@ mod tests {
         let mut subs = Subscriptions::default();
         assert!(subs.record(&RpcRequest::FsWatch { dirs: vec!["/a".into()] }));
         assert!(subs.record(&RpcRequest::FsWatch { dirs: vec!["/b".into()] }));
-        assert!(subs.record(&RpcRequest::GitWatch { root: None }));
+        assert!(subs.record(&RpcRequest::GitWatch { roots: vec![] }));
         assert!(!subs.record(&RpcRequest::SearchCancel));
         let replay = subs.replay();
         assert_eq!(replay.len(), 1);
