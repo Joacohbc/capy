@@ -19,3 +19,27 @@ export function normalizeWebUrl(raw) {
     return null;
   }
 }
+
+const MAX_REMEMBERED_HOSTS = 200;
+
+/** The domain a launcher choice is remembered for: the host name without `www.`, or null. */
+export function webHost(url) {
+  const normalized = normalizeWebUrl(url);
+  if (!normalized) return null;
+  return new URL(normalized).hostname.toLowerCase().replace(/^www\./, "");
+}
+
+/** The browser and profile last used for this URL's domain, or null. */
+export function choiceFor(memory, url) {
+  const host = webHost(url);
+  const choice = host && memory?.[host];
+  return choice && typeof choice.browser === "string" && typeof choice.profile === "string" ? choice : null;
+}
+
+/** Remembers a choice for the URL's domain, most recent last, keeping the newest hosts only. */
+export function rememberChoice(memory, url, choice) {
+  const host = webHost(url);
+  if (!host) return memory ?? {};
+  const rest = Object.entries(memory ?? {}).filter(([h]) => h !== host);
+  return Object.fromEntries([...rest, [host, { browser: choice.browser, profile: choice.profile }]].slice(-MAX_REMEMBERED_HOSTS));
+}

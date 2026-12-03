@@ -7,12 +7,13 @@
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { normalizeWebUrl, CLIPBOARD_URL } from "@/lib/webUrl.js";
+  import { normalizeWebUrl, CLIPBOARD_URL, choiceFor, rememberChoice, webHost } from "@/lib/webUrl.js";
 
   let { url: initialUrl = "", onClose } = $props();
 
   const BROWSER_KEY = "capy.web.browser";
   const PROFILE_KEY = "capy.web.profile";
+  const DOMAINS_KEY = "capy.web.domains";
   const remembered = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
   const remember = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
@@ -24,6 +25,19 @@
   let ports = $state([]);
   let error = $state("");
   let input;
+  let appliedHost = null;
+
+  const domains = (() => { try { return JSON.parse(remembered(DOMAINS_KEY, "{}")) ?? {}; } catch { return {}; } })();
+
+  // The browser and profile last used for the link's domain win over the global last choice;
+  // applied once per domain, so picking by hand afterwards sticks.
+  $effect(() => {
+    const host = webHost(url);
+    if (host === appliedHost) return;
+    appliedHost = host;
+    const choice = choiceFor(domains, url);
+    if (choice) { browserId = choice.browser; profileId = choice.profile; }
+  });
 
   const browser = $derived(browsers?.find((b) => b.id === browserId) ?? browsers?.[0] ?? null);
   const profiles = $derived(browser?.profiles ?? []);
@@ -61,6 +75,7 @@
     if (app && !target) return (error = t("Escribe un link para abrirlo como app"));
     try {
       await invoke("web_launch", { browser: browser.id, profile: profile.id, url: target, app });
+      if (target) remember(DOMAINS_KEY, JSON.stringify(rememberChoice(domains, target, { browser: browser.id, profile: profile.id })));
       onClose();
     } catch (e) {
       error = String(e);

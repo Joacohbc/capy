@@ -1656,6 +1656,7 @@
             onCommand={runCommand}
             onSwitch={switchTo}
             onRun={runInTerminal}
+            onOpenLink={(url) => (webLauncher = { url })}
             onClose={() => { palette = null; focusTick++; }}
           />
         {/key}

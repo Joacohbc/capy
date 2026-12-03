@@ -191,6 +191,8 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 | `>` (`Ctrl+Shift+R`) | Ejecutar un alias de `aliases.json` o lo que escribas en una terminal nueva |
 | `/` o `~` | Archivos y rutas (llega con el editor) |
 
+**Abrir en navegador** (paleta → «Web: abrir en navegador», o pegar un link `http(s)://` o `localhost:puerto` en la paleta y `Enter`): elige navegador Chromium, perfil, ventana normal, app (`Ctrl+Enter`) o sesión limpia. Recuerda el navegador y el perfil que usaste por última vez en cada dominio (`github.com` y `www.github.com` cuentan como el mismo) y los preselecciona la próxima vez; para un dominio nuevo usa la última elección general.
+
 `~/.config/capy/aliases.json` usa este formato (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.
 
 ## Explorador, iconos y temas

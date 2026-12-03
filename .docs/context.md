@@ -87,4 +87,4 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Token de diseño | `--bg-card`, `--accent`… (`app/src/theme.css`) | Variables CSS de la paleta neutra de capy. Ver [design.md](design.md). |
 | Clave de traducción | `t("Cerrar panel")` | El texto en español **es** la clave; `locales/en.js` lo traduce. Ver [i18n.md](i18n.md). |
 | Ícono de la app | `ui.appIcon` | Asoma (`peek`, por defecto), Onsen o Yuzu. |
-| Lanzador web | `web_launch`, `WebLauncher.svelte` | Abre un link en un navegador Chromium instalado, con un perfil, como app o en sesión limpia. |
+| Lanzador web | `web_launch`, `WebLauncher.svelte` | Abre un link en un navegador Chromium instalado, con un perfil, como app o en sesión limpia. Recuerda navegador y perfil por dominio (hasta 200) y se abre también al pegar un link en la paleta. |

@@ -1,6 +1,7 @@
 // Pure data for the palette modes. Each item: { id, label, detail?, hint?, icon?, run }.
 
 import { t } from "@/lib/i18n.js";
+import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
 
 export const MAX_COMMAND_MRU = 50;
 export const MAX_ALIASES = 100;
@@ -11,6 +12,12 @@ export function detectMode(text) {
   if (text.startsWith("@")) return { mode: "switch", query: text.slice(1).trimStart() };
   if (text.startsWith("/") || text.startsWith("~")) return { mode: "files", query: text };
   return { mode: "commands", query: text };
+}
+
+/** A link typed or pasted in commands mode, to open in the web launcher; null for anything else. */
+export function linkIn(query) {
+  const text = query.trim();
+  return text.length <= 2048 && CLIPBOARD_URL.test(text) ? normalizeWebUrl(text) : null;
 }
 
 export function touch(list, value, max) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fuzzyMatch, highlight, rank } from "@/palette/fuzzy.js";
-import { detectMode, orderCommands, parseAliases, runEntries, switchEntries, touch } from "@/palette/sources.js";
+import { detectMode, linkIn, orderCommands, parseAliases, runEntries, switchEntries, touch } from "@/palette/sources.js";
 import { addSpace, addTab, emptyWorkspace, newTab } from "@/layout/workspace.js";
 
 describe("fuzzy", () => {
@@ -23,6 +23,14 @@ describe("modes", () => {
     expect(detectMode("@ main").mode).toBe("switch");
     expect(detectMode("~/x").mode).toBe("files");
     expect(detectMode("zoom").mode).toBe("commands");
+  });
+
+  it("recognizes a pasted link in commands mode", () => {
+    expect(linkIn(" https://skills.sh/Joacohbc/x ")).toBe("https://skills.sh/Joacohbc/x");
+    expect(linkIn("localhost:5173")).toBe("http://localhost:5173/");
+    expect(linkIn("zoom in")).toBeNull();
+    expect(linkIn("github.com")).toBeNull();
+    expect(detectMode("https://a.dev").mode).toBe("commands");
   });
 
   it("orders commands by recent use", () => {

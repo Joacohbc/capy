@@ -503,6 +503,7 @@ export default {
   "Espacio: abrir en VS Code": "Space: open in VS Code",
   "Web: abrir en navegador": "Web: open in browser",
   "Abrir en navegador": "Open in browser",
+  "abrir en el navegador": "open in the browser",
   "Pega un link o déjalo vacío para abrir el navegador…": "Paste a link or leave it empty to open the browser…",
   "Link del portapapeles": "Link from the clipboard",
   "Puertos HTTP activos": "Active HTTP ports",
