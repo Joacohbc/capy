@@ -105,7 +105,7 @@
         <div class="row" class:busy={opening === pr.number} role="button" tabindex="-1" title={t("Abrir en Comparar")} onclick={() => openPr(pr)} onkeydown={() => {}}>
           <span class="state {pr.isDraft ? 'draft' : pr.state.toLowerCase()}">{pr.isDraft ? t("borrador") : { OPEN: t("abierto"), MERGED: t("mergeado"), CLOSED: t("cerrado") }[pr.state] ?? pr.state}</span>
           <div class="text">
-            <span class="title">#{pr.number} {pr.title}</span>
+            <span class="title" title={`#${pr.number} ${pr.title}`}>#{pr.number} {pr.title}</span>
             <span class="meta">
               {pr.author?.login ?? ""} · {pr.baseRefName ? `${pr.baseRefName} ← ` : ""}{pr.headRefName} · {dateTimeAgo(Date.parse(pr.updatedAt) / 1000)}
               {#if pr.additions || pr.deletions}
@@ -113,11 +113,13 @@
               {/if}
             </span>
           </div>
+          <span class="actions">
           {#if onOpenPrMultiDiff}
             <button class="tool icon-tool" title={t("Ver todos los cambios")} onclick={(e) => { e.stopPropagation(); onOpenPrMultiDiff(pr); }}><Icon name="split" size={13} /></button>
           {/if}
           <button class="tool icon-tool" title={t("Abrir en navegador")} onclick={(e) => { e.stopPropagation(); open(pr); }}><Icon name="external" size={13} /></button>
           {#if pr.state === "OPEN"}<button class="tool" title="gh pr checkout" onclick={(e) => { e.stopPropagation(); checkout(pr); }}>Checkout</button>{/if}
+          </span>
         </div>
       {:else}
         {#if !loading && !error}<p class="empty">{t("No hay pull requests.")}</p>{/if}
@@ -141,7 +143,7 @@
   button:disabled { opacity: 0.5; cursor: default; }
   .chips button.on { border-color: var(--accent); color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
-  .row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
+  .row { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
   .row:hover, .row.busy { background: var(--bg-hover); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -150,10 +152,12 @@
   .state.open { background: var(--git-added, #73c991); color: #000; }
   .state.merged { background: #a371f7; }
   .state.closed { background: var(--git-deleted, #c74e39); }
-  .tool { visibility: hidden; flex-shrink: 0; }
+  .tool { flex-shrink: 0; }
+  /* Actions float over the end of the row on hover, so the title and meta use the full width otherwise. */
+  .actions { position: absolute; top: 0; bottom: 0; right: 0; display: none; align-items: center; gap: 2px; padding: 0 8px 0 24px; background: linear-gradient(to right, transparent, var(--bg-hover) 20px); }
   .icon-tool { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; }
   .row.busy { cursor: progress; opacity: 0.7; }
-  .row:hover .tool { visibility: visible; }
+  .row:hover .actions, .row:focus-within .actions { display: inline-flex; }
   .spacer { flex: 1; min-width: 0; }
   .adds { color: var(--git-added, #73c991); }
   .dels { color: var(--git-deleted, #c74e39); }
