@@ -2,6 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Icon from "@/lib/Icon.svelte";
   import GitView from "@/git/GitView.svelte";
+  import CompareView from "@/git/CompareView.svelte";
   import StashView from "@/git/StashView.svelte";
   import HistoryView from "@/git/HistoryView.svelte";
   import PrView from "@/git/PrView.svelte";
@@ -25,6 +26,10 @@
     onScanRepos = () => {},
     onOpenDiff,
     onOpenCommitFile,
+    onOpenCompareFile,
+    onOpenCompareMultiDiff = null,
+    onOpenPrFile,
+    onOpenPrMultiDiff = null,
     onOpenFile,
     onRefresh,
     onNotice,
@@ -35,7 +40,13 @@
   let worktreesByRoot = $state({});
   let repoMenuOpen = $state(false);
 
-  const TABS = [["changes", t("Cambios")], ["stash", "Stash"], ["history", t("Historial")], ["prs", "PRs"]];
+  const TABS = [
+    ["changes", t("Cambios")],
+    ["compare", t("Comparar")],
+    ["stash", "Stash"],
+    ["history", t("Historial")],
+    ["prs", "PRs"],
+  ];
 
   const addedSet = $derived(new Set(addedRepos));
   const repoGroups = $derived(groupReposWithWorktrees(statuses, worktreesByRoot));
@@ -71,6 +82,20 @@
   function addWorktree(path) {
     repoMenuOpen = false;
     onAddRepo(path);
+  }
+
+  function compareCommits(base, head) {
+    model.compare.base = base.hash;
+    model.compare.head = head.hash;
+    model.compare.threeDot = false;
+    model.tab = "compare";
+  }
+
+  function comparePr(pr) {
+    model.compare.base = pr.baseRefOid || pr.baseRefName;
+    model.compare.head = pr.headRefOid || pr.headRefName;
+    model.compare.threeDot = true;
+    model.tab = "compare";
   }
 </script>
 
@@ -153,12 +178,14 @@
   {/if}
   {#if !status || model.tab === "changes"}
     <GitView {status} {remoteHost} {model} {iconsReady} {scanDepth} {scanning} {onScanRepos} {onOpenDiff} {onOpenFile} {onRefresh} {onNotice} {onConfirm} />
+  {:else if model.tab === "compare"}
+    <CompareView root={status.root} {remoteHost} currentBranch={status.branch} model={model.compare} {gitTick} {iconsReady} {onOpenCompareFile} {onOpenCompareMultiDiff} />
   {:else if model.tab === "stash"}
     <StashView root={status.root} {remoteHost} {gitTick} {onNotice} {onConfirm} onChanged={onRefresh} />
   {:else if model.tab === "history"}
-    <HistoryView root={status.root} {remoteHost} model={model.history} {gitTick} {iconsReady} {onOpenCommitFile} {onNotice} />
+    <HistoryView root={status.root} {remoteHost} model={model.history} {gitTick} {iconsReady} {onOpenCommitFile} onCompareCommits={compareCommits} {onNotice} />
   {:else}
-    <PrView root={status.root} {remoteHost} model={model.prs} {onNotice} onChanged={onRefresh} onGh={(ok) => (gh = ok)} />
+    <PrView root={status.root} {remoteHost} model={model.prs} {iconsReady} {onOpenPrFile} {onOpenPrMultiDiff} onComparePr={comparePr} {onNotice} onChanged={onRefresh} onGh={(ok) => (gh = ok)} />
   {/if}
 </div>
 

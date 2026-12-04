@@ -190,3 +190,56 @@ export function fileDecorations(statusOrStatuses) {
   }
   return out;
 }
+
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+
+/** Abbreviates 40-char commit hashes to 7 chars while leaving branch/tag names intact. */
+export function shortRef(ref) {
+  if (!ref) return "";
+  return FULL_SHA.test(ref) ? ref.slice(0, 7) : ref;
+}
+
+/** Compact label for a comparison pair (`main … feat` for merge-base, `a ↔ b` for direct). */
+export function compareLabel(base, head, threeDot = true) {
+  return `${shortRef(base)} ${threeDot ? "…" : "↔"} ${shortRef(head)}`;
+}
+
+/** Sums additions and deletions across a `CompareFile[]` list. */
+export function compareTotals(files) {
+  let additions = 0;
+  let deletions = 0;
+  for (const f of files ?? []) {
+    additions += f.additions ?? 0;
+    deletions += f.deletions ?? 0;
+  }
+  return { additions, deletions };
+}
+
+/** Picks a sensible default base ref for CompareView given available refs and the active branch. */
+export function defaultCompareBase(refs, currentBranch = null) {
+  if (!Array.isArray(refs) || !refs.length) return "HEAD~1";
+  const preferred = ["main", "master", "origin/main", "origin/master", "develop"];
+  for (const cand of preferred) {
+    if (cand !== currentBranch && refs.includes(cand)) return cand;
+  }
+  const other = refs.find((r) => r !== currentBranch);
+  return other ?? refs[0];
+}
+
+/** True when an existing diff panel already displays the exact same diff target. */
+export function sameDiffPanel(panel, state) {
+  if (panel?.kind !== "diff") return false;
+  const s = panel.state ?? {};
+  return (
+    (s.root ?? null) === (state.root ?? null) &&
+    !!s.multi === !!state.multi &&
+    (s.path ?? null) === (state.path ?? null) &&
+    !!s.staged === !!state.staged &&
+    !!s.compare === !!state.compare &&
+    (s.commit ?? null) === (state.commit ?? null) &&
+    (s.baseRef ?? null) === (state.baseRef ?? null) &&
+    (s.headRef ?? null) === (state.headRef ?? null) &&
+    !!s.threeDot === !!state.threeDot &&
+    (s.prNumber ?? null) === (state.prNumber ?? null)
+  );
+}

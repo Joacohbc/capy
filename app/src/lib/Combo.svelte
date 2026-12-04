@@ -5,13 +5,13 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { value = "", options = [], placeholder = t("Elegir…"), searchPlaceholder = t("Buscar…"), id = undefined, wide = false, onChange = () => {} } = $props();
+  let { value = "", options = [], placeholder = t("Elegir…"), searchPlaceholder = t("Buscar…"), id = undefined, wide = false, allowCustom = false, onChange = () => {} } = $props();
 
   const MAX_VISIBLE = 300;
   const POPUP_MAX_HEIGHT = 320;
 
   const items = $derived(options.map((o) => (typeof o === "string" ? { value: o, label: o } : { ...o, label: o.label ?? o.value })));
-  const current = $derived(items.find((o) => o.value === value) ?? null);
+  const current = $derived(items.find((o) => o.value === value) ?? (allowCustom && value ? { value, label: value } : null));
 
   let open = $state(false);
   let query = $state("");
@@ -22,9 +22,14 @@
   let popup = $state({ left: 0, top: 0, width: 0, above: false });
 
   const filtered = $derived.by(() => {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const trimmed = query.trim();
+    const words = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = words.length ? items.filter((o) => words.every((w) => `${o.label} ${o.hint ?? ""}`.toLowerCase().includes(w))) : items;
-    return hits.slice(0, MAX_VISIBLE);
+    const sliced = hits.slice(0, MAX_VISIBLE);
+    if (allowCustom && trimmed && !items.some((o) => o.value === trimmed)) {
+      return [{ value: trimmed, label: trimmed, hint: t("ref") }, ...sliced];
+    }
+    return sliced;
   });
 
   async function show() {

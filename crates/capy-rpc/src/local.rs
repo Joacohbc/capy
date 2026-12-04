@@ -10,7 +10,9 @@ use capy_core::exec::{self, ExecResult};
 use capy_core::files::{self, TextFile, Version};
 use capy_core::fs::{self, Listing};
 use capy_core::gh::{self, PullRequest};
-use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
+use capy_core::git::{
+    self, Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
+};
 use capy_core::index::{FileIndex, Results as IndexResults};
 use capy_core::state::write_atomic;
 use capy_core::sysinfo::{Port, Sampler, Snapshot};
@@ -216,8 +218,39 @@ impl Workspace for LocalWorkspace {
         git::branches(Path::new(&root))
     }
 
+    fn git_refs(&self, root: String) -> Result<Vec<String>, String> {
+        git::refs(Path::new(&root))
+    }
+
     fn git_commit_files(&self, root: String, commit: String) -> Result<Vec<CommitFile>, String> {
         git::commit_files(Path::new(&root), &commit)
+    }
+
+    fn git_compare_files(&self, root: String, base: String, head: String, three_dot: bool) -> Result<CompareSummary, String> {
+        git::compare_files(Path::new(&root), &base, &head, three_dot)
+    }
+
+    fn git_compare_diff(
+        &self,
+        root: String,
+        base: String,
+        head: String,
+        path: String,
+        orig: Option<String>,
+        three_dot: bool,
+    ) -> Result<Diff, String> {
+        git::compare_diff(Path::new(&root), &base, &head, &path, orig.as_deref(), three_dot)
+    }
+
+    fn git_compare_diff_batch(
+        &self,
+        root: String,
+        base: String,
+        head: String,
+        files: Vec<DiffTarget>,
+        three_dot: bool,
+    ) -> Result<Vec<Diff>, String> {
+        git::compare_diff_batch(Path::new(&root), &base, &head, &files, three_dot)
     }
 
     fn gh_available(&self) -> Result<bool, String> {
@@ -230,6 +263,39 @@ impl Workspace for LocalWorkspace {
 
     fn gh_pr_checkout(&self, root: String, number: u32) -> Result<(), String> {
         gh::checkout(Path::new(&root), number)
+    }
+
+    fn gh_pr_files(
+        &self,
+        root: String,
+        number: u32,
+        base_oid: Option<String>,
+        head_oid: Option<String>,
+    ) -> Result<CompareSummary, String> {
+        gh::pr_files(Path::new(&root), number, base_oid.as_deref(), head_oid.as_deref())
+    }
+
+    fn gh_pr_file_diff(
+        &self,
+        root: String,
+        number: u32,
+        base_oid: Option<String>,
+        head_oid: Option<String>,
+        path: String,
+        orig: Option<String>,
+    ) -> Result<Diff, String> {
+        gh::pr_file_diff(Path::new(&root), number, base_oid.as_deref(), head_oid.as_deref(), &path, orig.as_deref())
+    }
+
+    fn gh_pr_diff_batch(
+        &self,
+        root: String,
+        number: u32,
+        base_oid: Option<String>,
+        head_oid: Option<String>,
+        files: Vec<DiffTarget>,
+    ) -> Result<Vec<Diff>, String> {
+        gh::pr_diff_batch(Path::new(&root), number, base_oid.as_deref(), head_oid.as_deref(), &files)
     }
 
     fn export_prompt(&self, slug: String, markdown: String, assets: Vec<(String, Vec<u8>)>) -> Result<Exported, String> {

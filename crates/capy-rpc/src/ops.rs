@@ -16,7 +16,9 @@ use capy_core::exec::ExecResult;
 use capy_core::files::{TextFile, Version};
 use capy_core::fs::Listing;
 use capy_core::gh::PullRequest;
-use capy_core::git::{CommitMode, Commit, CommitFile, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
+use capy_core::git::{
+    Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
+};
 use capy_core::index::Results as IndexResults;
 use capy_core::sysinfo::{Port, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -135,11 +137,18 @@ workspace_ops! {
     GitStashClear => fn git_stash_clear(root: String) -> ();
     GitLog => fn git_log(root: String, branch: String, query: String, skip: u32) -> Vec<Commit>;
     GitBranches => fn git_branches(root: String) -> Vec<String>;
+    GitRefs => fn git_refs(root: String) -> Vec<String>;
     GitCommitFiles => fn git_commit_files(root: String, commit: String) -> Vec<CommitFile>;
+    GitCompareFiles => fn git_compare_files(root: String, base: String, head: String, three_dot: bool) -> CompareSummary;
+    GitCompareDiff => fn git_compare_diff(root: String, base: String, head: String, path: String, orig: Option<String>, three_dot: bool) -> Diff;
+    GitCompareDiffBatch => fn git_compare_diff_batch(root: String, base: String, head: String, files: Vec<DiffTarget>, three_dot: bool) -> Vec<Diff>;
     GhAvailable => fn gh_available() -> bool;
     /// `None` when `gh` is not installed.
     GhPrs => fn gh_prs(root: String, state: String, query: String) -> Option<Vec<PullRequest>>;
     GhPrCheckout => fn gh_pr_checkout(root: String, number: u32) -> ();
+    GhPrFiles => fn gh_pr_files(root: String, number: u32, base_oid: Option<String>, head_oid: Option<String>) -> CompareSummary;
+    GhPrFileDiff => fn gh_pr_file_diff(root: String, number: u32, base_oid: Option<String>, head_oid: Option<String>, path: String, orig: Option<String>) -> Diff;
+    GhPrDiffBatch => fn gh_pr_diff_batch(root: String, number: u32, base_oid: Option<String>, head_oid: Option<String>, files: Vec<DiffTarget>) -> Vec<Diff>;
 
     // Notes
     /// Writes a prompt (and its assets, `(name, bytes)`) where agents on this machine can read it.

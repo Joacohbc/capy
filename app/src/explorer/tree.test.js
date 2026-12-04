@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, flatten, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
+import { collapse, expand, flatten, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });
@@ -107,5 +107,18 @@ describe("compact folders", () => {
     const visible = (e) => !e.name.startsWith(".");
     expect(flatten("/r", all, withHidden, visible, true)[0].name).toBe("src/main");
     expect(singleChildDir(withHidden.get("/r/src"))).toBe(null);
+  });
+
+  it("formats index_search hits and applies visibility filters across segments", () => {
+    const hits = [
+      { path: "/r/src/app.js", relative: "src/app.js" },
+      { path: "/r/.hidden/secret.js", relative: ".hidden/secret.js" },
+      { path: "/r/README.md", relative: "README.md" },
+    ];
+    const visible = formatSearchHits(hits, (e) => !e.name.startsWith("."));
+    expect(visible).toEqual([
+      { path: "/r/src/app.js", name: "app.js", baseName: "app.js", dir: "src", relative: "src/app.js", is_dir: false },
+      { path: "/r/README.md", name: "README.md", baseName: "README.md", dir: "", relative: "README.md", is_dir: false },
+    ]);
   });
 });

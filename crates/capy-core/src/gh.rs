@@ -1,14 +1,29 @@
 //! GitHub CLI (`gh`) pull requests for the Git view: list and checkout, never prompting.
 
-use std::io::Write;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::git::{self, CompareFile, CompareSummary, Diff, DiffTarget, Hunk};
+
 pub const PR_STATES: [&str; 4] = ["open", "closed", "merged", "all"];
-const PR_FIELDS: &str = "number,title,author,state,isDraft,headRefName,updatedAt,url";
+const PR_FIELDS: &str = "number,title,author,state,isDraft,headRefName,baseRefName,headRefOid,baseRefOid,additions,deletions,changedFiles,updatedAt,url";
 const PR_LIMIT: &str = "50";
+pub const MAX_PR_DIFF_BYTES: usize = 20 * 1024 * 1024;
+const PR_DIFF_CACHE_TTL: Duration = Duration::from_secs(60);
+
+struct CachedPrDiff {
+    root: PathBuf,
+    number: u32,
+    fetched_at: Instant,
+    raw: String,
+}
+
+static PR_DIFF_CACHE: OnceLock<Mutex<Option<CachedPrDiff>>> = OnceLock::new();
 pub const MAX_MARKDOWN_BYTES: usize = 400 * 1024;
 pub const MAX_MARKDOWN_HTML_BYTES: usize = 4 * 1024 * 1024;
 const GITHUB_MARKDOWN_URL: &str = "https://api.github.com/markdown";
@@ -39,6 +54,18 @@ pub struct PullRequest {
     #[serde(default)]
     pub is_draft: bool,
     pub head_ref_name: String,
+    #[serde(default)]
+    pub base_ref_name: String,
+    #[serde(default)]
+    pub head_ref_oid: String,
+    #[serde(default)]
+    pub base_ref_oid: String,
+    #[serde(default)]
+    pub additions: u32,
+    #[serde(default)]
+    pub deletions: u32,
+    #[serde(default)]
+    pub changed_files: u32,
     pub updated_at: String,
     pub url: String,
 }
@@ -83,6 +110,342 @@ pub fn checkout(root: &Path, number: u32) -> Result<(), String> {
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+fn fetch_pr_diff_raw(root: &Path, number: u32) -> Result<String, String> {
+    let cache = PR_DIFF_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.root == root && entry.number == number && entry.fetched_at.elapsed() < PR_DIFF_CACHE_TTL {
+                return Ok(entry.raw.clone());
+            }
+        }
+    }
+    let mut child = gh(root)
+        .args(["pr", "diff", &number.to_string(), "--color=never"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("no se pudo ejecutar gh: {e}"))?;
+    let mut buf = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        stdout
+            .take((MAX_PR_DIFF_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("error al leer el diff del PR #{number}: {e}"))?;
+    }
+    if buf.len() > MAX_PR_DIFF_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!(
+            "el diff del PR supera el límite de {} MB",
+            MAX_PR_DIFF_BYTES / (1024 * 1024)
+        ));
+    }
+    let mut stderr = Vec::new();
+    if let Some(err) = child.stderr.take() {
+        let _ = err.take(64 * 1024).read_to_end(&mut stderr);
+    }
+    let status = child.wait().map_err(|e| format!("error al esperar gh: {e}"))?;
+    if !status.success() {
+        let err = String::from_utf8_lossy(&stderr).trim().to_string();
+        return Err(if err.is_empty() { format!("no se pudo obtener el diff del PR #{number}") } else { err });
+    }
+    let raw = String::from_utf8_lossy(&buf).into_owned();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedPrDiff {
+            root: root.to_path_buf(),
+            number,
+            fetched_at: Instant::now(),
+            raw: raw.clone(),
+        });
+    }
+    Ok(raw)
+}
+
+struct UnifiedSection<'a> {
+    status: char,
+    path: String,
+    orig: Option<String>,
+    additions: u32,
+    deletions: u32,
+    binary: bool,
+    body: &'a str,
+}
+
+fn unquote_git_path(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        trimmed[1..trimmed.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn strip_ab_prefix(s: &str, prefix: &str) -> String {
+    let unquoted = unquote_git_path(s);
+    unquoted.strip_prefix(prefix).unwrap_or(&unquoted).to_string()
+}
+
+fn parse_diff_git_header(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix("diff --git ")?;
+    // Standard format: `a/<old> b/<new>` (also handles quoted paths `"a/..." "b/..."`).
+    if let Some(idx) = rest.find(" b/") {
+        let a = strip_ab_prefix(&rest[..idx], "a/");
+        let b = strip_ab_prefix(&rest[idx + 1..], "b/");
+        return Some((a, b));
+    }
+    if let Some(idx) = rest.find(" \"b/") {
+        let a = strip_ab_prefix(&rest[..idx], "a/");
+        let b = strip_ab_prefix(&rest[idx + 1..], "b/");
+        return Some((a, b));
+    }
+    None
+}
+
+fn split_unified_sections(raw: &str) -> Vec<UnifiedSection<'_>> {
+    let mut starts = Vec::new();
+    let mut offset = 0usize;
+    for line in raw.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            starts.push(offset);
+        }
+        offset += line.len();
+    }
+    let mut sections = Vec::with_capacity(starts.len());
+    for (i, &start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).copied().unwrap_or(raw.len());
+        let chunk = &raw[start..end];
+        let mut lines = chunk.lines();
+        let Some(first) = lines.next() else { continue };
+        let (mut old_path, mut new_path) = parse_diff_git_header(first).unwrap_or_default();
+        let mut status = 'M';
+        let mut binary = false;
+        let mut additions = 0u32;
+        let mut deletions = 0u32;
+        let mut in_hunk = false;
+
+        for line in lines {
+            if line.starts_with("@@ ") {
+                in_hunk = true;
+                continue;
+            }
+            if !in_hunk {
+                if line.starts_with("new file mode ") {
+                    status = 'A';
+                } else if line.starts_with("deleted file mode ") {
+                    status = 'D';
+                } else if let Some(from) = line.strip_prefix("rename from ") {
+                    status = 'R';
+                    old_path = unquote_git_path(from);
+                } else if let Some(to) = line.strip_prefix("rename to ") {
+                    status = 'R';
+                    new_path = unquote_git_path(to);
+                } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+                    binary = true;
+                }
+            } else if line.starts_with('+') && !line.starts_with("+++ ") {
+                additions = additions.saturating_add(1);
+            } else if line.starts_with('-') && !line.starts_with("--- ") {
+                deletions = deletions.saturating_add(1);
+            }
+        }
+
+        let path = if new_path.is_empty() { old_path.clone() } else { new_path };
+        if path.is_empty() {
+            continue;
+        }
+        let orig = if status == 'R' && !old_path.is_empty() && old_path != path {
+            Some(old_path)
+        } else {
+            None
+        };
+        sections.push(UnifiedSection { status, path, orig, additions, deletions, binary, body: chunk });
+    }
+    sections
+}
+
+/// Parses file summaries from a unified diff (e.g. `gh pr diff`), enforcing `limit`.
+pub fn parse_unified_diff_files(raw: &str, limit: usize) -> (Vec<CompareFile>, bool) {
+    let sections = split_unified_sections(raw);
+    let truncated = sections.len() > limit;
+    let files = sections
+        .into_iter()
+        .take(limit)
+        .map(|s| CompareFile {
+            status: s.status,
+            path: s.path,
+            orig: s.orig,
+            additions: if s.binary { None } else { Some(s.additions) },
+            deletions: if s.binary { None } else { Some(s.deletions) },
+        })
+        .collect();
+    (files, truncated)
+}
+
+/// Extracts one file's reconstructed original/modified text and hunk positions from a unified diff.
+pub fn extract_file_from_unified_diff(raw: &str, path: &str, orig: Option<&str>) -> Option<Diff> {
+    let section = split_unified_sections(raw).into_iter().find(|s| {
+        s.path == path && (orig.is_none() || s.orig.as_deref() == orig)
+    })?;
+    if section.binary {
+        return Some(Diff {
+            original: String::new(),
+            modified: String::new(),
+            hunks: Vec::new(),
+            binary: true,
+            patch_only: true,
+        });
+    }
+
+    let mut orig_lines: Vec<String> = Vec::new();
+    let mut mod_lines: Vec<String> = Vec::new();
+    let mut hunks: Vec<Hunk> = Vec::new();
+    let mut in_hunk = false;
+    let mut cur_old_start = 1u32;
+    let mut cur_new_start = 1u32;
+    let mut cur_old_count = 0u32;
+    let mut cur_new_count = 0u32;
+
+    let flush_hunk = |hunks: &mut Vec<Hunk>, in_hunk: bool, os: u32, ol: u32, ns: u32, nl: u32| {
+        if in_hunk {
+            hunks.push(Hunk { old_start: os, old_lines: ol, new_start: ns, new_lines: nl });
+        }
+    };
+
+    for line in section.body.lines() {
+        if line.starts_with("@@ ") {
+            flush_hunk(&mut hunks, in_hunk, cur_old_start, cur_old_count, cur_new_start, cur_new_count);
+            if in_hunk {
+                orig_lines.push(String::new());
+                mod_lines.push(String::new());
+            }
+            in_hunk = true;
+            cur_old_start = (orig_lines.len() as u32) + 1;
+            cur_new_start = (mod_lines.len() as u32) + 1;
+            cur_old_count = 0;
+            cur_new_count = 0;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix(' ') {
+            orig_lines.push(rest.to_string());
+            mod_lines.push(rest.to_string());
+            cur_old_count += 1;
+            cur_new_count += 1;
+        } else if let Some(rest) = line.strip_prefix('-') {
+            orig_lines.push(rest.to_string());
+            cur_old_count += 1;
+        } else if let Some(rest) = line.strip_prefix('+') {
+            mod_lines.push(rest.to_string());
+            cur_new_count += 1;
+        }
+    }
+    flush_hunk(&mut hunks, in_hunk, cur_old_start, cur_old_count, cur_new_start, cur_new_count);
+
+    let mut original = orig_lines.join("\n");
+    if !orig_lines.is_empty() {
+        original.push('\n');
+    }
+    let mut modified = mod_lines.join("\n");
+    if !mod_lines.is_empty() {
+        modified.push('\n');
+    }
+    Some(Diff { original, modified, hunks, binary: false, patch_only: true })
+}
+
+fn local_pr_pair<'a>(root: &Path, base_oid: Option<&'a str>, head_oid: Option<&'a str>) -> Option<(&'a str, &'a str)> {
+    let b = base_oid?.trim();
+    let h = head_oid?.trim();
+    if b.is_empty() || h.is_empty() {
+        return None;
+    }
+    if git::has_commit(root, b) && git::has_commit(root, h) {
+        Some((b, h))
+    } else {
+        None
+    }
+}
+
+/// Lists changed files of a PR without modifying the working tree.
+/// Uses local git when both commit OIDs exist locally, otherwise falls back to `gh pr diff`.
+pub fn pr_files(
+    root: &Path,
+    number: u32,
+    base_oid: Option<&str>,
+    head_oid: Option<&str>,
+) -> Result<CompareSummary, String> {
+    if let Some((b, h)) = local_pr_pair(root, base_oid, head_oid) {
+        if let Ok(summary) = git::compare_files(root, b, h, true) {
+            return Ok(summary);
+        }
+    }
+    let raw = fetch_pr_diff_raw(root, number)?;
+    let (files, truncated) = parse_unified_diff_files(&raw, git::MAX_COMPARE_FILES);
+    Ok(CompareSummary {
+        base: base_oid.unwrap_or("").to_string(),
+        head: head_oid.unwrap_or("").to_string(),
+        resolved_base: base_oid.unwrap_or("").to_string(),
+        resolved_head: head_oid.unwrap_or("").to_string(),
+        three_dot: true,
+        from_patch: true,
+        files,
+        truncated,
+        commits: 0,
+    })
+}
+
+/// Diff of one file in a PR without modifying the working tree.
+/// Uses local git when both commit OIDs exist locally, otherwise extracts the file from `gh pr diff`.
+pub fn pr_file_diff(
+    root: &Path,
+    number: u32,
+    base_oid: Option<&str>,
+    head_oid: Option<&str>,
+    path: &str,
+    orig: Option<&str>,
+) -> Result<Diff, String> {
+    if let Some((b, h)) = local_pr_pair(root, base_oid, head_oid) {
+        if let Ok(diff) = git::compare_diff(root, b, h, path, orig, true) {
+            return Ok(diff);
+        }
+    }
+    let raw = fetch_pr_diff_raw(root, number)?;
+    extract_file_from_unified_diff(&raw, path, orig)
+        .ok_or_else(|| format!("archivo no encontrado en el diff del PR #{number}: {path}"))
+}
+
+/// Loads a bounded batch of file diffs for a PR without modifying the working tree.
+pub fn pr_diff_batch(
+    root: &Path,
+    number: u32,
+    base_oid: Option<&str>,
+    head_oid: Option<&str>,
+    files: &[DiffTarget],
+) -> Result<Vec<Diff>, String> {
+    if files.len() > git::MAX_DIFF_BATCH {
+        return Err(format!("lote demasiado grande (máximo {} archivos)", git::MAX_DIFF_BATCH));
+    }
+    if let Some((b, h)) = local_pr_pair(root, base_oid, head_oid) {
+        if let Ok(diffs) = git::compare_diff_batch(root, b, h, files, true) {
+            return Ok(diffs);
+        }
+    }
+    let raw = fetch_pr_diff_raw(root, number)?;
+    Ok(files
+        .iter()
+        .map(|f| {
+            extract_file_from_unified_diff(&raw, &f.path, f.orig.as_deref()).unwrap_or(Diff {
+                original: String::new(),
+                modified: String::new(),
+                hunks: Vec::new(),
+                binary: false,
+                patch_only: true,
+            })
+        })
+        .collect())
 }
 
 /// Extracts `owner/repo` from a GitHub git remote URL (SSH or HTTPS).
@@ -257,15 +620,77 @@ mod tests {
     #[test]
     fn parses_gh_pr_list_json_and_keeps_its_field_names() {
         let raw = br#"[{"number":7,"title":"Fix","author":{"login":"octo","is_bot":false},"state":"OPEN","isDraft":true,
-            "headRefName":"fix/x","updatedAt":"2026-12-01T10:00:00Z","url":"https://github.com/o/r/pull/7"}]"#;
+            "headRefName":"fix/x","baseRefName":"main","headRefOid":"aaa111","baseRefOid":"bbb222",
+            "additions":12,"deletions":3,"changedFiles":2,"updatedAt":"2026-12-01T10:00:00Z","url":"https://github.com/o/r/pull/7"}]"#;
         let prs = parse_prs(raw).unwrap();
         assert_eq!(prs[0].author.login, "octo");
         assert!(prs[0].is_draft);
+        assert_eq!(prs[0].base_ref_name, "main");
+        assert_eq!(prs[0].changed_files, 2);
         let back = serde_json::to_value(&prs[0]).unwrap();
         assert_eq!(back["headRefName"], "fix/x");
+        assert_eq!(back["baseRefName"], "main");
+        assert_eq!(back["headRefOid"], "aaa111");
         assert_eq!(back["isDraft"], true);
         assert_eq!(back["author"]["login"], "octo");
         assert!(parse_prs(b"not json").is_err());
+    }
+
+    #[test]
+    fn parses_unified_diff_files_and_extracts_file_sides() {
+        let sample = "\
+diff --git a/src/app.rs b/src/app.rs
+index 111..222 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -1,3 +1,4 @@
+ fn main() {
+-    println!(\"old\");
++    println!(\"new\");
++    println!(\"extra\");
+ }
+diff --git a/old.txt b/new.txt
+similarity index 90%
+rename from old.txt
+rename to new.txt
+--- a/old.txt
++++ b/new.txt
+@@ -1 +1 @@
+-a
++b
+diff --git a/img.png b/img.png
+new file mode 100644
+Binary files /dev/null and b/img.png differ
+";
+        let (files, truncated) = parse_unified_diff_files(sample, 10);
+        assert!(!truncated);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].path, "src/app.rs");
+        assert_eq!(files[0].status, 'M');
+        assert_eq!(files[0].additions, Some(2));
+        assert_eq!(files[0].deletions, Some(1));
+        assert_eq!(files[1].path, "new.txt");
+        assert_eq!(files[1].status, 'R');
+        assert_eq!(files[1].orig.as_deref(), Some("old.txt"));
+        assert_eq!(files[2].path, "img.png");
+        assert_eq!(files[2].status, 'A');
+        assert_eq!(files[2].additions, None);
+
+        let d = extract_file_from_unified_diff(sample, "src/app.rs", None).unwrap();
+        assert!(d.patch_only);
+        assert!(!d.binary);
+        assert_eq!(d.original, "fn main() {\n    println!(\"old\");\n}\n");
+        assert_eq!(d.modified, "fn main() {\n    println!(\"new\");\n    println!(\"extra\");\n}\n");
+        assert_eq!(d.hunks.len(), 1);
+        assert_eq!(d.hunks[0].new_start, 1);
+
+        let bin = extract_file_from_unified_diff(sample, "img.png", None).unwrap();
+        assert!(bin.binary);
+        assert!(bin.patch_only);
+
+        let (capped, was_trunc) = parse_unified_diff_files(sample, 2);
+        assert_eq!(capped.len(), 2);
+        assert!(was_trunc);
     }
 
     #[test]

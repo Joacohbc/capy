@@ -160,7 +160,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 
 ## Explorador, íconos y temas
 
-- `Ctrl+Shift+E` muestra u oculta el explorador del espacio (carga perezosa, se actualiza solo al cambiar archivos). Clic derecho: nuevo archivo o carpeta (acepta `a/b/c.txt`), renombrar (`F2`), mover a la papelera (`Supr`, con confirmación), copiar ruta y abrir una terminal ahí.
+- `Ctrl+Shift+E` muestra u oculta el explorador del espacio (carga perezosa, se actualiza solo al cambiar archivos, con scroll horizontal para rutas profundas y barra superior `Buscar archivo…` por nombre sobre el índice difuso del espacio). Clic derecho: nuevo archivo o carpeta (acepta `a/b/c.txt`), renombrar (`F2`), mover a la papelera (`Supr`, con confirmación), copiar ruta y abrir una terminal ahí.
 - **Carpetas compactas:** las carpetas cuyo único contenido es otra carpeta se muestran en una sola fila (`src/main/java/com`), como en VS Code. Abrirla abre toda la cadena; cerrarla deja la fila compacta. Se desactiva con `"explorer.compactFolders": false`.
 - Paleta -> **Espacio: usar la carpeta de la terminal como raíz** fija la raíz del espacio en la carpeta donde está la shell enfocada.
 - Íconos: **Material Icon Theme** (MIT), mismo mapeo que la extensión de VS Code; los SVG se cargan solo cuando se ven.
@@ -301,9 +301,10 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - Commit con botón dividido: **Commit** (si no hay nada en stage, incluye todo), solo staged, commit y push, y amend. `Ctrl+Enter` en el mensaje hace commit. Push y pull desde la barra de la rama.
 - Descartar, borrar sin versionar, revertir un bloque y hacer amend de un commit ya publicado piden confirmación en rojo.
 - En el editor, «Comparar» (cuando el archivo cambió en disco) abre un diff entre el disco y tu versión sin guardar.
+- **Comparar** (paleta -> **Git: comparar ramas o commits**): compara dos ramas, tags o commits (también escribiendo cualquier hash o referencia como `HEAD~3`), permite invertirlos (`⇄`) y alternar entre merge-base (`base…head`, por defecto) y diff directo (`base..head`). Clic en un archivo abre su diff; «Ver diff» abre todos los cambios en scroll continuo con árbol de archivos y carga por lotes.
 - **Stash:** guardar todo (`-u`), solo versionados o solo staged, con mensaje opcional; aplicar, pop, borrar uno o borrar todos (estos dos con confirmación).
-- **Historial:** grafo de ramas con referencias, búsqueda literal en los mensajes (sin distinguir mayúsculas) y filtro por rama. Carga de a 300 commits al hacer scroll (máx. 3000). Clic en un commit muestra sus archivos; clic en un archivo abre su diff.
-- **PRs:** lista los pull requests con `gh` (abiertos, mergeados, cerrados o todos, con la búsqueda de GitHub). Clic abre el PR en el navegador; «Checkout» hace `gh pr checkout`. Sin `gh` instalado, la pestaña muestra `no gh`.
+- **Historial:** grafo de ramas con referencias, búsqueda literal en los mensajes (sin distinguir mayúsculas) y filtro por rama. Carga de a 300 commits al hacer scroll (máx. 3000). Clic en un commit muestra sus archivos; clic en un archivo abre su diff; el botón de comparar permite elegir dos commits para ver su diferencia directa en **Comparar**.
+- **PRs:** lista los pull requests con `gh` (abiertos, mergeados, cerrados o todos, con la búsqueda de GitHub). Clic expande el PR y muestra sus archivos cambiados sin cambiar de rama ni tocar el working tree (usa git local si los commits están descargados o `gh pr diff` en caso contrario); «Ver diff» abre la vista completa en scroll continuo con árbol de archivos y carga progresiva por lotes; también ofrece abrir en GitHub y «Checkout» (`gh pr checkout`). Sin `gh` instalado, la pestaña muestra `no gh`.
 - «Git: abrir en VS Code» (paleta o botón `VS`) abre el repositorio con `code`.
 
 ## Agentes

@@ -26,7 +26,9 @@ use serde::{Deserialize, Serialize};
 /// v4: typed `Call`/`Reply` operations replace per-operation messages and JSON payloads, and
 ///     `Poll` subscriptions push samples instead of the UI polling.
 /// v5: `GitDiscover`, `GitWorktrees` and multi-root `GitWatch`.
-pub const WORKSPACE_RPC_VERSION: u32 = 5;
+/// v6: `GitRefs`, `GitCompareFiles`, `GitCompareDiff`, `GitCompareDiffBatch`,
+///     `GhPrFiles`, `GhPrFileDiff`, `GhPrDiffBatch`, extended `PullRequest` metadata and `Diff.patch_only`.
+pub const WORKSPACE_RPC_VERSION: u32 = 6;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;

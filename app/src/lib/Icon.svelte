@@ -60,6 +60,8 @@
     sparkles: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2zM5 3v4M3 5h4M19 17v4M17 19h4",
     archive: "M2 4h20v5H2zM4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4",
     archiveRestore: "M2 4h20v5H2zM4 9v10a2 2 0 0 0 2 2h2M20 9v10a2 2 0 0 1-2 2h-2M12 13v8M9 16l3-3 3 3",
+    swap: "M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4",
+    compare: "M18 18a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM13 6h3a2 2 0 0 1 2 2v4M11 18H8a2 2 0 0 1-2-2v-4",
   };
 
   let { name, size = 16, title = undefined } = $props();

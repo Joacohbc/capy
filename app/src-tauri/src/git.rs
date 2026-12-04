@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use capy_core::fs::DirWatcher;
 use capy_core::gh::{self, GithubMarkdown, PullRequest};
-use capy_core::git::{self, Commit, CommitFile, CommitMode, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
+use capy_core::git::{
+    self, Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
+};
 use capy_rpc::RpcRequest;
 use tauri::State;
 
@@ -130,8 +132,45 @@ pub async fn git_branches(root: String, host: Option<String>, ws: Ws<'_>) -> Res
 }
 
 #[tauri::command]
+pub async fn git_refs(root: String, host: Option<String>, ws: Ws<'_>) -> Result<Vec<String>, String> {
+    on(&ws, host, move |w| w.git_refs(root)).await
+}
+
+#[tauri::command]
 pub async fn git_commit_files(root: String, commit: String, host: Option<String>, ws: Ws<'_>) -> Result<Vec<CommitFile>, String> {
     on(&ws, host, move |w| w.git_commit_files(root, commit)).await
+}
+
+#[tauri::command]
+pub async fn git_compare_files(root: String, base: String, head: String, three_dot: bool, host: Option<String>, ws: Ws<'_>) -> Result<CompareSummary, String> {
+    on(&ws, host, move |w| w.git_compare_files(root, base, head, three_dot)).await
+}
+
+#[tauri::command]
+pub async fn git_compare_diff(
+    root: String,
+    base: String,
+    head: String,
+    path: String,
+    orig: Option<String>,
+    three_dot: bool,
+    host: Option<String>,
+    ws: Ws<'_>,
+) -> Result<Diff, String> {
+    on(&ws, host, move |w| w.git_compare_diff(root, base, head, path, orig, three_dot)).await
+}
+
+#[tauri::command]
+pub async fn git_compare_diff_batch(
+    root: String,
+    base: String,
+    head: String,
+    files: Vec<DiffTarget>,
+    three_dot: bool,
+    host: Option<String>,
+    ws: Ws<'_>,
+) -> Result<Vec<Diff>, String> {
+    on(&ws, host, move |w| w.git_compare_diff_batch(root, base, head, files, three_dot)).await
 }
 
 #[tauri::command]
@@ -148,6 +187,45 @@ pub async fn gh_prs(root: String, state: String, query: String, host: Option<Str
 #[tauri::command]
 pub async fn gh_pr_checkout(root: String, number: u32, host: Option<String>, ws: Ws<'_>) -> Result<(), String> {
     on(&ws, host, move |w| w.gh_pr_checkout(root, number)).await
+}
+
+#[tauri::command]
+pub async fn gh_pr_files(
+    root: String,
+    number: u32,
+    base_oid: Option<String>,
+    head_oid: Option<String>,
+    host: Option<String>,
+    ws: Ws<'_>,
+) -> Result<CompareSummary, String> {
+    on(&ws, host, move |w| w.gh_pr_files(root, number, base_oid, head_oid)).await
+}
+
+#[tauri::command]
+pub async fn gh_pr_file_diff(
+    root: String,
+    number: u32,
+    base_oid: Option<String>,
+    head_oid: Option<String>,
+    path: String,
+    orig: Option<String>,
+    host: Option<String>,
+    ws: Ws<'_>,
+) -> Result<Diff, String> {
+    on(&ws, host, move |w| w.gh_pr_file_diff(root, number, base_oid, head_oid, path, orig)).await
+}
+
+#[tauri::command]
+pub async fn gh_pr_diff_batch(
+    root: String,
+    number: u32,
+    base_oid: Option<String>,
+    head_oid: Option<String>,
+    files: Vec<DiffTarget>,
+    host: Option<String>,
+    ws: Ws<'_>,
+) -> Result<Vec<Diff>, String> {
+    on(&ws, host, move |w| w.gh_pr_diff_batch(root, number, base_oid, head_oid, files)).await
 }
 
 #[tauri::command]

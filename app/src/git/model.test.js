@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sections, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -109,5 +109,26 @@ describe("history helpers", () => {
     expect(orphan).toHaveLength(1);
     expect(orphan[0].status.root).toBe("/ws/wt/fe-ui");
     expect(orphan[0].children.map((c) => c.wt.path)).toEqual(["/ws/frontend"]);
+  });
+
+  it("formats compare refs, totals, defaults and matches diff panels", () => {
+    const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+    expect(shortRef(sha)).toBe("a1b2c3d");
+    expect(shortRef("main")).toBe("main");
+    expect(compareLabel("main", "feat/ui", true)).toBe("main … feat/ui");
+    expect(compareLabel(sha, "HEAD", false)).toBe("a1b2c3d ↔ HEAD");
+
+    expect(compareTotals([{ additions: 3, deletions: 1 }, { additions: null, deletions: null }, { additions: 2, deletions: 4 }]))
+      .toEqual({ additions: 5, deletions: 5 });
+
+    expect(defaultCompareBase(["feat", "main", "origin/main"], "feat")).toBe("main");
+    expect(defaultCompareBase(["main", "origin/main", "feat"], "main")).toBe("origin/main");
+    expect(defaultCompareBase([], "main")).toBe("HEAD~1");
+
+    const panel = { kind: "diff", state: { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true } };
+    expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true })).toBe(true);
+    expect(sameDiffPanel(panel, { root: "/repo-b", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true })).toBe(false);
+    expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: false })).toBe(false);
+    expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true, prNumber: 7 })).toBe(false);
   });
 });

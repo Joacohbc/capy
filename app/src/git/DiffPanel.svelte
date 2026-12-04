@@ -7,7 +7,7 @@
   import { basicSetup } from "codemirror";
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
-  import { hunkAt, splitPath } from "@/git/model.js";
+  import { compareLabel, hunkAt, splitPath } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import { t } from "@/lib/i18n.js";
 
@@ -21,6 +21,10 @@
     compare = false,
     commit = null,
     short = "",
+    baseRef = null,
+    headRef = null,
+    threeDot = true,
+    prNumber = null,
     inline = false,
     gitTick = 0,
     themeTick = 0,
@@ -44,6 +48,20 @@
   let language = null;
 
   const name = $derived(splitPath(path).name);
+  const readonly = $derived(compare || Boolean(commit) || Boolean(baseRef && headRef) || prNumber != null);
+  const kindLabel = $derived(
+    compare
+      ? t("disco ↔ sin guardar")
+      : prNumber != null
+        ? `PR #${prNumber}${data?.patch_only ? " · patch" : ""}`
+        : baseRef && headRef
+          ? compareLabel(baseRef, headRef, threeDot)
+          : commit
+            ? `${short}^ ↔ ${short}`
+            : staged
+              ? "HEAD ↔ staged"
+              : t("staged ↔ trabajo"),
+  );
   const refresh = $derived(gitTick);
   const themeRequest = $derived(themeTick);
 
@@ -99,7 +117,19 @@
         const disk = await invoke("file_read", { path, host: remoteHost }).catch(() => ({ text: "" }));
         const buffer = compareTexts.get(panelId);
         if (buffer == null) throw t("El texto a comparar ya no está disponible. Vuelve a usar «Comparar» desde el editor.");
-        next = { original: disk.text, modified: buffer, hunks: [], binary: false };
+        next = { original: disk.text, modified: buffer, hunks: [], binary: false, patch_only: false };
+      } else if (prNumber != null) {
+        next = await invoke("gh_pr_file_diff", {
+          root,
+          number: prNumber,
+          baseOid: baseRef || null,
+          headOid: headRef || null,
+          path,
+          orig,
+          host: remoteHost,
+        });
+      } else if (baseRef && headRef) {
+        next = await invoke("git_compare_diff", { root, base: baseRef, head: headRef, path, orig, threeDot, host: remoteHost });
       } else if (commit) {
         next = await invoke("git_commit_diff", { root, commit, path, orig, host: remoteHost });
       } else {
@@ -160,7 +190,7 @@
 
   $effect(() => {
     void refresh;
-    untrack(() => { if (data) load(); });
+    untrack(() => { if (data && !readonly) load(); });
   });
 
   $effect(() => {
@@ -181,7 +211,7 @@
   <header>
     {#if iconSrc}<img src={iconSrc} alt="" width="16" height="16" />{/if}
     <span class="title" title={path}>{name}</span>
-    <span class="kind">{compare ? t("disco ↔ sin guardar") : commit ? `${short}^ ↔ ${short}` : staged ? "HEAD ↔ staged" : t("staged ↔ trabajo")}</span>
+    <span class="kind">{kindLabel}</span>
     <span class="spacer"></span>
     {#if data?.hunks.length}
       <span class="nav">
@@ -189,14 +219,16 @@
         <span>{current + 1}/{data.hunks.length}</span>
         <button title={t("Bloque siguiente")} onclick={() => goto(current + 1)}><Icon name="down" size={14} /></button>
       </span>
-      {#if staged}
-        <button disabled={busy} onclick={() => hunkAction("unstage")}>{t("Unstage bloque")}</button>
-      {:else}
-        <button disabled={busy} onclick={() => hunkAction("stage")}>{t("Stage bloque")}</button>
-        <button class="danger" disabled={busy} onclick={() => hunkAction("revert")}>{t("Revertir bloque")}</button>
+      {#if !readonly}
+        {#if staged}
+          <button disabled={busy} onclick={() => hunkAction("unstage")}>{t("Unstage bloque")}</button>
+        {:else}
+          <button disabled={busy} onclick={() => hunkAction("stage")}>{t("Stage bloque")}</button>
+          <button class="danger" disabled={busy} onclick={() => hunkAction("revert")}>{t("Revertir bloque")}</button>
+        {/if}
       {/if}
     {/if}
-    {#if !compare && !commit}
+    {#if !readonly}
       {#if staged}
         <button disabled={busy} onclick={() => fileAction("unstage")}>{t("Unstage archivo")}</button>
       {:else}
@@ -212,7 +244,7 @@
   {:else if data?.binary}
     <p class="message">{t("Archivo binario: no se puede mostrar el diff.")}</p>
   {:else if data && !data.hunks.length && !compare && !commit && data.original === data.modified}
-    <p class="message">{staged ? t("Sin cambios en stage.") : t("Sin cambios sin stage.")}</p>
+    <p class="message">{readonly ? t("Sin cambios en este archivo.") : staged ? t("Sin cambios en stage.") : t("Sin cambios sin stage.")}</p>
   {/if}
   <div class="host" bind:this={host}></div>
 </div>
