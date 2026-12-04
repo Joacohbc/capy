@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Icon from "@/lib/Icon.svelte";
-  import { ensurePrCommits, relativeTime } from "@/git/model.js";
+  import { dateTimeAgo, ensurePrCommits } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
   const STATES = [["open", t("Abiertos")], ["merged", t("Mergeados")], ["closed", t("Cerrados")], ["all", t("Todos")]];
@@ -107,7 +107,7 @@
           <div class="text">
             <span class="title">#{pr.number} {pr.title}</span>
             <span class="meta">
-              {pr.author?.login ?? ""} · {pr.baseRefName ? `${pr.baseRefName} ← ` : ""}{pr.headRefName} · {relativeTime(Date.parse(pr.updatedAt) / 1000)}
+              {pr.author?.login ?? ""} · {pr.baseRefName ? `${pr.baseRefName} ← ` : ""}{pr.headRefName} · {dateTimeAgo(Date.parse(pr.updatedAt) / 1000)}
               {#if pr.additions || pr.deletions}
                 · <span class="adds">+{pr.additions}</span> <span class="dels">-{pr.deletions}</span>
               {/if}

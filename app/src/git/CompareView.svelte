@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, isPinnedCompare, relativeTime, shortRef } from "@/git/model.js";
+  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, dateTimeAgo, isPinnedCompare, shortRef } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -61,7 +61,7 @@
     }
   }
 
-  const when = (iso) => (iso ? relativeTime(Date.parse(iso) / 1000) : "");
+  const when = (iso) => (iso ? dateTimeAgo(Date.parse(iso) / 1000) : "");
   const openUrl = (url) => url && invoke("open_url", { url }).catch(() => {});
   const overview = $derived(compareOverview(summary));
   const STATUS_LABELS = [
@@ -175,6 +175,9 @@
 <div class="compare">
   {#if model.pr}
     <div class="pr-banner" title={model.pr.title}>
+      <button type="button" class="fold" title={model.prOpen === false ? t("Mostrar detalles del PR") : t("Ocultar detalles del PR")} onclick={() => (model.prOpen = model.prOpen === false)}>
+        <span class="chev" class:open={model.prOpen !== false}><Icon name="chevronRight" size={12} /></span>
+      </button>
       <span class="pr-num">PR #{model.pr.number}</span>
       <span class="pr-title">{model.pr.title}</span>
       {#if model.pr.url}
@@ -183,6 +186,7 @@
       <button type="button" class="icon-btn" title={t("Dejar de comparar el PR")} onclick={() => (model.pr = null)}><Icon name="close" size={13} /></button>
     </div>
     <div class="pr-refs"><span class="mono">{model.pr.baseRefName}</span> ← <span class="mono">{model.pr.headRefName}</span></div>
+    {#if model.prOpen !== false}
     <div class="pr-info">
       {#if prInfoError}
         <p class="faint">{prInfoError}</p>
@@ -191,13 +195,14 @@
       {:else}
         <div class="line">
           <Icon name="user" size={12} />
-          <span class="grow">{prInfo.author} · {t("abierto hace {time}", { time: when(prInfo.createdAt) })}</span>
+          <span class="grow">{prInfo.author} · {t("abierto {time}", { time: when(prInfo.createdAt) })}</span>
           {#if prInfo.isDraft}<span class="chip">{t("borrador")}</span>{/if}
           {#if REVIEW[prInfo.reviewDecision]}<span class="chip review {prInfo.reviewDecision.toLowerCase()}">{REVIEW[prInfo.reviewDecision]()}</span>{/if}
           {#if prInfo.mergeState === "DIRTY"}<span class="chip review changes_requested">{t("con conflictos")}</span>{/if}
         </div>
 
-        <h4>
+        <div class="h4 fold-head" role="button" tabindex="-1" onclick={() => (model.checksOpen = model.checksOpen === false)} onkeydown={() => {}}>
+          <span class="chev" class:open={model.checksOpen !== false}><Icon name="chevronRight" size={10} /></span>
           {t("Checks")}
           {#if checks.sorted.length}
             <span class="counts">
@@ -207,8 +212,9 @@
               {#if checks.counts.skipped}<span class="ck skipped">– {checks.counts.skipped}</span>{/if}
             </span>
           {/if}
-          <button type="button" class="icon-btn mini" title={t("Actualizar")} onclick={loadPrInfo}><Icon name="refresh" size={11} /></button>
-        </h4>
+          <button type="button" class="icon-btn mini" title={t("Actualizar")} onclick={(e) => { e.stopPropagation(); loadPrInfo(); }}><Icon name="refresh" size={11} /></button>
+        </div>
+        {#if model.checksOpen !== false}
         {#each checks.sorted as c (`${c.workflow}/${c.name}`)}
           <div class="line check" class:link={c.url} role="button" tabindex="-1" title={c.workflow ? `${c.workflow} · ${c.name}` : c.name} onclick={() => openUrl(c.url)} onkeydown={() => {}}>
             <span class="ck {c.state}" class:spin={c.state === "pending"}>{CHECK_ICON[c.state] ?? "○"}</span>
@@ -218,8 +224,13 @@
         {:else}
           <p class="faint">{t("Sin checks.")}</p>
         {/each}
+        {/if}
 
-        <h4>{tn(prInfo.commitCount, "{n} commit", "{n} commits")}</h4>
+        <div class="h4 fold-head" role="button" tabindex="-1" onclick={() => (model.prCommitsOpen = model.prCommitsOpen === false)} onkeydown={() => {}}>
+          <span class="chev" class:open={model.prCommitsOpen !== false}><Icon name="chevronRight" size={10} /></span>
+          {tn(prInfo.commitCount, "{n} commit", "{n} commits")}
+        </div>
+        {#if model.prCommitsOpen !== false}
         {#each [[t("Primero"), prInfo.firstCommit], [t("Último"), prInfo.lastCommit]] as [label, c] (label)}
           {#if c && !(label === t("Último") && prInfo.commitCount < 2)}
             <div class="line commit" title={`${c.oid}\n${c.headline}`}>
@@ -230,8 +241,10 @@
             <div class="line sub"><span class="faint">{c.author} · {when(c.date)}</span></div>
           {/if}
         {/each}
+        {/if}
       {/if}
     </div>
+    {/if}
   {/if}
   <div class="controls">
     <div class="ref-row">
@@ -341,7 +354,7 @@
             <div class="line">
               <Icon name="user" size={12} />
               <span class="grow">{a.name}</span>
-              <span class="faint">{tn(a.commits, "{n} commit", "{n} commits")} · {relativeTime(a.last)}</span>
+              <span class="faint">{tn(a.commits, "{n} commit", "{n} commits")} · {dateTimeAgo(a.last)}</span>
             </div>
           {/each}
         {/if}
@@ -352,7 +365,7 @@
             <div class="line commit" title={`${c.short} · ${c.author}\n${c.subject}`}>
               <span class="mono faint">{c.short}</span>
               <span class="grow">{c.subject}</span>
-              <span class="faint">{relativeTime(c.time)}</span>
+              <span class="faint nowrap">{dateTimeAgo(c.time)}</span>
             </div>
           {/each}
           {#if summary.commits > summary.log.length}
@@ -387,8 +400,15 @@
   .pr-num { flex-shrink: 0; font-weight: 600; color: var(--accent); }
   .pr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .pr-refs { padding: 0 10px 2px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fold { display: grid; place-items: center; width: 18px; height: 18px; margin-left: -4px; padding: 0; background: none; border: 0; color: var(--fg-faint); cursor: pointer; border-radius: var(--radius-ctl); flex-shrink: 0; }
+  .fold:hover { background: var(--bg-hover); color: var(--fg); }
+  .chev { display: inline-grid; place-items: center; transition: transform var(--ease); }
+  .chev.open { transform: rotate(90deg); }
+  .fold-head { cursor: pointer; user-select: none; }
+  .fold-head:hover { color: var(--fg-muted); }
+  .nowrap { white-space: nowrap; flex-shrink: 0; }
   .pr-info { padding: 0 10px 6px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; border-bottom: 1px solid var(--line); }
-  .pr-info h4 { display: flex; align-items: center; gap: 6px; }
+  .pr-info .h4 { display: flex; align-items: center; gap: 6px; }
   .counts { display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
   .icon-btn.mini { margin-left: auto; width: 18px; height: 18px; }
   .ck { font-size: 11px; width: 12px; text-align: center; flex-shrink: 0; }
@@ -420,7 +440,7 @@
   .status.sA { color: var(--git-added, #73c991); }
   .status.sR { color: var(--git-added, #73c991); }
   .status.sD { color: var(--git-deleted, #c74e39); }
-  h4 { margin: 10px 0 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-faint); }
+  h4, .h4 { margin: 10px 0 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-faint); }
   .line { display: flex; align-items: center; gap: 6px; min-height: 22px; white-space: nowrap; }
   .line .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .mono { font-family: var(--font-mono); font-size: 11px; }

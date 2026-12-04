@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, checkSummary, compareLabel, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -268,5 +268,21 @@ describe("checkSummary", () => {
     expect(s.sorted.map((c) => c.name)).toEqual(["build", "test", "lint", "odd", "deploy"]);
     expect(s.running).toBe(true);
     expect(checkSummary(null)).toEqual({ counts: { failure: 0, pending: 0, success: 0, neutral: 0, skipped: 0 }, sorted: [], running: false });
+  });
+});
+
+describe("dateTime", () => {
+  const now = Date.UTC(2026, 11, 4, 15, 0) / 1000;
+
+  it("shows day, month and 24h time, adding the year only for other years", () => {
+    expect(dateTime(Date.UTC(2026, 11, 4, 12, 2) / 1000, { locale: "en", now, timeZone: "UTC" })).toBe("Dec 4, 12:02");
+    expect(dateTime(Date.UTC(2025, 0, 9, 8, 5) / 1000, { locale: "en", now, timeZone: "UTC" })).toBe("Jan 9, 2025, 08:05");
+    expect(dateTime(NaN)).toBe("");
+  });
+
+  it("pairs the absolute time with how long ago", () => {
+    const text = dateTimeAgo(now - 7200, now);
+    expect(text).toMatch(/ · 2 h$/);
+    expect(dateTimeAgo(undefined)).toBe("");
   });
 });

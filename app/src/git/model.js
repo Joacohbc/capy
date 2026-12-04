@@ -1,6 +1,6 @@
 // Groups `git status` entries into VS Code's SCM sections.
 
-import { t } from "@/lib/i18n.js";
+import { getLang, t } from "@/lib/i18n.js";
 
 const COLORS = {
   M: "var(--git-modified, #e2c08d)",
@@ -360,4 +360,30 @@ export function checkSummary(checks) {
   for (const c of checks ?? []) counts[c.state in counts ? c.state : "neutral"]++;
   const sorted = [...(checks ?? [])].sort((a, b) => (CHECK_ORDER[a.state] ?? 3) - (CHECK_ORDER[b.state] ?? 3) || a.name.localeCompare(b.name));
   return { counts, sorted, running: counts.pending > 0 };
+}
+
+/**
+ * Absolute date and time for git timestamps (unix seconds): "4 dic 12:02", with the year only
+ * when it is not the current one. `opts.timeZone` exists for tests.
+ */
+export function dateTime(unix, { locale = getLang(), now = Date.now() / 1000, timeZone } = {}) {
+  if (!Number.isFinite(unix)) return "";
+  const date = new Date(unix * 1000);
+  const year = (d) => new Intl.DateTimeFormat("en", { year: "numeric", timeZone }).format(d);
+  const sameYear = year(date) === year(new Date(now * 1000));
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone,
+  }).format(date);
+}
+
+/** "4 dic 12:02 · 2 h": absolute time plus how long ago, for unix seconds. */
+export function dateTimeAgo(unix, now = Date.now() / 1000) {
+  if (!Number.isFinite(unix)) return "";
+  return `${dateTime(unix, { now })} · ${relativeTime(unix, now)}`;
 }
