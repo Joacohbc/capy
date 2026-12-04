@@ -262,3 +262,31 @@ export async function ensurePrCommits(invoke, { root, number, url, baseOid, head
   if (!baseOid || !headOid) throw new Error(`PR #${number}: base/head`);
   await invoke("gh_pr_fetch", { root, number, url: url ?? "", baseOid, headOid, host });
 }
+
+/**
+ * Marks for a diff's overview ruler, as percentages of the file height. `chunks` are line ranges
+ * (`fromA`/`linesA` in the original, `fromB`/`linesB` in the modified, 1-based). Lane `a` shows
+ * removed lines in red, lane `b` added lines in green. Side by side, each lane uses its own file's
+ * scale; inline, both use the modified file (removed lines sit where they were removed).
+ */
+export function overviewMarks(chunks, { totalA, totalB, inline = false }) {
+  const pct = (line, total) => (Math.max(0, line - 1) / Math.max(1, total)) * 100;
+  const size = (lines, total) => (lines / Math.max(1, total)) * 100;
+  const marks = [];
+  for (const c of chunks) {
+    if (c.linesA > 0) {
+      marks.push(
+        inline
+          ? { lane: "a", top: pct(c.fromB, totalB), height: 0 }
+          : { lane: "a", top: pct(c.fromA, totalA), height: size(c.linesA, totalA) },
+      );
+    }
+    if (c.linesB > 0) marks.push({ lane: "b", top: pct(c.fromB, totalB), height: size(c.linesB, totalB) });
+  }
+  return marks;
+}
+
+/** Line of a file (1-based) under a click at `fraction` (0..1) of the overview ruler's height. */
+export function overviewLine(fraction, total) {
+  return Math.min(Math.max(1, total), Math.max(1, Math.floor(Math.min(1, Math.max(0, fraction)) * total) + 1));
+}

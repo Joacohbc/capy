@@ -252,6 +252,7 @@ export default {
   "Stage bloque": "Stage hunk",
   "Unstage archivo": "Unstage file",
   "Stage archivo": "Stage file",
+  "Mapa de cambios": "Change map",
   "Lado a lado": "Side by side",
   "En línea": "Inline",
   "Archivo binario: no se puede mostrar el diff.": "Binary file: the diff cannot be shown.",

@@ -7,7 +7,7 @@
   import { basicSetup } from "codemirror";
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
-  import { compareLabel, ensurePrCommits, hunkAt, splitPath } from "@/git/model.js";
+  import { compareLabel, ensurePrCommits, hunkAt, overviewLine, overviewMarks, splitPath } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import { t } from "@/lib/i18n.js";
 
@@ -47,6 +47,10 @@
   let busy = $state(false);
   let iconSrc = $state(null);
   let language = null;
+  let getChunks = null;
+  let rulerFrame = 0;
+  let marks = $state([]);
+  let thumb = $state(null);
 
   const name = $derived(splitPath(path).name);
   const readonly = $derived(compare || Boolean(commit) || Boolean(baseRef && headRef) || prNumber != null);
@@ -73,7 +77,10 @@
       EditorView.editable.of(editable),
       cmTheme(true, tokenColors),
       language ?? [],
-      EditorView.updateListener.of((u) => { if (u.selectionSet) trackCursor(u.state); }),
+      EditorView.updateListener.of((u) => {
+        if (u.selectionSet) trackCursor(u.state);
+        if (u.docChanged || u.viewportChanged || u.geometryChanged) scheduleRuler();
+      }),
       EditorView.domEventHandlers({ mousedown: () => onFocusRequest() }),
     ];
   }
@@ -88,14 +95,70 @@
     current = Math.max(0, hunkAt(data.hunks, line));
   }
 
+  function chunkLines(chunks) {
+    const a = merge ? merge.a.state.doc : null;
+    const b = modifiedView().state.doc;
+    const docA = a ?? EditorState.create({ doc: data.original }).doc;
+    const span = (doc, from, to) => {
+      const first = doc.lineAt(from).number;
+      return { from: first, lines: to > from ? doc.lineAt(Math.max(from, to - 1)).number - first + 1 : 0 };
+    };
+    return {
+      totalA: docA.lines,
+      totalB: b.lines,
+      lines: chunks.map((c) => {
+        const ra = span(docA, Math.min(c.fromA, docA.length), Math.min(c.toA, docA.length));
+        const rb = span(b, Math.min(c.fromB, b.length), Math.min(c.toB, b.length));
+        return { fromA: ra.from, linesA: ra.lines, fromB: rb.from, linesB: rb.lines };
+      }),
+    };
+  }
+
+  function updateRuler() {
+    rulerFrame = 0;
+    const view = modifiedView();
+    if (!view || !getChunks) {
+      marks = [];
+      thumb = null;
+      return;
+    }
+    const chunks = merge ? merge.chunks : (getChunks(view.state)?.chunks ?? []);
+    const { totalA, totalB, lines } = chunkLines(chunks);
+    marks = overviewMarks(lines, { totalA, totalB, inline: !merge });
+    const ranges = view.visibleRanges;
+    if (!ranges.length) {
+      thumb = null;
+      return;
+    }
+    const first = view.state.doc.lineAt(ranges[0].from).number;
+    const last = view.state.doc.lineAt(ranges[ranges.length - 1].to).number;
+    const total = Math.max(1, totalB);
+    thumb = last - first + 1 >= total ? null : { top: ((first - 1) / total) * 100, height: ((last - first + 1) / total) * 100 };
+  }
+
+  function scheduleRuler() {
+    if (!rulerFrame) rulerFrame = requestAnimationFrame(updateRuler);
+  }
+
+  function rulerJump(e) {
+    const view = modifiedView();
+    if (!view) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const line = view.state.doc.line(overviewLine((e.clientY - rect.top) / Math.max(1, rect.height), view.state.doc.lines));
+    view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+  }
+
   function destroyView() {
     merge?.destroy();
     single?.destroy();
     merge = single = null;
+    marks = [];
+    thumb = null;
   }
 
   async function build() {
-    const { MergeView, unifiedMergeView } = await import("@codemirror/merge");
+    const { MergeView, unifiedMergeView, getChunks: chunksOf } = await import("@codemirror/merge");
+    getChunks = chunksOf;
     if (!host) return;
     const scroll = modifiedView()?.scrollDOM.scrollTop ?? 0;
     destroyView();
@@ -108,7 +171,7 @@
     } else {
       merge = new MergeView({ parent: host, a: { doc: data.original, extensions: sideExtensions(false) }, b: { doc: data.modified, extensions: sideExtensions(false) }, collapseUnchanged: collapse, gutter: true });
     }
-    requestAnimationFrame(() => { const v = modifiedView(); if (v) v.scrollDOM.scrollTop = scroll; });
+    requestAnimationFrame(() => { const v = modifiedView(); if (v) v.scrollDOM.scrollTop = scroll; scheduleRuler(); });
   }
 
   async function load(first = false) {
@@ -198,7 +261,10 @@
     await load(true);
   });
 
-  onDestroy(destroyView);
+  onDestroy(() => {
+    cancelAnimationFrame(rulerFrame);
+    destroyView();
+  });
 </script>
 
 <div class="diff">
@@ -240,7 +306,17 @@
   {:else if data && !data.hunks.length && !compare && !commit && data.original === data.modified}
     <p class="message">{readonly ? t("Sin cambios en este archivo.") : staged ? t("Sin cambios en stage.") : t("Sin cambios sin stage.")}</p>
   {/if}
-  <div class="host" bind:this={host}></div>
+  <div class="body">
+    <div class="host" bind:this={host} onscrollcapture={scheduleRuler}></div>
+    {#if marks.length || thumb}
+      <div class="ruler" class:inline={inline} role="presentation" title={t("Mapa de cambios")} onmousedown={rulerJump}>
+        {#if thumb}<div class="thumb" style="top:{thumb.top}%;height:{thumb.height}%"></div>{/if}
+        {#each marks as m, i (i)}
+          <div class="mark {m.lane}" style="top:{m.top}%;height:{m.height}%"></div>
+        {/each}
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -254,7 +330,14 @@
   button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
   .message { margin: 0; padding: 8px 12px; color: var(--fg-muted); }
-  .host { flex: 1; min-height: 0; overflow: auto; }
+  .body { flex: 1; min-height: 0; display: flex; }
+  .host { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+  .ruler { position: relative; width: 14px; flex-shrink: 0; border-left: 1px solid var(--line); background: var(--bg); cursor: pointer; }
+  .thumb { position: absolute; left: 0; right: 0; background: var(--bg-hover); border-top: 1px solid var(--line-focus); border-bottom: 1px solid var(--line-focus); pointer-events: none; }
+  .mark { position: absolute; width: 6px; min-height: 3px; pointer-events: none; }
+  .mark.a { left: 1px; background: var(--git-deleted, #c74e39); }
+  .mark.b { right: 1px; background: var(--git-added, #73c991); }
+  .ruler.inline .mark.a { height: 3px !important; }
   .host :global(.cm-mergeView) { height: 100%; }
   .host :global(.cm-mergeViewEditors) { min-height: 100%; }
   .host > :global(.cm-editor) { height: 100%; }

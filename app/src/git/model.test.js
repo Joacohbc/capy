@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, ensurePrCommits, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, ensurePrCommits, overviewLine, overviewMarks, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -153,5 +153,37 @@ describe("ensurePrCommits", () => {
   it("rejects a PR without base or head commits instead of calling the backend", async () => {
     const invoke = async () => { throw new Error("should not be called"); };
     await expect(ensurePrCommits(invoke, { root: "/r", number: 7, baseOid: "", headOid: "h" })).rejects.toThrow("PR #7");
+  });
+});
+
+describe("diff overview ruler", () => {
+  const chunks = [
+    { fromA: 10, linesA: 2, fromB: 10, linesB: 3 },
+    { fromA: 51, linesA: 5, fromB: 52, linesB: 0 },
+    { fromA: 90, linesA: 0, fromB: 86, linesB: 10 },
+  ];
+
+  it("places removed lines on the original's scale and added lines on the modified's, side by side", () => {
+    expect(overviewMarks(chunks, { totalA: 100, totalB: 200 })).toEqual([
+      { lane: "a", top: 9, height: 2 },
+      { lane: "b", top: 4.5, height: 1.5 },
+      { lane: "a", top: 50, height: 5 },
+      { lane: "b", top: 42.5, height: 5 },
+    ]);
+  });
+
+  it("puts removed lines where they were removed in the modified file when inline", () => {
+    expect(overviewMarks(chunks, { totalA: 100, totalB: 200, inline: true }).filter((m) => m.lane === "a")).toEqual([
+      { lane: "a", top: 4.5, height: 0 },
+      { lane: "a", top: 25.5, height: 0 },
+    ]);
+  });
+
+  it("maps a click on the ruler to a line inside the file", () => {
+    expect(overviewLine(0, 200)).toBe(1);
+    expect(overviewLine(0.5, 200)).toBe(101);
+    expect(overviewLine(1, 200)).toBe(200);
+    expect(overviewLine(1.4, 200)).toBe(200);
+    expect(overviewLine(0.5, 0)).toBe(1);
   });
 });
