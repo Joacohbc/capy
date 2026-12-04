@@ -354,18 +354,18 @@
             <div class="line">
               <Icon name="user" size={12} />
               <span class="grow">{a.name}</span>
-              <span class="faint">{tn(a.commits, "{n} commit", "{n} commits")} · {dateTimeAgo(a.last)}</span>
+              <span class="faint nowrap">{tn(a.commits, "{n} commit", "{n} commits")}</span>
             </div>
+            <div class="line sub2"><span class="faint">{t("último: {time}", { time: dateTimeAgo(a.last) })}</span></div>
           {/each}
         {/if}
 
         {#if summary.log?.length}
           <h4>{t("Commits")}</h4>
           {#each summary.log as c (c.hash)}
-            <div class="line commit" title={`${c.short} · ${c.author}\n${c.subject}`}>
-              <span class="mono faint">{c.short}</span>
-              <span class="grow">{c.subject}</span>
-              <span class="faint nowrap">{dateTimeAgo(c.time)}</span>
+            <div class="commit-item" title={`${c.short} · ${c.author}\n${c.subject}`}>
+              <div class="line"><span class="grow">{c.subject}</span></div>
+              <div class="line sub2"><span class="faint grow"><span class="mono">{c.short}</span> · {c.author} · {dateTimeAgo(c.time)}</span></div>
             </div>
           {/each}
           {#if summary.commits > summary.log.length}
@@ -422,6 +422,9 @@
   @keyframes pulse { 50% { opacity: 0.3; } }
   .line.check.link { cursor: pointer; border-radius: var(--radius-ctl); }
   .line.check.link:hover { background: var(--bg-hover); }
+  .line.sub2 { min-height: 15px; margin-top: -3px; padding-left: 18px; }
+  .commit-item .line.sub2 { padding-left: 0; }
+  .commit-item { padding: 2px 0; }
   .line.sub { min-height: 16px; padding-left: 52px; }
   .tag { width: 46px; flex-shrink: 0; }
   .chip.review { color: var(--fg); }

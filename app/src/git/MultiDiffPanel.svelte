@@ -23,6 +23,7 @@
     tokenColors = [],
     onFocusRequest = () => {},
     onOpenFile = () => {},
+    onOpenFileDiff = null,
     onInline = () => {},
     controls = null,
   } = $props();
@@ -372,6 +373,14 @@
                 </span>
               {/if}
               <span class="status s{file.status}">{file.status}</span>
+              {#if onOpenFileDiff}
+                <button
+                  type="button"
+                  class="open-btn"
+                  title={t("Abrir el diff de este archivo en una pestaña nueva")}
+                  onclick={(e) => { e.stopPropagation(); onOpenFileDiff(file); }}
+                ><Icon name="compare" size={13} /></button>
+              {/if}
               {#if file.status !== "D"}
                 <button
                   type="button"

@@ -708,6 +708,8 @@ export default {
   "Cargando cambios…": "Loading changes…",
   "Abrir en Comparar": "Open in Compare",
   "Dejar de comparar el PR": "Stop comparing the PR",
+  "último: {time}": "last: {time}",
+  "Abrir el diff de este archivo en una pestaña nueva": "Open this file's diff in a new tab",
   "aprobado": "approved",
   "cambios pedidos": "changes requested",
   "revisión pendiente": "review required",

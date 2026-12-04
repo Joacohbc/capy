@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, checkSummary, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -284,5 +284,17 @@ describe("dateTime", () => {
     const text = dateTimeAgo(now - 7200, now);
     expect(text).toMatch(/ · 2 h$/);
     expect(dateTimeAgo(undefined)).toBe("");
+  });
+});
+
+describe("fileDiffState", () => {
+  it("opens one file of a comparison with the same refs and mode", () => {
+    const multi = { root: "/r", multi: true, baseRef: "main", headRef: "feat", threeDot: false };
+    expect(fileDiffState(multi, { path: "a/b.js", orig: "a/old.js" })).toEqual({ root: "/r", path: "a/b.js", orig: "a/old.js", baseRef: "main", headRef: "feat", threeDot: false });
+  });
+
+  it("keeps the PR context so the file diff can fetch its commits", () => {
+    const multi = { root: "/r", multi: true, baseRef: "b1", headRef: "h1", threeDot: false, prNumber: 7, prUrl: "u" };
+    expect(fileDiffState(multi, { path: "x.rs" })).toEqual({ root: "/r", path: "x.rs", orig: null, baseRef: "b1", headRef: "h1", threeDot: true, prNumber: 7, prUrl: "u" });
   });
 });

@@ -387,3 +387,17 @@ export function dateTimeAgo(unix, now = Date.now() / 1000) {
   if (!Number.isFinite(unix)) return "";
   return `${dateTime(unix, { now })} · ${relativeTime(unix, now)}`;
 }
+
+/** Single-file diff panel state for one file of a multi-file comparison or PR diff. */
+export function fileDiffState(multi, file) {
+  const state = {
+    root: multi.root ?? "",
+    path: file.path,
+    orig: file.orig ?? null,
+    baseRef: multi.baseRef ?? null,
+    headRef: multi.headRef ?? null,
+    threeDot: multi.prNumber != null ? true : (multi.threeDot ?? true),
+  };
+  if (multi.prNumber != null) Object.assign(state, { prNumber: multi.prNumber, prUrl: multi.prUrl ?? "" });
+  return state;
+}

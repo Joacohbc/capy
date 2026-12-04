@@ -41,7 +41,7 @@
   import { relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, fileDecorations, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
@@ -324,6 +324,12 @@
     }
     setWs(W.splitFocused(ws, diff, autoDir(layout.panelRect(tab.focus))));
     return diff.id;
+  }
+
+  /** Opens a single-file diff alone in a new tab, named after the file. */
+  function openDiffInNewTab(state) {
+    const panel = makePanel("diff", state);
+    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: panel, focus: panel.id, title: splitPath(state.path).name }));
   }
 
   function compareEditor(path, text) {
@@ -1664,6 +1670,7 @@
                 {tokenColors}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenFile={(path) => openFile(path)}
+                onOpenFileDiff={(file) => openDiffInNewTab(fileDiffState(p.state, file))}
                 onInline={(inline) => patchPanelState(p.id, { inline })}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
