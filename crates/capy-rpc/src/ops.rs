@@ -15,7 +15,7 @@ use std::sync::Arc;
 use capy_core::exec::ExecResult;
 use capy_core::files::{TextFile, Version};
 use capy_core::fs::Listing;
-use capy_core::gh::PullRequest;
+use capy_core::gh::{PrInfo, PullRequest};
 use capy_core::git::{
     Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
@@ -148,6 +148,8 @@ workspace_ops! {
     GhPrCheckout => fn gh_pr_checkout(root: String, number: u32) -> ();
     /// Brings a PR's base and head commits into the local object store (`git fetch`, no refs);
     /// its files and diffs then come from `GitCompare*` on those commits.
+    /// Author, first/last commit and CI checks of a pull request (`gh pr view`).
+    GhPrInfo => fn gh_pr_info(root: String, number: u32) -> PrInfo;
     GhPrFetch => fn gh_pr_fetch(root: String, number: u32, url: String, base_oid: String, head_oid: String) -> ();
 
     // Notes

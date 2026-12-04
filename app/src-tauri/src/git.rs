@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use capy_core::fs::DirWatcher;
-use capy_core::gh::{self, GithubMarkdown, PullRequest};
+use capy_core::gh::{self, GithubMarkdown, PrInfo, PullRequest};
 use capy_core::git::{
     self, Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
@@ -187,6 +187,11 @@ pub async fn gh_prs(root: String, state: String, query: String, host: Option<Str
 #[tauri::command]
 pub async fn gh_pr_checkout(root: String, number: u32, host: Option<String>, ws: Ws<'_>) -> Result<(), String> {
     on(&ws, host, move |w| w.gh_pr_checkout(root, number)).await
+}
+
+#[tauri::command]
+pub async fn gh_pr_info(root: String, number: u32, host: Option<String>, ws: Ws<'_>) -> Result<PrInfo, String> {
+    on(&ws, host, move |w| w.gh_pr_info(root, number)).await
 }
 
 #[tauri::command]

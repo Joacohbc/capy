@@ -351,3 +351,13 @@ export function prCompareModel(pr) {
     },
   };
 }
+
+const CHECK_ORDER = { failure: 0, pending: 1, success: 2, neutral: 3, skipped: 4 };
+
+/** Counts of a PR's checks by state and the list sorted failures first, then running, then done. */
+export function checkSummary(checks) {
+  const counts = { failure: 0, pending: 0, success: 0, neutral: 0, skipped: 0 };
+  for (const c of checks ?? []) counts[c.state in counts ? c.state : "neutral"]++;
+  const sorted = [...(checks ?? [])].sort((a, b) => (CHECK_ORDER[a.state] ?? 3) - (CHECK_ORDER[b.state] ?? 3) || a.name.localeCompare(b.name));
+  return { counts, sorted, running: counts.pending > 0 };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, compareLabel, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -252,5 +252,21 @@ describe("prCompareModel", () => {
   it("falls back to branch names when gh returns no commit ids", () => {
     const m = prCompareModel({ number: 1, baseRefName: "main", headRefName: "feat" });
     expect([m.base, m.head]).toEqual(["main", "feat"]);
+  });
+});
+
+describe("checkSummary", () => {
+  it("counts checks and lists failures and running ones first", () => {
+    const s = checkSummary([
+      { name: "lint", state: "success" },
+      { name: "test", state: "pending" },
+      { name: "build", state: "failure" },
+      { name: "deploy", state: "skipped" },
+      { name: "odd", state: "weird" },
+    ]);
+    expect(s.counts).toEqual({ failure: 1, pending: 1, success: 1, neutral: 1, skipped: 1 });
+    expect(s.sorted.map((c) => c.name)).toEqual(["build", "test", "lint", "odd", "deploy"]);
+    expect(s.running).toBe(true);
+    expect(checkSummary(null)).toEqual({ counts: { failure: 0, pending: 0, success: 0, neutral: 0, skipped: 0 }, sorted: [], running: false });
   });
 });

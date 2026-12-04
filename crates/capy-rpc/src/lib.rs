@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 ///     `Poll` subscriptions push samples instead of the UI polling.
 /// v5: `GitDiscover`, `GitWorktrees` and multi-root `GitWatch`.
 /// v6: `GitRefs`, `GitCompareFiles`, `GitCompareDiff`, `GitCompareDiffBatch`,
-///     `GhPrFetch` (PR commits fetched with git) and extended `PullRequest` metadata.
+///     `GhPrFetch` (PR commits fetched with git), `GhPrInfo`, `CompareSummary.log` and extended `PullRequest` metadata.
 pub const WORKSPACE_RPC_VERSION: u32 = 6;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;

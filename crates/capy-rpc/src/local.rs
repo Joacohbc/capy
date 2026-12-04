@@ -9,7 +9,7 @@ use std::time::Duration;
 use capy_core::exec::{self, ExecResult};
 use capy_core::files::{self, TextFile, Version};
 use capy_core::fs::{self, Listing};
-use capy_core::gh::{self, PullRequest};
+use capy_core::gh::{self, PrInfo, PullRequest};
 use capy_core::git::{
     self, Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
@@ -263,6 +263,10 @@ impl Workspace for LocalWorkspace {
 
     fn gh_pr_checkout(&self, root: String, number: u32) -> Result<(), String> {
         gh::checkout(Path::new(&root), number)
+    }
+
+    fn gh_pr_info(&self, root: String, number: u32) -> Result<PrInfo, String> {
+        gh::pr_info(Path::new(&root), number)
     }
 
     fn gh_pr_fetch(&self, root: String, number: u32, url: String, base_oid: String, head_oid: String) -> Result<(), String> {

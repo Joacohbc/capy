@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import { compareOverview, compareTotals, defaultCompareBase, isPinnedCompare, relativeTime, shortRef } from "@/git/model.js";
+  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, isPinnedCompare, relativeTime, shortRef } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -28,6 +28,41 @@
   let seenTick = null;
 
   const totals = $derived(compareTotals(summary?.files));
+  let prInfo = $state(null);
+  let prInfoError = $state("");
+  let prInfoGen = 0;
+  let prInfoTimer = null;
+  const checks = $derived(checkSummary(prInfo?.checks));
+  const REVIEW = {
+    APPROVED: () => t("aprobado"),
+    CHANGES_REQUESTED: () => t("cambios pedidos"),
+    REVIEW_REQUIRED: () => t("revisión pendiente"),
+  };
+  const CHECK_ICON = { success: "✓", failure: "✕", pending: "●", skipped: "–", neutral: "○" };
+
+  async function loadPrInfo() {
+    clearTimeout(prInfoTimer);
+    const number = model.pr?.number;
+    const gen = ++prInfoGen;
+    if (number == null) {
+      prInfo = null;
+      prInfoError = "";
+      return;
+    }
+    try {
+      const info = await invoke("gh_pr_info", { root, number, host: remoteHost });
+      if (gen !== prInfoGen) return;
+      prInfo = info;
+      prInfoError = "";
+      // Running checks change on their own: poll gently until they all finish.
+      if (checkSummary(info.checks).running) prInfoTimer = setTimeout(loadPrInfo, 15000);
+    } catch (e) {
+      if (gen === prInfoGen) prInfoError = String(e);
+    }
+  }
+
+  const when = (iso) => (iso ? relativeTime(Date.parse(iso) / 1000) : "");
+  const openUrl = (url) => url && invoke("open_url", { url }).catch(() => {});
   const overview = $derived(compareOverview(summary));
   const STATUS_LABELS = [
     ["A", () => t("agregados")],
@@ -121,7 +156,20 @@
     });
   });
 
-  onDestroy(() => clearTimeout(tickTimer));
+  $effect(() => {
+    void root;
+    void model.pr?.number;
+    untrack(() => {
+      prInfo = null;
+      loadPrInfo();
+    });
+  });
+
+  onDestroy(() => {
+    clearTimeout(tickTimer);
+    clearTimeout(prInfoTimer);
+    prInfoGen++;
+  });
 </script>
 
 <div class="compare">
@@ -135,6 +183,55 @@
       <button type="button" class="icon-btn" title={t("Dejar de comparar el PR")} onclick={() => (model.pr = null)}><Icon name="close" size={13} /></button>
     </div>
     <div class="pr-refs"><span class="mono">{model.pr.baseRefName}</span> ← <span class="mono">{model.pr.headRefName}</span></div>
+    <div class="pr-info">
+      {#if prInfoError}
+        <p class="faint">{prInfoError}</p>
+      {:else if !prInfo}
+        <p class="faint">{t("Cargando información del PR…")}</p>
+      {:else}
+        <div class="line">
+          <Icon name="user" size={12} />
+          <span class="grow">{prInfo.author} · {t("abierto hace {time}", { time: when(prInfo.createdAt) })}</span>
+          {#if prInfo.isDraft}<span class="chip">{t("borrador")}</span>{/if}
+          {#if REVIEW[prInfo.reviewDecision]}<span class="chip review {prInfo.reviewDecision.toLowerCase()}">{REVIEW[prInfo.reviewDecision]()}</span>{/if}
+          {#if prInfo.mergeState === "DIRTY"}<span class="chip review changes_requested">{t("con conflictos")}</span>{/if}
+        </div>
+
+        <h4>
+          {t("Checks")}
+          {#if checks.sorted.length}
+            <span class="counts">
+              {#if checks.counts.success}<span class="ck success">✓ {checks.counts.success}</span>{/if}
+              {#if checks.counts.failure}<span class="ck failure">✕ {checks.counts.failure}</span>{/if}
+              {#if checks.counts.pending}<span class="ck pending">● {checks.counts.pending}</span>{/if}
+              {#if checks.counts.skipped}<span class="ck skipped">– {checks.counts.skipped}</span>{/if}
+            </span>
+          {/if}
+          <button type="button" class="icon-btn mini" title={t("Actualizar")} onclick={loadPrInfo}><Icon name="refresh" size={11} /></button>
+        </h4>
+        {#each checks.sorted as c (`${c.workflow}/${c.name}`)}
+          <div class="line check" class:link={c.url} role="button" tabindex="-1" title={c.workflow ? `${c.workflow} · ${c.name}` : c.name} onclick={() => openUrl(c.url)} onkeydown={() => {}}>
+            <span class="ck {c.state}" class:spin={c.state === "pending"}>{CHECK_ICON[c.state] ?? "○"}</span>
+            <span class="grow">{c.name}</span>
+            {#if c.workflow}<span class="faint">{c.workflow}</span>{/if}
+          </div>
+        {:else}
+          <p class="faint">{t("Sin checks.")}</p>
+        {/each}
+
+        <h4>{tn(prInfo.commitCount, "{n} commit", "{n} commits")}</h4>
+        {#each [[t("Primero"), prInfo.firstCommit], [t("Último"), prInfo.lastCommit]] as [label, c] (label)}
+          {#if c && !(label === t("Último") && prInfo.commitCount < 2)}
+            <div class="line commit" title={`${c.oid}\n${c.headline}`}>
+              <span class="faint tag">{label}</span>
+              <span class="mono faint">{c.oid.slice(0, 7)}</span>
+              <span class="grow">{c.headline}</span>
+            </div>
+            <div class="line sub"><span class="faint">{c.author} · {when(c.date)}</span></div>
+          {/if}
+        {/each}
+      {/if}
+    </div>
   {/if}
   <div class="controls">
     <div class="ref-row">
@@ -290,6 +387,25 @@
   .pr-num { flex-shrink: 0; font-weight: 600; color: var(--accent); }
   .pr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .pr-refs { padding: 0 10px 2px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pr-info { padding: 0 10px 6px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; border-bottom: 1px solid var(--line); }
+  .pr-info h4 { display: flex; align-items: center; gap: 6px; }
+  .counts { display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .icon-btn.mini { margin-left: auto; width: 18px; height: 18px; }
+  .ck { font-size: 11px; width: 12px; text-align: center; flex-shrink: 0; }
+  .counts .ck { width: auto; }
+  .ck.success { color: var(--success); }
+  .ck.failure { color: var(--danger); }
+  .ck.pending { color: var(--warning); }
+  .ck.skipped, .ck.neutral { color: var(--fg-faint); }
+  .ck.spin { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .line.check.link { cursor: pointer; border-radius: var(--radius-ctl); }
+  .line.check.link:hover { background: var(--bg-hover); }
+  .line.sub { min-height: 16px; padding-left: 52px; }
+  .tag { width: 46px; flex-shrink: 0; }
+  .chip.review { color: var(--fg); }
+  .chip.review.approved { border-color: var(--success); color: var(--success); }
+  .chip.review.changes_requested { border-color: var(--danger); color: var(--danger); }
   .overview { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
   .tiles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); gap: 6px; }
   .tile { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-card); min-width: 0; }
