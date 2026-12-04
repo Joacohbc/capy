@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -124,6 +124,15 @@ describe("history helpers", () => {
     expect(defaultCompareBase(["feat", "main", "origin/main"], "feat")).toBe("main");
     expect(defaultCompareBase(["main", "origin/main", "feat"], "main")).toBe("origin/main");
     expect(defaultCompareBase([], "main")).toBe("HEAD~1");
+
+    expect(isPinnedCompare(sha, sha.replace("a", "b"))).toBe(true);
+    expect(isPinnedCompare(sha, "main")).toBe(false);
+    expect(isPinnedCompare("a1b2c3d", sha)).toBe(false);
+
+    const older = { hash: "o", time: 100 };
+    const newer = { hash: "n", time: 200 };
+    expect(orderCompareCommits(newer, older)).toEqual([older, newer]);
+    expect(orderCompareCommits(older, newer)).toEqual([older, newer]);
 
     const panel = { kind: "diff", state: { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true } };
     expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true })).toBe(true);

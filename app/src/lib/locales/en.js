@@ -706,4 +706,6 @@ export default {
   "Cargar más ({n} restantes)": "Load more ({n} remaining)",
   "Buscar archivo…": "Search file…",
   "Limpiar búsqueda": "Clear search",
+  "El archivo no está en el diff del PR.": "This file is not in the PR diff.",
+  "Reconstruido desde gh pr diff: solo se ven los bloques cambiados y los números de línea son relativos al extracto": "Rebuilt from gh pr diff: only changed hunks are shown and line numbers are relative to the excerpt",
 };

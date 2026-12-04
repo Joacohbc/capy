@@ -390,7 +390,10 @@ pub struct Diff {
     pub modified: String,
     pub hunks: Vec<Hunk>,
     pub binary: bool,
+    /// Rebuilt from a unified diff (`gh pr diff`): only the hunks' lines, numbered within that excerpt.
     pub patch_only: bool,
+    /// The file was asked for but the patch does not contain it.
+    pub missing: bool,
 }
 
 fn valid_rev(rev: &str) -> Result<(), String> {
@@ -410,7 +413,7 @@ pub fn commit_diff(root: &Path, commit: &str, path: &str, orig: Option<&str>) ->
     let original = show(root, &format!("{commit}^:{}", orig.unwrap_or(path))).unwrap_or_default();
     let modified = show(root, &format!("{commit}:{path}")).unwrap_or_default();
     let binary = original.contains('\0') || modified.contains('\0');
-    Ok(Diff { original, modified, hunks: Vec::new(), binary, patch_only: false })
+    Ok(Diff { original, modified, hunks: Vec::new(), binary, patch_only: false, missing: false })
 }
 
 /// Both sides of a file's change: HEAD vs index when `staged`, index vs worktree otherwise.
@@ -426,7 +429,7 @@ pub fn diff(root: &Path, path: &str, orig: Option<&str>, staged: bool) -> Result
     let (original, modified) = (original.unwrap_or_default(), modified.unwrap_or_default());
     let binary = original.contains('\0') || modified.contains('\0');
     let hunks = if binary { Vec::new() } else { diff_patch(root, path, staged)?.hunks.into_iter().map(|(h, _)| h).collect() };
-    Ok(Diff { original, modified, hunks, binary, patch_only: false })
+    Ok(Diff { original, modified, hunks, binary, patch_only: false, missing: false })
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -958,17 +961,19 @@ fn compare_diff_resolved(root: &Path, resolved_base: &str, resolved_head: &str, 
         Vec::new()
     } else {
         let mut c = git(root);
-        c.args(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", resolved_base, resolved_head, "--"]);
-        if let Some(o) = orig {
-            c.arg(o);
-        }
-        c.arg(path);
+        c.args(["diff", "-U0", "--no-color", "--no-ext-diff"]);
+        match orig {
+            // A renamed or copied file: diff the two blobs directly. Diffing both paths with
+            // `--no-renames` would yield a whole-file deletion plus a whole-file addition.
+            Some(o) => c.args([format!("{resolved_base}:{o}"), format!("{resolved_head}:{path}")]),
+            None => c.args(["--no-renames", resolved_base, resolved_head, "--", path]),
+        };
         run(c)
             .ok()
             .map(|out| parse_patch(&text(out)).hunks.into_iter().map(|(h, _)| h).collect())
             .unwrap_or_default()
     };
-    Diff { original, modified, hunks, binary, patch_only: false }
+    Diff { original, modified, hunks, binary, patch_only: false, missing: false }
 }
 
 /// Loads a bounded batch of file diffs between `base` and `head`, resolving refs once.
@@ -1286,6 +1291,7 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         repo.write("shared.txt", "line1\nline2\n");
         repo.write("old.txt", "rename me\ncontent\n");
         repo.write("remove.txt", "bye\n");
+        repo.write("move.txt", "a\nb\nc\nd\ne\nf\n");
         commit(&repo.0, "base", CommitMode::Smart).unwrap();
         let base_sha = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
 
@@ -1294,6 +1300,8 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         repo.write("added.txt", "new file\n");
         let _ = std::fs::remove_file(repo.0.join("remove.txt"));
         repo.git(&["mv", "old.txt", "renamed.txt"]);
+        repo.git(&["mv", "move.txt", "moved.txt"]);
+        repo.write("moved.txt", "a\nb\nC\nd\ne\nf\n");
         repo.git(&["add", "-A"]);
         commit(&repo.0, "feat changes", CommitMode::Smart).unwrap();
         let feat_sha = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
@@ -1330,6 +1338,14 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         let d_ren = compare_diff(&repo.0, "main", "feat", "renamed.txt", Some("old.txt"), true).unwrap();
         assert_eq!(d_ren.original, "rename me\ncontent\n");
         assert_eq!(d_ren.modified, "rename me\ncontent\n");
+        assert!(d_ren.hunks.is_empty(), "a pure rename has no changed lines: {:?}", d_ren.hunks);
+
+        // Renamed and edited: only the edited line is a hunk, not the whole file twice.
+        let moved = three.files.iter().find(|f| f.path == "moved.txt").unwrap();
+        assert_eq!((moved.status, moved.orig.as_deref()), ('R', Some("move.txt")));
+        let d_mv = compare_diff(&repo.0, "main", "feat", "moved.txt", Some("move.txt"), true).unwrap();
+        assert_eq!(d_mv.hunks.len(), 1, "{:?}", d_mv.hunks);
+        assert_eq!((d_mv.hunks[0].old_start, d_mv.hunks[0].old_lines, d_mv.hunks[0].new_lines), (3, 1, 1));
 
         let batch = compare_diff_batch(
             &repo.0,

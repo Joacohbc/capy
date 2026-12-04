@@ -37,6 +37,11 @@
   let collapsedDirs = $state(new Set());
   let collapsedFiles = $state(new Set());
   let activeFileKey = $state(null);
+  // Keys of cards near the viewport: only these keep a CodeMirror view mounted.
+  let nearKeys = $state.raw(new Set());
+  // Last measured body height of each card, so an unmounted card keeps its place in the scroll.
+  let bodyHeights = $state.raw({});
+  let cardObserver = null;
 
   let streamEl;
   let sentinelEl;
@@ -119,6 +124,8 @@
     diffs = {};
     loadedCount = 0;
     collapsedFiles = new Set();
+    nearKeys = new Set();
+    bodyHeights = {};
     try {
       const result =
         prNumber != null
@@ -197,14 +204,47 @@
     }
   }
 
+  function onCardsIntersect(entries) {
+    let near = null;
+    let heights = null;
+    for (const entry of entries) {
+      const key = entry.target.dataset.key;
+      if (entry.isIntersecting) {
+        if (nearKeys.has(key)) continue;
+        near ??= new Set(nearKeys);
+        near.add(key);
+      } else if (nearKeys.has(key)) {
+        const body = entry.target.querySelector(".file-body");
+        if (body?.offsetHeight) (heights ??= { ...bodyHeights })[key] = body.offsetHeight;
+        near ??= new Set(nearKeys);
+        near.delete(key);
+      }
+    }
+    if (heights) bodyHeights = heights;
+    if (near) nearKeys = near;
+  }
+
   function registerCard(node, key) {
+    node.dataset.key = key;
     cardEls.set(key, node);
+    cardObserver?.observe(node);
     return {
       destroy() {
+        cardObserver?.unobserve(node);
         if (cardEls.get(key) === node) cardEls.delete(key);
       },
     };
   }
+
+  $effect(() => {
+    if (!streamEl) return;
+    cardObserver = new IntersectionObserver(onCardsIntersect, { root: streamEl, rootMargin: "800px 0px" });
+    for (const node of cardEls.values()) cardObserver.observe(node);
+    return () => {
+      cardObserver?.disconnect();
+      cardObserver = null;
+    };
+  });
 
   $effect(() => {
     void sentinelEl;
@@ -264,7 +304,7 @@
         {#if files.length > 0 && loadedCount < files.length}
           · {loadedCount}/{files.length}
         {/if}
-        {#if summary.fromPatch}<span class="badge">patch</span>{/if}
+        {#if summary.fromPatch}<span class="badge" title={t("Reconstruido desde gh pr diff: solo se ven los bloques cambiados y los números de línea son relativos al extracto")}>patch</span>{/if}
       </span>
     {/if}
     <span class="spacer"></span>
@@ -367,17 +407,21 @@
                 </span>
               {/if}
               <span class="status s{file.status}">{file.status}</span>
-              <button
-                type="button"
-                class="open-btn"
-                title={t("Abrir archivo")}
-                onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${file.path}`); }}
-              ><Icon name="external" size={13} /></button>
+              {#if file.status !== "D"}
+                <button
+                  type="button"
+                  class="open-btn"
+                  title={t("Abrir archivo")}
+                  onclick={(e) => { e.stopPropagation(); onOpenFile(`${root}/${file.path}`); }}
+                ><Icon name="external" size={13} /></button>
+              {/if}
             </div>
             {#if !isCollapsed}
               <div class="file-body">
-                {#if diff}
+                {#if diff && nearKeys.has(key)}
                   <FileDiffBlock path={file.path} {diff} {inline} {themeTick} {tokenColors} {onFocusRequest} />
+                {:else if diff}
+                  <div class="placeholder" style="height:{bodyHeights[key] ?? 120}px"></div>
                 {:else}
                   <p class="empty">{t("Cargando…")}</p>
                 {/if}
@@ -429,6 +473,7 @@
   .fname { font-weight: 600; color: var(--fg); }
   .open-btn { padding: 2px 4px; }
   .file-body { min-height: 0; }
+  .placeholder { background: var(--bg-card); }
   .stat { display: inline-flex; gap: 4px; font-size: 10px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; flex-shrink: 0; }
   .adds { color: var(--git-added, #73c991); }
   .dels { color: var(--git-deleted, #c74e39); }

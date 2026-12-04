@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onSshConnected } from "@/remote/status.js";
@@ -125,6 +125,7 @@
       searchRawHits = [];
       searching = false;
       searchIndex = 0;
+      restoreTree(false);
       return;
     }
     searchTimer = setTimeout(async () => {
@@ -143,20 +144,31 @@
     }, 120);
   }
 
-  function clearSearch() {
+  function clearSearch(focus = false) {
+    const wasFiltering = filtering;
     clearTimeout(searchTimer);
     searchGen++;
     searchQuery = "";
     searchRawHits = [];
     searching = false;
     searchIndex = 0;
+    if (wasFiltering || focus) restoreTree(focus);
+  }
+
+  // The tree is unmounted while results show; its remounted element starts at scrollTop 0 while
+  // `scrollTop` still holds the old offset, so the virtual window would render off-screen rows.
+  async function restoreTree(focus) {
+    await tick();
+    if (!host) return;
+    host.scrollTop = scrollTop;
+    scrollTop = host.scrollTop;
+    if (focus) host.focus();
   }
 
   function onSearchKeyDown(e) {
     if (e.key === "Escape") {
       e.preventDefault();
-      clearSearch();
-      host?.focus();
+      clearSearch(true);
     } else if (e.key === "ArrowDown" && searchRows.length) {
       e.preventDefault();
       searchIndex = (searchIndex + 1) % searchRows.length;
@@ -323,7 +335,7 @@
       spellcheck="false"
     />
     {#if searchQuery}
-      <button type="button" class="filter-clear" title={t("Limpiar búsqueda")} onclick={clearSearch}><Icon name="close" size={12} /></button>
+      <button type="button" class="filter-clear" title={t("Limpiar búsqueda")} onclick={() => clearSearch()}><Icon name="close" size={12} /></button>
     {/if}
   </div>
 

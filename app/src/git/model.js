@@ -199,6 +199,16 @@ export function shortRef(ref) {
   return FULL_SHA.test(ref) ? ref.slice(0, 7) : ref;
 }
 
+/** True when both sides are full commit hashes, so the comparison can never change. */
+export function isPinnedCompare(base, head) {
+  return FULL_SHA.test(base ?? "") && FULL_SHA.test(head ?? "");
+}
+
+/** Orders two picked commits as `[base, head]`: the older one is the base, whatever the click order. */
+export function orderCompareCommits(a, b) {
+  return (a.time ?? 0) <= (b.time ?? 0) ? [a, b] : [b, a];
+}
+
 /** Compact label for a comparison pair (`main … feat` for merge-base, `a ↔ b` for direct). */
 export function compareLabel(base, head, threeDot = true) {
   return `${shortRef(base)} ${threeDot ? "…" : "↔"} ${shortRef(head)}`;

@@ -1,10 +1,10 @@
 <script>
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { iconUrl } from "@/icons/icons.js";
-  import { compareTotals, defaultCompareBase, shortRef, splitPath } from "@/git/model.js";
+  import { compareTotals, defaultCompareBase, isPinnedCompare, shortRef, splitPath } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -24,6 +24,8 @@
   let error = $state("");
   let generation = 0;
   let refsGen = 0;
+  let tickTimer = null;
+  let seenTick = null;
 
   const totals = $derived(compareTotals(summary?.files));
   const refOptions = $derived(refs.map((r) => ({ value: r, label: r })));
@@ -83,7 +85,6 @@
 
   $effect(() => {
     void root;
-    void gitTick;
     untrack(loadRefs);
   });
 
@@ -92,9 +93,27 @@
     void model.base;
     void model.head;
     void model.threeDot;
-    void gitTick;
     untrack(loadCompare);
   });
+
+  // A repo change only matters while a side is a moving ref (branch, tag, HEAD~n); two commit
+  // hashes never change. Debounced because a commit or checkout fires several ticks in a row.
+  $effect(() => {
+    const next = gitTick;
+    untrack(() => {
+      const first = seenTick === null;
+      if (next === seenTick) return;
+      seenTick = next;
+      if (first) return;
+      clearTimeout(tickTimer);
+      tickTimer = setTimeout(() => {
+        if (isPinnedCompare(model.base, model.head)) loadRefs();
+        else reload();
+      }, 400);
+    });
+  });
+
+  onDestroy(() => clearTimeout(tickTimer));
 </script>
 
 <div class="compare">

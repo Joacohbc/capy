@@ -5,7 +5,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { iconUrl } from "@/icons/icons.js";
   import { layoutGraph } from "@/git/graph.js";
-  import { refChips, relativeTime, splitPath } from "@/git/model.js";
+  import { orderCompareCommits, refChips, relativeTime, splitPath } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
   const ROW = 24;
@@ -95,9 +95,9 @@
       compareBase = null;
       return;
     }
-    const base = compareBase;
+    const [base, head] = orderCompareCommits(compareBase, commit);
     compareBase = null;
-    onCompareCommits(base, commit);
+    onCompareCommits(base, head);
   }
 
   $effect(() => {
