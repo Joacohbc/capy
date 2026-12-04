@@ -333,3 +333,21 @@ export function compareOverview(summary, topDirs = 5) {
     dirs: [...dirs.values()].sort((a, b) => b.lines - a.lines || b.files - a.files || a.dir.localeCompare(b.dir)).slice(0, topDirs),
   };
 }
+
+/** Compare-tab state that shows a pull request: its exact commits, merge-base mode and PR context. */
+export function prCompareModel(pr) {
+  return {
+    base: pr.baseRefOid || pr.baseRefName,
+    head: pr.headRefOid || pr.headRefName,
+    threeDot: true,
+    pr: {
+      number: pr.number,
+      title: pr.title ?? "",
+      url: pr.url ?? "",
+      baseRefName: pr.baseRefName ?? "",
+      headRefName: pr.headRefName ?? "",
+      baseRefOid: pr.baseRefOid ?? "",
+      headRefOid: pr.headRefOid ?? "",
+    },
+  };
+}

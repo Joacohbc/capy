@@ -15,6 +15,7 @@
     iconsReady = false,
     onOpenCompareFile,
     onOpenCompareMultiDiff = null,
+    onOpenPrMultiDiff = null,
   } = $props();
 
   let refs = $state([]);
@@ -83,6 +84,7 @@
     const prev = model.base;
     model.base = model.head;
     model.head = prev;
+    model.pr = null;
   }
 
   function reload() {
@@ -123,6 +125,17 @@
 </script>
 
 <div class="compare">
+  {#if model.pr}
+    <div class="pr-banner" title={model.pr.title}>
+      <span class="pr-num">PR #{model.pr.number}</span>
+      <span class="pr-title">{model.pr.title}</span>
+      {#if model.pr.url}
+        <button type="button" class="icon-btn" title={t("Abrir en navegador")} onclick={() => invoke("open_url", { url: model.pr.url }).catch(() => {})}><Icon name="external" size={13} /></button>
+      {/if}
+      <button type="button" class="icon-btn" title={t("Dejar de comparar el PR")} onclick={() => (model.pr = null)}><Icon name="close" size={13} /></button>
+    </div>
+    <div class="pr-refs"><span class="mono">{model.pr.baseRefName}</span> ← <span class="mono">{model.pr.headRefName}</span></div>
+  {/if}
   <div class="controls">
     <div class="ref-row">
       <span class="label">{t("Base")}</span>
@@ -133,7 +146,7 @@
         options={refOptions}
         placeholder={t("Rama, tag o commit…")}
         searchPlaceholder={t("Buscar o escribir ref…")}
-        onChange={(v) => (model.base = v)}
+        onChange={(v) => { model.base = v; model.pr = null; }}
       />
     </div>
     <div class="ref-row">
@@ -145,7 +158,7 @@
         options={refOptions}
         placeholder={t("Rama, tag o commit…")}
         searchPlaceholder={t("Buscar o escribir ref…")}
-        onChange={(v) => (model.head = v)}
+        onChange={(v) => { model.head = v; model.pr = null; }}
       />
     </div>
     <div class="toolbar">
@@ -161,7 +174,7 @@
         class="mode"
         class:on={!model.threeDot}
         title={t("Diferencia directa entre ambos árboles")}
-        onclick={() => (model.threeDot = false)}
+        onclick={() => { model.threeDot = false; model.pr = null; }}
       >base..head</button>
       <span class="spacer"></span>
       <button type="button" class="icon-btn" title={t("Invertir referencias")} onclick={swap}><Icon name="swap" size={14} /></button>
@@ -176,7 +189,7 @@
           type="button"
           class="view-all primary"
           title={t("Ver todos los cambios")}
-          onclick={() => onOpenCompareMultiDiff({ base: model.base, head: model.head, threeDot: model.threeDot })}
+          onclick={() => (model.pr && onOpenPrMultiDiff ? onOpenPrMultiDiff(model.pr) : onOpenCompareMultiDiff({ base: model.base, head: model.head, threeDot: model.threeDot }))}
         ><Icon name="split" size={13} /> {t("Ver todos los cambios")}</button>
       </div>
     {/if}
@@ -273,6 +286,10 @@
   .view-all.primary { flex: 1; justify-content: center; height: 26px; font-size: 12px; gap: 6px; }
   .warn { margin: 0; padding: 4px 10px; font-size: 11px; color: var(--warning); border-bottom: 1px solid var(--line); }
   .list { flex: 1; min-height: 0; overflow: auto; transition: opacity var(--ease); }
+  .pr-banner { display: flex; align-items: center; gap: 6px; padding: 6px 10px 0; font-size: 12px; min-width: 0; }
+  .pr-num { flex-shrink: 0; font-weight: 600; color: var(--accent); }
+  .pr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .pr-refs { padding: 0 10px 2px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .overview { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
   .tiles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); gap: 6px; }
   .tile { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-card); min-width: 0; }

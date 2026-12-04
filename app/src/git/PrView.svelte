@@ -3,8 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Icon from "@/lib/Icon.svelte";
   import { ensurePrCommits, relativeTime } from "@/git/model.js";
-  import ChangeTree from "@/git/ChangeTree.svelte";
-  import { t, tn } from "@/lib/i18n.js";
+  import { t } from "@/lib/i18n.js";
 
   const STATES = [["open", t("Abiertos")], ["merged", t("Mergeados")], ["closed", t("Cerrados")], ["all", t("Todos")]];
 
@@ -25,13 +24,9 @@
   let loading = $state(false);
   let error = $state("");
   let missing = $state(false);
-  let expanded = $state(null);
-  let prSummary = $state(null);
-  let loadingPr = $state(false);
-  let prError = $state("");
+  let opening = $state(null);
   let timer = null;
   let generation = 0;
-  let prGeneration = 0;
 
   async function load() {
     const gen = ++generation;
@@ -50,30 +45,17 @@
     }
   }
 
-  async function togglePr(pr) {
-    if (expanded === pr.number) {
-      prGeneration++;
-      expanded = null;
-      prSummary = null;
-      loadingPr = false;
-      prError = "";
-      return;
-    }
-    expanded = pr.number;
-    prSummary = null;
-    prError = "";
-    const gen = ++prGeneration;
-    loadingPr = true;
+  /** Makes the PR's commits local, then shows it in the Compare tab with its summary. */
+  async function openPr(pr) {
+    if (opening != null) return;
+    opening = pr.number;
     try {
       await ensurePrCommits(invoke, { root, number: pr.number, url: pr.url, baseOid: pr.baseRefOid, headOid: pr.headRefOid, host: remoteHost });
-      if (gen !== prGeneration) return;
-      const result = await invoke("git_compare_files", { root, base: pr.baseRefOid, head: pr.headRefOid, threeDot: true, host: remoteHost });
-      if (gen !== prGeneration) return;
-      prSummary = result;
+      onComparePr?.(pr);
     } catch (e) {
-      if (gen === prGeneration) prError = String(e);
+      onNotice(String(e));
     } finally {
-      if (gen === prGeneration) loadingPr = false;
+      opening = null;
     }
   }
 
@@ -96,11 +78,6 @@
 
   $effect(() => {
     void root;
-    prGeneration++;
-    expanded = null;
-    prSummary = null;
-    loadingPr = false;
-    prError = "";
     untrack(load);
   });
 
@@ -125,8 +102,7 @@
     <div class="list">
       {#if error}<p class="empty error">{error}</p>{/if}
       {#each prs as pr (pr.number)}
-        {@const isOpen = expanded === pr.number}
-        <div class="row" class:open={isOpen} role="button" tabindex="-1" title={pr.title} onclick={() => togglePr(pr)} onkeydown={() => {}}>
+        <div class="row" class:busy={opening === pr.number} role="button" tabindex="-1" title={t("Abrir en Comparar")} onclick={() => openPr(pr)} onkeydown={() => {}}>
           <span class="state {pr.isDraft ? 'draft' : pr.state.toLowerCase()}">{pr.isDraft ? t("borrador") : { OPEN: t("abierto"), MERGED: t("mergeado"), CLOSED: t("cerrado") }[pr.state] ?? pr.state}</span>
           <div class="text">
             <span class="title">#{pr.number} {pr.title}</span>
@@ -143,38 +119,6 @@
           <button class="tool icon-tool" title={t("Abrir en navegador")} onclick={(e) => { e.stopPropagation(); open(pr); }}><Icon name="external" size={13} /></button>
           {#if pr.state === "OPEN"}<button class="tool" title="gh pr checkout" onclick={(e) => { e.stopPropagation(); checkout(pr); }}>Checkout</button>{/if}
         </div>
-        {#if isOpen}
-          <div class="pr-details">
-            <div class="pr-bar">
-              <span class="pr-info">
-                {#if prSummary}
-                  {tn(prSummary.files.length, "{n} archivo", "{n} archivos")}
-                {:else if loadingPr}
-                  {t("Cargando cambios…")}
-                {/if}
-              </span>
-              {#if onOpenPrMultiDiff}
-                <button class="bar-btn" title={t("Ver todos los cambios")} onclick={() => onOpenPrMultiDiff(pr)}><Icon name="split" size={12} /> {t("Ver diff")}</button>
-              {/if}
-              {#if prSummary && onComparePr}
-                <button class="bar-btn" title={t("Abrir en Comparar")} onclick={() => onComparePr(pr)}><Icon name="compare" size={12} /> {t("Comparar")}</button>
-              {/if}
-              <button class="bar-btn" title={pr.url} onclick={() => open(pr)}><Icon name="external" size={12} /> GitHub</button>
-            </div>
-            {#if prError}
-              <p class="empty error">{prError}</p>
-            {:else if prSummary}
-              {#if prSummary.truncated}
-                <p class="warn">{t("Se muestran los primeros {n} archivos.", { n: prSummary.files.length })}</p>
-              {/if}
-              {#if prSummary.files.length}
-                <div class="pr-tree"><ChangeTree files={prSummary.files} {iconsReady} onOpen={(file) => onOpenPrFile?.(pr, file)} /></div>
-              {:else}
-                <p class="empty">{t("Sin archivos cambiados.")}</p>
-              {/if}
-            {/if}
-          </div>
-        {/if}
       {:else}
         {#if !loading && !error}<p class="empty">{t("No hay pull requests.")}</p>{/if}
       {/each}
@@ -198,7 +142,7 @@
   .chips button.on { border-color: var(--accent); color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
   .row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
-  .row:hover, .row.open { background: var(--bg-hover); }
+  .row:hover, .row.busy { background: var(--bg-hover); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: 10px; color: var(--fg-muted); }
@@ -208,16 +152,11 @@
   .state.closed { background: var(--git-deleted, #c74e39); }
   .tool { visibility: hidden; flex-shrink: 0; }
   .icon-tool { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; }
-  .row:hover .tool, .row.open .tool { visibility: visible; }
-  .pr-tree { overflow-x: auto; }
-  .pr-details { border-left: 2px solid var(--line); margin: 0 0 4px 12px; padding-left: 4px; }
-  .pr-bar { display: flex; align-items: center; gap: 4px; padding: 3px 6px; font-size: 11px; color: var(--fg-muted); }
-  .pr-info { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 4px; }
-  .bar-btn { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; padding: 1px 5px; }
+  .row.busy { cursor: progress; opacity: 0.7; }
+  .row:hover .tool { visibility: visible; }
   .spacer { flex: 1; min-width: 0; }
   .adds { color: var(--git-added, #73c991); }
   .dels { color: var(--git-deleted, #c74e39); }
-  .warn { margin: 0; padding: 3px 6px; font-size: 10px; color: var(--warning); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
   .error { color: var(--danger); }
   .nogh { font-size: 10px; padding: 0 5px; border-radius: var(--radius-ctl); border: 1px solid var(--warning); color: var(--warning); margin-right: 4px; }

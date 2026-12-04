@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, compareOverview, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -235,5 +235,22 @@ describe("compare overview", () => {
 
   it("handles an empty or missing summary", () => {
     expect(compareOverview(null)).toEqual({ byStatus: { A: 0, M: 0, D: 0, R: 0 }, authors: [], dirs: [] });
+  });
+});
+
+describe("prCompareModel", () => {
+  it("compares a PR's exact commits in merge-base mode and keeps its context", () => {
+    const pr = { number: 7, title: "Add x", url: "https://github.com/o/r/pull/7", baseRefName: "main", headRefName: "feat", baseRefOid: "b1", headRefOid: "h1", author: { login: "me" } };
+    expect(prCompareModel(pr)).toEqual({
+      base: "b1",
+      head: "h1",
+      threeDot: true,
+      pr: { number: 7, title: "Add x", url: "https://github.com/o/r/pull/7", baseRefName: "main", headRefName: "feat", baseRefOid: "b1", headRefOid: "h1" },
+    });
+  });
+
+  it("falls back to branch names when gh returns no commit ids", () => {
+    const m = prCompareModel({ number: 1, baseRefName: "main", headRefName: "feat" });
+    expect([m.base, m.head]).toEqual(["main", "feat"]);
   });
 });

@@ -6,7 +6,7 @@
   import StashView from "@/git/StashView.svelte";
   import HistoryView from "@/git/HistoryView.svelte";
   import PrView from "@/git/PrView.svelte";
-  import { groupReposWithWorktrees, repoLabel } from "@/git/model.js";
+  import { groupReposWithWorktrees, repoLabel, prCompareModel } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
   let {
@@ -92,9 +92,7 @@
   }
 
   function comparePr(pr) {
-    model.compare.base = pr.baseRefOid || pr.baseRefName;
-    model.compare.head = pr.headRefOid || pr.headRefName;
-    model.compare.threeDot = true;
+    Object.assign(model.compare, prCompareModel(pr));
     model.tab = "compare";
   }
 </script>
@@ -179,7 +177,7 @@
   {#if !status || model.tab === "changes"}
     <GitView {status} {remoteHost} {model} {iconsReady} {scanDepth} {scanning} {onScanRepos} {onOpenDiff} {onOpenFile} {onRefresh} {onNotice} {onConfirm} />
   {:else if model.tab === "compare"}
-    <CompareView root={status.root} {remoteHost} currentBranch={status.branch} model={model.compare} {gitTick} {iconsReady} {onOpenCompareFile} {onOpenCompareMultiDiff} />
+    <CompareView root={status.root} {remoteHost} currentBranch={status.branch} model={model.compare} {gitTick} {iconsReady} {onOpenCompareFile} {onOpenCompareMultiDiff} {onOpenPrMultiDiff} />
   {:else if model.tab === "stash"}
     <StashView root={status.root} {remoteHost} {gitTick} {onNotice} {onConfirm} onChanged={onRefresh} />
   {:else if model.tab === "history"}
