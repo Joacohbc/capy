@@ -380,6 +380,7 @@
 <style>
   .compare { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .controls { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 8px; }
+  .pr-info + .controls, .pr-refs + .controls { padding-top: 10px; }
   .ref-row { display: grid; grid-template-columns: 38px 1fr; align-items: center; gap: 6px; }
   .label { font-size: 11px; color: var(--fg-muted); }
   .toolbar { display: flex; align-items: center; gap: 4px; }
@@ -399,7 +400,7 @@
   .pr-banner { display: flex; align-items: center; gap: 6px; padding: 6px 10px 0; font-size: 12px; min-width: 0; }
   .pr-num { flex-shrink: 0; font-weight: 600; color: var(--accent); }
   .pr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .pr-refs { padding: 0 10px 2px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pr-refs { padding: 0 10px 4px; font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fold { display: grid; place-items: center; width: 18px; height: 18px; margin-left: -4px; padding: 0; background: none; border: 0; color: var(--fg-faint); cursor: pointer; border-radius: var(--radius-ctl); flex-shrink: 0; }
   .fold:hover { background: var(--bg-hover); color: var(--fg); }
   .chev { display: inline-grid; place-items: center; transition: transform var(--ease); }
@@ -407,7 +408,7 @@
   .fold-head { cursor: pointer; user-select: none; }
   .fold-head:hover { color: var(--fg-muted); }
   .nowrap { white-space: nowrap; flex-shrink: 0; }
-  .pr-info { padding: 0 10px 6px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; border-bottom: 1px solid var(--line); }
+  .pr-info { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; border-bottom: 1px solid var(--line); }
   .pr-info .h4 { display: flex; align-items: center; gap: 6px; }
   .counts { display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
   .icon-btn.mini { margin-left: auto; width: 18px; height: 18px; }
