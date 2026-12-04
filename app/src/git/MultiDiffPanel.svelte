@@ -6,7 +6,7 @@
   import ChangeTree from "@/git/ChangeTree.svelte";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import { buildCompareTree, compareFileKey, DIFF_BATCH_SIZE, nextBatchRange } from "@/git/batch.js";
-  import { compareLabel, compareTotals, ensurePrCommits, splitPath } from "@/git/model.js";
+  import { compareLabel, compareTotals, ensurePrCommits, splitPath, treeWidth } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -35,7 +35,28 @@
   let error = $state("");
   let iconsReady = $state(false);
   let showTree = $state(true);
+  let treeW = $state(300);
+  let bodyEl = $state(null);
+
+  function startTreeDrag(e) {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const rect = bodyEl.getBoundingClientRect();
+      treeW = treeWidth(ev.clientX - rect.left, rect.width);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
   let filter = $state("");
+  let sideRatio = $state(0.5);
   let collapsedFiles = $state(new Set());
   let activeFileKey = $state(null);
   // Keys of cards near the viewport: only these keep a CodeMirror view mounted.
@@ -299,18 +320,19 @@
     {#if controls}{@render controls()}{/if}
   </header>
 
-  <div class="body">
+  <div class="body" bind:this={bodyEl}>
     {#if showTree}
-      <aside class="tree">
+      <aside class="tree" style="width:{treeW}px">
         <div class="tree-search">
           <Icon name="search" size={12} />
           <input bind:value={filter} placeholder={t("Filtrar archivos…")} spellcheck="false" />
         </div>
         <div class="tree-list">
-          <ChangeTree {files} {filter} {iconsReady} activeKey={activeFileKey} stats={false} onOpen={(_, row) => jumpToFile(row)} />
+          <ChangeTree {files} {filter} {iconsReady} activeKey={activeFileKey} onOpen={(_, row) => jumpToFile(row)} />
           {#if !loadingList && files.length && !filterMatches}<p class="empty">{t("Sin resultados")}</p>{/if}
         </div>
       </aside>
+      <div class="tree-handle" role="separator" aria-orientation="vertical" title={t("Arrastra para cambiar el ancho; doble clic para restablecerlo")} onpointerdown={startTreeDrag} ondblclick={() => (treeW = 300)}></div>
     {/if}
 
     <div class="stream" bind:this={streamEl}>
@@ -362,7 +384,7 @@
             {#if !isCollapsed}
               <div class="file-body">
                 {#if diff && nearKeys.has(key)}
-                  <FileDiffBlock path={file.path} {diff} {inline} {themeTick} {tokenColors} {onFocusRequest} />
+                  <FileDiffBlock path={file.path} {diff} {inline} {themeTick} {tokenColors} {onFocusRequest} ratio={sideRatio} onRatio={(r) => (sideRatio = r)} />
                 {:else if diff}
                   <div class="placeholder" style="height:{bodyHeights[key] ?? 120}px"></div>
                 {:else}
@@ -396,7 +418,9 @@
   button:disabled { opacity: 0.5; cursor: default; }
   .icon-btn.on { color: var(--fg); background: var(--bg-selected); }
   .body { flex: 1; min-height: 0; display: flex; }
-  .tree { width: 230px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg-card); min-height: 0; }
+  .tree-handle { width: 5px; margin-left: -3px; margin-right: -2px; flex-shrink: 0; cursor: col-resize; z-index: 2; position: relative; }
+  .tree-handle:hover { background: var(--accent); }
+  .tree { flex-shrink: 0; max-width: 60%; min-width: 140px; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg-card); min-height: 0; }
   .tree-search { display: flex; align-items: center; gap: 5px; padding: 5px 8px; border-bottom: 1px solid var(--line); color: var(--fg-faint); }
   .tree-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--fg); font: inherit; font-size: 11px; }
   .tree-search input::placeholder { color: var(--fg-faint); }

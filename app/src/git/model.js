@@ -296,3 +296,40 @@ export function splitRatio(x, width, min = 0.15) {
   if (!(width > 0)) return 0.5;
   return Math.min(1 - min, Math.max(min, x / width));
 }
+
+/** Width of a resizable side tree dragged to `x` inside a panel `total` px wide. */
+export function treeWidth(x, total, min = 140) {
+  const max = Math.max(min, total * 0.7);
+  return Math.round(Math.min(max, Math.max(min, x)));
+}
+
+/**
+ * Overview of a ref comparison for the Compare tab: files per status (A/M/D/R, copies count as
+ * added), authors by commits (from the summary's `log`), and the folders with most changed lines.
+ */
+export function compareOverview(summary, topDirs = 5) {
+  const byStatus = { A: 0, M: 0, D: 0, R: 0 };
+  const dirs = new Map();
+  for (const f of summary?.files ?? []) {
+    const key = f.status === "C" ? "A" : f.status in byStatus ? f.status : "M";
+    byStatus[key]++;
+    const slash = f.path.lastIndexOf("/");
+    const dir = slash < 0 ? "" : f.path.slice(0, slash);
+    const cur = dirs.get(dir) ?? { dir, files: 0, lines: 0 };
+    cur.files++;
+    cur.lines += (f.additions ?? 0) + (f.deletions ?? 0);
+    dirs.set(dir, cur);
+  }
+  const authors = new Map();
+  for (const c of summary?.log ?? []) {
+    const cur = authors.get(c.author) ?? { name: c.author, commits: 0, last: 0 };
+    cur.commits++;
+    cur.last = Math.max(cur.last, c.time);
+    authors.set(c.author, cur);
+  }
+  return {
+    byStatus,
+    authors: [...authors.values()].sort((a, b) => b.commits - a.commits || b.last - a.last || a.name.localeCompare(b.name)),
+    dirs: [...dirs.values()].sort((a, b) => b.lines - a.lines || b.files - a.files || a.dir.localeCompare(b.dir)).slice(0, topDirs),
+  };
+}

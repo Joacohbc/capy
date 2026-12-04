@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, compareOverview, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -194,5 +194,46 @@ describe("diff split ratio", () => {
     expect(splitRatio(20, 1000)).toBe(0.15);
     expect(splitRatio(990, 1000)).toBe(0.85);
     expect(splitRatio(10, 0)).toBe(0.5);
+  });
+});
+
+describe("diff tree width", () => {
+  it("follows the pointer between a minimum and 70% of the panel", () => {
+    expect(treeWidth(300, 1000)).toBe(300);
+    expect(treeWidth(50, 1000)).toBe(140);
+    expect(treeWidth(900, 1000)).toBe(700);
+    expect(treeWidth(300, 100)).toBe(140);
+  });
+});
+
+describe("compare overview", () => {
+  const summary = {
+    files: [
+      { path: "src/a.js", status: "M", additions: 10, deletions: 2 },
+      { path: "src/b.js", status: "A", additions: 5, deletions: 0 },
+      { path: "README.md", status: "D", additions: 0, deletions: 30 },
+      { path: "src/lib/c.js", status: "R", orig: "c.js", additions: 1, deletions: 1 },
+      { path: "src/lib/d.bin", status: "C", additions: null, deletions: null },
+      { path: "src/e.js", status: "T", additions: 1, deletions: 0 },
+    ],
+    log: [
+      { author: "ana", time: 30 },
+      { author: "bo", time: 50 },
+      { author: "ana", time: 10 },
+    ],
+  };
+
+  it("counts files per status, folding copies into added and type changes into modified", () => {
+    expect(compareOverview(summary).byStatus).toEqual({ A: 2, M: 2, D: 1, R: 1 });
+  });
+
+  it("ranks authors by commits and folders by changed lines", () => {
+    const o = compareOverview(summary, 2);
+    expect(o.authors).toEqual([{ name: "ana", commits: 2, last: 30 }, { name: "bo", commits: 1, last: 50 }]);
+    expect(o.dirs).toEqual([{ dir: "", files: 1, lines: 30 }, { dir: "src", files: 3, lines: 18 }]);
+  });
+
+  it("handles an empty or missing summary", () => {
+    expect(compareOverview(null)).toEqual({ byStatus: { A: 0, M: 0, D: 0, R: 0 }, authors: [], dirs: [] });
   });
 });

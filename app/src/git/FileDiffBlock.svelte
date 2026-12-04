@@ -5,6 +5,7 @@
   import { basicSetup } from "codemirror";
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { t } from "@/lib/i18n.js";
+  import SplitHandle from "@/git/SplitHandle.svelte";
 
   let {
     path,
@@ -13,6 +14,8 @@
     themeTick = 0,
     tokenColors = [],
     onFocusRequest = () => {},
+    ratio = 0.5,
+    onRatio = () => {},
   } = $props();
 
   let host;
@@ -21,6 +24,7 @@
   let language = null;
   let mounted = false;
   let buildGen = 0;
+  let splitSides = $state(null);
 
   const themeRequest = $derived(themeTick);
   const inlineMode = $derived(inline);
@@ -40,6 +44,7 @@
     merge?.destroy();
     single?.destroy();
     merge = single = null;
+    splitSides = null;
   }
 
   async function build() {
@@ -68,6 +73,7 @@
         collapseUnchanged: collapse,
         gutter: true,
       });
+      splitSides = [merge.a.dom.parentElement, merge.b.dom.parentElement];
     }
   }
 
@@ -98,11 +104,15 @@
 {:else if diff && diff.original === diff.modified}
   <p class="msg">{t("Sin cambios en este archivo.")}</p>
 {:else}
-  <div class="block-host" bind:this={host}></div>
+  <div class="block">
+    <div class="block-host" bind:this={host}></div>
+    <SplitHandle sides={splitSides} {ratio} {onRatio} />
+  </div>
 {/if}
 
 <style>
   .msg { margin: 0; padding: 8px 12px; color: var(--fg-muted); font-size: 12px; }
+  .block { position: relative; }
   .block-host { width: 100%; overflow-x: auto; }
   .block-host :global(.cm-editor) { font-size: 12px; }
 </style>

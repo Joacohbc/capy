@@ -55,15 +55,15 @@
 {/each}
 
 <style>
-  .row { display: flex; align-items: center; gap: 6px; height: 24px; padding-right: 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 6px; height: 24px; padding-right: 8px; width: max-content; min-width: 100%; box-sizing: border-box; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
   .row:hover { background: var(--bg-hover); }
   .row.active { background: var(--bg-selected); }
   .chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--fg-faint); transition: transform var(--ease); }
   .chevron.open { transform: rotate(90deg); }
   .icon { width: 16px; height: 16px; flex-shrink: 0; }
-  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .name { font-size: 12px; }
   .name.deleted { text-decoration: line-through; color: var(--fg-muted); }
-  .spacer { flex: 1; }
+  .spacer { flex: 1; min-width: 12px; }
   .count { font-size: 10px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
   .stat { display: inline-flex; gap: 3px; font-size: 10px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; flex-shrink: 0; }
   .adds { color: var(--git-added, #73c991); }

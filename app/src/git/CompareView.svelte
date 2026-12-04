@@ -3,8 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import ChangeTree from "@/git/ChangeTree.svelte";
-  import { compareTotals, defaultCompareBase, isPinnedCompare, shortRef } from "@/git/model.js";
+  import { compareOverview, compareTotals, defaultCompareBase, isPinnedCompare, relativeTime, shortRef } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -28,6 +27,13 @@
   let seenTick = null;
 
   const totals = $derived(compareTotals(summary?.files));
+  const overview = $derived(compareOverview(summary));
+  const STATUS_LABELS = [
+    ["A", () => t("agregados")],
+    ["M", () => t("modificados")],
+    ["D", () => t("eliminados")],
+    ["R", () => t("renombrados")],
+  ];
   const refOptions = $derived(refs.map((r) => ({ value: r, label: r })));
 
   async function loadRefs() {
@@ -164,25 +170,16 @@
   </div>
 
   {#if summary && !error}
-    <div class="summary">
-      <span>{tn(summary.files.length, "{n} archivo", "{n} archivos")}</span>
-      {#if totals.additions || totals.deletions}
-        <span class="adds">+{totals.additions}</span>
-        <span class="dels">-{totals.deletions}</span>
-      {/if}
-      {#if summary.commits > 0}
-        <span class="commits">· {tn(summary.commits, "{n} commit", "{n} commits")}</span>
-      {/if}
-      <span class="spacer"></span>
-      {#if summary.files.length > 0 && onOpenCompareMultiDiff}
+    {#if summary.files.length > 0 && onOpenCompareMultiDiff}
+      <div class="summary">
         <button
           type="button"
-          class="view-all"
+          class="view-all primary"
           title={t("Ver todos los cambios")}
           onclick={() => onOpenCompareMultiDiff({ base: model.base, head: model.head, threeDot: model.threeDot })}
-        ><Icon name="split" size={12} /> {t("Ver diff")}</button>
-      {/if}
-    </div>
+        ><Icon name="split" size={13} /> {t("Ver todos los cambios")}</button>
+      </div>
+    {/if}
     {#if summary.truncated}
       <p class="warn">{t("Se muestran los primeros {n} archivos.", { n: summary.files.length })}</p>
     {/if}
@@ -196,7 +193,63 @@
     {:else if summary && !summary.files.length}
       <p class="empty">{t("Sin diferencias entre {base} y {head}.", { base: shortRef(model.base), head: shortRef(model.head) })}</p>
     {:else if summary}
-      <ChangeTree files={summary.files} {iconsReady} onOpen={(file) => onOpenCompareFile({ base: model.base, head: model.head, threeDot: model.threeDot, file })} />
+      <div class="overview">
+        <div class="tiles">
+          <div class="tile"><span class="num">{summary.files.length}</span><span class="cap">{t("archivos")}</span></div>
+          <div class="tile"><span class="num"><span class="adds">+{totals.additions}</span> <span class="dels">-{totals.deletions}</span></span><span class="cap">{t("líneas")}</span></div>
+          <div class="tile"><span class="num">{summary.commits}</span><span class="cap">{t("commits")}</span></div>
+        </div>
+        {#if totals.additions + totals.deletions > 0}
+          <div class="ratio" title={t("Líneas agregadas frente a quitadas")}>
+            <span class="adds-bar" style="flex:{totals.additions}"></span><span class="dels-bar" style="flex:{totals.deletions}"></span>
+          </div>
+        {/if}
+
+        <div class="chips">
+          {#each STATUS_LABELS as [code, label] (code)}
+            {#if overview.byStatus[code]}
+              <span class="chip"><span class="status s{code}">{code}</span> {overview.byStatus[code]} {label()}</span>
+            {/if}
+          {/each}
+        </div>
+
+        {#if overview.dirs.length}
+          <h4>{t("Carpetas con más cambios")}</h4>
+          {#each overview.dirs as d (d.dir)}
+            <div class="line" title={d.dir || "/"}>
+              <span class="grow mono">{d.dir || "/"}</span>
+              <span class="faint">{tn(d.files, "{n} archivo", "{n} archivos")}</span>
+              <span class="mono">{d.lines}</span>
+            </div>
+            <div class="bar"><span style="width:{(d.lines / Math.max(1, overview.dirs[0].lines)) * 100}%"></span></div>
+          {/each}
+        {/if}
+
+        {#if overview.authors.length}
+          <h4>{t("Autores")}</h4>
+          {#each overview.authors as a (a.name)}
+            <div class="line">
+              <Icon name="user" size={12} />
+              <span class="grow">{a.name}</span>
+              <span class="faint">{tn(a.commits, "{n} commit", "{n} commits")} · {relativeTime(a.last)}</span>
+            </div>
+          {/each}
+        {/if}
+
+        {#if summary.log?.length}
+          <h4>{t("Commits")}</h4>
+          {#each summary.log as c (c.hash)}
+            <div class="line commit" title={`${c.short} · ${c.author}\n${c.subject}`}>
+              <span class="mono faint">{c.short}</span>
+              <span class="grow">{c.subject}</span>
+              <span class="faint">{relativeTime(c.time)}</span>
+            </div>
+          {/each}
+          {#if summary.commits > summary.log.length}
+            <p class="faint more">{t("y {n} más", { n: summary.commits - summary.log.length })}</p>
+          {/if}
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
@@ -217,8 +270,31 @@
   .summary { display: flex; align-items: center; gap: 6px; padding: 4px 10px 6px; font-size: 11px; color: var(--fg-muted); border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
   .view-all { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-chip); color: var(--fg); font: inherit; font-size: 10px; cursor: pointer; flex-shrink: 0; }
   .view-all:hover { background: var(--bg-hover); border-color: var(--line-focus); }
+  .view-all.primary { flex: 1; justify-content: center; height: 26px; font-size: 12px; gap: 6px; }
   .warn { margin: 0; padding: 4px 10px; font-size: 11px; color: var(--warning); border-bottom: 1px solid var(--line); }
-  .list { flex: 1; min-height: 0; overflow-y: auto; transition: opacity var(--ease); }
+  .list { flex: 1; min-height: 0; overflow: auto; transition: opacity var(--ease); }
+  .overview { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .tiles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); gap: 6px; }
+  .tile { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-card); min-width: 0; }
+  .tile .num { font-family: var(--font-mono); font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .cap { font-size: 10px; color: var(--fg-faint); }
+  .ratio { display: flex; height: 4px; border-radius: 2px; overflow: hidden; margin: 4px 0 2px; }
+  .adds-bar { background: var(--git-added, #73c991); }
+  .dels-bar { background: var(--git-deleted, #c74e39); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--radius-chip); font-size: 11px; color: var(--fg-muted); }
+  .status { font-size: 10px; font-weight: 600; color: var(--git-modified, #e2c08d); }
+  .status.sA { color: var(--git-added, #73c991); }
+  .status.sR { color: var(--git-added, #73c991); }
+  .status.sD { color: var(--git-deleted, #c74e39); }
+  h4 { margin: 10px 0 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-faint); }
+  .line { display: flex; align-items: center; gap: 6px; min-height: 22px; white-space: nowrap; }
+  .line .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .mono { font-family: var(--font-mono); font-size: 11px; }
+  .faint { color: var(--fg-faint); font-size: 11px; }
+  .bar { height: 2px; background: var(--line); border-radius: 1px; margin-bottom: 2px; }
+  .bar span { display: block; height: 100%; background: var(--accent); border-radius: 1px; }
+  .more { margin: 2px 0 0; }
   .list.stale { opacity: 0.45; pointer-events: none; }
   .icon-btn.spinning :global(svg) { animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }

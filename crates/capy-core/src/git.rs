@@ -377,6 +377,7 @@ fn diff_patch(root: &Path, path: &str, staged: bool) -> Result<Patch, String> {
 }
 
 pub const MAX_COMPARE_FILES: usize = 2000;
+pub const MAX_COMPARE_LOG: u32 = 100;
 pub const MAX_DIFF_BATCH: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -872,6 +873,8 @@ pub struct CompareSummary {
     pub files: Vec<CompareFile>,
     pub truncated: bool,
     pub commits: u32,
+    /// Newest commits in `base..head` (at most `MAX_COMPARE_LOG`), for the comparison summary.
+    pub log: Vec<Commit>,
 }
 
 fn rev_parse_commit(root: &Path, rev: &str) -> Result<String, String> {
@@ -983,6 +986,15 @@ pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Re
     .ok()
     .and_then(|o| text(o).trim().parse::<u32>().ok())
     .unwrap_or(0);
+    let log = run({
+        let mut c = git(root);
+        c.args(["log", "--format=%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ct%x1f%D%x1f%s"]);
+        c.arg(format!("--max-count={MAX_COMPARE_LOG}"));
+        c.arg(format!("{resolved_base}..{resolved_head}")).arg("--");
+        c
+    })
+    .map(|o| parse_log(&text(o)))
+    .unwrap_or_default();
 
     Ok(CompareSummary {
         base: base.to_string(),
@@ -993,6 +1005,7 @@ pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Re
         files,
         truncated,
         commits,
+        log,
     })
 }
 
@@ -1404,6 +1417,10 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         assert_eq!(three.resolved_base, base_sha);
         assert_eq!(three.resolved_head, feat_sha);
         assert_eq!(three.commits, 1);
+        assert_eq!(three.log.len(), 1);
+        assert_eq!(three.log[0].hash, feat_sha);
+        assert_eq!(three.log[0].subject, "feat changes");
+        assert_eq!(three.log[0].author, "test");
         assert!(!three.truncated);
         assert!(three.files.iter().all(|f| f.path != "main_only.txt"));
         let shared = three.files.iter().find(|f| f.path == "shared.txt").unwrap();

@@ -168,7 +168,7 @@
                 <p class="warn">{t("Se muestran los primeros {n} archivos.", { n: prSummary.files.length })}</p>
               {/if}
               {#if prSummary.files.length}
-                <ChangeTree files={prSummary.files} {iconsReady} onOpen={(file) => onOpenPrFile?.(pr, file)} />
+                <div class="pr-tree"><ChangeTree files={prSummary.files} {iconsReady} onOpen={(file) => onOpenPrFile?.(pr, file)} /></div>
               {:else}
                 <p class="empty">{t("Sin archivos cambiados.")}</p>
               {/if}
@@ -209,6 +209,7 @@
   .tool { visibility: hidden; flex-shrink: 0; }
   .icon-tool { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; }
   .row:hover .tool, .row.open .tool { visibility: visible; }
+  .pr-tree { overflow-x: auto; }
   .pr-details { border-left: 2px solid var(--line); margin: 0 0 4px 12px; padding-left: 4px; }
   .pr-bar { display: flex; align-items: center; gap: 4px; padding: 3px 6px; font-size: 11px; color: var(--fg-muted); }
   .pr-info { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 4px; }

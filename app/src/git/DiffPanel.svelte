@@ -7,8 +7,9 @@
   import { basicSetup } from "codemirror";
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
-  import { compareLabel, ensurePrCommits, hunkAt, overviewLine, overviewMarks, splitPath, splitRatio } from "@/git/model.js";
+  import { compareLabel, ensurePrCommits, hunkAt, overviewLine, overviewMarks, splitPath } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
+  import SplitHandle from "@/git/SplitHandle.svelte";
   import { t } from "@/lib/i18n.js";
 
   let {
@@ -51,10 +52,8 @@
   let rulerFrame = 0;
   let marks = $state([]);
   let thumb = $state(null);
-  let bodyEl;
-  let ratio = 0.5;
-  let handleLeft = $state(null);
-  let resizeObserver = null;
+  let ratio = $state(0.5);
+  let splitSides = $state(null);
 
   const name = $derived(splitPath(path).name);
   const readonly = $derived(compare || Boolean(commit) || Boolean(baseRef && headRef) || prNumber != null);
@@ -152,56 +151,13 @@
     view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
   }
 
-  function sideWrappers() {
-    return merge ? [merge.a.dom.parentElement, merge.b.dom.parentElement] : null;
-  }
-
-  function applySplit() {
-    const sides = sideWrappers();
-    if (!sides || !bodyEl) {
-      handleLeft = null;
-      return;
-    }
-    const [a, b] = sides;
-    a.style.flex = `${ratio} 1 0`;
-    b.style.flex = `${1 - ratio} 1 0`;
-    a.style.minWidth = b.style.minWidth = "0";
-    handleLeft = a.getBoundingClientRect().right - bodyEl.getBoundingClientRect().left;
-  }
-
-  function startSplitDrag(e) {
-    if (!merge) return;
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const move = (ev) => {
-      const rect = host.getBoundingClientRect();
-      ratio = splitRatio(ev.clientX - rect.left, rect.width);
-      applySplit();
-    };
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      scheduleRuler();
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
-  }
-
-  function resetSplit() {
-    ratio = 0.5;
-    applySplit();
-  }
-
   function destroyView() {
     merge?.destroy();
     single?.destroy();
     merge = single = null;
     marks = [];
     thumb = null;
-    handleLeft = null;
+    splitSides = null;
   }
 
   async function build() {
@@ -219,7 +175,8 @@
     } else {
       merge = new MergeView({ parent: host, a: { doc: data.original, extensions: sideExtensions(false) }, b: { doc: data.modified, extensions: sideExtensions(false) }, collapseUnchanged: collapse, gutter: true });
     }
-    requestAnimationFrame(() => { const v = modifiedView(); if (v) v.scrollDOM.scrollTop = scroll; scheduleRuler(); applySplit(); });
+    requestAnimationFrame(() => { const v = modifiedView(); if (v) v.scrollDOM.scrollTop = scroll; scheduleRuler(); });
+    splitSides = merge ? [merge.a.dom.parentElement, merge.b.dom.parentElement] : null;
   }
 
   async function load(first = false) {
@@ -306,14 +263,11 @@
   onMount(async () => {
     loadIcons().then(() => (iconSrc = iconUrl(name)));
     language = (await languageFor(path).catch(() => null))?.support ?? null;
-    resizeObserver = new ResizeObserver(() => applySplit());
-    if (host) resizeObserver.observe(host);
     await load(true);
   });
 
   onDestroy(() => {
     cancelAnimationFrame(rulerFrame);
-    resizeObserver?.disconnect();
     destroyView();
   });
 </script>
@@ -357,11 +311,9 @@
   {:else if data && !data.hunks.length && !compare && !commit && data.original === data.modified}
     <p class="message">{readonly ? t("Sin cambios en este archivo.") : staged ? t("Sin cambios en stage.") : t("Sin cambios sin stage.")}</p>
   {/if}
-  <div class="body" bind:this={bodyEl}>
+  <div class="body">
     <div class="host" bind:this={host} onscrollcapture={scheduleRuler}></div>
-    {#if handleLeft != null}
-      <div class="split-handle" style="left:{handleLeft}px" role="separator" aria-orientation="vertical" title={t("Arrastra para cambiar el ancho; doble clic para centrar")} onpointerdown={startSplitDrag} ondblclick={resetSplit}></div>
-    {/if}
+    <SplitHandle sides={splitSides} {ratio} onRatio={(r) => (ratio = r)} onDone={scheduleRuler} />
     {#if marks.length || thumb}
       <div class="ruler" class:inline={inline} role="presentation" title={t("Mapa de cambios")} onmousedown={rulerJump}>
         {#if thumb}<div class="thumb" style="top:{thumb.top}%;height:{thumb.height}%"></div>{/if}
@@ -385,9 +337,6 @@
   button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
   .message { margin: 0; padding: 8px 12px; color: var(--fg-muted); }
   .body { position: relative; flex: 1; min-height: 0; display: flex; }
-  .split-handle { position: absolute; top: 0; bottom: 0; width: 7px; margin-left: -4px; cursor: col-resize; z-index: 5; }
-  .split-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--line); transition: background var(--ease); }
-  .split-handle:hover::after { left: 2px; width: 3px; background: var(--accent); }
   .host { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
   .ruler { position: relative; width: 14px; flex-shrink: 0; border-left: 1px solid var(--line); background: var(--bg); cursor: pointer; }
   .thumb { position: absolute; left: 0; right: 0; background: var(--bg-hover); border-top: 1px solid var(--line-focus); border-bottom: 1px solid var(--line-focus); pointer-events: none; }

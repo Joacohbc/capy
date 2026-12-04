@@ -47,6 +47,7 @@
     wrap: "M3 6h18M3 12h15a3 3 0 0 1 0 6h-4M16 16l-2 2 2 2M3 18h7",
     terminal: "M4 17l6-5-6-5M12 19h8",
     server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+    user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
     home: "M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6",
     chevronLeft: "M15 6l-6 6 6 6",
     chevronRight: "M9 6l6 6-6 6",
