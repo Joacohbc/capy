@@ -275,7 +275,7 @@
     <span class="title" title={titleLabel}>{titleLabel}</span>
     {#if summary}
       <span class="meta">
-        {tn("{n} archivo", "{n} archivos", files.length)}
+        {tn(files.length, "{n} archivo", "{n} archivos")}
         {#if totals.additions || totals.deletions}
           · <span class="adds">+{totals.additions}</span> <span class="dels">-{totals.deletions}</span>
         {/if}

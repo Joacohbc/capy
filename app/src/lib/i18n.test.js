@@ -70,4 +70,17 @@ describe("i18n", () => {
     expect(tn(3, "{n} agente", "{n} agentes")).toBe("3 agents");
     expect(t("texto sin traducir")).toBe("texto sin traducir");
   });
+
+  it("calls tn() with the count first, never a literal", () => {
+    // tn("{n} x", "{n} xs", count) passes a number as the key: t() throws while rendering and
+    // Svelte leaves the view half-updated (the Compare tab stayed on «Cargando…»).
+    const misuse = sources(SRC).flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(/\btn\(\s*["'`]/g)].map(() => file.slice(SRC.length + 1)),
+    );
+    expect(misuse).toEqual([]);
+  });
+
+  it("formats a count even when tn() gets a non-string message", () => {
+    expect(() => t(3, { n: 3 })).not.toThrow();
+  });
 });

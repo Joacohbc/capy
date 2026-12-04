@@ -148,7 +148,7 @@
             <div class="pr-bar">
               <span class="pr-info">
                 {#if prSummary}
-                  {tn("{n} archivo", "{n} archivos", prSummary.files.length)}
+                  {tn(prSummary.files.length, "{n} archivo", "{n} archivos")}
                 {:else if loadingPr}
                   {t("Cargando cambios…")}
                 {/if}

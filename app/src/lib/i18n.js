@@ -26,7 +26,7 @@ export const getLang = () => lang;
 export function t(text, params = null) {
   const out = lang === "es" ? text : (DICTS[lang]?.[text] ?? text);
   if (!params) return out;
-  return out.replace(/\{(\w+)\}/g, (match, key) => (key in params ? String(params[key]) : match));
+  return String(out).replace(/\{(\w+)\}/g, (match, key) => (key in params ? String(params[key]) : match));
 }
 
 /** Picks the singular or plural source text by `n`, then translates it with `n` available as {n}. */

@@ -159,19 +159,19 @@
       >base..head</button>
       <span class="spacer"></span>
       <button type="button" class="icon-btn" title={t("Invertir referencias")} onclick={swap}><Icon name="swap" size={14} /></button>
-      <button type="button" class="icon-btn" disabled={loading} title={t("Actualizar")} onclick={reload}><Icon name="refresh" size={14} /></button>
+      <button type="button" class="icon-btn" class:spinning={loading} disabled={loading} title={loading ? t("Cargando…") : t("Actualizar")} onclick={reload}><Icon name="refresh" size={14} /></button>
     </div>
   </div>
 
   {#if summary && !error}
     <div class="summary">
-      <span>{tn("{n} archivo", "{n} archivos", summary.files.length)}</span>
+      <span>{tn(summary.files.length, "{n} archivo", "{n} archivos")}</span>
       {#if totals.additions || totals.deletions}
         <span class="adds">+{totals.additions}</span>
         <span class="dels">-{totals.deletions}</span>
       {/if}
       {#if summary.commits > 0}
-        <span class="commits">· {tn("{n} commit", "{n} commits", summary.commits)}</span>
+        <span class="commits">· {tn(summary.commits, "{n} commit", "{n} commits")}</span>
       {/if}
       <span class="spacer"></span>
       {#if summary.files.length > 0 && onOpenCompareMultiDiff}
@@ -188,7 +188,7 @@
     {/if}
   {/if}
 
-  <div class="list">
+  <div class="list" class:stale={loading && summary} aria-busy={loading}>
     {#if error}
       <p class="empty error">{error}</p>
     {:else if loading && !summary}
@@ -218,7 +218,10 @@
   .view-all { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-chip); color: var(--fg); font: inherit; font-size: 10px; cursor: pointer; flex-shrink: 0; }
   .view-all:hover { background: var(--bg-hover); border-color: var(--line-focus); }
   .warn { margin: 0; padding: 4px 10px; font-size: 11px; color: var(--warning); border-bottom: 1px solid var(--line); }
-  .list { flex: 1; min-height: 0; overflow-y: auto; }
+  .list { flex: 1; min-height: 0; overflow-y: auto; transition: opacity var(--ease); }
+  .list.stale { opacity: 0.45; pointer-events: none; }
+  .icon-btn.spinning :global(svg) { animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .adds { color: var(--git-added, #73c991); }
   .dels { color: var(--git-deleted, #c74e39); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
