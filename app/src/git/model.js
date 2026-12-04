@@ -290,3 +290,9 @@ export function overviewMarks(chunks, { totalA, totalB, inline = false }) {
 export function overviewLine(fraction, total) {
   return Math.min(Math.max(1, total), Math.max(1, Math.floor(Math.min(1, Math.max(0, fraction)) * total) + 1));
 }
+
+/** Share of the width the original side takes when dragging the split at `x` within `width`. */
+export function splitRatio(x, width, min = 0.15) {
+  if (!(width > 0)) return 0.5;
+  return Math.min(1 - min, Math.max(min, x / width));
+}

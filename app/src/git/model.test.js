@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, ensurePrCommits, overviewLine, overviewMarks, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -185,5 +185,14 @@ describe("diff overview ruler", () => {
     expect(overviewLine(1, 200)).toBe(200);
     expect(overviewLine(1.4, 200)).toBe(200);
     expect(overviewLine(0.5, 0)).toBe(1);
+  });
+});
+
+describe("diff split ratio", () => {
+  it("follows the pointer and keeps both sides usable", () => {
+    expect(splitRatio(300, 1000)).toBe(0.3);
+    expect(splitRatio(20, 1000)).toBe(0.15);
+    expect(splitRatio(990, 1000)).toBe(0.85);
+    expect(splitRatio(10, 0)).toBe(0.5);
   });
 });

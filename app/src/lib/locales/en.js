@@ -253,6 +253,7 @@ export default {
   "Unstage archivo": "Unstage file",
   "Stage archivo": "Stage file",
   "Mapa de cambios": "Change map",
+  "Arrastra para cambiar el ancho; doble clic para centrar": "Drag to resize; double-click to center",
   "Lado a lado": "Side by side",
   "En línea": "Inline",
   "Archivo binario: no se puede mostrar el diff.": "Binary file: the diff cannot be shown.",
