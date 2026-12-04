@@ -60,8 +60,14 @@
         role="tab"
         tabindex="-1"
         aria-selected={tab.id === activeTab}
-        onmousedown={(e) => { if (e.button === 1) { e.preventDefault(); onCloseTab(tab.id); } else if (e.button === 0 && renaming?.id !== tab.id) onSelectTab(tab.id); }}
-        ondblclick={() => startRename(tab.id)}
+        onmousedown={(e) => {
+          if (e.button === 1) { e.preventDefault(); onCloseTab(tab.id); }
+          else if (e.button === 0 && renaming?.id !== tab.id) {
+            // `detail` counts clicks even where `dblclick` is lost (tabs are drag sources).
+            if (e.detail === 2) { e.preventDefault(); startRename(tab.id); }
+            else onSelectTab(tab.id);
+          }
+        }}
         oncontextmenu={(e) => openMenu(e, tab)}
       >
         {#if i < 9}<span class="index">{i + 1}</span>{/if}

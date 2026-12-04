@@ -5,7 +5,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { iconUrl } from "@/icons/icons.js";
   import { layoutGraph } from "@/git/graph.js";
-  import { refChips, relativeTime, splitPath } from "@/git/model.js";
+  import { orderCompareCommits, refChips, relativeTime, splitPath } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
   const ROW = 24;
@@ -13,11 +13,12 @@
   const MAX_COMMITS = 3000;
   const PAGE = 300;
 
-  let { root, remoteHost = null, model, gitTick = 0, iconsReady = false, onOpenCommitFile, onNotice } = $props();
+  let { root, remoteHost = null, model, gitTick = 0, iconsReady = false, onOpenCommitFile, onCompareCommits = null, onNotice } = $props();
 
   let commits = $state.raw([]);
   let branches = $state([]);
   let files = $state.raw([]);
+  let compareBase = $state(null);
   let loading = $state(false);
   let exhausted = $state(false);
   let host;
@@ -83,6 +84,22 @@
     loadBranches();
   }
 
+  function pickForCompare(commit, e) {
+    e.stopPropagation();
+    if (!onCompareCommits) return;
+    if (!compareBase) {
+      compareBase = commit;
+      return;
+    }
+    if (compareBase.hash === commit.hash) {
+      compareBase = null;
+      return;
+    }
+    const [base, head] = orderCompareCommits(compareBase, commit);
+    compareBase = null;
+    onCompareCommits(base, head);
+  }
+
   $effect(() => {
     void refresh;
     untrack(reload);
@@ -118,6 +135,12 @@
       searchPlaceholder={t("Buscar rama…")}
       onChange={(b) => { model.branch = b; load(true); }}
     />
+    {#if compareBase}
+      <div class="compare-bar">
+        <span class="compare-text">{t("Base: {short} — elige otro commit", { short: compareBase.short })}</span>
+        <button type="button" class="cancel-cmp" onclick={() => (compareBase = null)}>{t("Cancelar")}</button>
+      </div>
+    {/if}
   </div>
   <div class="list" bind:this={host} bind:clientHeight={viewHeight} onscroll={onScroll}>
     <div class="spacer" style="height:{rows.length * ROW}px">
@@ -125,11 +148,20 @@
         {@const top = (start + i) * ROW}
         {#if row.kind === "commit"}
           {@const c = row.commit}
-          <div class="row" class:open={model.expanded === c.hash} style="top:{top}px" role="button" tabindex="-1" title="{c.short} · {c.author}\n{c.subject}" onclick={() => toggle(c)} onkeydown={() => {}}>
+          <div class="row" class:open={model.expanded === c.hash} class:base={compareBase?.hash === c.hash} style="top:{top}px" role="button" tabindex="-1" title="{c.short} · {c.author}\n{c.subject}" onclick={() => toggle(c)} onkeydown={() => {}}>
             {@render lanes(row.graph, true)}
             {#each refChips(c.refs) as chip}<span class="chip {chip.kind}">{chip.label}</span>{/each}
             <span class="subject">{c.subject}</span>
             <span class="meta">{c.author.split(" ")[0]} · {relativeTime(c.time)}</span>
+            {#if onCompareCommits}
+              <button
+                type="button"
+                class="cmp-btn"
+                class:active={compareBase?.hash === c.hash}
+                title={compareBase ? (compareBase.hash === c.hash ? t("Cancelar comparación") : t("Comparar {base} con {head}", { base: compareBase.short, head: c.short })) : t("Comparar desde este commit")}
+                onclick={(e) => pickForCompare(c, e)}
+              ><Icon name="compare" size={13} /></button>
+            {/if}
           </div>
         {:else}
           {@const parts = splitPath(row.file.path)}
@@ -162,6 +194,14 @@
   .spacer { position: relative; }
   .row { position: absolute; left: 0; right: 0; height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 4px; cursor: pointer; white-space: nowrap; overflow: hidden; }
   .row:hover, .row.open { background: var(--bg-hover); }
+  .row.base { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .compare-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); border: 1px solid var(--accent); font-size: 11px; }
+  .compare-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+  .cancel-cmp { background: none; border: 0; color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 11px; padding: 0 4px; border-radius: var(--radius-chip); }
+  .cancel-cmp:hover { background: var(--bg-hover); color: var(--fg); }
+  .cmp-btn { display: none; place-items: center; width: 20px; height: 20px; padding: 0; background: none; border: 0; border-radius: var(--radius-chip); color: var(--fg-muted); cursor: pointer; flex-shrink: 0; }
+  .row:hover .cmp-btn, .cmp-btn.active { display: grid; }
+  .cmp-btn:hover, .cmp-btn.active { background: var(--bg-selected); color: var(--accent); }
   .graph { flex-shrink: 0; }
   .graph path { fill: none; stroke-width: 1.6; }
   .chip { font-size: 10px; padding: 0 5px; border-radius: var(--radius-ctl); border: 1px solid var(--border); color: var(--fg); flex-shrink: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }

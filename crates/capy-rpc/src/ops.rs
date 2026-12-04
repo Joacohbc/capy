@@ -15,8 +15,10 @@ use std::sync::Arc;
 use capy_core::exec::ExecResult;
 use capy_core::files::{TextFile, Version};
 use capy_core::fs::Listing;
-use capy_core::gh::PullRequest;
-use capy_core::git::{CommitMode, Commit, CommitFile, Diff, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
+use capy_core::gh::{PrInfo, PullRequest};
+use capy_core::git::{
+    Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
+};
 use capy_core::index::Results as IndexResults;
 use capy_core::sysinfo::{Port, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -135,11 +137,20 @@ workspace_ops! {
     GitStashClear => fn git_stash_clear(root: String) -> ();
     GitLog => fn git_log(root: String, branch: String, query: String, skip: u32) -> Vec<Commit>;
     GitBranches => fn git_branches(root: String) -> Vec<String>;
+    GitRefs => fn git_refs(root: String) -> Vec<String>;
     GitCommitFiles => fn git_commit_files(root: String, commit: String) -> Vec<CommitFile>;
+    GitCompareFiles => fn git_compare_files(root: String, base: String, head: String, three_dot: bool) -> CompareSummary;
+    GitCompareDiff => fn git_compare_diff(root: String, base: String, head: String, path: String, orig: Option<String>, three_dot: bool) -> Diff;
+    GitCompareDiffBatch => fn git_compare_diff_batch(root: String, base: String, head: String, files: Vec<DiffTarget>, three_dot: bool) -> Vec<Diff>;
     GhAvailable => fn gh_available() -> bool;
     /// `None` when `gh` is not installed.
     GhPrs => fn gh_prs(root: String, state: String, query: String) -> Option<Vec<PullRequest>>;
     GhPrCheckout => fn gh_pr_checkout(root: String, number: u32) -> ();
+    /// Brings a PR's base and head commits into the local object store (`git fetch`, no refs);
+    /// its files and diffs then come from `GitCompare*` on those commits.
+    /// Author, first/last commit and CI checks of a pull request (`gh pr view`).
+    GhPrInfo => fn gh_pr_info(root: String, number: u32) -> PrInfo;
+    GhPrFetch => fn gh_pr_fetch(root: String, number: u32, url: String, base_oid: String, head_oid: String) -> ();
 
     // Notes
     /// Writes a prompt (and its assets, `(name, bytes)`) where agents on this machine can read it.

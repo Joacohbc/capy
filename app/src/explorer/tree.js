@@ -108,3 +108,21 @@ export function tildify(dir, home) {
   if (dir === home) return "~";
   return dir.startsWith(home + "/") ? "~" + dir.slice(home.length) : dir;
 }
+
+/**
+ * Turns `index_search` hits into display rows for the explorer filename filter,
+ * applying the explorer's visibility predicate (`showHidden` / `exclude`) to each path segment.
+ */
+export function formatSearchHits(hits, visible = () => true) {
+  const out = [];
+  for (const hit of hits ?? []) {
+    const rel = hit.relative ?? "";
+    const segments = rel.split("/").filter(Boolean);
+    if (!segments.length) continue;
+    if (!segments.every((name) => visible({ name }))) continue;
+    const name = segments[segments.length - 1];
+    const dir = segments.slice(0, -1).join("/");
+    out.push({ path: hit.path, name, baseName: name, dir, relative: rel, is_dir: false });
+  }
+  return out;
+}

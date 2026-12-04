@@ -232,10 +232,16 @@
           <button
             type="button"
             class="space-main"
-            onclick={() => onSelect(s.id)}
-            ondblclick={() => (renaming = { id: s.id, value: s.name })}
+            onclick={(e) => { if (e.detail === 2) renaming = { id: s.id, value: s.name }; else if (e.detail <= 1) onSelect(s.id); }}
           >
-            <SpaceBadge space={s} />
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <span
+              class="badge-pick"
+              role="button"
+              tabindex="-1"
+              title={t("Elegir ícono…")}
+              onclick={(e) => { e.stopPropagation(); onPickIcon(s.id); }}
+            ><SpaceBadge space={s} /></span>
             <span class="label">
               <span class="title">{s.name}</span>
               <span class="path">
@@ -248,8 +254,8 @@
             </span>
             {#each states.slice(0, 4) as state}<span class="dot {state}"></span>{/each}
           </button>
-          {#if shown.length > 1}
-            <span class="space-steps">
+          <span class="space-steps">
+            {#if shown.length > 1}
               <button
                 type="button"
                 title={t("Mover arriba")}
@@ -264,8 +270,21 @@
                 disabled={i === shown.length - 1}
                 onclick={() => onStep(s.id, 1)}
               ><Icon name="down" size={12} /></button>
-            </span>
-          {/if}
+            {/if}
+            <button
+              type="button"
+              title={t("Archivar espacio")}
+              aria-label={t("Archivar espacio")}
+              onclick={() => onArchive(s.id)}
+            ><Icon name="archive" size={12} /></button>
+            <button
+              type="button"
+              class="danger"
+              title={t("Cerrar espacio")}
+              aria-label={t("Cerrar espacio")}
+              onclick={() => onClose(s.id)}
+            ><Icon name="close" size={12} /></button>
+          </span>
         </div>
       {/if}
     {/each}
@@ -367,6 +386,9 @@
   .space-steps button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   .space-steps button:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
   .space-steps button:disabled { opacity: 0.28; cursor: default; }
+  .space-steps button.danger:hover { color: var(--danger); }
+  .badge-pick { display: grid; place-items: center; flex-shrink: 0; border-radius: var(--radius-chip); cursor: pointer; }
+  .badge-pick:hover { box-shadow: 0 0 0 1px var(--line-focus); }
   .label { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

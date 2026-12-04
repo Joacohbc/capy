@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sections, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -109,5 +109,192 @@ describe("history helpers", () => {
     expect(orphan).toHaveLength(1);
     expect(orphan[0].status.root).toBe("/ws/wt/fe-ui");
     expect(orphan[0].children.map((c) => c.wt.path)).toEqual(["/ws/frontend"]);
+  });
+
+  it("formats compare refs, totals, defaults and matches diff panels", () => {
+    const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+    expect(shortRef(sha)).toBe("a1b2c3d");
+    expect(shortRef("main")).toBe("main");
+    expect(compareLabel("main", "feat/ui", true)).toBe("main … feat/ui");
+    expect(compareLabel(sha, "HEAD", false)).toBe("a1b2c3d ↔ HEAD");
+
+    expect(compareTotals([{ additions: 3, deletions: 1 }, { additions: null, deletions: null }, { additions: 2, deletions: 4 }]))
+      .toEqual({ additions: 5, deletions: 5 });
+
+    expect(defaultCompareBase(["feat", "main", "origin/main"], "feat")).toBe("main");
+    expect(defaultCompareBase(["main", "origin/main", "feat"], "main")).toBe("origin/main");
+    expect(defaultCompareBase([], "main")).toBe("HEAD~1");
+
+    expect(isPinnedCompare(sha, sha.replace("a", "b"))).toBe(true);
+    expect(isPinnedCompare(sha, "main")).toBe(false);
+    expect(isPinnedCompare("a1b2c3d", sha)).toBe(false);
+
+    const older = { hash: "o", time: 100 };
+    const newer = { hash: "n", time: 200 };
+    expect(orderCompareCommits(newer, older)).toEqual([older, newer]);
+    expect(orderCompareCommits(older, newer)).toEqual([older, newer]);
+
+    const panel = { kind: "diff", state: { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true } };
+    expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true })).toBe(true);
+    expect(sameDiffPanel(panel, { root: "/repo-b", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true })).toBe(false);
+    expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: false })).toBe(false);
+    expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true, prNumber: 7 })).toBe(false);
+  });
+});
+
+describe("ensurePrCommits", () => {
+  it("asks the backend to fetch the PR commits with git before comparing them", async () => {
+    const calls = [];
+    const invoke = async (cmd, args) => calls.push([cmd, args]);
+    await ensurePrCommits(invoke, { root: "/r", number: 7, url: "https://github.com/o/r/pull/7", baseOid: "b", headOid: "h", host: null });
+    expect(calls).toEqual([["gh_pr_fetch", { root: "/r", number: 7, url: "https://github.com/o/r/pull/7", baseOid: "b", headOid: "h", host: null }]]);
+  });
+
+  it("rejects a PR without base or head commits instead of calling the backend", async () => {
+    const invoke = async () => { throw new Error("should not be called"); };
+    await expect(ensurePrCommits(invoke, { root: "/r", number: 7, baseOid: "", headOid: "h" })).rejects.toThrow("PR #7");
+  });
+});
+
+describe("diff overview ruler", () => {
+  const chunks = [
+    { fromA: 10, linesA: 2, fromB: 10, linesB: 3 },
+    { fromA: 51, linesA: 5, fromB: 52, linesB: 0 },
+    { fromA: 90, linesA: 0, fromB: 86, linesB: 10 },
+  ];
+
+  it("places removed lines on the original's scale and added lines on the modified's, side by side", () => {
+    expect(overviewMarks(chunks, { totalA: 100, totalB: 200 })).toEqual([
+      { lane: "a", top: 9, height: 2 },
+      { lane: "b", top: 4.5, height: 1.5 },
+      { lane: "a", top: 50, height: 5 },
+      { lane: "b", top: 42.5, height: 5 },
+    ]);
+  });
+
+  it("puts removed lines where they were removed in the modified file when inline", () => {
+    expect(overviewMarks(chunks, { totalA: 100, totalB: 200, inline: true }).filter((m) => m.lane === "a")).toEqual([
+      { lane: "a", top: 4.5, height: 0 },
+      { lane: "a", top: 25.5, height: 0 },
+    ]);
+  });
+
+  it("maps a click on the ruler to a line inside the file", () => {
+    expect(overviewLine(0, 200)).toBe(1);
+    expect(overviewLine(0.5, 200)).toBe(101);
+    expect(overviewLine(1, 200)).toBe(200);
+    expect(overviewLine(1.4, 200)).toBe(200);
+    expect(overviewLine(0.5, 0)).toBe(1);
+  });
+});
+
+describe("diff split ratio", () => {
+  it("follows the pointer and keeps both sides usable", () => {
+    expect(splitRatio(300, 1000)).toBe(0.3);
+    expect(splitRatio(20, 1000)).toBe(0.15);
+    expect(splitRatio(990, 1000)).toBe(0.85);
+    expect(splitRatio(10, 0)).toBe(0.5);
+  });
+});
+
+describe("diff tree width", () => {
+  it("follows the pointer between a minimum and 70% of the panel", () => {
+    expect(treeWidth(300, 1000)).toBe(300);
+    expect(treeWidth(50, 1000)).toBe(140);
+    expect(treeWidth(900, 1000)).toBe(700);
+    expect(treeWidth(300, 100)).toBe(140);
+  });
+});
+
+describe("compare overview", () => {
+  const summary = {
+    files: [
+      { path: "src/a.js", status: "M", additions: 10, deletions: 2 },
+      { path: "src/b.js", status: "A", additions: 5, deletions: 0 },
+      { path: "README.md", status: "D", additions: 0, deletions: 30 },
+      { path: "src/lib/c.js", status: "R", orig: "c.js", additions: 1, deletions: 1 },
+      { path: "src/lib/d.bin", status: "C", additions: null, deletions: null },
+      { path: "src/e.js", status: "T", additions: 1, deletions: 0 },
+    ],
+    log: [
+      { author: "ana", time: 30 },
+      { author: "bo", time: 50 },
+      { author: "ana", time: 10 },
+    ],
+  };
+
+  it("counts files per status, folding copies into added and type changes into modified", () => {
+    expect(compareOverview(summary).byStatus).toEqual({ A: 2, M: 2, D: 1, R: 1 });
+  });
+
+  it("ranks authors by commits and folders by changed lines", () => {
+    const o = compareOverview(summary, 2);
+    expect(o.authors).toEqual([{ name: "ana", commits: 2, last: 30 }, { name: "bo", commits: 1, last: 50 }]);
+    expect(o.dirs).toEqual([{ dir: "", files: 1, lines: 30 }, { dir: "src", files: 3, lines: 18 }]);
+  });
+
+  it("handles an empty or missing summary", () => {
+    expect(compareOverview(null)).toEqual({ byStatus: { A: 0, M: 0, D: 0, R: 0 }, authors: [], dirs: [] });
+  });
+});
+
+describe("prCompareModel", () => {
+  it("compares a PR's exact commits in merge-base mode and keeps its context", () => {
+    const pr = { number: 7, title: "Add x", url: "https://github.com/o/r/pull/7", baseRefName: "main", headRefName: "feat", baseRefOid: "b1", headRefOid: "h1", author: { login: "me" } };
+    expect(prCompareModel(pr)).toEqual({
+      base: "b1",
+      head: "h1",
+      threeDot: true,
+      pr: { number: 7, title: "Add x", url: "https://github.com/o/r/pull/7", baseRefName: "main", headRefName: "feat", baseRefOid: "b1", headRefOid: "h1" },
+    });
+  });
+
+  it("falls back to branch names when gh returns no commit ids", () => {
+    const m = prCompareModel({ number: 1, baseRefName: "main", headRefName: "feat" });
+    expect([m.base, m.head]).toEqual(["main", "feat"]);
+  });
+});
+
+describe("checkSummary", () => {
+  it("counts checks and lists failures and running ones first", () => {
+    const s = checkSummary([
+      { name: "lint", state: "success" },
+      { name: "test", state: "pending" },
+      { name: "build", state: "failure" },
+      { name: "deploy", state: "skipped" },
+      { name: "odd", state: "weird" },
+    ]);
+    expect(s.counts).toEqual({ failure: 1, pending: 1, success: 1, neutral: 1, skipped: 1 });
+    expect(s.sorted.map((c) => c.name)).toEqual(["build", "test", "lint", "odd", "deploy"]);
+    expect(s.running).toBe(true);
+    expect(checkSummary(null)).toEqual({ counts: { failure: 0, pending: 0, success: 0, neutral: 0, skipped: 0 }, sorted: [], running: false });
+  });
+});
+
+describe("dateTime", () => {
+  const now = Date.UTC(2026, 11, 4, 15, 0) / 1000;
+
+  it("shows day, month and 24h time, adding the year only for other years", () => {
+    expect(dateTime(Date.UTC(2026, 11, 4, 12, 2) / 1000, { locale: "en", now, timeZone: "UTC" })).toBe("Dec 4, 12:02");
+    expect(dateTime(Date.UTC(2025, 0, 9, 8, 5) / 1000, { locale: "en", now, timeZone: "UTC" })).toBe("Jan 9, 2025, 08:05");
+    expect(dateTime(NaN)).toBe("");
+  });
+
+  it("pairs the absolute time with how long ago", () => {
+    const text = dateTimeAgo(now - 7200, now);
+    expect(text).toMatch(/ · 2 h$/);
+    expect(dateTimeAgo(undefined)).toBe("");
+  });
+});
+
+describe("fileDiffState", () => {
+  it("opens one file of a comparison with the same refs and mode", () => {
+    const multi = { root: "/r", multi: true, baseRef: "main", headRef: "feat", threeDot: false };
+    expect(fileDiffState(multi, { path: "a/b.js", orig: "a/old.js" })).toEqual({ root: "/r", path: "a/b.js", orig: "a/old.js", baseRef: "main", headRef: "feat", threeDot: false });
+  });
+
+  it("keeps the PR context so the file diff can fetch its commits", () => {
+    const multi = { root: "/r", multi: true, baseRef: "b1", headRef: "h1", threeDot: false, prNumber: 7, prUrl: "u" };
+    expect(fileDiffState(multi, { path: "x.rs" })).toEqual({ root: "/r", path: "x.rs", orig: null, baseRef: "b1", headRef: "h1", threeDot: true, prNumber: 7, prUrl: "u" });
   });
 });

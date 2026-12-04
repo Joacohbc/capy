@@ -1,11 +1,11 @@
 <script>
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onSshConnected } from "@/remote/status.js";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { iconUrl } from "@/icons/icons.js";
-  import { collapse, expand, flatten, MAX_COMPACT, parentOf, prune, relativeTo, singleChildDir } from "@/explorer/tree.js";
+  import { collapse, expand, flatten, formatSearchHits, MAX_COMPACT, parentOf, prune, relativeTo, singleChildDir } from "@/explorer/tree.js";
   import Confirm from "@/lib/Confirm.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { excludeMatcher } from "@/lib/settings.js";
@@ -28,11 +28,19 @@
   const PLACEHOLDER = { folder: t("carpeta (a/b)"), file: t("archivo (a/b.txt)"), note: t("nota (ideas.capynote)") };
   let confirm = $state(null);
   let host;
+  let searchQuery = $state("");
+  let searchRawHits = $state.raw([]);
+  let searching = $state(false);
+  let searchIndex = $state(0);
+  let searchTimer = null;
+  let searchGen = 0;
 
   const isVisible = $derived.by(() => {
     const excluded = excludeMatcher(exclude);
     return (e) => (showHidden || !e.name.startsWith(".")) && !excluded(e.name);
   });
+  const filtering = $derived(searchQuery.trim().length > 0);
+  const searchRows = $derived(filtering ? formatSearchHits(searchRawHits, isVisible) : []);
   const rows = $derived.by(() => {
     void version;
     return flatten(root, expanded, listings, isVisible, compact);
@@ -104,9 +112,76 @@
     untrack(() => {
       listings = new Map();
       expanded = new Set(initialExpanded.filter((p) => p.startsWith(dir + "/")));
+      clearSearch();
       reloadAll().then(syncWatch);
     });
   });
+
+  function scheduleSearch() {
+    clearTimeout(searchTimer);
+    const q = searchQuery.trim();
+    if (!q) {
+      searchGen++;
+      searchRawHits = [];
+      searching = false;
+      searchIndex = 0;
+      restoreTree(false);
+      return;
+    }
+    searchTimer = setTimeout(async () => {
+      const gen = ++searchGen;
+      searching = true;
+      try {
+        const res = await invoke("index_search", { root, query: q, host: remoteHost });
+        if (gen !== searchGen) return;
+        searchRawHits = res?.hits ?? [];
+        searchIndex = 0;
+      } catch {
+        if (gen === searchGen) searchRawHits = [];
+      } finally {
+        if (gen === searchGen) searching = false;
+      }
+    }, 120);
+  }
+
+  function clearSearch(focus = false) {
+    const wasFiltering = filtering;
+    clearTimeout(searchTimer);
+    searchGen++;
+    searchQuery = "";
+    searchRawHits = [];
+    searching = false;
+    searchIndex = 0;
+    if (wasFiltering || focus) restoreTree(focus);
+  }
+
+  // The tree is unmounted while results show; its remounted element starts at scrollTop 0 while
+  // `scrollTop` still holds the old offset, so the virtual window would render off-screen rows.
+  async function restoreTree(focus) {
+    await tick();
+    if (!host) return;
+    host.scrollTop = scrollTop;
+    scrollTop = host.scrollTop;
+    if (focus) host.focus();
+  }
+
+  function onSearchKeyDown(e) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      clearSearch(true);
+    } else if (e.key === "ArrowDown" && searchRows.length) {
+      e.preventDefault();
+      searchIndex = (searchIndex + 1) % searchRows.length;
+    } else if (e.key === "ArrowUp" && searchRows.length) {
+      e.preventDefault();
+      searchIndex = (searchIndex - 1 + searchRows.length) % searchRows.length;
+    } else if (e.key === "Enter" && searchRows[searchIndex]) {
+      e.preventDefault();
+      const hit = searchRows[searchIndex];
+      selected = hit.path;
+      onOpen(hit.path);
+    }
+  }
 
   const stopWatch = listen("fs-changed", (event) => {
     const dir = event.payload;
@@ -115,6 +190,7 @@
   // A space restored before its host finished connecting loads as soon as it does.
   $effect(() => onSshConnected(remoteHost, () => untrack(() => reloadAll().then(syncWatch))));
   onDestroy(() => {
+    clearTimeout(searchTimer);
     stopWatch.then((un) => un());
     invoke("fs_watch", { dirs: [], host: remoteHost });
   });
@@ -247,57 +323,100 @@
 
 <svelte:window onmousedown={() => (menu = null)} />
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
-<div
-  class="explorer"
-  tabindex="0"
-  role="tree"
-  bind:this={host}
-  bind:clientHeight={viewHeight}
-  onscroll={() => (scrollTop = host.scrollTop)}
-  onkeydown={onKeyDown}
-  oncontextmenu={(e) => openMenu(e, null)}
->
-  {#if editing && editing.mode !== "rename" && editing.parent === root}
-    <div class="row editing" style="padding-left:8px">
-      <span class="icon"></span>
-      <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={PLACEHOLDER[editing.mode]} />
+<div class="wrap">
+  <div class="filter-bar">
+    <Icon name="search" size={13} />
+    <input
+      class="filter-input"
+      bind:value={searchQuery}
+      oninput={scheduleSearch}
+      onkeydown={onSearchKeyDown}
+      placeholder={t("Buscar archivo…")}
+      spellcheck="false"
+    />
+    {#if searchQuery}
+      <button type="button" class="filter-clear" title={t("Limpiar búsqueda")} onclick={() => clearSearch()}><Icon name="close" size={12} /></button>
+    {/if}
+  </div>
+
+  {#if filtering}
+    <div class="explorer results" role="listbox">
+      {#each searchRows as row, i (row.path)}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          class="hit"
+          class:selected={i === searchIndex || row.path === selected}
+          role="option"
+          tabindex="-1"
+          aria-selected={i === searchIndex || row.path === selected}
+          onclick={() => { selected = row.path; searchIndex = i; onOpen(row.path); }}
+          oncontextmenu={(e) => { e.stopPropagation(); openMenu(e, row); }}
+          draggable="true"
+          ondragstart={(e) => e.dataTransfer?.setData("text/x-capy-path", row.path)}
+          title={row.path}
+        >
+          {#if iconsReady}<img class="icon" src={iconUrl(row.name)} alt="" width="16" height="16" loading="lazy" />{/if}
+          <span class="name" style={decorations?.(row.path) ? `color:${decorations(row.path)}` : ""}>{row.name}</span>
+          {#if row.dir}<span class="hit-dir">{row.dir}</span>{/if}
+        </div>
+      {:else}
+        <div class="empty">{searching ? t("Cargando…") : t("Sin resultados")}</div>
+      {/each}
     </div>
-  {/if}
-  <div class="spacer" style="height:{rows.length * ROW_HEIGHT}px">
-    {#each rows.slice(start, end) as row, i (row.path)}
-      {@const index = start + i}
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <div
-        class="row"
-        class:selected={row.path === selected}
-        role="treeitem"
-        aria-selected={row.path === selected}
-        aria-expanded={row.is_dir ? row.expanded : undefined}
-        style="top:{index * ROW_HEIGHT}px;padding-left:{10 + row.depth * 14}px"
-        onclick={() => activate(row)}
-        oncontextmenu={(e) => { e.stopPropagation(); openMenu(e, row); }}
-        draggable={!row.is_dir}
-        ondragstart={(e) => e.dataTransfer?.setData("text/x-capy-path", row.path)}
-        title={row.path}
-      >
-        <span class="chevron" class:open={row.expanded}>{#if row.is_dir}<Icon name="chevronRight" size={12} />{/if}</span>
-        {#if iconsReady}<img class="icon" src={iconUrl(row.baseName, { dir: row.is_dir, expanded: row.expanded })} alt="" width="16" height="16" loading="lazy" />{/if}
-        {#if editRowIndex === index}
-          <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} onclick={(e) => e.stopPropagation()} />
-        {:else}
-          <span class="name" class:link={row.is_symlink} style={decorations?.(row.path) ? `color:${decorations(row.path)}` : ""}>{row.name}</span>
-        {/if}
-      </div>
-      {#if editing && editing.mode !== "rename" && editing.parent === row.path && row.expanded}
-        <div class="row editing" style="top:{(index + 1) * ROW_HEIGHT}px;padding-left:{24 + row.depth * 14}px;z-index:1">
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
+    <div
+      class="explorer"
+      tabindex="0"
+      role="tree"
+      bind:this={host}
+      bind:clientHeight={viewHeight}
+      onscroll={() => (scrollTop = host.scrollTop)}
+      onkeydown={onKeyDown}
+      oncontextmenu={(e) => openMenu(e, null)}
+    >
+      {#if editing && editing.mode !== "rename" && editing.parent === root}
+        <div class="row editing" style="padding-left:8px">
+          <span class="icon"></span>
           <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={PLACEHOLDER[editing.mode]} />
         </div>
       {/if}
-    {/each}
-  </div>
-  {#if rows.length === 0 && listings.has(root)}
-    <div class="empty">{t("Carpeta vacía")}</div>
+      <div class="spacer" style="height:{rows.length * ROW_HEIGHT}px">
+        {#each rows.slice(start, end) as row, i (row.path)}
+          {@const index = start + i}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            class="row"
+            class:selected={row.path === selected}
+            role="treeitem"
+            aria-selected={row.path === selected}
+            aria-expanded={row.is_dir ? row.expanded : undefined}
+            style="top:{index * ROW_HEIGHT}px;padding-left:{10 + row.depth * 14}px"
+            onclick={() => activate(row)}
+            oncontextmenu={(e) => { e.stopPropagation(); openMenu(e, row); }}
+            draggable={!row.is_dir}
+            ondragstart={(e) => e.dataTransfer?.setData("text/x-capy-path", row.path)}
+            title={row.path}
+          >
+            <span class="chevron" class:open={row.expanded}>{#if row.is_dir}<Icon name="chevronRight" size={12} />{/if}</span>
+            {#if iconsReady}<img class="icon" src={iconUrl(row.baseName, { dir: row.is_dir, expanded: row.expanded })} alt="" width="16" height="16" loading="lazy" />{/if}
+            {#if editRowIndex === index}
+              <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} onclick={(e) => e.stopPropagation()} />
+            {:else}
+              <span class="name" class:link={row.is_symlink} style={decorations?.(row.path) ? `color:${decorations(row.path)}` : ""}>{row.name}</span>
+            {/if}
+          </div>
+          {#if editing && editing.mode !== "rename" && editing.parent === row.path && row.expanded}
+            <div class="row editing" style="top:{(index + 1) * ROW_HEIGHT}px;padding-left:{24 + row.depth * 14}px;z-index:1">
+              <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} placeholder={PLACEHOLDER[editing.mode]} />
+            </div>
+          {/if}
+        {/each}
+      </div>
+      {#if rows.length === 0 && listings.has(root)}
+        <div class="empty">{t("Carpeta vacía")}</div>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -324,9 +443,21 @@
 {/if}
 
 <style>
-  .explorer { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
-  .spacer { position: relative; }
-  .row { position: absolute; left: 6px; right: 6px; height: 26px; display: flex; align-items: center; gap: 6px; padding-right: 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
+  .wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .filter-bar { display: flex; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 0 8px; height: 26px; flex-shrink: 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg-faint); }
+  .filter-bar:focus-within { border-color: var(--accent); color: var(--fg-muted); }
+  .filter-input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: none; color: var(--fg); font: inherit; font-size: 12px; padding: 0; }
+  .filter-input::placeholder { color: var(--fg-faint); }
+  .filter-clear { width: 18px; height: 18px; display: grid; place-items: center; background: none; border: 0; border-radius: var(--radius-chip); color: var(--fg-muted); cursor: pointer; padding: 0; flex-shrink: 0; }
+  .filter-clear:hover { background: var(--bg-hover); color: var(--fg); }
+  .explorer { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; }
+  .results { padding: 0 6px; }
+  .hit { height: 26px; min-width: 100%; width: max-content; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; box-sizing: border-box; }
+  .hit:hover { background: var(--bg-hover); }
+  .hit.selected { background: var(--bg-selected); }
+  .hit-dir { color: var(--fg-muted); font-size: 11px; margin-left: 2px; }
+  .spacer { position: relative; min-width: 100%; }
+  .row { position: absolute; left: 6px; min-width: calc(100% - 12px); width: max-content; height: 26px; display: flex; align-items: center; gap: 6px; padding-right: 12px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; box-sizing: border-box; }
   .row.editing { position: relative; background: var(--bg-card); }
   .spacer .row.editing { position: absolute; }
   .row:hover { background: var(--bg-hover); }
@@ -335,9 +466,9 @@
   .chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--fg-faint); transition: transform var(--ease); }
   .chevron.open { transform: rotate(90deg); }
   .icon { width: 16px; height: 16px; flex-shrink: 0; }
-  .name { overflow: hidden; text-overflow: ellipsis; }
+  .name { white-space: nowrap; }
   .name.link { font-style: italic; }
-  .edit { flex: 1; min-width: 0; height: 22px; background: var(--bg-raised); border: 1px solid var(--accent); border-radius: var(--radius-chip); color: var(--fg); font: inherit; padding: 0 6px; outline: none; }
+  .edit { flex: 1; min-width: 140px; height: 22px; background: var(--bg-raised); border: 1px solid var(--accent); border-radius: var(--radius-chip); color: var(--fg); font: inherit; padding: 0 6px; outline: none; }
   .empty { padding: 12px; color: var(--fg-muted); }
   .menu { position: fixed; z-index: 60; min-width: 210px; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; }
   .menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 28px; text-align: left; background: none; border: 0; border-radius: var(--radius-chip); padding: 0 10px; color: var(--fg); font: inherit; cursor: pointer; }

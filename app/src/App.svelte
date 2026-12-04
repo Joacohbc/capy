@@ -41,7 +41,7 @@
   import { relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { fileDecorations, pickActiveRepo, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
@@ -86,7 +86,7 @@
   let gitScanning = $state(false);
   let gitSeq = 0;
   let gitTick = $state(0);
-  let gitModel = $state({ tab: "changes", message: "", collapsed: {}, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
+  let gitModel = $state({ tab: "changes", message: "", collapsed: {}, compare: { base: "", head: "", threeDot: true }, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
   let gitTimer = null;
   let agentStates = $state({});
   let lastNotified = {};
@@ -116,6 +116,8 @@
   const loadEditor = () => (editorModule ??= import("@/editor/EditorPanel.svelte"));
   let diffModule = null;
   const loadDiff = () => (diffModule ??= import("@/git/DiffPanel.svelte"));
+  let multiDiffModule = null;
+  const loadMultiDiff = () => (multiDiffModule ??= import("@/git/MultiDiffPanel.svelte"));
   const VIEWER_KINDS = ["markdown", "image", "csv", "pdf"];
   const viewerModules = {};
   const loadViewer = (kind) => (viewerModules[kind] ??= {
@@ -309,8 +311,7 @@
       openInNewTab(panel);
       return panel.id;
     }
-    const same = (p) => p.kind === "diff" && p.state.path === state.path && !!p.state.staged === !!state.staged && !!p.state.compare === !!state.compare && (p.state.commit ?? null) === (state.commit ?? null);
-    const existing = panels(tab.tree).find(same);
+    const existing = panels(tab.tree).find((p) => sameDiffPanel(p, state));
     if (existing) {
       setTab((t) => ({ ...t, focus: existing.id, zoom: false }));
       return existing.id;
@@ -323,6 +324,12 @@
     }
     setWs(W.splitFocused(ws, diff, autoDir(layout.panelRect(tab.focus))));
     return diff.id;
+  }
+
+  /** Opens a single-file diff alone in a new tab, named after the file. */
+  function openDiffInNewTab(state) {
+    const panel = makePanel("diff", state);
+    setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: panel, focus: panel.id, title: splitPath(state.path).name }));
   }
 
   function compareEditor(path, text) {
@@ -1121,6 +1128,7 @@
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
+    commands.register("git.compare", t("Git: comparar ramas o commits"), () => { gitModel.tab = "compare"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.history", t("Git: historial"), () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
     commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
@@ -1285,7 +1293,11 @@
     if (focused?.kind === "editor" || focused?.kind === "note") return `${nameOf(focused)}${dirtyPanels[focused.id] ? " ●" : ""}`;
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
     if (focused?.kind === "settings") return t("Ajustes");
-    if (focused?.kind === "diff") return `${fileName(focused.state.path)} (${focused.state.short || "diff"})`;
+    if (focused?.kind === "diff") {
+      const s = focused.state;
+      const tag = s.prNumber != null ? `PR #${s.prNumber}` : s.baseRef && s.headRef ? compareLabel(s.baseRef, s.headRef, s.threeDot ?? true) : s.short || "diff";
+      return s.multi ? tag : `${fileName(s.path)} (${tag})`;
+    }
     const title = focused && titles[focused.id];
     // Shells set "user@host:path"; the prefix is the same on every tab and hides the useful part.
     if (title) return title.replace(/^[^@\s]+@[^:\s]+:\s*/, "") || title;
@@ -1642,6 +1654,28 @@
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               </Viewer>
               {/await}
+            {:else if p.kind === "diff" && p.state.multi}
+              {#await loadMultiDiff() then { default: MultiDiffPanel }}
+              <MultiDiffPanel
+                root={p.state.root ?? ""}
+                remoteHost={space.host ?? null}
+                baseRef={p.state.baseRef ?? null}
+                headRef={p.state.headRef ?? null}
+                threeDot={p.state.threeDot ?? true}
+                prNumber={p.state.prNumber ?? null}
+                prTitle={p.state.prTitle ?? ""}
+                prUrl={p.state.prUrl ?? ""}
+                inline={p.state.inline ?? false}
+                {themeTick}
+                {tokenColors}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onOpenFile={(path) => openFile(path)}
+                onOpenFileDiff={(file) => openDiffInNewTab(fileDiffState(p.state, file))}
+                onInline={(inline) => patchPanelState(p.id, { inline })}
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
+              </MultiDiffPanel>
+              {/await}
             {:else if p.kind === "diff"}
               {#await loadDiff() then { default: DiffPanel }}
               {#key p.state.inline ?? false}
@@ -1655,6 +1689,11 @@
                 compare={p.state.compare ?? false}
                 commit={p.state.commit ?? null}
                 short={p.state.short ?? ""}
+                baseRef={p.state.baseRef ?? null}
+                headRef={p.state.headRef ?? null}
+                threeDot={p.state.threeDot ?? true}
+                prNumber={p.state.prNumber ?? null}
+                prUrl={p.state.prUrl ?? ""}
                 inline={p.state.inline ?? false}
                 {gitTick}
                 {themeTick}
@@ -1807,6 +1846,10 @@
           onScanRepos={scanGitRepos}
           onOpenDiff={(item) => openDiff({ root: gitStatus.root, path: item.path, orig: item.entry.orig, staged: item.staged })}
           onOpenCommitFile={(commit, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, commit: commit.hash, short: commit.short })}
+          onOpenCompareFile={({ base, head, threeDot, file }) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, baseRef: base, headRef: head, threeDot })}
+          onOpenCompareMultiDiff={({ base, head, threeDot }) => openDiff({ root: gitStatus.root, multi: true, baseRef: base, headRef: head, threeDot })}
+          onOpenPrFile={(pr, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, baseRef: pr.baseRefOid || null, headRef: pr.headRefOid || null, threeDot: true, prNumber: pr.number, prUrl: pr.url })}
+          onOpenPrMultiDiff={(pr) => openDiff({ root: gitStatus.root, multi: true, baseRef: pr.baseRefOid || null, headRef: pr.headRefOid || null, threeDot: true, prNumber: pr.number, prTitle: pr.title, prUrl: pr.url })}
           onOpenFile={(path) => openFile(path)}
           onRefresh={() => refreshGit(0)}
           onNotice={(text) => (notice = text)}
