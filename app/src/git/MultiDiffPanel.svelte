@@ -3,9 +3,10 @@
   import { invoke } from "@tauri-apps/api/core";
   import Icon from "@/lib/Icon.svelte";
   import FileDiffBlock from "@/git/FileDiffBlock.svelte";
+  import ChangeTree from "@/git/ChangeTree.svelte";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
-  import { buildCompareTree, compareFileKey, DIFF_BATCH_SIZE, flattenCompareTree, nextBatchRange } from "@/git/batch.js";
-  import { compareLabel, compareTotals, splitPath } from "@/git/model.js";
+  import { buildCompareTree, compareFileKey, DIFF_BATCH_SIZE, nextBatchRange } from "@/git/batch.js";
+  import { compareLabel, compareTotals, ensurePrCommits, splitPath } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -16,6 +17,7 @@
     threeDot = true,
     prNumber = null,
     prTitle = "",
+    prUrl = "",
     inline = false,
     themeTick = 0,
     tokenColors = [],
@@ -34,7 +36,6 @@
   let iconsReady = $state(false);
   let showTree = $state(true);
   let filter = $state("");
-  let collapsedDirs = $state(new Set());
   let collapsedFiles = $state(new Set());
   let activeFileKey = $state(null);
   // Keys of cards near the viewport: only these keep a CodeMirror view mounted.
@@ -52,8 +53,7 @@
 
   const files = $derived(summary?.files ?? []);
   const totals = $derived(compareTotals(files));
-  const tree = $derived(buildCompareTree(files, filter));
-  const treeRows = $derived(flattenCompareTree(tree, collapsedDirs));
+  const filterMatches = $derived(buildCompareTree(files, filter).length > 0);
   const visibleFiles = $derived(files.slice(0, loadedCount));
   const remaining = $derived(Math.max(0, files.length - loadedCount));
   const allCollapsed = $derived(visibleFiles.length > 0 && visibleFiles.every((f) => collapsedFiles.has(compareFileKey(f))));
@@ -68,24 +68,14 @@
     const slice = files.slice(start, end);
     if (!slice.length) return;
     const targets = slice.map((f) => ({ path: f.path, orig: f.orig ?? null }));
-    const batch =
-      prNumber != null
-        ? await invoke("gh_pr_diff_batch", {
-            root,
-            number: prNumber,
-            baseOid: baseRef || null,
-            headOid: headRef || null,
-            files: targets,
-            host: remoteHost,
-          })
-        : await invoke("git_compare_diff_batch", {
-            root,
-            base: baseRef,
-            head: headRef,
-            files: targets,
-            threeDot,
-            host: remoteHost,
-          });
+    const batch = await invoke("git_compare_diff_batch", {
+      root,
+      base: baseRef,
+      head: headRef,
+      files: targets,
+      threeDot: prNumber != null || threeDot,
+      host: remoteHost,
+    });
     if (gen !== generation) return;
     const next = { ...diffs };
     slice.forEach((f, i) => {
@@ -127,22 +117,16 @@
     nearKeys = new Set();
     bodyHeights = {};
     try {
-      const result =
-        prNumber != null
-          ? await invoke("gh_pr_files", {
-              root,
-              number: prNumber,
-              baseOid: baseRef || null,
-              headOid: headRef || null,
-              host: remoteHost,
-            })
-          : await invoke("git_compare_files", {
-              root,
-              base: baseRef,
-              head: headRef,
-              threeDot,
-              host: remoteHost,
-            });
+      if (prNumber != null) {
+        await ensurePrCommits(invoke, { root, number: prNumber, url: prUrl, baseOid: baseRef, headOid: headRef, host: remoteHost });
+      }
+      const result = await invoke("git_compare_files", {
+        root,
+        base: baseRef,
+        head: headRef,
+        threeDot: prNumber != null || threeDot,
+        host: remoteHost,
+      });
       if (gen !== generation) return;
       summary = result;
       loadingList = false;
@@ -182,12 +166,6 @@
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function toggleDir(dirKey) {
-    const next = new Set(collapsedDirs);
-    if (next.has(dirKey)) next.delete(dirKey);
-    else next.add(dirKey);
-    collapsedDirs = next;
-  }
 
   function toggleFile(key) {
     const next = new Set(collapsedFiles);
@@ -304,7 +282,6 @@
         {#if files.length > 0 && loadedCount < files.length}
           · {loadedCount}/{files.length}
         {/if}
-        {#if summary.fromPatch}<span class="badge" title={t("Reconstruido desde gh pr diff: solo se ven los bloques cambiados y los números de línea son relativos al extracto")}>patch</span>{/if}
       </span>
     {/if}
     <span class="spacer"></span>
@@ -330,42 +307,8 @@
           <input bind:value={filter} placeholder={t("Filtrar archivos…")} spellcheck="false" />
         </div>
         <div class="tree-list">
-          {#each treeRows as row (row.key)}
-            {#if row.kind === "dir"}
-              <div
-                class="trow dir"
-                style="padding-left:{6 + row.depth * 12}px"
-                role="button"
-                tabindex="-1"
-                title={row.name}
-                onclick={() => toggleDir(row.dirKey)}
-                onkeydown={() => {}}
-              >
-                <Icon name={row.collapsed ? "chevronRight" : "chevronDown"} size={12} />
-                <Icon name="folder" size={13} />
-                <span class="tname">{row.name}</span>
-                <span class="tcount">{row.count}</span>
-              </div>
-            {:else}
-              {@const f = row.file}
-              <div
-                class="trow file"
-                class:active={activeFileKey === row.fileKey}
-                style="padding-left:{18 + row.depth * 12}px"
-                role="button"
-                tabindex="-1"
-                title={f.orig ? `${f.orig} → ${f.path}` : f.path}
-                onclick={() => jumpToFile(row)}
-                onkeydown={() => {}}
-              >
-                {#if iconsReady}<img src={iconUrl(row.name)} alt="" width="14" height="14" />{/if}
-                <span class="tname">{row.name}</span>
-                <span class="status s{f.status}">{f.status}</span>
-              </div>
-            {/if}
-          {:else}
-            {#if !loadingList}<p class="empty">{t("Sin resultados")}</p>{/if}
-          {/each}
+          <ChangeTree {files} {filter} {iconsReady} activeKey={activeFileKey} stats={false} onOpen={(_, row) => jumpToFile(row)} />
+          {#if !loadingList && files.length && !filterMatches}<p class="empty">{t("Sin resultados")}</p>{/if}
         </div>
       </aside>
     {/if}
@@ -458,12 +401,6 @@
   .tree-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--fg); font: inherit; font-size: 11px; }
   .tree-search input::placeholder { color: var(--fg-faint); }
   .tree-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
-  .trow { display: flex; align-items: center; gap: 5px; height: 24px; min-width: 100%; width: max-content; padding-right: 10px; box-sizing: border-box; cursor: pointer; font-size: 12px; white-space: nowrap; color: var(--fg); }
-  .trow:hover { background: var(--bg-hover); }
-  .trow.dir { color: var(--fg-muted); }
-  .trow.active { background: var(--bg-selected); }
-  .tname { flex: 1; white-space: nowrap; }
-  .tcount { font-size: 10px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
   .stream { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; }
   .file-card { border: 1px solid var(--line); border-radius: var(--radius-ctl); overflow: hidden; background: var(--bg-card); flex-shrink: 0; }
   .file-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; background: var(--bg-raised); border-bottom: 1px solid var(--line); cursor: pointer; font-size: 12px; white-space: nowrap; overflow: hidden; }

@@ -3,8 +3,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import { iconUrl } from "@/icons/icons.js";
-  import { compareTotals, defaultCompareBase, isPinnedCompare, shortRef, splitPath } from "@/git/model.js";
+  import ChangeTree from "@/git/ChangeTree.svelte";
+  import { compareTotals, defaultCompareBase, isPinnedCompare, shortRef } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -196,29 +196,7 @@
     {:else if summary && !summary.files.length}
       <p class="empty">{t("Sin diferencias entre {base} y {head}.", { base: shortRef(model.base), head: shortRef(model.head) })}</p>
     {:else if summary}
-      {#each summary.files as file (`${file.status}:${file.orig ?? ""}:${file.path}`)}
-        {@const parts = splitPath(file.path)}
-        <div
-          class="row"
-          role="button"
-          tabindex="-1"
-          title={file.orig ? `${file.orig} → ${file.path}` : file.path}
-          onclick={() => onOpenCompareFile({ base: model.base, head: model.head, threeDot: model.threeDot, file })}
-          onkeydown={() => {}}
-        >
-          {#if iconsReady}<img src={iconUrl(parts.name)} alt="" width="14" height="14" />{/if}
-          <span class="name">{parts.name}</span>
-          {#if parts.dir}<span class="dir">{parts.dir}</span>{/if}
-          <span class="spacer"></span>
-          {#if file.additions != null || file.deletions != null}
-            <span class="stat">
-              {#if file.additions}<span class="adds">+{file.additions}</span>{/if}
-              {#if file.deletions}<span class="dels">-{file.deletions}</span>{/if}
-            </span>
-          {/if}
-          <span class="status s{file.status}">{file.status}</span>
-        </div>
-      {/each}
+      <ChangeTree files={summary.files} {iconsReady} onOpen={(file) => onOpenCompareFile({ base: model.base, head: model.head, threeDot: model.threeDot, file })} />
     {/if}
   </div>
 </div>
@@ -241,16 +219,8 @@
   .view-all:hover { background: var(--bg-hover); border-color: var(--line-focus); }
   .warn { margin: 0; padding: 4px 10px; font-size: 11px; color: var(--warning); border-bottom: 1px solid var(--line); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
-  .row { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; cursor: pointer; white-space: nowrap; overflow: hidden; }
-  .row:hover { background: var(--bg-hover); }
-  .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-  .dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-muted); font-size: 10px; }
-  .stat { display: inline-flex; gap: 3px; font-size: 10px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; flex-shrink: 0; }
   .adds { color: var(--git-added, #73c991); }
   .dels { color: var(--git-deleted, #c74e39); }
-  .status { font-size: 10px; font-weight: 600; width: 10px; text-align: center; flex-shrink: 0; color: var(--git-modified, #e2c08d); }
-  .status.sA, .status.sR, .status.sC { color: var(--git-added, #73c991); }
-  .status.sD { color: var(--git-deleted, #c74e39); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
   .error { color: var(--danger); }
 </style>

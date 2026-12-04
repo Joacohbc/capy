@@ -265,37 +265,8 @@ impl Workspace for LocalWorkspace {
         gh::checkout(Path::new(&root), number)
     }
 
-    fn gh_pr_files(
-        &self,
-        root: String,
-        number: u32,
-        base_oid: Option<String>,
-        head_oid: Option<String>,
-    ) -> Result<CompareSummary, String> {
-        gh::pr_files(Path::new(&root), number, base_oid.as_deref(), head_oid.as_deref())
-    }
-
-    fn gh_pr_file_diff(
-        &self,
-        root: String,
-        number: u32,
-        base_oid: Option<String>,
-        head_oid: Option<String>,
-        path: String,
-        orig: Option<String>,
-    ) -> Result<Diff, String> {
-        gh::pr_file_diff(Path::new(&root), number, base_oid.as_deref(), head_oid.as_deref(), &path, orig.as_deref())
-    }
-
-    fn gh_pr_diff_batch(
-        &self,
-        root: String,
-        number: u32,
-        base_oid: Option<String>,
-        head_oid: Option<String>,
-        files: Vec<DiffTarget>,
-    ) -> Result<Vec<Diff>, String> {
-        gh::pr_diff_batch(Path::new(&root), number, base_oid.as_deref(), head_oid.as_deref(), &files)
+    fn gh_pr_fetch(&self, root: String, number: u32, url: String, base_oid: String, head_oid: String) -> Result<(), String> {
+        gh::ensure_pr_commits(Path::new(&root), number, &url, &base_oid, &head_oid)
     }
 
     fn export_prompt(&self, slug: String, markdown: String, assets: Vec<(String, Vec<u8>)>) -> Result<Exported, String> {

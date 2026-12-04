@@ -690,7 +690,6 @@ export default {
   "Cancelar comparación": "Cancel comparison",
   "Comparar {base} con {head}": "Compare {base} with {head}",
   "Comparar desde este commit": "Compare from this commit",
-  "Obtenido desde gh pr diff sin cambiar de rama": "Fetched via gh pr diff without switching branches",
   "Cargando cambios…": "Loading changes…",
   "Abrir en Comparar": "Open in Compare",
   "Sin archivos cambiados.": "No changed files.",
@@ -706,6 +705,4 @@ export default {
   "Cargar más ({n} restantes)": "Load more ({n} remaining)",
   "Buscar archivo…": "Search file…",
   "Limpiar búsqueda": "Clear search",
-  "El archivo no está en el diff del PR.": "This file is not in the PR diff.",
-  "Reconstruido desde gh pr diff: solo se ven los bloques cambiados y los números de línea son relativos al extracto": "Rebuilt from gh pr diff: only changed hunks are shown and line numbers are relative to the excerpt",
 };

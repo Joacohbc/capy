@@ -5,6 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -390,10 +391,6 @@ pub struct Diff {
     pub modified: String,
     pub hunks: Vec<Hunk>,
     pub binary: bool,
-    /// Rebuilt from a unified diff (`gh pr diff`): only the hunks' lines, numbered within that excerpt.
-    pub patch_only: bool,
-    /// The file was asked for but the patch does not contain it.
-    pub missing: bool,
 }
 
 fn valid_rev(rev: &str) -> Result<(), String> {
@@ -413,7 +410,7 @@ pub fn commit_diff(root: &Path, commit: &str, path: &str, orig: Option<&str>) ->
     let original = show(root, &format!("{commit}^:{}", orig.unwrap_or(path))).unwrap_or_default();
     let modified = show(root, &format!("{commit}:{path}")).unwrap_or_default();
     let binary = original.contains('\0') || modified.contains('\0');
-    Ok(Diff { original, modified, hunks: Vec::new(), binary, patch_only: false, missing: false })
+    Ok(Diff { original, modified, hunks: Vec::new(), binary })
 }
 
 /// Both sides of a file's change: HEAD vs index when `staged`, index vs worktree otherwise.
@@ -429,7 +426,7 @@ pub fn diff(root: &Path, path: &str, orig: Option<&str>, staged: bool) -> Result
     let (original, modified) = (original.unwrap_or_default(), modified.unwrap_or_default());
     let binary = original.contains('\0') || modified.contains('\0');
     let hunks = if binary { Vec::new() } else { diff_patch(root, path, staged)?.hunks.into_iter().map(|(h, _)| h).collect() };
-    Ok(Diff { original, modified, hunks, binary, patch_only: false, missing: false })
+    Ok(Diff { original, modified, hunks, binary })
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -781,6 +778,68 @@ pub fn refs(root: &Path) -> Result<Vec<String>, String> {
     Ok(text(out).lines().filter(|l| !l.ends_with("/HEAD") && !l.is_empty()).map(String::from).collect())
 }
 
+/// `(name, fetch URL)` of every remote.
+pub fn remote_urls(root: &Path) -> Vec<(String, String)> {
+    let Ok(out) = run({
+        let mut c = git(root);
+        c.args(["config", "--get-regexp", r"^remote\..*\.url$"]);
+        c
+    }) else {
+        return Vec::new();
+    };
+    text(out)
+        .lines()
+        .filter_map(|line| {
+            let (key, url) = line.split_once(' ')?;
+            let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+            Some((name.to_string(), url.trim().to_string()))
+        })
+        .collect()
+}
+
+/// Fetches `refspecs` (refs or commit hashes) from `source` (remote name or URL) as bare objects:
+/// no tags, no `FETCH_HEAD`, no local refs, so branches and the working tree stay untouched.
+/// Killed after `timeout`; never prompts for credentials.
+pub fn fetch_objects(root: &Path, source: &str, refspecs: &[String], timeout: Duration) -> Result<(), String> {
+    if source.is_empty() || source.starts_with('-') {
+        return Err(format!("origen de fetch inválido: {source}"));
+    }
+    for spec in refspecs {
+        if spec.is_empty() || spec.starts_with('-') || spec.contains(':') || spec.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("referencia inválida: {spec}"));
+        }
+    }
+    let mut c = git(root);
+    c.args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", source]);
+    c.args(refspecs);
+    c.stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("no se pudo ejecutar git: {e}"))?;
+    let mut stderr = child.stderr.take().ok_or("sin stderr de git")?;
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut stderr, 64 * 1024), &mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if start.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("git fetch tardó más de {} s", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let err = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).trim().to_string();
+    if status.success() {
+        Ok(())
+    } else {
+        Err(if err.is_empty() { "git fetch falló".to_string() } else { err })
+    }
+}
+
 /// True when `rev` resolves to an existing commit object in the local repository.
 pub fn has_commit(root: &Path, rev: &str) -> bool {
     if valid_rev(rev).is_err() {
@@ -810,7 +869,6 @@ pub struct CompareSummary {
     pub resolved_base: String,
     pub resolved_head: String,
     pub three_dot: bool,
-    pub from_patch: bool,
     pub files: Vec<CompareFile>,
     pub truncated: bool,
     pub commits: u32,
@@ -932,7 +990,6 @@ pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Re
         resolved_base,
         resolved_head,
         three_dot,
-        from_patch: false,
         files,
         truncated,
         commits,
@@ -973,7 +1030,7 @@ fn compare_diff_resolved(root: &Path, resolved_base: &str, resolved_head: &str, 
             .map(|out| parse_patch(&text(out)).hunks.into_iter().map(|(h, _)| h).collect())
             .unwrap_or_default()
     };
-    Diff { original, modified, hunks, binary, patch_only: false, missing: false }
+    Diff { original, modified, hunks, binary }
 }
 
 /// Loads a bounded batch of file diffs between `base` and `head`, resolving refs once.
@@ -1069,6 +1126,38 @@ mod tests {
         fn status(&self) -> Status {
             status(&self.0).unwrap().unwrap()
         }
+    }
+
+    #[test]
+    fn fetches_pr_commits_as_bare_objects_without_touching_refs() {
+        let upstream = Repo::new("fetch-up");
+        upstream.write("a.txt", "one\n");
+        upstream.git(&["add", "."]);
+        upstream.git(&["commit", "-qm", "base"]);
+        let base = upstream.git(&["rev-parse", "HEAD"]).trim().to_string();
+        upstream.git(&["checkout", "-qb", "feature"]);
+        upstream.write("a.txt", "one\ntwo\n");
+        upstream.git(&["commit", "-qam", "head"]);
+        let head = upstream.git(&["rev-parse", "HEAD"]).trim().to_string();
+        upstream.git(&["update-ref", "refs/pull/7/head", &head]);
+        upstream.git(&["checkout", "-q", "main"]);
+        upstream.git(&["branch", "-qD", "feature"]);
+
+        let local = Repo::new("fetch-down");
+        local.git(&["remote", "add", "origin", upstream.0.to_str().unwrap()]);
+        assert_eq!(remote_urls(&local.0), vec![("origin".to_string(), upstream.0.to_string_lossy().to_string())]);
+        assert!(!has_commit(&local.0, &head));
+        let specs = vec!["pull/7/head".to_string(), base.clone()];
+        fetch_objects(&local.0, "origin", &specs, Duration::from_secs(30)).unwrap();
+        assert!(has_commit(&local.0, &head) && has_commit(&local.0, &base));
+        assert_eq!(local.git(&["for-each-ref"]).trim(), "", "no refs created");
+        assert!(!local.0.join(".git/FETCH_HEAD").exists());
+        let sum = compare_files(&local.0, &base, &head, true).unwrap();
+        assert_eq!(sum.files.len(), 1);
+
+        assert!(fetch_objects(&local.0, "--upload-pack=x", &specs, Duration::from_secs(5)).is_err());
+        assert!(fetch_objects(&local.0, "origin", &["a:b".to_string()], Duration::from_secs(5)).is_err());
+        assert!(fetch_objects(&local.0, "origin", &["pull/99/head".to_string()], Duration::from_secs(30)).is_err());
     }
 
     fn lines(n: u32) -> String {
@@ -1333,7 +1422,6 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         assert_eq!(d.modified, "line1\nline2-feat\nline3\n");
         assert!(!d.hunks.is_empty());
         assert!(!d.binary);
-        assert!(!d.patch_only);
 
         let d_ren = compare_diff(&repo.0, "main", "feat", "renamed.txt", Some("old.txt"), true).unwrap();
         assert_eq!(d_ren.original, "rename me\ncontent\n");

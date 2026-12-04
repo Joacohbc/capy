@@ -1658,6 +1658,7 @@
                 threeDot={p.state.threeDot ?? true}
                 prNumber={p.state.prNumber ?? null}
                 prTitle={p.state.prTitle ?? ""}
+                prUrl={p.state.prUrl ?? ""}
                 inline={p.state.inline ?? false}
                 {themeTick}
                 {tokenColors}
@@ -1685,6 +1686,7 @@
                 headRef={p.state.headRef ?? null}
                 threeDot={p.state.threeDot ?? true}
                 prNumber={p.state.prNumber ?? null}
+                prUrl={p.state.prUrl ?? ""}
                 inline={p.state.inline ?? false}
                 {gitTick}
                 {themeTick}
@@ -1839,8 +1841,8 @@
           onOpenCommitFile={(commit, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, commit: commit.hash, short: commit.short })}
           onOpenCompareFile={({ base, head, threeDot, file }) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, baseRef: base, headRef: head, threeDot })}
           onOpenCompareMultiDiff={({ base, head, threeDot }) => openDiff({ root: gitStatus.root, multi: true, baseRef: base, headRef: head, threeDot })}
-          onOpenPrFile={(pr, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, baseRef: pr.baseRefOid || null, headRef: pr.headRefOid || null, prNumber: pr.number })}
-          onOpenPrMultiDiff={(pr) => openDiff({ root: gitStatus.root, multi: true, baseRef: pr.baseRefOid || null, headRef: pr.headRefOid || null, prNumber: pr.number, prTitle: pr.title })}
+          onOpenPrFile={(pr, file) => openDiff({ root: gitStatus.root, path: file.path, orig: file.orig, baseRef: pr.baseRefOid || null, headRef: pr.headRefOid || null, threeDot: true, prNumber: pr.number, prUrl: pr.url })}
+          onOpenPrMultiDiff={(pr) => openDiff({ root: gitStatus.root, multi: true, baseRef: pr.baseRefOid || null, headRef: pr.headRefOid || null, threeDot: true, prNumber: pr.number, prTitle: pr.title, prUrl: pr.url })}
           onOpenFile={(path) => openFile(path)}
           onRefresh={() => refreshGit(0)}
           onNotice={(text) => (notice = text)}

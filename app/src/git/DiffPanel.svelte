@@ -7,7 +7,7 @@
   import { basicSetup } from "codemirror";
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
-  import { compareLabel, hunkAt, splitPath } from "@/git/model.js";
+  import { compareLabel, ensurePrCommits, hunkAt, splitPath } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import { t } from "@/lib/i18n.js";
 
@@ -25,6 +25,7 @@
     headRef = null,
     threeDot = true,
     prNumber = null,
+    prUrl = "",
     inline = false,
     gitTick = 0,
     themeTick = 0,
@@ -53,7 +54,7 @@
     compare
       ? t("disco ↔ sin guardar")
       : prNumber != null
-        ? `PR #${prNumber}${data?.patch_only ? " · patch" : ""}`
+        ? `PR #${prNumber}`
         : baseRef && headRef
           ? compareLabel(baseRef, headRef, threeDot)
           : commit
@@ -117,17 +118,10 @@
         const disk = await invoke("file_read", { path, host: remoteHost }).catch(() => ({ text: "" }));
         const buffer = compareTexts.get(panelId);
         if (buffer == null) throw t("El texto a comparar ya no está disponible. Vuelve a usar «Comparar» desde el editor.");
-        next = { original: disk.text, modified: buffer, hunks: [], binary: false, patch_only: false, missing: false };
+        next = { original: disk.text, modified: buffer, hunks: [], binary: false };
       } else if (prNumber != null) {
-        next = await invoke("gh_pr_file_diff", {
-          root,
-          number: prNumber,
-          baseOid: baseRef || null,
-          headOid: headRef || null,
-          path,
-          orig,
-          host: remoteHost,
-        });
+        await ensurePrCommits(invoke, { root, number: prNumber, url: prUrl, baseOid: baseRef, headOid: headRef, host: remoteHost });
+        next = await invoke("git_compare_diff", { root, base: baseRef, head: headRef, path, orig, threeDot: true, host: remoteHost });
       } else if (baseRef && headRef) {
         next = await invoke("git_compare_diff", { root, base: baseRef, head: headRef, path, orig, threeDot, host: remoteHost });
       } else if (commit) {
@@ -211,7 +205,7 @@
   <header>
     {#if iconSrc}<img src={iconSrc} alt="" width="16" height="16" />{/if}
     <span class="title" title={path}>{name}</span>
-    <span class="kind" title={data?.patch_only ? t("Reconstruido desde gh pr diff: solo se ven los bloques cambiados y los números de línea son relativos al extracto") : undefined}>{kindLabel}</span>
+    <span class="kind">{kindLabel}</span>
     <span class="spacer"></span>
     {#if data?.hunks.length}
       <span class="nav">
@@ -241,8 +235,6 @@
   </header>
   {#if error}
     <p class="message">{error}</p>
-  {:else if data?.missing}
-    <p class="message">{t("El archivo no está en el diff del PR.")}</p>
   {:else if data?.binary}
     <p class="message">{t("Archivo binario: no se puede mostrar el diff.")}</p>
   {:else if data && !data.hunks.length && !compare && !commit && data.original === data.modified}

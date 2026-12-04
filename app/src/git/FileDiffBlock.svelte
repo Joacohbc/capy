@@ -44,7 +44,7 @@
 
   async function build() {
     const gen = ++buildGen;
-    if (!mounted || !host || !diff || diff.missing || diff.binary || diff.original === diff.modified) {
+    if (!mounted || !host || !diff || diff.binary || diff.original === diff.modified) {
       destroyView();
       return;
     }
@@ -93,9 +93,7 @@
   });
 </script>
 
-{#if diff?.missing}
-  <p class="msg">{t("El archivo no está en el diff del PR.")}</p>
-{:else if diff?.binary}
+{#if diff?.binary}
   <p class="msg">{t("Archivo binario: no se puede mostrar el diff.")}</p>
 {:else if diff && diff.original === diff.modified}
   <p class="msg">{t("Sin cambios en este archivo.")}</p>

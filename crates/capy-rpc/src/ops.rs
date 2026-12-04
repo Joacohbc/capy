@@ -146,9 +146,9 @@ workspace_ops! {
     /// `None` when `gh` is not installed.
     GhPrs => fn gh_prs(root: String, state: String, query: String) -> Option<Vec<PullRequest>>;
     GhPrCheckout => fn gh_pr_checkout(root: String, number: u32) -> ();
-    GhPrFiles => fn gh_pr_files(root: String, number: u32, base_oid: Option<String>, head_oid: Option<String>) -> CompareSummary;
-    GhPrFileDiff => fn gh_pr_file_diff(root: String, number: u32, base_oid: Option<String>, head_oid: Option<String>, path: String, orig: Option<String>) -> Diff;
-    GhPrDiffBatch => fn gh_pr_diff_batch(root: String, number: u32, base_oid: Option<String>, head_oid: Option<String>, files: Vec<DiffTarget>) -> Vec<Diff>;
+    /// Brings a PR's base and head commits into the local object store (`git fetch`, no refs);
+    /// its files and diffs then come from `GitCompare*` on those commits.
+    GhPrFetch => fn gh_pr_fetch(root: String, number: u32, url: String, base_oid: String, head_oid: String) -> ();
 
     // Notes
     /// Writes a prompt (and its assets, `(name, bytes)`) where agents on this machine can read it.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, compareLabel, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, compareLabel, ensurePrCommits, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -139,5 +139,19 @@ describe("history helpers", () => {
     expect(sameDiffPanel(panel, { root: "/repo-b", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true })).toBe(false);
     expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: false })).toBe(false);
     expect(sameDiffPanel(panel, { root: "/repo-a", path: "a.rs", baseRef: "main", headRef: "feat", threeDot: true, prNumber: 7 })).toBe(false);
+  });
+});
+
+describe("ensurePrCommits", () => {
+  it("asks the backend to fetch the PR commits with git before comparing them", async () => {
+    const calls = [];
+    const invoke = async (cmd, args) => calls.push([cmd, args]);
+    await ensurePrCommits(invoke, { root: "/r", number: 7, url: "https://github.com/o/r/pull/7", baseOid: "b", headOid: "h", host: null });
+    expect(calls).toEqual([["gh_pr_fetch", { root: "/r", number: 7, url: "https://github.com/o/r/pull/7", baseOid: "b", headOid: "h", host: null }]]);
+  });
+
+  it("rejects a PR without base or head commits instead of calling the backend", async () => {
+    const invoke = async () => { throw new Error("should not be called"); };
+    await expect(ensurePrCommits(invoke, { root: "/r", number: 7, baseOid: "", headOid: "h" })).rejects.toThrow("PR #7");
   });
 });

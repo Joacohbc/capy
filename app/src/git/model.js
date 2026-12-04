@@ -253,3 +253,12 @@ export function sameDiffPanel(panel, state) {
     (s.prNumber ?? null) === (state.prNumber ?? null)
   );
 }
+
+/**
+ * Makes a PR's base and head commits local (`git fetch` only when missing) so its files and diffs
+ * come from the same `git_compare_*` calls as a ref comparison, three-dot like GitHub.
+ */
+export async function ensurePrCommits(invoke, { root, number, url, baseOid, headOid, host }) {
+  if (!baseOid || !headOid) throw new Error(`PR #${number}: base/head`);
+  await invoke("gh_pr_fetch", { root, number, url: url ?? "", baseOid, headOid, host });
+}

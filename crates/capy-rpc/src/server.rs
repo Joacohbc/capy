@@ -315,7 +315,7 @@ mod tests {
         assert!(matches!(reply(&res, 6), Reply::GitDiscover(repos) if repos == &vec![s(&sub)]));
         assert!(matches!(reply(&res, 7), Reply::GitWorktrees(wts) if wts.len() == 1 && wts[0].main));
 
-        // Commit two versions and exercise GitRefs / GitCompareFiles / GitCompareDiff / GhPrFiles (local path).
+        // Commit two versions and exercise GitRefs / GitCompareFiles / GitCompareDiff / GhPrFetch (commits already local).
         assert!(Command::new("git").args(["config", "user.name", "test"]).current_dir(&dir).status().unwrap().success());
         assert!(Command::new("git").args(["config", "user.email", "t@t"]).current_dir(&dir).status().unwrap().success());
         assert!(Command::new("git").args(["config", "commit.gpgsign", "false"]).current_dir(&dir).status().unwrap().success());
@@ -330,18 +330,14 @@ mod tests {
             call(10, Call::GitRefs { root: s(&dir) }),
             call(11, Call::GitCompareFiles { root: s(&dir), base: c1.clone(), head: c2.clone(), three_dot: false }),
             call(12, Call::GitCompareDiff { root: s(&dir), base: c1.clone(), head: c2.clone(), path: "a.txt".into(), orig: None, three_dot: false }),
-            call(13, Call::GhPrFiles { root: s(&dir), number: 1, base_oid: Some(c1.clone()), head_oid: Some(c2.clone()) }),
-            call(14, Call::GhPrFileDiff { root: s(&dir), number: 1, base_oid: Some(c1.clone()), head_oid: Some(c2.clone()), path: "a.txt".into(), orig: None }),
-            call(15, Call::GitCompareDiffBatch { root: s(&dir), base: c1.clone(), head: c2.clone(), files: vec![git::DiffTarget { path: "a.txt".into(), orig: None }], three_dot: false }),
-            call(16, Call::GhPrDiffBatch { root: s(&dir), number: 1, base_oid: Some(c1), head_oid: Some(c2), files: vec![git::DiffTarget { path: "a.txt".into(), orig: None }] }),
+            call(13, Call::GhPrFetch { root: s(&dir), number: 1, url: "https://github.com/o/r/pull/1".into(), base_oid: c1.clone(), head_oid: c2.clone() }),
+            call(15, Call::GitCompareDiffBatch { root: s(&dir), base: c1, head: c2, files: vec![git::DiffTarget { path: "a.txt".into(), orig: None }], three_dot: false }),
         ]);
         assert!(matches!(reply(&cmp, 10), Reply::GitRefs(refs) if !refs.is_empty()));
         assert!(matches!(reply(&cmp, 11), Reply::GitCompareFiles(sum) if sum.files.len() == 1 && sum.files[0].path == "a.txt"));
         assert!(matches!(reply(&cmp, 12), Reply::GitCompareDiff(d) if d.original == "hi\n" && d.modified == "hi\nworld\n"));
-        assert!(matches!(reply(&cmp, 13), Reply::GhPrFiles(sum) if !sum.from_patch && sum.files.len() == 1));
-        assert!(matches!(reply(&cmp, 14), Reply::GhPrFileDiff(d) if !d.patch_only && d.modified == "hi\nworld\n"));
+        assert!(matches!(reply(&cmp, 13), Reply::GhPrFetch(())));
         assert!(matches!(reply(&cmp, 15), Reply::GitCompareDiffBatch(ds) if ds.len() == 1 && ds[0].modified == "hi\nworld\n"));
-        assert!(matches!(reply(&cmp, 16), Reply::GhPrDiffBatch(ds) if ds.len() == 1 && !ds[0].patch_only));
 
         let _ = std::fs::remove_dir_all(&parent);
         let _ = std::fs::remove_dir_all(&dir);
