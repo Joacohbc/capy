@@ -168,7 +168,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 
 ### Espacios y modos
 
-Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar, elegir ícono, archivar o cerrar; doble clic renombra y se pueden reordenar arrastrando o con las flechas que aparecen a la derecha al pasar el mouse o enfocar la fila. **Archivar** oculta el espacio de la lista sin cerrarlo: sus terminales y agentes siguen vivos. Los archivados quedan en «Archivados (N)», al final de la lista; abrir uno (desde ahí, la paleta `@` o un agente) lo desarchiva. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
+Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar, elegir ícono, archivar o cerrar; doble clic sobre el nombre renombra, clic sobre su ícono abre «Elegir ícono…», y se pueden reordenar arrastrando. Al pasar el mouse o enfocar la fila aparecen a la derecha las flechas para reordenar, **Archivar** y **Cerrar**. **Archivar** oculta el espacio de la lista sin cerrarlo: sus terminales y agentes siguen vivos. Los archivados quedan en «Archivados (N)», al final de la lista; abrir uno (desde ahí, la paleta `@` o un agente) lo desarchiva. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
 
 El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
 
@@ -176,7 +176,7 @@ En la barra de pestañas, doble clic o clic derecho sobre una pestaña (o paleta
 
 ### Íconos de espacios
 
-Clic derecho en un espacio -> «Elegir ícono…» (o el comando «Espacio: elegir ícono…») cambia la letra por cualquier ícono de Material Icon Theme.
+Clic sobre el ícono de un espacio, clic derecho -> «Elegir ícono…» (o el comando «Espacio: elegir ícono…») cambia la letra por cualquier ícono de Material Icon Theme.
 
 ### Abrir en una pestaña nueva
 

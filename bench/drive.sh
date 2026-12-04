@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launches capy under Xvfb, sends a sequence of xdotool actions and captures a screenshot.
 # Usage: bench/drive.sh <output.png> <action>...
-#   actions: key:<chord> | type:<text> | sleep:<s> | click:<x> <y> | rclick:<x> <y> | move:<x> <y>
+#   actions: key:<chord> | type:<text> | sleep:<s> | click:<x> <y> | rclick:<x> <y> | dclick:<x> <y> | move:<x> <y>
 #            | drag:<x1> <y1> <x2> <y2> | down:<x> <y> | up | shot:<file.png> | focus:<window title> | restart
 set -euo pipefail
 
@@ -35,6 +35,7 @@ for action in "$@"; do
     sleep:*) sleep "${action#sleep:}" ;;
     click:*) xdotool mousemove ${action#click:} click 1; sleep 0.4 ;;
     rclick:*) xdotool mousemove ${action#rclick:} click 3; sleep 0.4 ;;
+    dclick:*) xdotool mousemove ${action#dclick:} click --repeat 2 --delay 60 1; sleep 0.4 ;;
     move:*) xdotool mousemove ${action#move:}; sleep 0.4 ;;
     focus:*) xdotool search --sync --onlyvisible --name "${action#focus:}" windowfocus --sync 2>/dev/null || true; sleep 0.3 ;;
     drag:*) set -- ${action#drag:}; xdotool mousemove "$1" "$2" mousedown 1; sleep 0.2; xdotool mousemove "$(( ($1 + $3) / 2 ))" "$(( ($2 + $4) / 2 ))"; sleep 0.1; xdotool mousemove "$3" "$4"; sleep 0.2; xdotool mouseup 1; sleep 0.4 ;;
