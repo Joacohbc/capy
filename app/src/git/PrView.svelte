@@ -143,7 +143,7 @@
   button:disabled { opacity: 0.5; cursor: default; }
   .chips button.on { border-color: var(--accent); color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
-  .row { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
+  .row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
   .row:hover, .row.busy { background: var(--bg-hover); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .title, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -153,8 +153,8 @@
   .state.merged { background: #a371f7; }
   .state.closed { background: var(--git-deleted, #c74e39); }
   .tool { flex-shrink: 0; }
-  /* Actions float over the end of the row on hover, so the title and meta use the full width otherwise. */
-  .actions { position: absolute; top: 0; bottom: 0; right: 0; display: none; align-items: center; gap: 2px; padding: 0 8px 0 24px; background: linear-gradient(to right, transparent, var(--bg-hover) 20px); }
+  /* Actions appear in-flow on hover/focus so title and meta use the full width at rest and truncate cleanly instead of overlapping. */
+  .actions { display: none; align-items: center; gap: 2px; flex-shrink: 0; }
   .icon-tool { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; }
   .row.busy { cursor: progress; opacity: 0.7; }
   .row:hover .actions, .row:focus-within .actions { display: inline-flex; }
