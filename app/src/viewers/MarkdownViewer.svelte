@@ -20,12 +20,20 @@
     slugifyHeading,
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
+  import {
+    activateMatch,
+    applyHighlights,
+    clearHighlights,
+    extractSelectionQuery,
+    stepMatchIndex,
+  } from "@/viewers/markdownFind.js";
   import { highlightCode } from "@/viewers/codeHighlight.js";
   import { extensionOf, MIME } from "@/viewers/kinds.js";
   import { t } from "@/lib/i18n.js";
 
   const MAX_IMAGES = 50;
   const GITHUB_DEBOUNCE_MS = 700;
+  const FIND_DEBOUNCE_MS = 120;
   const GH_STYLE_ID = "capy-gh-md-css";
   let mermaidSeq = 0;
 
@@ -51,6 +59,7 @@
     path,
     remoteHost = null,
     relativePath,
+    focused = false,
     zoom = 1,
     onZoom = () => {},
     themeTick = 0,
@@ -68,7 +77,18 @@
   let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
+  let findOpen = $state(false);
+  let findQuery = $state("");
+  let findCase = $state(false);
+  let findTotal = $state(0);
+  let findIndex = $state(-1);
+  let findTruncated = $state(false);
+  let findSettled = $state(false);
+  let findInput = $state(null);
+  let scrollEl;
   let article;
+  let findGroups = [];
+  let findTimer = null;
   let blobs = [];
   let stopWatch;
   let renderGen = 0;
@@ -142,6 +162,9 @@
       const highlighted = await highlightCode(raw, lang, tokenColors);
       if (gen !== renderGen || !highlighted) continue;
       codeEl.innerHTML = highlighted;
+    }
+    if (gen === renderGen && findOpen && findQuery) {
+      runFind({ preserveIndex: true, scroll: false });
     }
   }
 
@@ -469,6 +492,115 @@
     if (local) onOpenPath(local);
   }
 
+  function runFind({ preserveIndex = false, scroll = true } = {}) {
+    clearTimeout(findTimer);
+    findTimer = null;
+    if (!article) return;
+    const res = applyHighlights(article, findQuery, { caseSensitive: findCase });
+    findGroups = res.groups;
+    findTotal = res.total;
+    findTruncated = res.truncated;
+    findSettled = true;
+    if (res.total === 0) {
+      findIndex = -1;
+      return;
+    }
+    findIndex = preserveIndex && findIndex >= 0 ? Math.min(findIndex, res.total - 1) : 0;
+    activateMatch(findGroups, -1, findIndex, { scroll });
+  }
+
+  function scheduleFind() {
+    clearTimeout(findTimer);
+    findSettled = false;
+    findTimer = setTimeout(() => runFind(), FIND_DEBOUNCE_MS);
+  }
+
+  function stepFind(delta) {
+    if (!findTotal) return;
+    const next = stepMatchIndex(findIndex, findTotal, delta);
+    activateMatch(findGroups, findIndex, next);
+    findIndex = next;
+  }
+
+  async function openFind() {
+    const wasOpen = findOpen;
+    const selected = extractSelectionQuery(window.getSelection(), article);
+    if (selected) findQuery = selected;
+    findOpen = true;
+    await tick();
+    findInput?.focus();
+    findInput?.select();
+    if (findQuery && (!wasOpen || Boolean(selected))) runFind();
+  }
+
+  function closeFind() {
+    clearTimeout(findTimer);
+    findTimer = null;
+    findOpen = false;
+    findTotal = 0;
+    findIndex = -1;
+    findTruncated = false;
+    findSettled = false;
+    findGroups = [];
+    clearHighlights(article);
+    scrollEl?.focus();
+  }
+
+  function toggleFindCase() {
+    findCase = !findCase;
+    runFind();
+    findInput?.focus();
+  }
+
+  function onFindKeyDown(e) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (findTimer) runFind();
+      else if (findTotal > 0) stepFind(e.shiftKey ? -1 : 1);
+      else if (findQuery) runFind();
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeFind();
+    }
+  }
+
+  function isBlockedKeyContext(target) {
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], .palette')) return true;
+    if (!target || target === findInput) return false;
+    return Boolean(target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+  }
+
+  function onWindowKeyDown(e) {
+    if (e.defaultPrevented) return;
+    if (e.key === "Escape") {
+      if (expanded) {
+        e.preventDefault();
+        expanded = null;
+        return;
+      }
+      if (focused && findOpen && !isBlockedKeyContext(e.target)) {
+        e.preventDefault();
+        closeFind();
+      }
+      return;
+    }
+    if (!focused || expanded || isBlockedKeyContext(e.target)) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyF") {
+      e.preventDefault();
+      e.stopPropagation();
+      openFind();
+      return;
+    }
+    if (findOpen && e.code === "F3") {
+      e.preventDefault();
+      e.stopPropagation();
+      stepFind(e.shiftKey ? -1 : 1);
+    }
+  }
+
   function onKeyDown(e) {
     if (e.key === "Escape" && expanded) {
       e.preventDefault();
@@ -490,12 +622,13 @@
     renderGen++;
     loadGen++;
     clearTimeout(reloadTimer);
+    clearTimeout(findTimer);
     stopWatch?.();
     releaseImages();
   });
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape" && expanded) { e.preventDefault(); expanded = null; } }} />
+<svelte:window onkeydown={onWindowKeyDown} />
 
 <ViewerShell
   {path}
@@ -507,6 +640,16 @@
   info={mode === "github" ? (loading ? t("GitHub…") : t("GitHub")) : t("vista previa")}
 >
   {#snippet actions()}
+    <button
+      type="button"
+      class="find-btn"
+      class:on={findOpen}
+      title={t("Buscar en el documento (Ctrl+F)")}
+      aria-label={t("Buscar en el documento (Ctrl+F)")}
+      onclick={() => (findOpen ? closeFind() : openFind())}
+    >
+      <Icon name="search" size={12} />
+    </button>
     <button
       type="button"
       class="gh-btn"
@@ -531,10 +674,57 @@
     {/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
-  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" onclick={onClick} onkeydown={onKeyDown}>
+  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onclick={onClick} onkeydown={onKeyDown}>
     {#if error}<p class="error">{error}</p>{/if}
     <article class={mode === "github" ? "markdown-body" : "md"} bind:this={article}>{@html html}</article>
   </div>
+  {#if findOpen}
+    <div class="md-find" role="search" aria-label={t("Buscar en el documento")}>
+      <input
+        type="text"
+        bind:this={findInput}
+        bind:value={findQuery}
+        oninput={scheduleFind}
+        onkeydown={onFindKeyDown}
+        placeholder={t("Buscar en el documento")}
+        spellcheck="false"
+      />
+      {#if findQuery && findSettled}
+        <span class="md-find-count" class:empty={findTotal === 0}>
+          {findTotal > 0 ? `${findIndex + 1} / ${findTotal}${findTruncated ? "+" : ""}` : "0 / 0"}
+        </span>
+      {/if}
+      <button
+        type="button"
+        class="md-find-opt"
+        class:on={findCase}
+        title={t("Distinguir mayúsculas")}
+        aria-label={t("Distinguir mayúsculas")}
+        aria-pressed={findCase}
+        onclick={toggleFindCase}
+      >Aa</button>
+      <button
+        type="button"
+        disabled={findTotal === 0}
+        title={t("Coincidencia anterior (Shift+Enter)")}
+        aria-label={t("Coincidencia anterior (Shift+Enter)")}
+        onclick={() => stepFind(-1)}
+      ><Icon name="up" size={12} /></button>
+      <button
+        type="button"
+        disabled={findTotal === 0}
+        title={t("Siguiente coincidencia (Enter)")}
+        aria-label={t("Siguiente coincidencia (Enter)")}
+        onclick={() => stepFind(1)}
+      ><Icon name="down" size={12} /></button>
+      <button
+        type="button"
+        title={t("Cerrar (Esc)")}
+        aria-label={t("Cerrar (Esc)")}
+        onclick={closeFind}
+      ><Icon name="close" size={12} /></button>
+    </div>
+  {/if}
   {#if expanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="mmd-lightbox" data-zoom-self="1" onkeydown={onKeyDown}>
@@ -831,4 +1021,84 @@
   .md :global(.fn-back) { margin-left: 4px; text-decoration: none; }
 
   .error { color: var(--danger); padding: 12px; }
+
+  /* In-document search bar & match highlights */
+  .find-btn { display: inline-flex; align-items: center; min-height: 20px; }
+  .md-find {
+    position: absolute;
+    top: 8px;
+    right: 16px;
+    z-index: 10;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-ctl);
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-pop);
+    max-width: calc(100% - 32px);
+  }
+  .md-find input {
+    flex: 1 1 190px;
+    min-width: 60px;
+    height: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-chip);
+    background: var(--bg-card);
+    color: var(--fg);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+    transition: border-color var(--ease);
+  }
+  .md-find input:focus { border-color: var(--accent); }
+  .md-find-count {
+    flex-shrink: 0;
+    padding: 0 4px;
+    text-align: right;
+    font-size: 11px;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .md-find-count.empty { color: var(--danger); }
+  .md-find button {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    height: 22px;
+    min-width: 22px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-chip);
+    background: none;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background var(--ease), color var(--ease), border-color var(--ease);
+  }
+  .md-find button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  .md-find button:disabled { opacity: 0.4; cursor: default; }
+  .md-find .md-find-opt.on { background: var(--bg-selected); color: var(--fg); border-color: var(--line); }
+
+  @container pane (max-width: 340px) {
+    .md-find { right: 8px; max-width: calc(100% - 16px); }
+  }
+
+  .md :global(mark.md-find-hit),
+  .scroll.gh-mode :global(.markdown-body mark.md-find-hit) {
+    background: color-mix(in srgb, var(--warning) 35%, transparent);
+    color: inherit;
+    padding: 0;
+    border-radius: var(--radius-chip);
+  }
+  .md :global(mark.md-find-hit.md-find-current),
+  .scroll.gh-mode :global(.markdown-body mark.md-find-hit.md-find-current) {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
 </style>

@@ -1642,6 +1642,7 @@
                 path={p.state.path}
                 remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
+                focused={p.id === tab.focus}
                 zoom={p.kind === "markdown" ? (p.state.zoom ?? 1) : null}
                 onZoom={(steps) => zoomPanel(p, steps)}
                 {themeTick}
