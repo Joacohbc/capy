@@ -1,6 +1,7 @@
 <script>
   // Panels are positioned absolutely from the tree's rects and keyed by id, so splitting or
   // swapping never remounts a panel (terminals keep their canvas and attachment).
+  import { onDestroy } from "svelte";
   import { clampBox, docked, panels as listPanels, rects, setRatio } from "@/layout/model.js";
   import { t } from "@/lib/i18n.js";
 
@@ -10,9 +11,21 @@
 
   let host;
   let dropZone = $state(null);
+  let dragPanel = $state(null);
+  let cancelDrag = null;
+
+  onDestroy(() => cancelDrag?.());
 
   const DRAG_THRESHOLD_PX = 6;
   const EDGE = 0.3;
+
+  function dropLabel(side) {
+    if (side === "left") return t("Dividir a la izquierda");
+    if (side === "right") return t("Dividir a la derecha");
+    if (side === "top") return t("Dividir arriba");
+    if (side === "bottom") return t("Dividir abajo");
+    return t("Intercambiar");
+  }
 
   // One derivation from the tree keeps panels, rects and dividers consistent with each other.
   const geometry = $derived.by(() => {
@@ -147,6 +160,7 @@
     if (e.button !== 0 || zoom) return;
     const header = e.target.closest?.("header");
     if (!header || e.target.closest("button, input, select, textarea, a, [contenteditable='true']")) return;
+    const label = (header.querySelector(".title, .path, .name, .label")?.textContent || header.textContent || "").trim().slice(0, 48) || t("Panel");
     const x0 = e.clientX;
     const y0 = e.clientY;
     let dragging = false;
@@ -165,22 +179,33 @@
         document.body.classList.add("dragging-panel");
       }
       ev.preventDefault();
+      dragPanel = { id, label, x: ev.clientX + 12, y: ev.clientY + 12 };
       target = dropTarget(ev, id);
       mark(target?.el ?? null);
-      dropZone = target?.zone ?? null;
+      dropZone = target?.zone ? { ...target.zone, side: target.side } : null;
     };
-    const up = () => {
+    const finish = (commit) => {
+      cancelDrag = null;
       window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
+      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("keydown", onKey);
       document.body.classList.remove("dragging-panel");
       mark(null);
+      dragPanel = null;
       dropZone = null;
-      if (!dragging || !target) return;
+      if (!commit || !dragging || !target) return;
       const { el: _, zone: __, ...where } = target;
       onMovePanel(id, where);
     };
+    const onUp = () => finish(true);
+    const onBlur = () => finish(false);
+    const onKey = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); finish(false); } };
+    cancelDrag = () => finish(false);
     window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("keydown", onKey);
   }
 
   /** Pixel rect of a panel, used to auto-tile along its longest side. */
@@ -195,12 +220,21 @@
   {#each visible as p (p.id)}
     {@const floating = isFloating(p.id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="slot" class:focused={p.id === focus} class:floating style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : (e) => startPanelDrag(e, p.id)}>
+    <div class="slot" class:focused={p.id === focus} class:floating class:dragging={dragPanel?.id === p.id} style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : (e) => startPanelDrag(e, p.id)}>
       {@render panel(p)}
       {#if floating}<div class="grip" title={t("Redimensionar")} onmousedown={(e) => { e.stopPropagation(); startFloat(e, p.id, "resize"); }}></div>{/if}
     </div>
   {/each}
-  {#if dropZone}<div class="drop-zone" style={panelStyle(dropZone)}></div>{/if}
+  {#if dropZone}
+    <div class="drop-zone" style={panelStyle(dropZone)}>
+      <span class="drop-pill">{dropLabel(dropZone.side)}</span>
+    </div>
+  {/if}
+  {#if dragPanel}
+    <div class="drag-ghost" style="transform:translate3d({dragPanel.x}px,{dragPanel.y}px,0)">
+      <span class="ghost-label">{dragPanel.label}</span>
+    </div>
+  {/if}
   {#each dividers as d (d.id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="divider {d.dir}" style={dividerStyle(d)} onmousedown={(e) => startDrag(e, d)}></div>
@@ -209,8 +243,9 @@
 
 <style>
   .layout { position: relative; width: 100%; height: 100%; overflow: hidden; }
-  .slot { position: absolute; padding: 0; overflow: hidden; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--radius-card); transition: border-color var(--ease); }
+  .slot { position: absolute; padding: 0; overflow: hidden; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--radius-card); transition: border-color var(--ease), opacity var(--ease), transform var(--ease); }
   .slot.focused { border-color: var(--line-focus); }
+  .slot.dragging { opacity: 0.42; border-style: dashed; border-color: var(--accent); transform: scale(0.99); }
   .divider { position: absolute; z-index: 2; border-radius: 3px; transition: background var(--ease); }
   .divider.row { width: var(--gap); margin-left: calc(var(--gap) / -2); cursor: col-resize; }
   .divider.column { height: var(--gap); margin-top: calc(var(--gap) / -2); cursor: row-resize; }
@@ -224,6 +259,7 @@
   .slot.floating :global(header) { cursor: grab; }
   .slot:not(.floating) :global(header) { cursor: grab; }
   :global(body.dragging-panel), :global(body.dragging-panel *) { cursor: grabbing !important; user-select: none; }
-  .drop-zone { position: absolute; z-index: 30; pointer-events: none; border: 2px solid var(--accent); border-radius: var(--radius-card); background: color-mix(in srgb, var(--accent) 18%, transparent); transition: all 80ms ease-out; }
+  .drop-zone { position: absolute; z-index: 30; pointer-events: none; display: grid; place-items: center; border: 2px solid var(--accent); border-radius: var(--radius-card); background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); transition: left var(--ease), top var(--ease), width var(--ease), height var(--ease); }
+  .drop-pill { padding: 4px 10px; border-radius: var(--radius-ctl); background: var(--bg-raised); border: 1px solid var(--accent); color: var(--fg); font-size: 11px; font-weight: 600; box-shadow: var(--shadow-pop); }
   .grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; z-index: 5; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--line-focus) 50%, var(--line-focus) 60%, transparent 60%, transparent 72%, var(--line-focus) 72%, var(--line-focus) 82%, transparent 82%); }
 </style>

@@ -1,4 +1,5 @@
 <script>
+  import { onDestroy } from "svelte";
   import Icon from "@/lib/Icon.svelte";
   import logo from "@assets/capy.svg?url";
   import testingLogo from "@assets/capy-testing.svg?url";
@@ -12,7 +13,11 @@
   let renaming = $state(null);
   let nav;
   let dragTab = $state(null);
+  let dragGhost = $state(null);
   let dropMark = $state(null);
+  let cancelDrag = null;
+
+  onDestroy(() => cancelDrag?.());
 
   const TAB_DRAG_THRESHOLD_PX = 6;
 
@@ -52,20 +57,25 @@
 
   /** Final index and marker offset for dropping the dragged tab at `clientX` inside the tab bar. */
   function dropAt(clientX, clientY, dragId) {
+    if (!nav) return null;
     const navRect = nav.getBoundingClientRect();
-    if (clientY < navRect.top - 8 || clientY > navRect.bottom + 8 || clientX < navRect.left || clientX > navRect.right) return null;
+    if (clientY < navRect.top - 12 || clientY > navRect.bottom + 12 || clientX < navRect.left - 8 || clientX > navRect.right + 8) return null;
     const others = [...nav.querySelectorAll(".tab[data-drop-tab]")]
       .filter((el) => el.dataset.dropTab !== dragId)
       .map((el) => el.getBoundingClientRect());
     if (!others.length) return null;
     const index = others.filter((r) => r.left + r.width / 2 < clientX).length;
     const x = index <= 0 ? others[0].left : index >= others.length ? others[others.length - 1].right : others[index].left;
-    return { index, x: Math.max(0, Math.min(navRect.width - 1, x - navRect.left)) };
+    return { index, x: Math.max(2, Math.min(navRect.width - 2, x - navRect.left)) };
   }
 
   /** Drags a tab along the bar; a short move is still a plain click. */
-  function startTabDrag(e, tabId) {
+  function startTabDrag(e, tab) {
     if (e.button !== 0 || e.target.closest?.("button, input, select, textarea, a, [contenteditable='true']")) return;
+    const tabId = tab.id;
+    const tabRect = e.currentTarget.getBoundingClientRect();
+    const offsetX = Math.max(8, Math.min(e.clientX - tabRect.left, 180));
+    const offsetY = Math.max(6, Math.min(e.clientY - tabRect.top, 22));
     const x0 = e.clientX;
     const y0 = e.clientY;
     let dragging = false;
@@ -77,25 +87,36 @@
         document.body.classList.add("dragging-tab");
       }
       ev.preventDefault();
+      dragGhost = {
+        tab,
+        x: ev.clientX - offsetX,
+        y: ev.clientY - offsetY,
+      };
       dropMark = dropAt(ev.clientX, ev.clientY, tabId);
     };
     const finish = (commit) => {
+      cancelDrag = null;
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("keydown", onKey);
       document.body.classList.remove("dragging-tab");
       const target = dropMark;
       dragTab = null;
+      dragGhost = null;
       dropMark = null;
       if (!commit || !dragging || !target) return;
-      const from = tabs.findIndex((t) => t.id === tabId);
+      const from = tabs.findIndex((tb) => tb.id === tabId);
       if (target.index !== from) onMoveTab(tabId, target.index);
     };
     const onUp = () => finish(true);
     const onBlur = () => finish(false);
+    const onKey = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); finish(false); } };
+    cancelDrag = () => finish(false);
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", onUp);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("keydown", onKey);
   }
 </script>
 
@@ -103,7 +124,7 @@
 
 <header class="bar" data-tauri-drag-region>
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
-  <nav class="tabs" bind:this={nav} data-tauri-drag-region>
+  <nav class="tabs" class:dropping={!!dragTab} bind:this={nav} data-tauri-drag-region>
     {#each tabs as tab, i (tab.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -120,7 +141,7 @@
           else if (e.button === 0 && renaming?.id !== tab.id) {
             // `detail` counts clicks even where `dblclick` is lost (tabs are drag sources).
             if (e.detail === 2) { e.preventDefault(); startRename(tab.id); }
-            else { onSelectTab(tab.id); startTabDrag(e, tab.id); }
+            else { onSelectTab(tab.id); startTabDrag(e, tab); }
           }
         }}
         oncontextmenu={(e) => openMenu(e, tab)}
@@ -181,6 +202,18 @@
   <WindowControls />
 </header>
 
+{#if dragGhost}
+  {@const a = agentOf(dragGhost.tab)}
+  <div class="drag-ghost" style="transform:translate3d({dragGhost.x}px,{dragGhost.y}px,0) scale(1.03)">
+    {#if a}
+      <img src={a.icon} alt="" width="14" height="14" />
+    {:else if iconOf(dragGhost.tab)}
+      <img class="kind" src={iconOf(dragGhost.tab)} alt="" width="14" height="14" />
+    {/if}
+    <span class="ghost-label">{labelFor(dragGhost.tab)}</span>
+  </div>
+{/if}
+
 {#if menu}
   <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
     <button role="menuitem" onclick={() => startRename(menu.tab.id)}>{t("Renombrar")}</button>
@@ -198,12 +231,16 @@
   .tool, .git { display: flex; align-items: center; gap: 6px; height: 28px; background: none; border: 0; padding: 0 10px; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; transition: background var(--ease), color var(--ease); }
   .tool:hover, .git:hover { color: var(--fg); background: var(--bg-hover); }
   .tool.on, .git.on { color: var(--fg); background: var(--bg-selected); }
-  .tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
-  .tab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; max-width: 220px; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-ctl); color: var(--fg-muted); font-size: 12px; cursor: default; user-select: none; transition: background var(--ease), color var(--ease), opacity var(--ease); }
+  .tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow: hidden; border-radius: var(--radius-ctl); transition: background var(--ease); }
+  .tabs.dropping { background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
+  .tab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; max-width: 220px; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-ctl); color: var(--fg-muted); font-size: 12px; cursor: default; user-select: none; transition: background var(--ease), color var(--ease), opacity var(--ease), transform var(--ease), border-color var(--ease); }
   .tab:hover { color: var(--fg); background: var(--bg-hover); }
   .tab.active { background: var(--bg-selected); border-color: var(--line); color: var(--fg); }
-  .tab.dragging { opacity: 0.45; }
-  .tab-drop { position: absolute; top: 50%; width: 2px; height: 24px; margin-left: -1px; border-radius: 1px; background: var(--accent); transform: translateY(-50%); pointer-events: none; z-index: 3; }
+  .tab.dragging { opacity: 0.35; border-style: dashed; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); transform: scale(0.97); }
+  .tab-drop { position: absolute; top: 50%; width: 2px; height: 26px; margin-left: -1px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 65%, transparent); transform: translateY(-50%); pointer-events: none; z-index: 3; transition: left var(--ease); }
+  .tab-drop::before, .tab-drop::after { content: ""; position: absolute; left: 50%; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transform: translateX(-50%); }
+  .tab-drop::before { top: -3px; }
+  .tab-drop::after { bottom: -3px; }
   :global(body.dragging-tab), :global(body.dragging-tab *) { cursor: grabbing !important; user-select: none; }
   .index { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); }
   .agent { position: relative; display: grid; place-items: center; flex-shrink: 0; }

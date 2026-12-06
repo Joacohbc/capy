@@ -734,4 +734,8 @@ export default {
   "Cargar más ({n} restantes)": "Load more ({n} remaining)",
   "Buscar archivo…": "Search file…",
   "Limpiar búsqueda": "Clear search",
+  "Panel": "Panel",
+  "Dividir a la izquierda": "Split left",
+  "Dividir arriba": "Split up",
+  "Intercambiar": "Swap",
 };
