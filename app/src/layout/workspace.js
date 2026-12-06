@@ -117,6 +117,21 @@ export function addTab(ws, tab) {
   return selectTab(withTab, tab.id);
 }
 
+/** Moves a tab to its final position within its space; active tab, mru and panel state stay. */
+export function moveTab(ws, tabId, toIndex) {
+  const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
+  if (!space) return ws;
+  const from = space.tabs.findIndex((t) => t.id === tabId);
+  const to = Math.max(0, Math.min(toIndex, space.tabs.length - 1));
+  if (from === to) return ws;
+  return mapSpace(ws, space.id, (s) => {
+    const tabs = [...s.tabs];
+    const [tab] = tabs.splice(from, 1);
+    tabs.splice(to, 0, tab);
+    return { ...s, tabs };
+  });
+}
+
 /** Closes a tab, remembering its layout (without live sessions) for `reopenTab`. */
 export function closeTab(ws, tabId) {
   const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));

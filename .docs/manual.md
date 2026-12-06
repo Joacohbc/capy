@@ -174,6 +174,8 @@ El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorado
 
 En la barra de pestañas, doble clic o clic derecho sobre una pestaña (o paleta -> **Pestaña: renombrar**) permite ponerle un nombre propio. Dejar el nombre vacío o elegir **Restablecer nombre** en el menú contextual vuelve al título automático.
 
+Arrastra una pestaña a lo largo de la barra para reordenarla; una guía marca dónde va a quedar. La pestaña activa, sus paneles y sus terminales conservan su estado, y `Ctrl+1..9` pasa a seguir el nuevo orden.
+
 ### Íconos de espacios
 
 Clic sobre el ícono de un espacio, clic derecho -> «Elegir ícono…» (o el comando «Espacio: elegir ícono…») cambia la letra por cualquier ícono de Material Icon Theme.

@@ -6,10 +6,15 @@
   import { MAX_TAB_TITLE } from "@/layout/workspace.js";
   import { t } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
 
   let menu = $state(null);
   let renaming = $state(null);
+  let nav;
+  let dragTab = $state(null);
+  let dropMark = $state(null);
+
+  const TAB_DRAG_THRESHOLD_PX = 6;
 
   export function startRename(tabId) {
     const target = tabs.find((tb) => tb.id === tabId);
@@ -44,28 +49,78 @@
     e.preventDefault();
     menu = { x: Math.max(4, Math.min(e.clientX, window.innerWidth - 180)), y: e.clientY, tab };
   }
+
+  /** Final index and marker offset for dropping the dragged tab at `clientX` inside the tab bar. */
+  function dropAt(clientX, clientY, dragId) {
+    const navRect = nav.getBoundingClientRect();
+    if (clientY < navRect.top - 8 || clientY > navRect.bottom + 8 || clientX < navRect.left || clientX > navRect.right) return null;
+    const others = [...nav.querySelectorAll(".tab[data-drop-tab]")]
+      .filter((el) => el.dataset.dropTab !== dragId)
+      .map((el) => el.getBoundingClientRect());
+    if (!others.length) return null;
+    const index = others.filter((r) => r.left + r.width / 2 < clientX).length;
+    const x = index <= 0 ? others[0].left : index >= others.length ? others[others.length - 1].right : others[index].left;
+    return { index, x: Math.max(0, Math.min(navRect.width - 1, x - navRect.left)) };
+  }
+
+  /** Drags a tab along the bar; a short move is still a plain click. */
+  function startTabDrag(e, tabId) {
+    if (e.button !== 0 || e.target.closest?.("button, input, select, textarea, a, [contenteditable='true']")) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let dragging = false;
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < TAB_DRAG_THRESHOLD_PX) return;
+        dragging = true;
+        dragTab = tabId;
+        document.body.classList.add("dragging-tab");
+      }
+      ev.preventDefault();
+      dropMark = dropAt(ev.clientX, ev.clientY, tabId);
+    };
+    const finish = (commit) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onBlur);
+      document.body.classList.remove("dragging-tab");
+      const target = dropMark;
+      dragTab = null;
+      dropMark = null;
+      if (!commit || !dragging || !target) return;
+      const from = tabs.findIndex((t) => t.id === tabId);
+      if (target.index !== from) onMoveTab(tabId, target.index);
+    };
+    const onUp = () => finish(true);
+    const onBlur = () => finish(false);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onBlur);
+  }
 </script>
 
 <svelte:window onclick={() => (menu = null)} onkeydown={(e) => { if (e.key === "Escape" && menu) menu = null; }} />
 
 <header class="bar" data-tauri-drag-region>
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
-  <nav class="tabs" data-tauri-drag-region>
+  <nav class="tabs" bind:this={nav} data-tauri-drag-region>
     {#each tabs as tab, i (tab.id)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tab"
-        data-drop-tab={tab.id}
         class:active={tab.id === activeTab}
+        class:dragging={dragTab === tab.id}
+        data-drop-tab={tab.id}
         role="tab"
         tabindex="-1"
         aria-selected={tab.id === activeTab}
+        ondragstart={(e) => e.preventDefault()}
         onmousedown={(e) => {
           if (e.button === 1) { e.preventDefault(); onCloseTab(tab.id); }
           else if (e.button === 0 && renaming?.id !== tab.id) {
             // `detail` counts clicks even where `dblclick` is lost (tabs are drag sources).
             if (e.detail === 2) { e.preventDefault(); startRename(tab.id); }
-            else onSelectTab(tab.id);
+            else { onSelectTab(tab.id); startTabDrag(e, tab.id); }
           }
         }}
         oncontextmenu={(e) => openMenu(e, tab)}
@@ -73,9 +128,9 @@
         {#if i < 9}<span class="index">{i + 1}</span>{/if}
         {#if agentOf(tab)}
           {@const a = agentOf(tab)}
-          <span class="agent {a.state}" title="{a.name}: {a.state}"><img src={a.icon} alt="" width="14" height="14" /><span class="state"></span></span>
+          <span class="agent {a.state}" title="{a.name}: {a.state}"><img src={a.icon} alt="" width="14" height="14" draggable="false" /><span class="state"></span></span>
         {:else if iconOf(tab)}
-          <img class="kind" src={iconOf(tab)} alt="" width="14" height="14" />
+          <img class="kind" src={iconOf(tab)} alt="" width="14" height="14" draggable="false" />
         {/if}
         {#if renaming?.id === tab.id}
           <input
@@ -100,6 +155,7 @@
       </div>
     {/each}
     <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
+    {#if dropMark}<span class="tab-drop" style="left:{dropMark.x}px"></span>{/if}
   </nav>
   <span class="fill" data-tauri-drag-region></span>
   {#if !editorMode}
@@ -142,10 +198,13 @@
   .tool, .git { display: flex; align-items: center; gap: 6px; height: 28px; background: none; border: 0; padding: 0 10px; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; transition: background var(--ease), color var(--ease); }
   .tool:hover, .git:hover { color: var(--fg); background: var(--bg-hover); }
   .tool.on, .git.on { color: var(--fg); background: var(--bg-selected); }
-  .tabs { display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
-  .tab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; max-width: 220px; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-ctl); color: var(--fg-muted); font-size: 12px; cursor: default; transition: background var(--ease), color var(--ease); }
+  .tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
+  .tab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; max-width: 220px; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-ctl); color: var(--fg-muted); font-size: 12px; cursor: default; user-select: none; transition: background var(--ease), color var(--ease), opacity var(--ease); }
   .tab:hover { color: var(--fg); background: var(--bg-hover); }
   .tab.active { background: var(--bg-selected); border-color: var(--line); color: var(--fg); }
+  .tab.dragging { opacity: 0.45; }
+  .tab-drop { position: absolute; top: 50%; width: 2px; height: 24px; margin-left: -1px; border-radius: 1px; background: var(--accent); transform: translateY(-50%); pointer-events: none; z-index: 3; }
+  :global(body.dragging-tab), :global(body.dragging-tab *) { cursor: grabbing !important; user-select: none; }
   .index { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); }
   .agent { position: relative; display: grid; place-items: center; flex-shrink: 0; }
   .agent img { display: block; }
@@ -155,7 +214,7 @@
   .agent.idle .state { display: none; }
   .kind { display: block; flex-shrink: 0; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rename { width: 120px; min-width: 60px; max-width: 160px; height: 20px; padding: 0 5px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-chip); font: inherit; outline: none; }
+  .rename { width: 120px; min-width: 60px; max-width: 160px; height: 20px; padding: 0 5px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-chip); font: inherit; outline: none; user-select: text; }
   .close { display: grid; place-items: center; flex-shrink: 0; background: none; border: 0; width: 18px; height: 18px; border-radius: var(--radius-chip); padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }
   .tab:hover .close, .tab.active .close { visibility: visible; }
   .close:hover { background: var(--bg-hover); color: var(--fg); }
