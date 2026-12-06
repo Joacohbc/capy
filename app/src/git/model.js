@@ -401,3 +401,35 @@ export function fileDiffState(multi, file) {
   if (multi.prNumber != null) Object.assign(state, { prNumber: multi.prNumber, prUrl: multi.prUrl ?? "" });
   return state;
 }
+
+/** Fresh per-space Git panel state so switching spaces never leaks tabs, messages, or Compare refs. */
+export function createGitModel() {
+  return {
+    tab: "changes",
+    message: "",
+    collapsed: {},
+    compare: { root: "", base: "", head: "", threeDot: true, pr: null },
+    history: { query: "", branch: "", expanded: null },
+    prs: { state: "open", query: "" },
+  };
+}
+
+/**
+ * Syncs `compare.root` with the active repository root; when switching to a different repo,
+ * clears branch/commit/PR refs so refs from the previous repo cannot fail in the new one.
+ */
+export function syncCompareRoot(compare, root) {
+  const nextRoot = trimSlash(root);
+  if (!compare || !nextRoot) return false;
+  const prevRoot = trimSlash(compare.root);
+  if (!prevRoot || prevRoot === nextRoot) {
+    compare.root = nextRoot;
+    return false;
+  }
+  compare.root = nextRoot;
+  compare.base = "";
+  compare.head = "";
+  compare.threeDot = true;
+  compare.pr = null;
+  return true;
+}

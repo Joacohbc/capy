@@ -5,9 +5,10 @@
   import testingLogo from "@assets/capy-testing.svg?url";
   import WindowControls from "@/layout/WindowControls.svelte";
   import { MAX_TAB_TITLE } from "@/layout/workspace.js";
+  import { fitMenu } from "@/lib/menuPosition.js";
   import { t } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, onToggleMode = () => {}, filesOpen = true, onToggleFiles = () => {}, onOpenWeb = () => {}, onOpenInCode = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {} } = $props();
 
   let menu = $state(null);
   let renaming = $state(null);
@@ -52,7 +53,7 @@
 
   function openMenu(e, tab) {
     e.preventDefault();
-    menu = { x: Math.max(4, Math.min(e.clientX, window.innerWidth - 180)), y: e.clientY, tab };
+    menu = { x: e.clientX, y: e.clientY, tab };
   }
 
   /** Final index and marker offset for dropping the dragged tab at `clientX` inside the tab bar. */
@@ -184,15 +185,6 @@
       <Icon name="files" size={14} /> {t("Archivos")}
     </button>
   {/if}
-  <button class="tool" title={t("Abrir en navegador: elige navegador, perfil o un puerto HTTP")} onclick={onOpenWeb}>
-    <Icon name="globe" size={14} /> Web
-  </button>
-  <button class="tool" title={t("Abrir el espacio en VS Code")} onclick={onOpenInCode}>
-    <img src="/icons/vscode.svg" alt="" width="14" height="14" /> VS Code
-  </button>
-  <button class="tool" class:on={editorMode} title={editorMode ? t("Modo Editor: explorador fijo (Ctrl+Shift+M para modo Normal)") : t("Modo Normal: explorador ocultable (Ctrl+Shift+M para modo Editor)")} onclick={onToggleMode}>
-    <Icon name="editor" size={14} /> Editor
-  </button>
   {#if gitBranch !== null || gitCount}
     <button class="git" class:on={gitOpen} title={t("Cambios de git (Ctrl+Shift+G)")} onclick={onToggleGit}>
       <Icon name="branch" size={14} /><span>{gitBranch ?? "HEAD"}</span>
@@ -215,7 +207,7 @@
 {/if}
 
 {#if menu}
-  <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
+  <div class="menu" use:fitMenu={menu} role="menu">
     <button role="menuitem" onclick={() => startRename(menu.tab.id)}>{t("Renombrar")}</button>
     {#if menu.tab.title}
       <button role="menuitem" onclick={() => { onRenameTab(menu.tab.id, null); menu = null; }}>{t("Restablecer nombre")}</button>

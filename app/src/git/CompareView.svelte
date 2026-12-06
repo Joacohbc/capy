@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, dateTimeAgo, isPinnedCompare, shortRef } from "@/git/model.js";
+  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, dateTimeAgo, isPinnedCompare, shortRef, syncCompareRoot } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -127,8 +127,16 @@
   }
 
   $effect(() => {
-    void root;
-    untrack(loadRefs);
+    const r = root;
+    untrack(() => {
+      if (syncCompareRoot(model, r)) {
+        summary = null;
+        error = "";
+        prInfo = null;
+        prInfoError = "";
+      }
+      loadRefs();
+    });
   });
 
   $effect(() => {

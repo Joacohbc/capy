@@ -4,6 +4,7 @@
 
 export const MAX_FIND_MATCHES = 1000;
 export const MAX_PREFILL_CHARS = 200;
+export const FIND_DEBOUNCE_MS = 350;
 
 const SKIP_TAGS = new Set(["SVG", "SCRIPT", "STYLE"]);
 const SKIP_CLASSES = ["code-toolbar", "mmd-toolbar", "mermaid-block"];

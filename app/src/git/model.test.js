@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, checkSummary, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, createGitModel, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, syncCompareRoot, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -296,5 +296,32 @@ describe("fileDiffState", () => {
   it("keeps the PR context so the file diff can fetch its commits", () => {
     const multi = { root: "/r", multi: true, baseRef: "b1", headRef: "h1", threeDot: false, prNumber: 7, prUrl: "u" };
     expect(fileDiffState(multi, { path: "x.rs" })).toEqual({ root: "/r", path: "x.rs", orig: null, baseRef: "b1", headRef: "h1", threeDot: true, prNumber: 7, prUrl: "u" });
+  });
+});
+
+describe("createGitModel & syncCompareRoot", () => {
+  it("creates independent git models and resets compare refs only when switching repo roots", () => {
+    const a = createGitModel();
+    const b = createGitModel();
+    a.compare.base = "main";
+    a.compare.head = "fix/branch";
+    expect(b.compare.head).toBe("");
+
+    // First root binds without wiping pre-filled refs (e.g. opened from PRs or History).
+    expect(syncCompareRoot(a.compare, "/repo/a/")).toBe(false);
+    expect(a.compare.root).toBe("/repo/a");
+    expect(a.compare.head).toBe("fix/branch");
+
+    // Same root (even with trailing slash) is a no-op.
+    a.compare.root = "/repo/a/";
+    expect(syncCompareRoot(a.compare, "/repo/a")).toBe(false);
+    expect(a.compare.root).toBe("/repo/a");
+    expect(a.compare.head).toBe("fix/branch");
+
+    // Switching to another repo resets stale refs and PR context.
+    a.compare.pr = { number: 3 };
+    a.compare.threeDot = false;
+    expect(syncCompareRoot(a.compare, "/repo/b")).toBe(true);
+    expect(a.compare).toEqual({ root: "/repo/b", base: "", head: "", threeDot: true, pr: null });
   });
 });

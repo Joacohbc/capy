@@ -7,6 +7,55 @@ export const MAX_CLOSED_TABS = 10;
 export const MAX_MRU = 20;
 export const MAX_TAB_TITLE = 80;
 export const MAX_SPACE_GIT_REPOS = 64;
+export const DEFAULT_SPACE_UI = Object.freeze({
+  mode: "normal",
+  filesOpen: true,
+  leftView: "explorer",
+  gitOpen: false,
+});
+
+function cleanSpaceUi(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const out = {};
+  if (raw.mode === "editor" || raw.mode === "normal") out.mode = raw.mode;
+  if (typeof raw.filesOpen === "boolean") out.filesOpen = raw.filesOpen;
+  if (raw.leftView === "explorer" || raw.leftView === "search") out.leftView = raw.leftView;
+  if (typeof raw.gitOpen === "boolean") out.gitOpen = raw.gitOpen;
+  return Object.keys(out).length ? out : null;
+}
+
+/** Resolves a space's UI toggles (Files, Editor mode, Changes), falling back to global ui then defaults. */
+export function spaceUi(space, fallback = null) {
+  const fb = fallback ?? {};
+  const mode = space?.ui?.mode;
+  return {
+    mode: mode === "editor" || mode === "normal"
+      ? mode
+      : (fb.mode === "editor" ? "editor" : DEFAULT_SPACE_UI.mode),
+    filesOpen: typeof space?.ui?.filesOpen === "boolean"
+      ? space.ui.filesOpen
+      : (typeof fb.left?.open === "boolean" ? fb.left.open : DEFAULT_SPACE_UI.filesOpen),
+    leftView: space?.ui?.leftView === "search" || space?.ui?.leftView === "explorer"
+      ? space.ui.leftView
+      : (fb.left?.view === "search" ? "search" : DEFAULT_SPACE_UI.leftView),
+    gitOpen: typeof space?.ui?.gitOpen === "boolean"
+      ? space.ui.gitOpen
+      : (typeof fb.right?.open === "boolean" ? fb.right.open : DEFAULT_SPACE_UI.gitOpen),
+  };
+}
+
+/** Updates a single space's UI toggles without affecting other spaces. */
+export function updateSpaceUi(ws, spaceId, patch, fallback = null) {
+  const space = ws.spaces.find((s) => s.id === spaceId);
+  const valid = cleanSpaceUi(patch);
+  if (!space || !valid) return ws;
+  const next = { ...spaceUi(space, fallback), ...valid };
+  const prev = space.ui;
+  if (prev && prev.mode === next.mode && prev.filesOpen === next.filesOpen && prev.leftView === next.leftView && prev.gitOpen === next.gitOpen) {
+    return ws;
+  }
+  return mapSpace(ws, spaceId, (s) => ({ ...s, ui: next }));
+}
 
 function cleanRepoPath(path) {
   if (typeof path !== "string") return null;
@@ -56,6 +105,7 @@ export function newSpace(name, cwd, host = null) {
     activeTab: tab.id,
     mru: [tab.id],
     explorer: [],
+    ui: { ...DEFAULT_SPACE_UI },
   };
 }
 
@@ -410,6 +460,7 @@ export function deserialize(json, home) {
       const host = cleanSshHost(s.host);
       const gitRepos = cleanGitRepos(s.gitRepos);
       const activeGitRepo = cleanRepoPath(s.activeGitRepo);
+      const ui = cleanSpaceUi(s.ui);
       return {
         id: String(s.id ?? newId("w")),
         name: String(s.name ?? "space"),
@@ -419,6 +470,7 @@ export function deserialize(json, home) {
         ...(s.archived === true ? { archived: true } : {}),
         ...(gitRepos.length ? { gitRepos } : {}),
         ...(activeGitRepo ? { activeGitRepo } : {}),
+        ...(ui ? { ui } : {}),
         tabs,
         activeTab,
         mru,

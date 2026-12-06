@@ -9,6 +9,7 @@
   import Confirm from "@/lib/Confirm.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { excludeMatcher } from "@/lib/settings.js";
+  import { fitMenu } from "@/lib/menuPosition.js";
   import { t } from "@/lib/i18n.js";
 
   const ROW_HEIGHT = 26;
@@ -422,7 +423,7 @@
 
 {#if menu}
   {@const row = menu.row}
-  <div class="menu" style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1" onmousedown={(e) => e.stopPropagation()}>
+  <div class="menu" use:fitMenu={menu} role="menu" tabindex="-1" onmousedown={(e) => e.stopPropagation()}>
     <button onclick={() => startCreate(row, false)}>{t("Nuevo archivo…")}</button>
     <button onclick={() => startCreate(row, true)}>{t("Nueva carpeta…")}</button>
     <button onclick={() => startCreate(row, "note")}>{t("Nueva nota…")}</button>

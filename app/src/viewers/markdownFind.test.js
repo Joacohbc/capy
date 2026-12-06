@@ -5,6 +5,7 @@ import {
   applyHighlights,
   clearHighlights,
   extractSelectionQuery,
+  FIND_DEBOUNCE_MS,
   findTextRanges,
   MAX_FIND_MATCHES,
   MAX_PREFILL_CHARS,
@@ -44,6 +45,7 @@ describe("findTextRanges", () => {
     expect(res.matches).toHaveLength(5);
     expect(res.truncated).toBe(true);
     expect(MAX_FIND_MATCHES).toBe(1000);
+    expect(FIND_DEBOUNCE_MS).toBeGreaterThanOrEqual(300);
   });
 });
 

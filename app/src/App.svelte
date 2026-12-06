@@ -41,7 +41,7 @@
   import { relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
@@ -80,13 +80,11 @@
   let themeTick = $state(0);
   let settings = $state(parseSettings(null));
   let ui = $state({ mode: "normal", nav: { open: true, width: 240, sections: {} }, left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
-  // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
-  const explorerVisible = $derived(ui.mode === "editor" || ui.left.open);
   let gitStatuses = $state.raw([]);
   let gitScanning = $state(false);
   let gitSeq = 0;
   let gitTick = $state(0);
-  let gitModel = $state({ tab: "changes", message: "", collapsed: {}, compare: { base: "", head: "", threeDot: true }, history: { query: "", branch: "", expanded: null }, prs: { state: "open", query: "" } });
+  let gitModels = $state({});
   let gitTimer = null;
   let agentStates = $state({});
   let lastNotified = {};
@@ -136,6 +134,15 @@
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
   const tab = $derived(ws && W.activeTab(ws));
+  const spUi = $derived(W.spaceUi(space, ui));
+  // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
+  const explorerVisible = $derived(spUi.mode === "editor" || spUi.filesOpen);
+  const ensureGitModel = (spaceId) => (gitModels[spaceId] ??= createGitModel());
+  const gitModel = $derived(space?.id ? gitModels[space.id] : null);
+  $effect(() => {
+    const id = space?.id;
+    if (id && !gitModels[id]) gitModels[id] = createGitModel();
+  });
 
   // Svelte returns the previous value when state is read during a component's teardown, so
   // updates that can come from a destroying panel build on this plain mirror instead.
@@ -659,6 +666,7 @@
     target.tabs.forEach((t) => { killPanels(t.tree, target.host ?? null); panels(t.tree).forEach(forgetEditor); });
     const nextWs = W.removeSpace(latestWs, spaceId, home);
     setWs(nextWs);
+    delete gitModels[spaceId];
     if (target.host && !nextWs.spaces.some((s) => s.host === target.host)) {
       invoke("ssh_disconnect", { host: target.host }).catch(() => {});
     }
@@ -977,6 +985,11 @@
     invoke("state_save", { name: "ui", json: JSON.stringify(next) });
   }
 
+  function setSpaceUi(patch) {
+    if (!latestWs || !space) return;
+    setWs(W.updateSpaceUi(latestWs, space.id, patch, ui));
+  }
+
   function openTerminalAt(dir) {
     const p = W.terminalPanel(dir);
     setWs(W.splitFocused(ws, p, autoDir(layout.panelRect(tab.focus))));
@@ -1107,31 +1120,32 @@
       if (p?.kind === "editor") explorer?.reveal(p.state.path);
     });
     commands.register("sidebar.left.toggle", t("Explorador: mostrar/ocultar"), () => {
-      if (ui.mode === "editor") {
-        if (ui.left.view !== "explorer") saveUi({ ...ui, left: { ...ui.left, view: "explorer" } });
+      if (spUi.mode === "editor") {
+        if (spUi.leftView !== "explorer") setSpaceUi({ leftView: "explorer" });
         else notice = t("En modo Editor el explorador siempre está visible. Cambia a modo Normal para ocultarlo.");
         return;
       }
-      const showing = ui.left.open && ui.left.view === "explorer";
-      saveUi({ ...ui, left: { ...ui.left, open: !showing, view: "explorer" } });
+      const showing = spUi.filesOpen && spUi.leftView === "explorer";
+      setSpaceUi({ filesOpen: !showing, leftView: "explorer" });
     });
-    commands.register("mode.toggle", t("Modo: alternar Editor / Normal"), () => saveUi({ ...ui, mode: ui.mode === "editor" ? "normal" : "editor", left: { ...ui.left, view: "explorer" } }));
+    commands.register("mode.toggle", t("Modo Editor: activar/desactivar"), () => setSpaceUi({ mode: spUi.mode === "editor" ? "normal" : "editor", leftView: "explorer" }));
     commands.register("nav.toggle", t("Barra lateral: mostrar/ocultar espacios"), () => saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } }));
     commands.register("config.openSettings", t("Ajustes: abrir"), openSettings);
     commands.register("config.openSettingsJson", t("Ajustes: abrir settings.json"), () => openConfigJson("settings"));
     commands.register("sidebar.right.toggle", t("Git: mostrar/ocultar cambios"), () => {
-      saveUi({ ...ui, right: { ...ui.right, open: !ui.right.open } });
-      if (!ui.right.open) focusTick++;
+      const nextOpen = !spUi.gitOpen;
+      setSpaceUi({ gitOpen: nextOpen });
+      if (!nextOpen) focusTick++;
       else refreshGit(0);
     });
     commands.register("git.refresh", t("Git: actualizar"), () => refreshGit(0));
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
-    commands.register("git.compare", t("Git: comparar ramas o commits"), () => { gitModel.tab = "compare"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
-    commands.register("git.history", t("Git: historial"), () => { gitModel.tab = "history"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
-    commands.register("git.stash", "Git: stash", () => { gitModel.tab = "stash"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
-    commands.register("git.prs", "Git: pull requests", () => { gitModel.tab = "prs"; saveUi({ ...ui, right: { ...ui.right, open: true } }); });
+    commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; setSpaceUi({ gitOpen: true }); });
+    commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; setSpaceUi({ gitOpen: true }); });
+    commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; setSpaceUi({ gitOpen: true }); });
+    commands.register("git.prs", "Git: pull requests", () => { ensureGitModel(space.id).tab = "prs"; setSpaceUi({ gitOpen: true }); });
     commands.register("agents.open", t("Agentes: mostrar lista"), () => {
       const showing = ui.nav.open && (ui.nav.sections?.agents?.open ?? true);
       const sections = ui.nav.sections ?? {};
@@ -1144,11 +1158,11 @@
       selectAgent(waiting[(i + 1) % waiting.length]);
     });
     commands.register("search.open", t("Buscar en el espacio"), () => {
-      saveUi({ ...ui, left: { ...ui.left, open: true, view: "search" } });
+      setSpaceUi({ filesOpen: true, leftView: "search" });
       setTimeout(() => searchView?.focus(), 0);
     });
     commands.register("note.new", t("Nueva nota"), newNote);
-    commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!ui.left.open) saveUi({ ...ui, left: { ...ui.left, open: true } }); explorer?.newFile(); });
+    commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!spUi.filesOpen) setSpaceUi({ filesOpen: true }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", t("Explorador: colapsar todo"), () => explorer?.collapseAll());
     commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
     commands.register("pets.add", t("Mascotas: agregar…"), pickPet);
@@ -1314,9 +1328,12 @@
     invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [], host: space?.host ?? null });
   });
 
-  const spaceCwd = $derived(space?.cwd ?? null);
+  const spaceGitKey = $derived(space ? `${space.id}\0${space.cwd}\0${space.host ?? ""}` : null);
   $effect(() => {
-    if (spaceCwd) refreshGit(0);
+    if (!spaceGitKey) return;
+    gitSeq++;
+    gitStatuses = [];
+    refreshGit(0);
   });
 
   $effect(() => {
@@ -1508,33 +1525,30 @@
       onRenameDone={() => focusTick++}
       gitCount={totalChangeCount(gitStatuses)}
       gitBranch={gitStatus?.branch ?? null}
-      gitOpen={ui.right.open}
+      gitOpen={spUi.gitOpen}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
       showLogo={!ui.nav.open}
       onShowNav={() => commands.run("nav.toggle")}
-      editorMode={ui.mode === "editor"}
-      onToggleMode={() => commands.run("mode.toggle")}
-      filesOpen={ui.left.open}
+      editorMode={spUi.mode === "editor"}
+      filesOpen={spUi.filesOpen}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
-      onOpenWeb={() => commands.run("web.open")}
-      onOpenInCode={() => commands.run("space.openInVSCode")}
     />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={ui.left.view === "search" ? t("Buscar") : t("Explorador")} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={spUi.leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title={ui.left.view === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={ui.left.view === "search"} onclick={() => (ui.left.view === "search" ? saveUi({ ...ui, left: { ...ui.left, view: "explorer" } }) : commands.run("search.open"))}><Icon name="search" /></button>
-          {#if ui.left.view === "explorer"}
+          <button title={spUi.leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={spUi.leftView === "search"} onclick={() => (spUi.leftView === "search" ? setSpaceUi({ leftView: "explorer" }) : commands.run("search.open"))}><Icon name="search" /></button>
+          {#if spUi.leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
             <button title={t("Colapsar todo")} onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
           {/if}
-          {#if ui.mode !== "editor"}
+          {#if spUi.mode !== "editor"}
             <span class="sep"></span>
-            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => saveUi({ ...ui, left: { ...ui.left, open: false } })}><Icon name="close" /></button>
+            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => setSpaceUi({ filesOpen: false })}><Icon name="close" /></button>
           {/if}
         {/snippet}
-        {#if ui.left.view === "search"}
+        {#if spUi.leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
         {#key space.id}
@@ -1826,11 +1840,12 @@
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>
       {/if}
     </main>
-    {#if ui.right.open}
+    {#if spUi.gitOpen && gitModel}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
         {#snippet actions()}
           <button title={t("Cerrar (Ctrl+Shift+G)")} onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
         {/snippet}
+        {#key space.id}
         <GitPanel
           status={gitStatus}
           statuses={gitStatuses}
@@ -1857,6 +1872,7 @@
           onNotice={(text) => (notice = text)}
           onConfirm={askConfirm}
         />
+        {/key}
       </Sidebar>
     {/if}
     </div>

@@ -85,14 +85,16 @@
   }
 
   function compareCommits(base, head) {
+    model.compare.root = status?.root ?? "";
     model.compare.base = base.hash;
     model.compare.head = head.hash;
     model.compare.threeDot = false;
+    model.compare.pr = null;
     model.tab = "compare";
   }
 
   function comparePr(pr) {
-    Object.assign(model.compare, prCompareModel(pr));
+    Object.assign(model.compare, prCompareModel(pr), { root: status?.root ?? "" });
     model.tab = "compare";
   }
 </script>
