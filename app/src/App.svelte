@@ -1503,6 +1503,7 @@
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
+      onMoveTab={(id, index) => setWs(W.moveTab(latestWs, id, index))}
       onRenameTab={(id, title) => setWs(W.renameTab(latestWs, id, title))}
       onRenameDone={() => focusTick++}
       gitCount={totalChangeCount(gitStatuses)}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, splitFocused, stepSpace, terminalPanel, unsavedPanels,
+  gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, splitFocused, stepSpace, terminalPanel, unsavedPanels,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -51,6 +51,38 @@ describe("tabs", () => {
     expect(activeTab(cycleMru(ws, 1)).id).toBe(b);
     expect(activeTab(gotoTab(ws, 1)).id).toBe(a);
     expect(activeTab(gotoTab(ws, 9)).id).toBe(activeSpace(ws).tabs[2].id);
+  });
+
+  it("reorders tabs without touching the active tab, mru, ids or panel state", () => {
+    let ws = base();
+    const a = activeTab(ws).id;
+    ws = addTab(ws, newTab("/b"));
+    const b = activeTab(ws).id;
+    ws = addTab(ws, newTab("/c"));
+    const c = activeTab(ws).id;
+    ws = selectTab(ws, b);
+    const before = activeSpace(ws);
+
+    const moved = moveTab(ws, a, 2);
+    expect(activeSpace(moved).tabs.map((t) => t.id)).toEqual([b, c, a]);
+    expect(activeSpace(moved).activeTab).toBe(b);
+    expect(activeSpace(moved).mru).toEqual(before.mru);
+    expect(activeSpace(moved).tabs.find((t) => t.id === a).tree).toBe(before.tabs.find((t) => t.id === a).tree);
+    expect(activeSpace(ws).tabs.map((t) => t.id)).toEqual([a, b, c]);
+  });
+
+  it("clamps tab reorder indexes and ignores unknown tabs", () => {
+    let ws = base();
+    const a = activeTab(ws).id;
+    ws = addTab(ws, newTab("/b"));
+    const b = activeTab(ws).id;
+    ws = addTab(ws, newTab("/c"));
+    const c = activeTab(ws).id;
+
+    expect(activeSpace(moveTab(ws, b, 0)).tabs.map((t) => t.id)).toEqual([b, a, c]);
+    expect(activeSpace(moveTab(ws, a, 99)).tabs.map((t) => t.id)).toEqual([b, c, a]);
+    expect(moveTab(ws, a, 0)).toBe(ws);
+    expect(moveTab(ws, "missing", 1)).toBe(ws);
   });
 
   it("renames a tab, sanitizes/caps the title, resets on blank, and preserves it across close/reopen", () => {
