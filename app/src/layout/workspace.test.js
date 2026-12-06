@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
-  activeSpace, activeTab, addSpace, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, deserialize, emptyWorkspace,
-  gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, splitFocused, stepSpace, terminalPanel, unsavedPanels,
+  activeSpace, activeTab, addSpace, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, DEFAULT_SPACE_UI, deserialize, emptyWorkspace,
+  gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -385,5 +385,49 @@ describe("space git repos", () => {
     const fresh = base();
     const capped = addSpaceGitRepos(fresh, fresh.activeSpace, many);
     expect(activeSpace(capped).gitRepos).toHaveLength(MAX_SPACE_GIT_REPOS);
+  });
+});
+
+describe("per-space UI state", () => {
+  it("isolates Files, Editor mode and Git Changes per space and survives serialize/deserialize", () => {
+    let ws = addSpace(base(), "other", "/other");
+    const [first, second] = ws.spaces;
+    expect(spaceUi(first)).toEqual(DEFAULT_SPACE_UI);
+    expect(spaceUi(second)).toEqual(DEFAULT_SPACE_UI);
+
+    ws = updateSpaceUi(ws, first.id, { mode: "editor", filesOpen: false, gitOpen: true, leftView: "search" });
+    expect(spaceUi(ws.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true });
+    expect(spaceUi(ws.spaces[1])).toEqual(DEFAULT_SPACE_UI);
+
+    // No-op update returns the same workspace reference; invalid patch fields are ignored.
+    expect(updateSpaceUi(ws, first.id, { mode: "editor" })).toBe(ws);
+    expect(updateSpaceUi(ws, first.id, { mode: "invalid" })).toBe(ws);
+    expect(spaceUi(updateSpaceUi(ws, first.id, { mode: "invalid", gitOpen: false }).spaces[0])).toEqual({
+      mode: "editor",
+      filesOpen: false,
+      leftView: "search",
+      gitOpen: false,
+    });
+
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(spaceUi(restored.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true });
+    expect(spaceUi(restored.spaces[1])).toEqual(DEFAULT_SPACE_UI);
+  });
+
+  it("falls back to legacy global ui for spaces saved before per-space UI existed and sanitizes invalid values", () => {
+    const raw = JSON.parse(serialize(base()));
+    delete raw.spaces[0].ui;
+    const legacy = deserialize(JSON.stringify(raw), "/home/u");
+    expect(legacy.spaces[0].ui).toBeUndefined();
+    expect(spaceUi(legacy.spaces[0], { mode: "editor", left: { open: false, view: "search" }, right: { open: true } })).toEqual({
+      mode: "editor",
+      filesOpen: false,
+      leftView: "search",
+      gitOpen: true,
+    });
+
+    raw.spaces[0].ui = { mode: "bogus", filesOpen: "yes", leftView: "agents", gitOpen: true };
+    const sanitized = deserialize(JSON.stringify(raw), "/home/u");
+    expect(sanitized.spaces[0].ui).toEqual({ gitOpen: true });
   });
 });

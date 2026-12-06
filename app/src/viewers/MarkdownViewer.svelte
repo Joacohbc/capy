@@ -25,6 +25,7 @@
     applyHighlights,
     clearHighlights,
     extractSelectionQuery,
+    FIND_DEBOUNCE_MS,
     stepMatchIndex,
   } from "@/viewers/markdownFind.js";
   import { highlightCode } from "@/viewers/codeHighlight.js";
@@ -33,7 +34,6 @@
 
   const MAX_IMAGES = 50;
   const GITHUB_DEBOUNCE_MS = 700;
-  const FIND_DEBOUNCE_MS = 120;
   const GH_STYLE_ID = "capy-gh-md-css";
   let mermaidSeq = 0;
 
@@ -511,11 +511,24 @@
 
   function scheduleFind() {
     clearTimeout(findTimer);
-    findSettled = false;
+    findTimer = null;
+    if (!findQuery) {
+      findTotal = 0;
+      findIndex = -1;
+      findTruncated = false;
+      findSettled = false;
+      findGroups = [];
+      clearHighlights(article);
+      return;
+    }
     findTimer = setTimeout(() => runFind(), FIND_DEBOUNCE_MS);
   }
 
   function stepFind(delta) {
+    if (findTimer) {
+      runFind();
+      return;
+    }
     if (!findTotal) return;
     const next = stepMatchIndex(findIndex, findTotal, delta);
     activateMatch(findGroups, findIndex, next);

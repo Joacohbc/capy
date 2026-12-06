@@ -4,6 +4,7 @@
   import testingLogo from "@assets/capy-testing.svg?url";
   import Icon from "@/lib/Icon.svelte";
   import SpaceBadge from "@/layout/SpaceBadge.svelte";
+  import { fitMenu } from "@/lib/menuPosition.js";
   import { t } from "@/lib/i18n.js";
 
   let {
@@ -441,7 +442,7 @@
 {/if}
 
 {#if menu}
-  <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu">
+  <div class="menu" use:fitMenu={menu} role="menu">
     <div class="head">{home(menu.space.cwd)}</div>
     <button role="menuitem" onclick={() => { onChangeFolder(menu.space.id); menu = null; }}><Icon name="folder" size={14} />{t("Cambiar carpeta…")}</button>
     <button role="menuitem" onclick={() => { renaming = { id: menu.space.id, value: menu.space.name }; menu = null; }}><Icon name="pencil" size={14} />{t("Renombrar")}</button>
