@@ -193,9 +193,17 @@ export function fileDecorations(statusOrStatuses) {
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
+/** Sentinel ref for the current working tree (must match `capy_core::git::LOCAL_REF`). */
+export const LOCAL_REF = ":local:";
+
+export function isLocalRef(ref) {
+  return ref === LOCAL_REF;
+}
+
 /** Abbreviates 40-char commit hashes to 7 chars while leaving branch/tag names intact. */
 export function shortRef(ref) {
   if (!ref) return "";
+  if (ref === LOCAL_REF) return t("local");
   return FULL_SHA.test(ref) ? ref.slice(0, 7) : ref;
 }
 
@@ -211,7 +219,8 @@ export function orderCompareCommits(a, b) {
 
 /** Compact label for a comparison pair (`main … feat` for merge-base, `a ↔ b` for direct). */
 export function compareLabel(base, head, threeDot = true) {
-  return `${shortRef(base)} ${threeDot ? "…" : "↔"} ${shortRef(head)}`;
+  const mergeBase = threeDot && !isLocalRef(base);
+  return `${shortRef(base)} ${mergeBase ? "…" : "↔"} ${shortRef(head)}`;
 }
 
 /** Sums additions and deletions across a `CompareFile[]` list. */
