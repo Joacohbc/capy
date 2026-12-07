@@ -379,6 +379,9 @@ fn diff_patch(root: &Path, path: &str, staged: bool) -> Result<Patch, String> {
 pub const MAX_COMPARE_FILES: usize = 2000;
 pub const MAX_COMPARE_LOG: u32 = 100;
 pub const MAX_DIFF_BATCH: usize = 20;
+/// Sentinel ref representing the current working tree (uncommitted + untracked changes).
+/// Uses colons so it can never collide with a valid Git branch or tag name.
+pub const LOCAL_REF: &str = ":local:";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DiffTarget {
@@ -888,19 +891,102 @@ fn rev_parse_commit(root: &Path, rev: &str) -> Result<String, String> {
     Ok(text(out).trim().to_string())
 }
 
+fn merge_base(root: &Path, a: &str, b: &str) -> Result<String, String> {
+    let mb = run({
+        let mut c = git(root);
+        c.args(["merge-base", a, b]);
+        c
+    })
+    .map_err(|_| "las referencias no comparten historial común; cambia a comparación directa (..)".to_string())?;
+    Ok(text(mb).trim().to_string())
+}
+
 fn resolve_compare_pair(root: &Path, base: &str, head: &str, three_dot: bool) -> Result<(String, String), String> {
+    if base == LOCAL_REF && head == LOCAL_REF {
+        return Ok((LOCAL_REF.to_string(), LOCAL_REF.to_string()));
+    }
+    if head == LOCAL_REF {
+        let base_sha = rev_parse_commit(root, base)?;
+        if !three_dot {
+            return Ok((base_sha, LOCAL_REF.to_string()));
+        }
+        let head_sha = rev_parse_commit(root, "HEAD")
+            .map_err(|_| "no hay commits en HEAD para calcular el ancestro común; cambia a comparación directa (..)".to_string())?;
+        return Ok((merge_base(root, &base_sha, &head_sha)?, LOCAL_REF.to_string()));
+    }
+    if base == LOCAL_REF {
+        let head_sha = rev_parse_commit(root, head)?;
+        return Ok((LOCAL_REF.to_string(), head_sha));
+    }
     let base_sha = rev_parse_commit(root, base)?;
     let head_sha = rev_parse_commit(root, head)?;
     if !three_dot {
         return Ok((base_sha, head_sha));
     }
-    let mb = run({
+    Ok((merge_base(root, &base_sha, &head_sha)?, head_sha))
+}
+
+fn safe_worktree_path(root: &Path, rel: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let p = Path::new(rel);
+    if p.as_os_str().is_empty()
+        || p.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        return None;
+    }
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let canon_full = std::fs::canonicalize(root.join(p)).ok()?;
+    if !canon_full.starts_with(&canon_root) {
+        return None;
+    }
+    let meta = std::fs::metadata(&canon_full).ok()?;
+    if !meta.is_file() || meta.len() > MAX_SHOW_BYTES as u64 {
+        return None;
+    }
+    Some(canon_full)
+}
+
+fn read_worktree_bytes(root: &Path, rel: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let full = safe_worktree_path(root, rel)?;
+    let file = std::fs::File::open(full).ok()?;
+    let mut buf = Vec::new();
+    file.take((MAX_SHOW_BYTES + 1) as u64).read_to_end(&mut buf).ok()?;
+    (buf.len() <= MAX_SHOW_BYTES).then_some(buf)
+}
+
+fn read_worktree_text(root: &Path, rel: &str) -> Option<String> {
+    read_worktree_bytes(root, rel).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+fn count_byte_lines(bytes: &[u8]) -> u32 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+    let count = newlines + usize::from(!bytes.ends_with(b"\n"));
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+fn worktree_line_stat(root: &Path, rel: &str) -> Option<u32> {
+    let bytes = read_worktree_bytes(root, rel)?;
+    (!bytes.contains(&0)).then(|| count_byte_lines(&bytes))
+}
+
+fn untracked_files(root: &Path) -> Vec<String> {
+    run({
         let mut c = git(root);
-        c.args(["merge-base", &base_sha, &head_sha]);
+        c.args(["ls-files", "--others", "--exclude-standard", "-z"]);
         c
     })
-    .map_err(|_| "las referencias no comparten historial común; cambia a comparación directa (..)".to_string())?;
-    Ok((text(mb).trim().to_string(), head_sha))
+    .map(|o| {
+        text(o)
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 fn parse_name_status_z(raw: &str, limit: usize) -> (Vec<CompareFile>, bool) {
@@ -955,18 +1041,51 @@ fn parse_numstat_z(raw: &str) -> std::collections::HashMap<String, (Option<u32>,
 }
 
 /// Files changed between `base` and `head` (`base...head` merge-base when `three_dot`, direct `base..head` otherwise).
+/// Either side may be [`LOCAL_REF`] to compare against the current working tree (including untracked files).
 pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Result<CompareSummary, String> {
     let (resolved_base, resolved_head) = resolve_compare_pair(root, base, head, three_dot)?;
+    if resolved_base == LOCAL_REF && resolved_head == LOCAL_REF {
+        return Ok(CompareSummary {
+            base: base.to_string(),
+            head: head.to_string(),
+            resolved_base,
+            resolved_head,
+            three_dot,
+            files: Vec::new(),
+            truncated: false,
+            commits: 0,
+            log: Vec::new(),
+        });
+    }
+
+    let local_base = resolved_base == LOCAL_REF;
+    let local_head = resolved_head == LOCAL_REF;
+    let involves_local = local_base || local_head;
+
     let ns_out = run({
         let mut c = git(root);
-        c.args(["diff", "-M", "--name-status", "-z", &resolved_base, &resolved_head, "--"]);
+        c.args(["diff", "-M", "--name-status", "-z"]);
+        if local_base {
+            c.args(["-R", &resolved_head, "--"]);
+        } else if local_head {
+            c.args([&resolved_base, "--"]);
+        } else {
+            c.args([&resolved_base, &resolved_head, "--"]);
+        }
         c
     })?;
-    let (mut files, truncated) = parse_name_status_z(&text(ns_out), MAX_COMPARE_FILES);
+    let (mut files, mut truncated) = parse_name_status_z(&text(ns_out), MAX_COMPARE_FILES);
     if !files.is_empty() {
         if let Ok(num_out) = run({
             let mut c = git(root);
-            c.args(["diff", "-M", "--numstat", "-z", &resolved_base, &resolved_head, "--"]);
+            c.args(["diff", "-M", "--numstat", "-z"]);
+            if local_base {
+                c.args(["-R", &resolved_head, "--"]);
+            } else if local_head {
+                c.args([&resolved_base, "--"]);
+            } else {
+                c.args([&resolved_base, &resolved_head, "--"]);
+            }
             c
         }) {
             let stats = parse_numstat_z(&text(num_out));
@@ -978,9 +1097,37 @@ pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Re
             }
         }
     }
+
+    if involves_local && !truncated {
+        let seen: std::collections::HashSet<String> = files.iter().map(|f| f.path.clone()).collect();
+        for path in untracked_files(root) {
+            if seen.contains(&path) {
+                continue;
+            }
+            if files.len() >= MAX_COMPARE_FILES {
+                truncated = true;
+                break;
+            }
+            let lines = worktree_line_stat(root, &path);
+            let (status, additions, deletions) = if local_base {
+                ('D', lines.map(|_| 0), lines)
+            } else {
+                ('A', lines, lines.map(|_| 0))
+            };
+            files.push(CompareFile { status, path, orig: None, additions, deletions });
+        }
+    }
+
+    let range = if local_base {
+        format!("HEAD..{resolved_head}")
+    } else if local_head {
+        format!("{resolved_base}..HEAD")
+    } else {
+        format!("{resolved_base}..{resolved_head}")
+    };
     let commits = run({
         let mut c = git(root);
-        c.args(["rev-list", "--count", &format!("{resolved_base}..{resolved_head}")]);
+        c.args(["rev-list", "--count", &range]);
         c
     })
     .ok()
@@ -990,7 +1137,7 @@ pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Re
         let mut c = git(root);
         c.args(["log", "--format=%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ct%x1f%D%x1f%s"]);
         c.arg(format!("--max-count={MAX_COMPARE_LOG}"));
-        c.arg(format!("{resolved_base}..{resolved_head}")).arg("--");
+        c.arg(&range).arg("--");
         c
     })
     .map(|o| parse_log(&text(o)))
@@ -1001,7 +1148,7 @@ pub fn compare_files(root: &Path, base: &str, head: &str, three_dot: bool) -> Re
         head: head.to_string(),
         resolved_base,
         resolved_head,
-        three_dot,
+        three_dot: three_dot && !local_base,
         files,
         truncated,
         commits,
@@ -1024,20 +1171,63 @@ pub fn compare_diff(
 
 fn compare_diff_resolved(root: &Path, resolved_base: &str, resolved_head: &str, path: &str, orig: Option<&str>) -> Diff {
     let base_path = orig.unwrap_or(path);
-    let original = show(root, &format!("{resolved_base}:{base_path}")).unwrap_or_default();
-    let modified = show(root, &format!("{resolved_head}:{path}")).unwrap_or_default();
+    let local_base = resolved_base == LOCAL_REF;
+    let local_head = resolved_head == LOCAL_REF;
+
+    if local_base && local_head {
+        let content = read_worktree_text(root, path).unwrap_or_default();
+        let binary = content.contains('\0');
+        return Diff { original: content.clone(), modified: content, hunks: Vec::new(), binary };
+    }
+
+    let original = if local_base {
+        read_worktree_text(root, base_path).unwrap_or_default()
+    } else {
+        show(root, &format!("{resolved_base}:{base_path}")).unwrap_or_default()
+    };
+    let modified = if local_head {
+        read_worktree_text(root, path).unwrap_or_default()
+    } else {
+        show(root, &format!("{resolved_head}:{path}")).unwrap_or_default()
+    };
     let binary = original.contains('\0') || modified.contains('\0');
     let hunks = if binary {
         Vec::new()
+    } else if local_head && orig.is_none() && original.is_empty() && !modified.is_empty() {
+        let lines = count_byte_lines(modified.as_bytes());
+        if lines > 0 {
+            vec![Hunk { old_start: 0, old_lines: 0, new_start: 1, new_lines: lines }]
+        } else {
+            Vec::new()
+        }
+    } else if local_base && orig.is_none() && modified.is_empty() && !original.is_empty() {
+        let lines = count_byte_lines(original.as_bytes());
+        if lines > 0 {
+            vec![Hunk { old_start: 1, old_lines: lines, new_start: 0, new_lines: 0 }]
+        } else {
+            Vec::new()
+        }
     } else {
         let mut c = git(root);
         c.args(["diff", "-U0", "--no-color", "--no-ext-diff"]);
-        match orig {
-            // A renamed or copied file: diff the two blobs directly. Diffing both paths with
-            // `--no-renames` would yield a whole-file deletion plus a whole-file addition.
-            Some(o) => c.args([format!("{resolved_base}:{o}"), format!("{resolved_head}:{path}")]),
-            None => c.args(["--no-renames", resolved_base, resolved_head, "--", path]),
-        };
+        if local_head {
+            match orig {
+                Some(o) => c.args(["-M", resolved_base, "--", o, path]),
+                None => c.args(["--no-renames", resolved_base, "--", path]),
+            };
+        } else if local_base {
+            match orig {
+                Some(o) => c.args(["-R", "-M", resolved_head, "--", o, path]),
+                None => c.args(["-R", "--no-renames", resolved_head, "--", path]),
+            };
+        } else {
+            match orig {
+                // A renamed or copied file: diff the two blobs directly. Diffing both paths with
+                // `--no-renames` would yield a whole-file deletion plus a whole-file addition.
+                Some(o) => c.args([format!("{resolved_base}:{o}"), format!("{resolved_head}:{path}")]),
+                None => c.args(["--no-renames", resolved_base, resolved_head, "--", path]),
+            };
+        }
         run(c)
             .ok()
             .map(|out| parse_patch(&text(out)).hunks.into_iter().map(|(h, _)| h).collect())
@@ -1488,5 +1678,122 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 c.rs\0? n.txt\0";
         let (files, truncated) = parse_name_status_z(raw, 2);
         assert_eq!(files.len(), 2);
         assert!(truncated);
+    }
+
+    #[test]
+    fn compare_against_local_working_tree_both_directions_and_untracked() {
+        let repo = Repo::new("compare_local");
+        repo.write("shared.txt", "line1\nline2\n");
+        repo.write("remove.txt", "gone\n");
+        repo.write("move.txt", "a\nb\nc\nd\ne\nf\n");
+        commit(&repo.0, "base", CommitMode::Smart).unwrap();
+        let base_sha = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+
+        repo.git(&["checkout", "-q", "-b", "feat"]);
+        repo.write("committed.txt", "on feat\n");
+        commit(&repo.0, "feat commit", CommitMode::Smart).unwrap();
+
+        // Advance main so 3-dot and 2-dot diverge.
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("main_only.txt", "only on main\n");
+        commit(&repo.0, "main advance", CommitMode::Smart).unwrap();
+
+        // Return to feat and make uncommitted + untracked changes.
+        repo.git(&["checkout", "-q", "feat"]);
+        repo.write("shared.txt", "line1\nline2-local\nline3\n");
+        let _ = std::fs::remove_file(repo.0.join("remove.txt"));
+        repo.git(&["mv", "move.txt", "moved.txt"]);
+        repo.write("moved.txt", "a\nb\nC\nd\ne\nf\n");
+        repo.write("untracked.txt", "hello\nworld\n");
+        std::fs::write(repo.0.join("bin.dat"), b"\x00\x01\x02").unwrap();
+
+        // 3-dot: merge-base(main, HEAD) vs :local:
+        let three = compare_files(&repo.0, "main", LOCAL_REF, true).unwrap();
+        assert_eq!(three.resolved_base, base_sha);
+        assert_eq!(three.resolved_head, LOCAL_REF);
+        assert_eq!(three.commits, 1);
+        assert_eq!(three.log.len(), 1);
+        assert!(three.files.iter().all(|f| f.path != "main_only.txt"));
+        let shared = three.files.iter().find(|f| f.path == "shared.txt").unwrap();
+        assert_eq!((shared.status, shared.additions, shared.deletions), ('M', Some(2), Some(1)));
+        let removed = three.files.iter().find(|f| f.path == "remove.txt").unwrap();
+        assert_eq!(removed.status, 'D');
+        let untracked = three.files.iter().find(|f| f.path == "untracked.txt").unwrap();
+        assert_eq!((untracked.status, untracked.additions, untracked.deletions), ('A', Some(2), Some(0)));
+        let bin = three.files.iter().find(|f| f.path == "bin.dat").unwrap();
+        assert_eq!((bin.status, bin.additions, bin.deletions), ('A', None, None));
+
+        // 2-dot: main vs :local: includes main_only.txt as deleted
+        let two = compare_files(&repo.0, "main", LOCAL_REF, false).unwrap();
+        assert!(two.files.iter().any(|f| f.path == "main_only.txt" && f.status == 'D'));
+
+        // Diffs against :local:
+        let d_shared = compare_diff(&repo.0, "main", LOCAL_REF, "shared.txt", None, true).unwrap();
+        assert_eq!(d_shared.original, "line1\nline2\n");
+        assert_eq!(d_shared.modified, "line1\nline2-local\nline3\n");
+        assert!(!d_shared.hunks.is_empty());
+        assert!(!d_shared.binary);
+
+        let d_untracked = compare_diff(&repo.0, "main", LOCAL_REF, "untracked.txt", None, true).unwrap();
+        assert_eq!(d_untracked.original, "");
+        assert_eq!(d_untracked.modified, "hello\nworld\n");
+        assert_eq!(d_untracked.hunks.len(), 1);
+        assert_eq!((d_untracked.hunks[0].new_start, d_untracked.hunks[0].new_lines), (1, 2));
+
+        let d_bin = compare_diff(&repo.0, "main", LOCAL_REF, "bin.dat", None, true).unwrap();
+        assert!(d_bin.binary);
+        assert!(d_bin.hunks.is_empty());
+
+        let d_mv = compare_diff(&repo.0, "main", LOCAL_REF, "moved.txt", Some("move.txt"), true).unwrap();
+        assert_eq!(d_mv.hunks.len(), 1, "{:?}", d_mv.hunks);
+
+        // Batch against :local:
+        let batch = compare_diff_batch(
+            &repo.0,
+            "main",
+            LOCAL_REF,
+            &[
+                DiffTarget { path: "shared.txt".into(), orig: None },
+                DiffTarget { path: "untracked.txt".into(), orig: None },
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[1].modified, "hello\nworld\n");
+
+        // Reversed: :local: as base, main as head (three_dot normalizes to false)
+        let rev = compare_files(&repo.0, LOCAL_REF, "main", true).unwrap();
+        assert_eq!(rev.resolved_base, LOCAL_REF);
+        assert!(!rev.three_dot);
+        let rev_untracked = rev.files.iter().find(|f| f.path == "untracked.txt").unwrap();
+        assert_eq!((rev_untracked.status, rev_untracked.additions, rev_untracked.deletions), ('D', Some(0), Some(2)));
+        assert!(rev.files.iter().any(|f| f.path == "main_only.txt" && f.status == 'A'));
+        let d_rev = compare_diff(&repo.0, LOCAL_REF, "main", "shared.txt", None, false).unwrap();
+        assert_eq!(d_rev.original, "line1\nline2-local\nline3\n");
+        assert_eq!(d_rev.modified, "line1\nline2\n");
+        assert!(!d_rev.hunks.is_empty());
+
+        // Same side: :local: vs :local:
+        let same = compare_files(&repo.0, LOCAL_REF, LOCAL_REF, true).unwrap();
+        assert!(same.files.is_empty());
+        assert_eq!(same.commits, 0);
+
+        // Path traversal and intermediate symlink directory escape rejected
+        assert!(read_worktree_text(&repo.0, "../escape.txt").is_none());
+        let outside = Repo::new("compare_local_outside");
+        outside.write("secret.txt", "top secret\n");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside.0, repo.0.join("ext_link")).unwrap();
+            assert!(read_worktree_text(&repo.0, "ext_link/secret.txt").is_none());
+        }
+
+        // Unborn HEAD (orphan branch): 3-dot returns clear guidance, 2-dot works
+        repo.git(&["checkout", "--orphan", "orphan"]);
+        let err = compare_files(&repo.0, "main", LOCAL_REF, true).unwrap_err();
+        assert!(err.contains("comparación directa"), "{err}");
+        let direct = compare_files(&repo.0, "main", LOCAL_REF, false).unwrap();
+        assert!(!direct.files.is_empty());
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, checkSummary, createGitModel, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, syncCompareRoot, treeWidth, isPinnedCompare, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, createGitModel, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, syncCompareRoot, treeWidth, isLocalRef, isPinnedCompare, LOCAL_REF, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -115,7 +115,12 @@ describe("history helpers", () => {
     const sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
     expect(shortRef(sha)).toBe("a1b2c3d");
     expect(shortRef("main")).toBe("main");
+    expect(shortRef(LOCAL_REF)).toBe("local");
+    expect(isLocalRef(LOCAL_REF)).toBe(true);
+    expect(isLocalRef("local")).toBe(false);
     expect(compareLabel("main", "feat/ui", true)).toBe("main … feat/ui");
+    expect(compareLabel("main", LOCAL_REF, true)).toBe("main … local");
+    expect(compareLabel(LOCAL_REF, "main", true)).toBe("local ↔ main");
     expect(compareLabel(sha, "HEAD", false)).toBe("a1b2c3d ↔ HEAD");
 
     expect(compareTotals([{ additions: 3, deletions: 1 }, { additions: null, deletions: null }, { additions: 2, deletions: 4 }]))
@@ -127,6 +132,7 @@ describe("history helpers", () => {
 
     expect(isPinnedCompare(sha, sha.replace("a", "b"))).toBe(true);
     expect(isPinnedCompare(sha, "main")).toBe(false);
+    expect(isPinnedCompare(sha, LOCAL_REF)).toBe(false);
     expect(isPinnedCompare("a1b2c3d", sha)).toBe(false);
 
     const older = { hash: "o", time: 100 };

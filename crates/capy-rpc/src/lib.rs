@@ -28,7 +28,8 @@ use serde::{Deserialize, Serialize};
 /// v5: `GitDiscover`, `GitWorktrees` and multi-root `GitWatch`.
 /// v6: `GitRefs`, `GitCompareFiles`, `GitCompareDiff`, `GitCompareDiffBatch`,
 ///     `GhPrFetch` (PR commits fetched with git), `GhPrInfo`, `CompareSummary.log` and extended `PullRequest` metadata.
-pub const WORKSPACE_RPC_VERSION: u32 = 6;
+/// v7: `LOCAL_REF` (`:local:`) support in `GitCompareFiles`, `GitCompareDiff` and `GitCompareDiffBatch`.
+pub const WORKSPACE_RPC_VERSION: u32 = 7;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;

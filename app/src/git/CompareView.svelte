@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, dateTimeAgo, isPinnedCompare, shortRef, syncCompareRoot } from "@/git/model.js";
+  import { checkSummary, compareOverview, compareTotals, defaultCompareBase, dateTimeAgo, isLocalRef, isPinnedCompare, LOCAL_REF, shortRef, syncCompareRoot } from "@/git/model.js";
   import { t, tn } from "@/lib/i18n.js";
 
   let {
@@ -70,7 +70,12 @@
     ["D", () => t("eliminados")],
     ["R", () => t("renombrados")],
   ];
-  const refOptions = $derived(refs.map((r) => ({ value: r, label: r })));
+  const refOptions = $derived([
+    { value: LOCAL_REF, label: t("local (estado actual)") },
+    ...refs.map((r) => ({ value: r, label: r })),
+  ]);
+  const localBase = $derived(isLocalRef(model.base));
+  const effectiveThreeDot = $derived(model.threeDot && !localBase);
 
   async function loadRefs() {
     const gen = ++refsGen;
@@ -100,7 +105,7 @@
         root,
         base,
         head,
-        threeDot: model.threeDot,
+        threeDot: effectiveThreeDot,
         host: remoteHost,
       });
       if (gen !== generation) return;
@@ -283,14 +288,15 @@
       <button
         type="button"
         class="mode"
-        class:on={model.threeDot}
-        title={t("Cambios desde el ancestro común (como un PR)")}
+        class:on={effectiveThreeDot}
+        disabled={localBase}
+        title={localBase ? t("No aplica cuando la base es local; usa comparación directa") : t("Cambios desde el ancestro común (como un PR)")}
         onclick={() => (model.threeDot = true)}
       >base…head</button>
       <button
         type="button"
         class="mode"
-        class:on={!model.threeDot}
+        class:on={!effectiveThreeDot}
         title={t("Diferencia directa entre ambos árboles")}
         onclick={() => { model.threeDot = false; model.pr = null; }}
       >base..head</button>
@@ -307,7 +313,7 @@
           type="button"
           class="view-all primary"
           title={t("Ver todos los cambios")}
-          onclick={() => (model.pr && onOpenPrMultiDiff ? onOpenPrMultiDiff(model.pr) : onOpenCompareMultiDiff({ base: model.base, head: model.head, threeDot: model.threeDot }))}
+          onclick={() => (model.pr && onOpenPrMultiDiff ? onOpenPrMultiDiff(model.pr) : onOpenCompareMultiDiff({ base: model.base, head: model.head, threeDot: effectiveThreeDot }))}
         ><Icon name="split" size={13} /> {t("Ver todos los cambios")}</button>
       </div>
     {/if}
