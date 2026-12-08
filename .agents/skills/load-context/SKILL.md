@@ -22,7 +22,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Palette and shortcuts (`app/src/palette/`, `app/src/keymap/`, `app/src/commands/`) | `.docs/manual.md` (atajos), `.docs/architecture.md` D8, D12 | D8, D12 | `add-command` |
 | Settings and config files (`app/src/lib/settings.js`, `app/src/settings/`, `crates/capy-core/src/config.rs`) | `.docs/architecture.md` §3 | D16 | `add-setting` |
 | Notes (`app/src/notes/`, `crates/capy-note`, `app/src-tauri/src/notes.rs`) | `.docs/notes.md`, `.docs/third-party.md` §3 | D21–D24 | `change-note-format` |
-| Plugins (`plugins/`, `app/src/plugins/`, `app/src-tauri/src/plugins.rs`, `crates/capy-core/src/sysinfo.rs`) | `.docs/plugins.md`, `.docs/security.md` §2 | D5 | `add-builtin-plugin` |
+| Plugins (`plugins/`, `app/src/plugins/`, `crates/capy-host/src/plugins.rs`, `crates/capy-core/src/sysinfo.rs`) | `.docs/plugins.md`, `.docs/security.md` §2 | D5 | `add-builtin-plugin` |
 | Visual style, tokens, fonts, icons (`app/src/theme.css`, `app/src/lib/Icon.svelte`, `app/scripts/icons.mjs`, `assets/`) | `.docs/design.md`, `.docs/third-party.md` §1–§2 | D14, D15, D26 | — |
 | UI text and languages (`app/src/lib/i18n.js`, `locales/en.js`) | `.docs/i18n.md` | D25 | — |
 | Themes (`crates/capy-core/src/theme.rs`, `app/src/lib/vscode-theme.js`, `app/src/editor/highlight.js`) | `.docs/design.md` §1, `.docs/third-party.md` §4 | D15, D26 | — |

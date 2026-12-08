@@ -1,6 +1,9 @@
+
 // Pet kinds contributed by plugins (`contributes.pets` in plugin.json, .docs/plugins.md §2).
 // Validated here because the manifest is user-editable; Rust only passes the entries through.
 // skills/pet-creator/scripts/validate.mjs mirrors these rules (pets.test.js keeps them in sync).
+
+import { pluginUrl } from "@/plugins/url.js";
 
 export const PET_LIMITS = {
   minFrame: 8, maxFrame: 128, maxFrames: 16, minFps: 1, maxFps: 24, maxVariants: 8,
@@ -50,7 +53,7 @@ function parseVariant(raw, pluginId) {
     if (!pluginId || !validSprite(raw.svg) || !LIVE_EXT.test(raw.svg)) return null;
     const duration = clamp(raw.duration, PET_LIMITS.minDuration, PET_LIMITS.maxDuration, 1);
     return {
-      svg: `capy-plugin://${pluginId}/${raw.svg}`,
+      svg: pluginUrl(pluginId, raw.svg),
       row: 0,
       frames: 1,
       fps: 1 / duration,
@@ -97,7 +100,7 @@ export function parsePetSpec(raw, pluginId, lang = "es") {
   return {
     kind: `${pluginId}/${raw.id}`,
     name: localName(raw.name, lang, raw.id),
-    url: sheet ? `capy-plugin://${pluginId}/${sheet}` : null,
+    url: sheet ? pluginUrl(pluginId, sheet) : null,
     w,
     h,
     scale: clamp(raw.scale, PET_LIMITS.minScale, PET_LIMITS.maxScale, 2),
@@ -132,7 +135,7 @@ export function nextRun(prev, pet) {
 
 /**
  * The URL that plays a live SVG from its start: each run gets its own, so the image reloads and its
- * CSS animation restarts even when the same file plays again. capy-plugin:// ignores the query.
+ * CSS animation restarts even when the same file plays again. Plugin routes ignore the query.
  */
 export const liveUrl = (svg, run) => `${svg}?run=${run}`;
 
@@ -180,7 +183,7 @@ export function parseTileset(raw, pluginId, lang = "es") {
   return {
     id: raw.id,
     name: localName(raw.name, lang, raw.id),
-    url: `capy-plugin://${pluginId}/${raw.sprite}`,
+    url: pluginUrl(pluginId, raw.sprite),
     size: raw.size,
     tiles,
   };

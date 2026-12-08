@@ -1,12 +1,12 @@
 //! Every `invoke("…")` in the UI must name a command some transport serves: a shared one
-//! (`REGISTRY`), a desktop-only one, or one still waiting to move (`PENDING`). A new command
+//! (`REGISTRY`) or a desktop-only one (`DESKTOP_ONLY`). A new command
 //! that is not declared fails here instead of failing at runtime in one of the transports.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use capy_host::registry::{DESKTOP_ONLY, PENDING, REGISTRY};
+use capy_host::registry::{DESKTOP_ONLY, REGISTRY};
 
 fn ui_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap().flatten() {
@@ -44,15 +44,15 @@ fn ui_commands() -> BTreeSet<String> {
 
 #[test]
 fn every_ui_command_is_declared() {
-    let declared: BTreeSet<&str> = REGISTRY.iter().map(|c| c.name).chain(DESKTOP_ONLY.iter().copied()).chain(PENDING.iter().copied()).collect();
+    let declared: BTreeSet<&str> = REGISTRY.iter().map(|c| c.name).chain(DESKTOP_ONLY.iter().copied()).collect();
     let missing: Vec<_> = ui_commands().into_iter().filter(|n| !declared.contains(n.as_str())).collect();
-    assert!(missing.is_empty(), "invoked by the UI but declared nowhere (add to host_commands!, DESKTOP_ONLY or PENDING): {missing:?}");
+    assert!(missing.is_empty(), "invoked by the UI but declared nowhere (add to host_commands! or DESKTOP_ONLY): {missing:?}");
 }
 
 #[test]
 fn each_command_is_declared_once() {
     let mut seen = BTreeSet::new();
-    let dupes: Vec<_> = REGISTRY.iter().map(|c| c.name).chain(DESKTOP_ONLY.iter().copied()).chain(PENDING.iter().copied()).filter(|n| !seen.insert(*n)).collect();
+    let dupes: Vec<_> = REGISTRY.iter().map(|c| c.name).chain(DESKTOP_ONLY.iter().copied()).filter(|n| !seen.insert(*n)).collect();
     assert!(dupes.is_empty(), "declared in more than one list: {dupes:?}");
 }
 
@@ -69,13 +69,13 @@ fn the_desktop_serves_exactly_the_commands_not_shared() {
     let desktop = desktop_handlers();
     let shadowed: Vec<_> = REGISTRY.iter().map(|c| c.name).filter(|n| desktop.contains(*n)).collect();
     assert!(shadowed.is_empty(), "shared commands still registered in main.rs (never reached): {shadowed:?}");
-    let unserved: Vec<_> = DESKTOP_ONLY.iter().chain(PENDING).filter(|n| !desktop.contains(**n)).collect();
-    assert!(unserved.is_empty(), "declared desktop-only or pending but not registered in main.rs: {unserved:?}");
+    let unserved: Vec<_> = DESKTOP_ONLY.iter().filter(|n| !desktop.contains(**n)).collect();
+    assert!(unserved.is_empty(), "declared desktop-only but not registered in main.rs: {unserved:?}");
 }
 
 #[test]
 fn commands_whose_calls_must_not_overtake_each_other_are_ordered() {
-    for name in ["fs_watch", "file_watch", "backup_write", "backup_delete", "config_set_key", "state_load", "state_save", "term_input", "term_resize", "term_scroll", "term_select", "term_detach", "term_kill", "search_start", "search_cancel", "git_watch", "agents_listen", "agents_set"] {
+    for name in ["fs_watch", "file_watch", "backup_write", "backup_delete", "config_set_key", "state_load", "state_save", "term_input", "term_resize", "term_scroll", "term_select", "term_detach", "term_kill", "search_start", "search_cancel", "git_watch", "agents_listen", "agents_set", "plugin_watch", "plugin_unwatch"] {
         assert!(REGISTRY.iter().any(|c| c.name == name && c.ordered), "{name} must be `ordered`");
     }
 }

@@ -42,7 +42,7 @@ flowchart LR
 | `window` | no | Controles y bordes de ventana, ícono de la app |
 | `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, lanzador web, fuentes del sistema |
 | `desktopNotifications` | no | Notificaciones de agentes |
-| `plugins` | no (S4) | Módulos laterales y mascotas |
+| `plugins` | sí | Módulos laterales y mascotas. Los muestreos (`capy.watch`) son por pestaña: cada una recibe su `plugin-poll` y al cerrarse se cancelan los suyos |
 
 Los enlaces externos se abren en una pestaña nueva (`app/src/lib/links.js`), con la misma regla que el escritorio: solo `https` o `http` locales.
 

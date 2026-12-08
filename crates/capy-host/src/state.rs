@@ -165,6 +165,9 @@ pub struct HostState {
     /// Who is calling: subscriptions shared between clients (watches, plugin polls) are kept per
     /// client. The desktop's only window is `main`; `capy-web` numbers its browsers.
     pub client: Arc<str>,
+    pub plugins: Arc<crate::plugins::Plugins>,
+    /// Plugin samplers of every client, keyed `<client>|<plugin>/<key>`.
+    pub polls: Arc<crate::plugins::Polls>,
     pub backups: Arc<Backups>,
     pub config: Arc<ConfigStore>,
     pub home: PathBuf,

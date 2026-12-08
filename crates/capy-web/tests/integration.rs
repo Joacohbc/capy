@@ -47,11 +47,11 @@ impl TestDaemon {
     fn start(dir: &Path) -> Self {
         let socket = dir.join("capyd.sock");
         let state_dir = dir.join("terminals");
-        // In the profile folder this test was built in (the nearest ancestor holding `deps/` and
-        // `build/`, wherever cargo put the test under it), never a stale one further up.
+        // In the profile folder this test was built in (the nearest ancestor holding `build/`,
+        // wherever cargo put the test under it), never a stale one further up.
         // Prerequisite: `cargo build -p capyd` (see .docs/testing.md).
         let exe = std::env::current_exe().unwrap();
-        let profile = exe.ancestors().find(|d| d.join("deps").is_dir() && d.join("build").is_dir()).expect("profile folder");
+        let profile = exe.ancestors().find(|d| d.join("build").is_dir()).expect("profile folder");
         let bin = profile.join("capyd");
         assert!(bin.is_file(), "capyd not built: run cargo build -p capyd");
         let child = Command::new(&bin)
@@ -164,9 +164,19 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     let mut ws = connect_ws(srv.addr, "wrong-token-wrong-token");
     assert_eq!(next_json(&mut ws)["type"], "denied");
 
-    // The right one gets the hello first.
+    // The right one gets the hello first, with where plugin files are served.
     let mut ws = connect_ws(srv.addr, token);
-    assert_eq!(next_json(&mut ws)["type"], "hello");
+    let hello = next_json(&mut ws);
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(hello["features"]["plugins"], true);
+    let base = hello["pluginBase"].as_str().unwrap().to_owned();
+
+    // Plugin files only under this run's key, and never outside the plugin's folder.
+    let get = |path: &str| http_raw(srv.addr, &format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    let r = get(&format!("{base}/system-monitor/plugin.json"));
+    assert!(r.starts_with("HTTP/1.1 200") && r.contains("\"id\""), "{r}");
+    assert!(get("/capy-plugin/wrong-key/system-monitor/plugin.json").starts_with("HTTP/1.1 404"));
+    assert!(get(&format!("{base}/system-monitor/..%2F..%2Fplugins.json")).starts_with("HTTP/1.1 403"));
     srv.stop();
 }
 

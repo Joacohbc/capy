@@ -299,6 +299,21 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         return handle_websocket(stream, req.raw, cfg, pool, client_id);
     }
 
+    if let Some(rest) = path_only.strip_prefix("/capy-plugin/") {
+        let mut parts = rest.splitn(3, '/');
+        let (key, id, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let query = req.target.split_once('?').map(|(_, q)| q);
+        let Some(asset) = cfg.state.plugin_asset(key, id, path, query) else {
+            return write_http_response(&mut stream, "404 Not Found", &[("Content-Type", "text/plain")], b"not found");
+        };
+        let status = match asset.status {
+            200 => "200 OK",
+            403 => "403 Forbidden",
+            _ => "404 Not Found",
+        };
+        return write_http_response(&mut stream, status, &[("Content-Type", asset.mime), ("Cache-Control", asset.cache)], &asset.body);
+    }
+
     let Some(file_path) = resolve_static_path(&cfg.dist_dir, &req.target) else {
         return write_http_response(&mut stream, "404 Not Found", &[("Content-Type", "text/plain")], b"not found");
     };

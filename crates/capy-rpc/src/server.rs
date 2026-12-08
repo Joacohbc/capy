@@ -248,17 +248,20 @@ mod tests {
     #[test]
     fn typed_calls_cover_fs_versioned_writes_and_raw_bytes() {
         let dir = tmp("fs");
-        let file = dir.join("hello.txt");
-        let bin = dir.join("pic.bin");
+        // Calls run concurrently: the write below creates `out/` next to the listed folder, never
+        // inside it, or the listing could see three entries.
+        let listed = dir.join("listed");
+        std::fs::create_dir_all(&listed).unwrap();
+        let file = listed.join("hello.txt");
+        let bin = listed.join("pic.bin");
         std::fs::write(&file, "v1").unwrap();
         std::fs::write(&bin, [0u8, 1, 2, 255]).unwrap();
 
         let res = run_session(&[
             RpcRequest::Hello { version: WORKSPACE_RPC_VERSION },
-            call(1, Call::FsList { path: s(&dir) }),
+            call(1, Call::FsList { path: s(&listed) }),
             call(2, Call::FileRead { path: s(&file) }),
             call(3, Call::FileBytes { path: s(&bin) }),
-            // Calls run concurrently: write where the listing above does not look.
             call(5, Call::WriteBytesAtomic { path: s(&dir.join("out/atomic.bin")), bytes: vec![9, 8, 7] }),
         ]);
         assert!(matches!(res[0], RpcResponse::Welcome { version: WORKSPACE_RPC_VERSION }));

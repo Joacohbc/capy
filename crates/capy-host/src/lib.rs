@@ -10,6 +10,7 @@
 mod channel;
 pub mod cmd;
 pub mod daemon;
+pub mod plugins;
 pub mod registry;
 pub mod state;
 
@@ -27,6 +28,9 @@ pub mod re {
     pub use capy_core::search::Options as SearchOptions;
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
     pub use capy_proto::{AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
+    pub use capy_core::exec::ExecResult;
+    pub use capy_core::sysinfo::{Port, Snapshot};
+    pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
 }
 
@@ -129,6 +133,12 @@ macro_rules! host_commands {
             json fn term_clear_recovery(host: Option<String>) -> u64, String;
             ordered fn agents_listen() stream events -> (), String;
             ordered fn agents_set(agents: Vec<$crate::re::AgentSpec>) -> (), String;
+            json fn plugins_list() -> Vec<$crate::re::PluginInfo>, String;
+            json fn plugin_exec(id: String, argv: Vec<String>, cwd: Option<String>, host: Option<String>) -> $crate::re::ExecResult, String;
+            json fn sys_snapshot(id: String, host: Option<String>) -> $crate::re::Snapshot, String;
+            json fn sys_ports(id: String, host: Option<String>) -> Vec<$crate::re::Port>, String;
+            ordered fn plugin_watch(id: String, key: String, spec: $crate::re::WatchSpec, host: Option<String>) -> (), String;
+            ordered fn plugin_unwatch(id: String, key: String, host: Option<String>) -> (), String;
         }
     };
 }

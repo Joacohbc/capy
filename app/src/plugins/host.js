@@ -1,6 +1,7 @@
 // Plugin host (.docs/plugins.md): loads trusted ES-module plugins and gives each one a `capy` API.
 // Sections mount only while visible, and their timers stop when unmounted or the window hides.
 import { hasFeature } from "@/lib/platform.js";
+import { pluginUrl } from "@/plugins/url.js";
 import { openUrl } from "@/lib/links.js";
 import { invoke } from "@/lib/ipc.js";
 import { listen } from "@/lib/ipc.js";
@@ -112,7 +113,7 @@ export async function loadPlugins({ disabled = [], onError = () => {} } = {}) {
       continue;
     }
     try {
-      const module = await import(/* @vite-ignore */ `capy-plugin://${info.id}/${info.main}`);
+      const module = await import(/* @vite-ignore */ pluginUrl(info.id, info.main));
       loaded.push({ info, module });
     } catch (e) {
       onError(`plugin ${info.id}: ${e?.message ?? e}`);

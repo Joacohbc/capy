@@ -21,3 +21,14 @@ export function setFeatures(features) {
 export function hasFeature(name) {
   return current[name] === true;
 }
+
+let plugins = null;
+
+/** Where `capy-web` serves plugin files (`hello.pluginBase`); `null` on the desktop. */
+export function setPluginBase(base) {
+  plugins = typeof base === "string" && base.startsWith("/capy-plugin/") ? base : null;
+}
+
+export function pluginBase() {
+  return plugins;
+}

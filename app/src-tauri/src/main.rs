@@ -129,12 +129,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("capy-plugin", |ctx, request| {
             use tauri::Manager;
-            plugins::serve(&ctx.app_handle().state::<plugins::Plugins>(), &request)
+            plugins::serve(&ctx.app_handle().state::<std::sync::Arc<capy_host::HostState>>().plugins, &request)
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
-                plugins::forget_window(&window.state::<plugins::Polls>(), window.label());
+                let host = window.state::<std::sync::Arc<capy_host::HostState>>();
+                host.polls.forget(&host.workspaces, window.label());
             }
         })
         .setup(|app| {
@@ -176,6 +177,7 @@ fn main() {
             let remotes = remote::RemotePool::new(askpass_server, app.handle().clone());
             let workspaces = workspace::Workspaces::new(remotes.clone());
             let daemons = capy_host::daemon::DaemonPool::new();
+            let polls = std::sync::Arc::new(capy_host::plugins::Polls::new(workspaces.0.local.clone(), plugins::sink(app.handle().clone())));
             app.manage(std::sync::Arc::new(capy_host::HostState {
                 workspaces: workspaces.0.clone(),
                 daemons: daemons.clone(),
@@ -186,15 +188,15 @@ fn main() {
                 dir_watcher: std::sync::Arc::new(capy_host::SharedWatcher::new(dir_watcher)),
                 open_files: std::sync::Arc::new(capy_host::SharedWatcher::new(open_files)),
                 client: "main".into(),
+                plugins: std::sync::Arc::new(capy_host::plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins"))),
+                polls,
                 backups: std::sync::Arc::new(capy_core::backups::Backups::new(state_dir().join("backups"))),
                 config: std::sync::Arc::new(ConfigStore::new(config_dir())),
                 home: std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into()),
             }));
-            app.manage(plugins::Polls::new(&workspaces, remotes.clone(), app.handle().clone()));
             app.manage(workspaces);
             app.manage(remotes);
             app.manage(daemons);
-            app.manage(plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins")));
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
         })
@@ -207,12 +209,6 @@ fn main() {
             update::update_install,
             update::app_restart,
             font_list,
-            plugins::plugins_list,
-            plugins::plugin_watch,
-            plugins::plugin_unwatch,
-            plugins::plugin_exec,
-            plugins::sys_snapshot,
-            plugins::sys_ports,
             files::open_path,
             notes::note_create,
             notes::note_open,

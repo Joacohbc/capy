@@ -11,6 +11,7 @@ use capy_core::config::ConfigStore;
 use capy_core::fs::DirWatcher;
 use capy_core::state::StateStore;
 use capy_host::daemon::DaemonPool;
+use capy_host::plugins::{Asset, Plugins, PollSink, Polls};
 use capy_host::{HostState, HostWorkspaces, RepoWatcher, SharedWatcher};
 use capy_rpc::local::LocalWorkspace;
 use serde_json::{json, Value};
@@ -35,6 +36,10 @@ pub struct WebState {
     host: HostState,
     socket: PathBuf,
     clients: Clients,
+    /// Gate of `/capy-plugin/<key>/…`, handed out only in the `hello` (after the token): plugin
+    /// files are fetched by `<script>`/`<img>`, which cannot carry the token, and a cookie would
+    /// leak to every 127.0.0.1 port. Random per run.
+    asset_key: String,
     _config_watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -44,6 +49,7 @@ impl WebState {
     pub fn new(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf) -> Arc<Self> {
         let state_dir = state_dir.join("web");
         let clients: Clients = Arc::default();
+        let plugins = Arc::new(Plugins::new(state_dir.join("plugins"), config_dir.join("plugins")));
         let config = ConfigStore::new(config_dir);
         let c = clients.clone();
         let config_watcher = config.watch(move |name| broadcast(&c, "config-changed", json!(name))).ok();
@@ -59,6 +65,9 @@ impl WebState {
         })
         .ok();
         let local = Arc::new(LocalWorkspace::new(capy_host::state::LOCAL_EXEC_TIMEOUT));
+        let c = clients.clone();
+        let sink: PollSink = Arc::new(move |client, payload| send_event(&c, client, "plugin-poll", payload));
+        let polls = Arc::new(Polls::new(local.clone(), sink));
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into());
         let host = HostState {
             workspaces: Arc::new(HostWorkspaces::new(local, None)),
@@ -75,11 +84,13 @@ impl WebState {
             dir_watcher: Arc::new(SharedWatcher::new(dir_watcher)),
             open_files: Arc::new(SharedWatcher::new(open_files)),
             client: "".into(),
+            plugins,
+            polls,
             backups: Arc::new(Backups::new(state_dir.join("backups"))),
             config: Arc::new(config),
             home,
         };
-        Arc::new(Self { host, socket, clients, _config_watcher: config_watcher })
+        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), _config_watcher: config_watcher })
     }
 
     /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
@@ -104,6 +115,12 @@ impl WebState {
         host.dir_watcher.forget(&host.client);
         host.open_files.forget(&host.client);
         host.repo_watcher.forget(&host.client);
+        host.polls.forget(&host.workspaces, &host.client);
+    }
+
+    /// A plugin file or app icon (`/capy-plugin/<key>/<id>/<path>`), if `key` is this run's.
+    pub fn plugin_asset(&self, key: &str, id: &str, path: &str, query: Option<&str>) -> Option<Asset> {
+        crate::auth::ct_eq(key, &self.asset_key).then(|| self.host.plugins.asset(id, path, query))
     }
 
     /// What this server offers, so the UI hides the rest (SSH, notes, updates, window controls).
@@ -111,8 +128,17 @@ impl WebState {
         json!({
             "type": "hello",
             "webProtocolVersion": WEB_PROTOCOL_VERSION,
-            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": false, "desktopNotifications": false },
+            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false },
+            "pluginBase": format!("/capy-plugin/{}", self.asset_key),
         })
+    }
+}
+
+/// An app event to one browser (`client` is its id as `HostState::client` spells it).
+fn send_event(clients: &Clients, client: &str, event: &str, payload: Value) {
+    let Ok(id) = client.parse::<WsClientId>() else { return };
+    if let Some(tx) = lock(clients).get(&id) {
+        let _ = tx.send(WsOut::Text(json!({ "type": "event", "event": event, "payload": payload }).to_string()));
     }
 }
 

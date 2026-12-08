@@ -125,7 +125,12 @@ impl EventSink for TauriSink {
             RpcResponse::SearchFile { id, file } => self.to_search(id, json!({ "kind": "file", "id": id, "file": file })),
             RpcResponse::SearchDone { id, summary } => self.to_search(id, json!({ "kind": "done", "id": id, "summary": summary })),
             RpcResponse::SearchError { id, message } => self.to_search(id, json!({ "kind": "error", "id": id, "message": message })),
-            RpcResponse::Polled { key, result } => crate::plugins::emit_poll(&self.app, Some(&self.host), &key, result),
+            RpcResponse::Polled { key, result } => {
+                use tauri::Manager;
+                if let Some(host) = self.app.try_state::<std::sync::Arc<capy_host::HostState>>() {
+                    host.polls.deliver(Some(&self.host), &key, result);
+                }
+            }
             _ => {}
         }
     }

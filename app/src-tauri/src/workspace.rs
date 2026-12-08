@@ -9,7 +9,6 @@ use capy_host::{Channel, HostWorkspaces, RemoteHosts};
 use capy_rpc::local::LocalWorkspace;
 use capy_rpc::ops::RemoteWorkspace;
 use capy_rpc::{RpcRequest, Workspace};
-use tauri::State;
 
 use crate::remote::RemotePool;
 
@@ -50,13 +49,3 @@ impl Workspaces {
     }
 }
 
-/// Runs `op` on the workspace of `host` off the async runtime (local ops touch disk and spawn
-/// processes; remote ones wait on the network).
-pub async fn on<T: Send + 'static>(
-    workspaces: &State<'_, Workspaces>,
-    host: Option<String>,
-    op: impl FnOnce(&dyn Workspace) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let ws = workspaces.get(host.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || op(&*ws)).await.map_err(|e| e.to_string())?
-}

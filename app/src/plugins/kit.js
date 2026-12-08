@@ -106,6 +106,7 @@ export function fmtUntil(epochMs, now = Date.now()) {
 }
 
 import capyLogo from "@assets/capy.svg?url";
+import { appIconUrl } from "@/plugins/url.js";
 
 const level = (pct) => (pct >= 0.9 ? "danger" : pct >= 0.75 ? "warn" : "ok");
 
@@ -117,7 +118,7 @@ export const appIcon = (program, fallback = "console", size = 16, label = "") =>
 
 function makeAppIcon(program, fallback, size, label) {
   const own = /^capyd?$/.test(program ?? "");
-  const src = own ? capyLogo : program ? `capy-plugin://_appicon/${encodeURIComponent(program)}?name=${encodeURIComponent(label)}` : `/icons/${fallback}.svg`;
+  const src = own ? capyLogo : program ? appIconUrl(program, label) : `/icons/${fallback}.svg`;
   const img = h("img", { class: "ck-icon", width: size, height: size, alt: "", src });
   img.addEventListener("error", () => { if (!img.src.endsWith(`/icons/${fallback}.svg`)) img.src = `/icons/${fallback}.svg`; }, { once: false });
   return img;

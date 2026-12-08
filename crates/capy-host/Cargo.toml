@@ -11,3 +11,4 @@ serde.workspace = true
 serde_json.workspace = true
 capy-proto = { path = "../capy-proto" }
 libc.workspace = true
+include_dir = "0.7"

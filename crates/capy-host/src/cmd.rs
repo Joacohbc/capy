@@ -16,11 +16,13 @@ use crate::state::{remote_host, HostState};
 
 mod app;
 mod git;
+mod plugins;
 mod search;
 mod terminal;
 
 pub use app::*;
 pub use git::*;
+pub use plugins::*;
 pub use search::*;
 pub use terminal::*;
 

@@ -19,12 +19,24 @@ impl Drop for Dir {
     }
 }
 
+type Samples = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
 fn host(name: &str) -> (HostState, Dir) {
+    let (st, dir, _) = host_with_samples(name);
+    (st, dir)
+}
+
+fn host_with_samples(name: &str) -> (HostState, Dir, Samples) {
     let dir = std::env::temp_dir().join(format!("capy-host-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("files")).unwrap();
     let local = Arc::new(LocalWorkspace::with_spaces_dir(Duration::from_secs(5), dir.join("spaces")));
+    let samples: Samples = Arc::default();
+    let seen = samples.clone();
+    let sink: capy_host::plugins::PollSink = Arc::new(move |client, payload| seen.lock().unwrap().push((client.to_owned(), payload)));
     let st = HostState {
+        polls: Arc::new(capy_host::plugins::Polls::new(local.clone(), sink)),
+        plugins: Arc::new(capy_host::plugins::Plugins::new(dir.join("builtin-plugins"), dir.join("config/plugins"))),
         workspaces: Arc::new(HostWorkspaces::new(local, None)),
         daemons: DaemonPool::new(),
         repo_watcher: Arc::new(RepoWatcher::new(None)),
@@ -38,7 +50,7 @@ fn host(name: &str) -> (HostState, Dir) {
         config: Arc::new(ConfigStore::new(dir.join("config"))),
         home: dir.clone(),
     };
-    (st, Dir(dir))
+    (st, Dir(dir), samples)
 }
 
 /// Dispatch with stream arguments rejected, like a client that never opens one.
@@ -132,4 +144,32 @@ fn app_state_and_space_layouts_round_trip() {
     assert_eq!(dispatch(&st, "state_load", json!({ "name": "workspace" })).unwrap(), Reply::Json(json!("{}")));
     let Reply::Json(saved) = dispatch(&st, "space_state_save", json!({ "id": "s1", "baseRev": 0, "json": "{}" })).unwrap() else { panic!() };
     assert_eq!(saved, json!({ "saved": { "rev": 1 } }));
+}
+
+#[test]
+fn plugins_enforce_their_permissions_and_samples_reach_the_client_that_asked() {
+    let (st, dir, samples) = host_with_samples("plugins");
+    let demo = dir.0.join("config/plugins/demo");
+    std::fs::create_dir_all(&demo).unwrap();
+    std::fs::write(demo.join("plugin.json"), r#"{ "id": "demo", "permissions": ["system"] }"#).unwrap();
+
+    let Ok(Reply::Json(list)) = dispatch(&st, "plugins_list", json!({})) else { panic!("plugins_list") };
+    let ids: Vec<&str> = list.as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
+    assert!(ids.contains(&"demo") && ids.len() > 1, "user plugin next to the built-in ones: {ids:?}");
+
+    let undeclared = dispatch(&st, "plugin_exec", json!({ "id": "demo", "argv": ["rm", "-rf", "/tmp/x"] }));
+    assert!(undeclared.unwrap_err().to_string().contains("exec:rm"));
+    let undeclared = dispatch(&st, "plugin_watch", json!({ "id": "demo", "key": "k", "spec": { "exec": ["ls"], "every": 1000 } }));
+    assert!(undeclared.is_err(), "a watch may only run programs the plugin declared");
+
+    dispatch(&st, "plugin_watch", json!({ "id": "demo", "key": "snap", "spec": { "system": "snapshot", "every": 1000 } })).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while samples.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (client, payload) = samples.lock().unwrap().first().cloned().expect("a first sample");
+    assert_eq!(client, "test");
+    assert_eq!(payload["key"], "demo/snap");
+    assert!(payload["value"].is_object(), "{payload}");
+    dispatch(&st, "plugin_unwatch", json!({ "id": "demo", "key": "snap" })).unwrap();
 }

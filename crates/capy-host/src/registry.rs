@@ -34,8 +34,6 @@ pub const DESKTOP_ONLY: &[&str] = &[
     "ssh_connect", "ssh_disconnect", "ssh_reconnect", "term_paste_image", "update_check", "update_install", "web_browsers", "web_launch",
 ];
 
-/// Commands the UI still reaches only through `app/src-tauri`, until they move here. Must end empty.
-pub const PENDING: &[&str] = &["plugin_exec", "plugin_unwatch", "plugin_watch", "plugins_list", "sys_ports", "sys_snapshot"];
 
 macro_rules! is_kind {
     (ordered, ordered) => { true };
