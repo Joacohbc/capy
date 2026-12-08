@@ -2,6 +2,7 @@
 export default {
   "Vista previa": "Preview",
   "Error desconocido": "Unknown error",
+  "Abrir una terminal en curso (abierta en otra ventana o navegador)": "Open a running terminal (opened in another window or browser)",
   "sin panel": "no panel",
   "terminal {id}": "terminal {id}",
   "No hay terminales en curso fuera de tu layout": "No running terminals outside your layout",

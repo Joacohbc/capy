@@ -1674,6 +1674,7 @@
     <div class="column">
     <TabBar
       bind:this={tabBar}
+      onOpenSessions={pickSession}
       tabs={space.tabs}
       activeTab={tab.id}
       testing={testingBuild}

@@ -8,7 +8,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onOpenSessions = null, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {} } = $props();
 
   let menu = $state(null);
   let renaming = $state(null);
@@ -177,6 +177,7 @@
       </div>
     {/each}
     <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
+    {#if onOpenSessions}<button class="new" title={t("Abrir una terminal en curso (abierta en otra ventana o navegador)")} aria-label={t("Abrir una terminal en curso (abierta en otra ventana o navegador)")} onclick={onOpenSessions}><Icon name="terminal" size={14} /></button>{/if}
     {#if dropMark}<span class="tab-drop" style="left:{dropMark.x}px"></span>{/if}
   </nav>
   <span class="fill" data-tauri-drag-region></span>
