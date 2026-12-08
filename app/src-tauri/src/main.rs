@@ -10,6 +10,7 @@ mod plugins;
 mod platform;
 mod remote;
 mod search;
+mod spaces;
 mod terminal;
 mod update;
 mod web;
@@ -217,6 +218,10 @@ fn main() {
             bench_mark,
             state_load,
             state_save,
+            spaces::space_state_list,
+            spaces::space_state_load,
+            spaces::space_state_save,
+            spaces::space_state_delete,
             app_icon::app_icon_apply,
             update::update_check,
             update::update_install,

@@ -38,6 +38,8 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Daemon | `capyd` (`crates/capyd`) | Proceso que es dueño de las PTY y del estado de cada terminal. Sobrevive a la UI. Ver [daemon.md](daemon.md). |
 | Sesión | `SessionId`, `SessionInfo` (`capy-proto`) | Una terminal viva dentro de `capyd`. Un panel `terminal` guarda su `sessionId` para volver a engancharse. |
 | Cliente activo | `Viewers::active` (`capyd/src/session.rs`) | El cliente que manda el tamaño de una sesión con varios clientes: el último que escribió, hizo `Spawn` o `Attach` ([daemon.md §4.1](daemon.md#41-varios-clientes-en-una-sesión), D40). |
+| Layout en el host | `SpaceStore` (`capy-core/src/space_state.rs`), `space_state_*`, `app/src/layout/space-sync.js` | Copia del layout de un Space SSH guardada en su host con revisión, para retomarlo desde otro equipo (D41). |
+| Recuperados | `mergeSpace` (`app/src/layout/workspace.js`) | Pestaña que agrega el merge con los paneles de este cliente que no entraron en la estructura del host. |
 | Frame | `take_frame` (`capy-term`), `DaemonMsg::Frame` | Bytes binarios con las filas modificadas de una terminal. La UI los reenvía al WebView sin decodificarlos. |
 | Enlace de terminal | bloque de links del frame, `app/src/terminal/links.js` | Rango de celdas de una fila que apunta a una URI: un hyperlink OSC 8 enviado en el frame o una URL `http(s)` detectada en el texto. `Ctrl`+clic lo abre con `open_url` (web) o en el editor (`file://`). |
 | Versión de protocolo | `PROTOCOL_VERSION` | Número que la UI y el daemon comparan en el saludo. Si difiere, la UI no habla con ese daemon. |

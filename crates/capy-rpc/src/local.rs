@@ -14,7 +14,8 @@ use capy_core::git::{
     self, Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
 use capy_core::index::{FileIndex, Results as IndexResults};
-use capy_core::state::write_atomic;
+use capy_core::space_state::{SaveOutcome, SpaceStore, StoredSpace};
+use capy_core::state::{state_dir, write_atomic};
 use capy_core::sysinfo::{Port, Sampler, Snapshot};
 
 use crate::ops::{Exported, Workspace};
@@ -29,13 +30,23 @@ pub struct LocalWorkspace {
     index: Arc<FileIndex>,
     sampler: Mutex<Sampler>,
     exec_timeout: Duration,
+    spaces: SpaceStore,
 }
 
 impl LocalWorkspace {
     /// `exec_timeout` bounds plugin commands: shorter on a remote worker, where the reply must
     /// beat the client's RPC timeout.
     pub fn new(exec_timeout: Duration) -> Self {
-        Self { index: Arc::new(FileIndex::default()), sampler: Mutex::new(Sampler::default()), exec_timeout }
+        Self::with_spaces_dir(exec_timeout, state_dir().join("spaces"))
+    }
+
+    pub fn with_spaces_dir(exec_timeout: Duration, spaces: PathBuf) -> Self {
+        Self {
+            index: Arc::new(FileIndex::default()),
+            sampler: Mutex::new(Sampler::default()),
+            exec_timeout,
+            spaces: SpaceStore::new(spaces),
+        }
     }
 
     /// Like [`Workspace::export_prompt`], but `write_assets` puts files into the assets folder
@@ -291,6 +302,22 @@ impl Workspace for LocalWorkspace {
         Ok(self.sampler.lock().unwrap_or_else(|e| e.into_inner()).ports())
     }
 
+    fn space_state_list(&self) -> Result<Vec<StoredSpace>, String> {
+        self.spaces.list()
+    }
+
+    fn space_state_load(&self, id: String) -> Result<Option<StoredSpace>, String> {
+        self.spaces.load(&id)
+    }
+
+    fn space_state_save(&self, id: String, base_rev: u64, json: String) -> Result<SaveOutcome, String> {
+        self.spaces.save(&id, base_rev, json)
+    }
+
+    fn space_state_delete(&self, id: String) -> Result<(), String> {
+        self.spaces.delete(&id)
+    }
+
     fn exec(&self, argv: Vec<String>, cwd: Option<String>) -> Result<ExecResult, String> {
         exec::run(&argv, cwd.as_deref(), self.exec_timeout)
     }
@@ -299,6 +326,29 @@ impl Workspace for LocalWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_state_ops_round_trip_over_the_wire_format() {
+        use crate::ops::{Call, Reply};
+        let dir = std::env::temp_dir().join(format!("capy-rpc-spaces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = LocalWorkspace::with_spaces_dir(Duration::from_secs(5), dir.clone());
+        let wire = |call: Call| -> Reply {
+            let call: Call = postcard::from_bytes(&postcard::to_stdvec(&call).unwrap()).unwrap();
+            let reply = call.run(&ws).unwrap();
+            postcard::from_bytes(&postcard::to_stdvec(&reply).unwrap()).unwrap()
+        };
+        let saved = wire(Call::SpaceStateSave { id: "w-1".into(), base_rev: 0, json: r#"{"tabs":[]}"#.into() });
+        assert!(matches!(saved, Reply::SpaceStateSave(SaveOutcome::Saved { rev: 1 })));
+        let stale = wire(Call::SpaceStateSave { id: "w-1".into(), base_rev: 0, json: "{}".into() });
+        assert!(matches!(stale, Reply::SpaceStateSave(SaveOutcome::Conflict { current }) if current.rev == 1));
+        assert!(matches!(wire(Call::SpaceStateLoad { id: "w-1".into() }), Reply::SpaceStateLoad(Some(s)) if s.json == r#"{"tabs":[]}"#));
+        assert!(matches!(wire(Call::SpaceStateList {}), Reply::SpaceStateList(list) if list.len() == 1));
+        assert!(matches!(wire(Call::SpaceStateDelete { id: "w-1".into() }), Reply::SpaceStateDelete(())));
+        assert!(matches!(wire(Call::SpaceStateLoad { id: "w-1".into() }), Reply::SpaceStateLoad(Some(s)) if s.deleted && s.rev == 2));
+        assert!(matches!(wire(Call::SpaceStateList {}), Reply::SpaceStateList(list) if list.is_empty()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn exported_prompts_keep_assets_inside_their_folder() {

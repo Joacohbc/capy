@@ -20,6 +20,7 @@ use capy_core::git::{
     Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
 use capy_core::index::Results as IndexResults;
+use capy_core::space_state::{SaveOutcome, StoredSpace};
 use capy_core::sysinfo::{Port, Snapshot};
 use serde::{Deserialize, Serialize};
 
@@ -155,6 +156,13 @@ workspace_ops! {
     // Notes
     /// Writes a prompt (and its assets, `(name, bytes)`) where agents on this machine can read it.
     ExportPrompt => fn export_prompt(slug: String, markdown: String, assets: Vec<(String, Vec<u8>)>) -> Exported;
+
+    // Spaces: the layout of each Space, kept on the machine it runs on (D41)
+    SpaceStateList => fn space_state_list() -> Vec<StoredSpace>;
+    SpaceStateLoad => fn space_state_load(id: String) -> Option<StoredSpace>;
+    /// Refused with the current copy when `base_rev` is not the stored revision (0 = new).
+    SpaceStateSave => fn space_state_save(id: String, base_rev: u64, json: String) -> SaveOutcome;
+    SpaceStateDelete => fn space_state_delete(id: String) -> ();
 
     // Sidebar plugins
     SysSnapshot => fn sys_snapshot() -> Snapshot;

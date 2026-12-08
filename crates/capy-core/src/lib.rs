@@ -14,6 +14,7 @@ pub mod index;
 pub mod petctl;
 pub mod recovery;
 pub mod search;
+pub mod space_state;
 pub mod ssh;
 pub mod state;
 pub mod sysinfo;

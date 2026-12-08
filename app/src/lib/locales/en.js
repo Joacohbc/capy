@@ -31,6 +31,7 @@ export default {
   "Restablecer al 100%": "Reset to 100%",
   "Minimizar": "Minimize",
   "Restaurar": "Restore",
+  "Recuperados": "Recovered",
   "Maximizar": "Maximize",
   "Cerrar": "Close",
   "Expandir barra": "Expand sidebar",

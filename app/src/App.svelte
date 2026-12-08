@@ -12,6 +12,7 @@
   import { chordFromEvent, Keymap, parseKeysJson } from "@/keymap/keymap.js";
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
+  import { hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -152,7 +153,96 @@
     latestWs = next;
     ws = next;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => invoke("state_save", { name: "workspace", json: W.serialize(ws) }), SAVE_DEBOUNCE_MS);
+    saveTimer = setTimeout(() => {
+      invoke("state_save", { name: "workspace", json: W.serialize(ws) });
+      for (const space of hostedSpaces(latestWs)) queueSpaceSync(() => pushSpace(space.id));
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  // Layout of SSH Spaces kept on their host so any client resumes them (D41). `spaceSync` holds,
+  // per Space, the last copy this client and the host agreed on: the base of a three-way merge.
+  let spaceSync = {};
+  // Spaces closed while their host was unreachable: the tombstone is written on reconnect, so the
+  // host does not hand them back as Spaces "opened on another device".
+  let pendingDeletes = {};
+  let spaceSyncQueue = Promise.resolve();
+  const queueSpaceSync = (job) => (spaceSyncQueue = spaceSyncQueue.then(job, job));
+  const hostReady = (host) => sshStatuses[host] === "connected";
+  const spaceById = (id) => latestWs?.spaces.find((s) => s.id === id) ?? null;
+  const unsavedPanelIds = () => new Set(allPanels().filter(({ panel: p }) => unsaved(p)).map(({ panel: p }) => p.id));
+  const saveSpaceSync = () => invoke("state_save", { name: "space-sync", json: JSON.stringify({ synced: spaceSync, pendingDeletes }) }).catch(() => {});
+
+  function forgetSynced(id) {
+    if (!spaceSync[id]) return;
+    const { [id]: _, ...rest } = spaceSync;
+    spaceSync = rest;
+    saveSpaceSync();
+  }
+
+  async function deleteOnHost(host, id) {
+    const ok = await invoke("space_state_delete", { host, id }).then(() => true, () => false);
+    const left = (pendingDeletes[host] ?? []).filter((x) => x !== id);
+    pendingDeletes = { ...pendingDeletes, [host]: ok ? left : [...left, id] };
+    if (!pendingDeletes[host].length) delete pendingDeletes[host];
+    forgetSynced(id);
+    saveSpaceSync();
+  }
+
+  function setSynced(id, stored) {
+    spaceSync = { ...spaceSync, [id]: { rev: stored.rev, json: stored.json } };
+    saveSpaceSync();
+  }
+
+  /** Brings the host's copy into this workspace; returns whether ours must be written back. */
+  function adoptStored(id, stored) {
+    const local = spaceById(id);
+    if (!local) return false;
+    const { space, push } = reconcile({ local, stored, synced: spaceSync[id] ?? null, keep: unsavedPanelIds(), home, rescuedTitle: t("Recuperados") });
+    if (stored) setSynced(id, stored);
+    if (space === local) return push;
+    // Panels the other device closed leave like a normal close (its terminals are already gone).
+    const kept = new Set((space?.tabs ?? []).flatMap((tab) => panels(tab.tree).map((p) => p.id)));
+    local.tabs.forEach((tab) => panels(tab.tree).filter((p) => !kept.has(p.id)).forEach(forgetEditor));
+    if (space) {
+      setWs(W.updateSpace(latestWs, id, () => space));
+      return push;
+    }
+    forgetSynced(id);
+    delete gitModels[id];
+    setWs(W.removeSpace(latestWs, id, home));
+    return false;
+  }
+
+  async function pushSpace(id, retry = true) {
+    const space = spaceById(id);
+    if (!space?.host || !hostReady(space.host) || !layoutChanged(space, spaceSync[id], home)) return;
+    const json = spaceJson(space);
+    const res = await invoke("space_state_save", { host: space.host, id, baseRev: spaceSync[id]?.rev ?? 0, json }).catch(() => null);
+    if (res?.saved) return setSynced(id, { rev: res.saved.rev, json });
+    if (res?.conflict && retry && adoptStored(id, res.conflict.current)) await pushSpace(id, false);
+  }
+
+  async function pullSpace(id) {
+    const host = spaceById(id)?.host;
+    if (!host || !hostReady(host)) return;
+    const stored = await invoke("space_state_load", { host, id }).catch(() => undefined);
+    if (stored !== undefined && adoptStored(id, stored)) await pushSpace(id);
+  }
+
+  /** Adds the host's Spaces opened from another device, then reconciles every Space on it. */
+  async function syncHost(host) {
+    for (const id of pendingDeletes[host] ?? []) await deleteOnHost(host, id);
+    const list = await invoke("space_state_list", { host }).catch(() => []);
+    const found = missingSpaces(latestWs, host, list, home);
+    if (found.length) {
+      setWs({ ...latestWs, spaces: [...latestWs.spaces, ...found.map((f) => f.space)] });
+      for (const { stored } of found) setSynced(stored.id, stored);
+    }
+    for (const space of latestWs.spaces.filter((s) => s.host === host)) await pullSpace(space.id);
+  }
+
+  function pullHostedSpaces() {
+    for (const space of hostedSpaces(latestWs ?? { spaces: [] })) queueSpaceSync(() => pullSpace(space.id));
   }
 
   const setTab = (fn) => setWs(W.updateTab(latestWs, fn));
@@ -667,9 +757,19 @@
     const nextWs = W.removeSpace(latestWs, spaceId, home);
     setWs(nextWs);
     delete gitModels[spaceId];
-    if (target.host && !nextWs.spaces.some((s) => s.host === target.host)) {
-      invoke("ssh_disconnect", { host: target.host }).catch(() => {});
-    }
+    if (!target.host) return;
+    const host = target.host;
+    const lastOnHost = !nextWs.spaces.some((s) => s.host === host);
+    // Queued behind any save of this Space still in flight, so that save cannot recreate it.
+    queueSpaceSync(async () => {
+      if (hostReady(host)) await deleteOnHost(host, spaceId);
+      else {
+        pendingDeletes = { ...pendingDeletes, [host]: [...new Set([...(pendingDeletes[host] ?? []), spaceId])] };
+        forgetSynced(spaceId);
+        saveSpaceSync();
+      }
+      if (lastOnHost) invoke("ssh_disconnect", { host }).catch(() => {});
+    });
   }
 
   function savePaletteState(next) {
@@ -1362,6 +1462,13 @@
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
     setWs(initial);
+    try {
+      const parsed = JSON.parse((await invoke("state_load", { name: "space-sync" }).catch(() => null)) ?? "{}");
+      if (parsed?.synced && typeof parsed.synced === "object") spaceSync = parsed.synced;
+      if (parsed?.pendingDeletes && typeof parsed.pendingDeletes === "object") pendingDeletes = parsed.pendingDeletes;
+    } catch {
+      // Without the last agreed copies the first sync merges with no base: nothing is lost.
+    }
     invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {
@@ -1407,6 +1514,7 @@
     const stopSshStatus = onSshStatus((host, status) => {
       sshStatuses = { ...sshStatuses, [host]: status };
       if (status === "connected" && latestWs && W.activeSpace(latestWs)?.host === host) refreshGit(0);
+      if (status === "connected") queueSpaceSync(() => syncHost(host));
     });
     stopSshEvents = () => { stopAskpass(); stopSshStatus(); };
     // Auto-connect any saved SSH spaces in the background so their terminals and explorers attach.
@@ -1424,7 +1532,10 @@
     }
     const stopGit = await listen("git-changed", () => refreshGit());
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
-    const onWindowFocus = () => refreshGit(0);
+    const onWindowFocus = () => {
+      refreshGit(0);
+      pullHostedSpaces();
+    };
     window.addEventListener("focus", onWindowFocus);
     stopGitWatch = () => { stopGit(); stopPetControl(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
