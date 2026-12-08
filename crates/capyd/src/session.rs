@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +18,55 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What each attached client needs so several can watch one session (D40): the size each one
+/// last asked for, who owns the PTY size (the latest client to interact, like tmux's
+/// `window-size latest`), and who read the last frame (the damage it consumed is gone for the rest).
+#[derive(Default)]
+struct Viewers {
+    sizes: HashMap<ClientId, (u16, u16)>,
+    active: Option<ClientId>,
+    last_reader: Option<ClientId>,
+}
+
+impl Viewers {
+    /// The size the PTY must take after `client` becomes active, if it differs from `current`.
+    fn activate(&mut self, client: ClientId, current: (u16, u16)) -> Option<(u16, u16)> {
+        self.active = Some(client);
+        self.sizes.get(&client).copied().filter(|&size| size != current)
+    }
+
+    /// Remembers `client`'s size; returns it when that client owns the PTY size.
+    fn request(&mut self, client: ClientId, size: (u16, u16)) -> Option<(u16, u16)> {
+        self.sizes.insert(client, size);
+        // An attach without a size yet must not freeze everyone else's resizes.
+        if self.active.is_none_or(|active| !self.sizes.contains_key(&active)) {
+            self.active = Some(client);
+        }
+        (self.active == Some(client)).then_some(size)
+    }
+
+    /// Forgets `client`; when it owned the size, another remaining client with a known size takes over.
+    fn leave(&mut self, client: ClientId, remaining: &HashSet<ClientId>) -> Option<(u16, u16)> {
+        self.sizes.remove(&client);
+        if self.last_reader == Some(client) {
+            self.last_reader = None;
+        }
+        if self.active != Some(client) {
+            return None;
+        }
+        let next = remaining.iter().filter_map(|c| self.sizes.get(c).map(|&s| (*c, s))).min_by_key(|(c, _)| *c);
+        self.active = next.map(|(c, _)| c);
+        next.map(|(_, s)| s)
+    }
+
+    /// A delta is only valid for the client that read the previous frame while nobody else watches.
+    fn needs_full(&mut self, client: ClientId, watchers: usize) -> bool {
+        let full = watchers > 1 || self.last_reader != Some(client);
+        self.last_reader = Some(client);
+        full
+    }
 }
 
 #[derive(Default)]
@@ -41,6 +90,7 @@ pub struct Session {
     scrollback_dirty: AtomicBool,
     notified: AtomicBool,
     subscribers: Mutex<HashSet<ClientId>>,
+    viewers: Mutex<Viewers>,
     tracker: Mutex<Tracker>,
     recovery: Mutex<AgentRecovery>,
 }
@@ -122,6 +172,7 @@ impl Session {
             scrollback_dirty: AtomicBool::new(false),
             notified: AtomicBool::new(false),
             subscribers: Mutex::new(HashSet::new()),
+            viewers: Mutex::new(Viewers::default()),
             tracker: Mutex::new(Tracker::default()),
             recovery: Mutex::new(AgentRecovery::default()),
         });
@@ -336,14 +387,37 @@ impl Session {
         lock(&self.subscribers).iter().copied().collect()
     }
 
-    pub fn subscribe(&self, client: ClientId) {
+    /// `size` is the one the client spawned with; an attach brings none until its first `Resize`.
+    pub fn subscribe(&self, client: ClientId, size: Option<(u16, u16)>) {
         lock(&self.subscribers).insert(client);
+        {
+            let mut viewers = lock(&self.viewers);
+            if let Some(size) = size {
+                viewers.sizes.insert(client, size);
+            }
+            if let Some((cols, rows)) = viewers.activate(client, self.size()) {
+                let _ = self.apply_size(cols, rows);
+            }
+        }
         self.notified.store(false, Ordering::Release);
         self.dirty.store(true, Ordering::Release);
     }
 
     pub fn unsubscribe(&self, client: ClientId) {
-        lock(&self.subscribers).remove(&client);
+        let remaining = {
+            let mut subscribers = lock(&self.subscribers);
+            subscribers.remove(&client);
+            subscribers.clone()
+        };
+        let mut viewers = lock(&self.viewers);
+        if let Some((cols, rows)) = viewers.leave(client, &remaining) {
+            let _ = self.apply_size(cols, rows);
+        }
+    }
+
+    fn size(&self) -> (u16, u16) {
+        let info = lock(&self.info);
+        (info.cols, info.rows)
     }
 
     /// Sends `Dirty` right away unless one is already outstanding, so latency stays minimal
@@ -360,7 +434,13 @@ impl Session {
         self.dirty.load(Ordering::Acquire) && !self.notified.swap(true, Ordering::AcqRel)
     }
 
-    pub fn input(&self, bytes: &[u8]) -> std::io::Result<()> {
+    pub fn input(&self, client: ClientId, bytes: &[u8]) -> std::io::Result<()> {
+        {
+            let mut viewers = lock(&self.viewers);
+            if let Some((cols, rows)) = viewers.activate(client, self.size()) {
+                let _ = self.apply_size(cols, rows);
+            }
+        }
         lock(&self.tracker).on_input(Instant::now());
         {
             let mut term = lock(&self.term);
@@ -370,7 +450,19 @@ impl Session {
         lock(&self.writer).write_all(bytes)
     }
 
-    pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
+    /// Applies the size only when `client` owns it; otherwise it is kept for when it does.
+    pub fn resize(&self, client: ClientId, cols: u16, rows: u16) -> Result<(), String> {
+        let size = (cols.max(2), rows.max(2));
+        let mut viewers = lock(&self.viewers);
+        match viewers.request(client, size) {
+            Some((cols, rows)) => self.apply_size(cols, rows),
+            None => Ok(()),
+        }
+    }
+
+    /// Called with `viewers` held, so ownership and the PTY size change in the same order.
+    /// Lock order: `viewers` → `info` / `master` / `term`; nothing takes `viewers` after those.
+    fn apply_size(&self, cols: u16, rows: u16) -> Result<(), String> {
         let (cols, rows) = (cols.max(2), rows.max(2));
         lock(&self.master)
             .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
@@ -407,7 +499,9 @@ impl Session {
         lock(&self.term).selection_text()
     }
 
-    pub fn frame(&self, full: bool) -> Vec<u8> {
+    pub fn frame(&self, client: ClientId, full: bool) -> Vec<u8> {
+        let watchers = lock(&self.subscribers).len();
+        let full = lock(&self.viewers).needs_full(client, watchers) || full;
         let bytes = {
             let mut term = lock(&self.term);
             self.dirty.store(false, Ordering::Release);
@@ -447,5 +541,56 @@ mod marker_tests {
         for key in ["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "PATH", "HOME"] {
             assert!(!is_inherited_agent_marker(key), "{key}");
         }
+    }
+}
+
+#[cfg(test)]
+mod viewers_tests {
+    use super::Viewers;
+    use std::collections::HashSet;
+
+    #[test]
+    fn a_single_reader_keeps_incremental_frames() {
+        let mut v = Viewers::default();
+        assert!(v.needs_full(1, 1), "first read of a client is full");
+        assert!(!v.needs_full(1, 1));
+        assert!(!v.needs_full(1, 1));
+    }
+
+    #[test]
+    fn several_watchers_or_a_new_reader_get_full_frames() {
+        let mut v = Viewers::default();
+        v.needs_full(1, 1);
+        assert!(v.needs_full(1, 2));
+        assert!(v.needs_full(2, 1), "client 1 consumed the damage last");
+    }
+
+    #[test]
+    fn only_the_active_client_sets_the_size() {
+        let mut v = Viewers::default();
+        assert_eq!(v.request(1, (80, 24)), Some((80, 24)));
+        assert_eq!(v.request(2, (120, 40)), None);
+        assert_eq!(v.activate(2, (80, 24)), Some((120, 40)));
+        assert_eq!(v.activate(2, (120, 40)), None, "no resize when the size already matches");
+    }
+
+    #[test]
+    fn an_active_client_without_a_size_yields_to_one_that_has_it() {
+        let mut v = Viewers::default();
+        v.request(1, (80, 24));
+        assert_eq!(v.activate(2, (80, 24)), None, "attached without a size");
+        assert_eq!(v.request(1, (90, 30)), Some((90, 30)));
+        assert_eq!(v.active, Some(1));
+    }
+
+    #[test]
+    fn the_size_falls_back_to_a_remaining_client() {
+        let mut v = Viewers::default();
+        v.request(1, (80, 24));
+        v.request(2, (120, 40));
+        v.activate(2, (80, 24));
+        assert_eq!(v.leave(2, &HashSet::from([1])), Some((80, 24)));
+        assert_eq!(v.active, Some(1));
+        assert_eq!(v.leave(3, &HashSet::from([1])), None, "a client that never owned the size changes nothing");
     }
 }

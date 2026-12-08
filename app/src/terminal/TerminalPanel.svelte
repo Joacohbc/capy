@@ -68,6 +68,8 @@
   let lastPull = 0;
   let pullTimer = null;
   let resizeTimer = null;
+  // The size this panel last asked capyd for; the frame's size may be another client's (D40).
+  let sent = { cols: 0, rows: 0 };
   let frameWaiter = null;
   let selecting = false;
   let selectionMoved = false;
@@ -144,6 +146,7 @@
       const effectiveArgv = typeLine ? [] : run && !keepOpen ? ["bash", "-lc", run] : argv;
       const info = await invoke("term_spawn", { host: remoteHost, cwd: spawnCwd, argv: effectiveArgv, restoreFrom, cols, rows, events: eventChannel() });
       id = info.id;
+      sent = { cols, rows };
       status = "running";
       savedRecovery = null;
       const line = typeLine ?? (run && keepOpen ? run : null);
@@ -167,7 +170,7 @@
         id = info.id;
         status = info.alive ? "running" : "exited";
         exitCode = info.exit_code;
-        if (info.cols !== cols || info.rows !== rows) await invoke("term_resize", { host: remoteHost, id, cols, rows });
+        await sendSize(cols, rows);
         onSession(info);
         if (info.title) onTitle(info.title);
         forceFull = true;
@@ -208,13 +211,19 @@
     input?.focus();
   }
 
-  function handleResize() {
+  // Always announced, even when it matches the PTY: capyd only applies a client's own size (D40).
+  async function sendSize(cols, rows) {
+    sent = { cols, rows };
+    await invoke("term_resize", { host: remoteHost, id, cols, rows });
+  }
+
+  function handleResize(force = false) {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(async () => {
       if (id === null) return;
       const { cols, rows } = gridSize();
-      if (cols === renderer.cols && rows === renderer.rows) return;
-      await invoke("term_resize", { host: remoteHost, id, cols, rows });
+      if (!force && cols === sent.cols && rows === sent.rows) return;
+      await sendSize(cols, rows);
       forceFull = true;
       schedulePull();
     }, RESIZE_DEBOUNCE_MS);
@@ -413,6 +422,8 @@
   function onFocusChange(focused) {
     renderer?.setFocused(focused);
     if (renderer && renderer.modes & MODE_FOCUS_EVENTS) send(focused ? "\x1b[I" : "\x1b[O");
+    // Another client may own the PTY size (D40): re-announce ours so the first keystroke restores it.
+    if (focused) handleResize(true);
   }
 
   async function restart() {
@@ -501,7 +512,7 @@
   onMount(() => {
     renderer = new TerminalRenderer(canvas, palette());
     renderer.setFocused(document.activeElement === input);
-    const observer = new ResizeObserver(handleResize);
+    const observer = new ResizeObserver(() => handleResize());
     observer.observe(host);
     window.addEventListener("mouseup", onMouseUp);
     window.addEventListener("keydown", onCtrlKey);
