@@ -3,9 +3,15 @@
 
 use std::sync::Arc;
 
+use capy_host::re::Value;
 use capy_host::HostState;
-use tauri::ipc::Response;
+use tauri::ipc::{Channel, Response};
 use tauri::State;
+
+/// A command's event stream over the Tauri channel the UI passed.
+fn stream(channel: Channel<Value>) -> capy_host::Channel {
+    capy_host::Channel::new(move |event| channel.send(event).is_ok())
+}
 
 /// The Tauri return type for each kind of command: `bytes` go out as a raw binary response.
 macro_rules! tauri_ok {
@@ -21,19 +27,22 @@ macro_rules! tauri_value {
 macro_rules! tauri_command {
     // Run in place, in the order the UI sent them (Tauri runs sync commands one at a time):
     // a thread pool would let keystrokes or watch updates overtake each other.
-    (ordered, $name:ident, ($($arg:ident : $ty:ty),*), $ok:ty, $err:ty) => {
+    (ordered, $name:ident, ($($arg:ident : $ty:ty),*), [$($ch:ident)?], $ok:ty, $err:ty) => {
         /// Shared command: see `capy_host::cmd`.
         #[tauri::command]
-        pub fn $name($($arg: $ty,)* host_state: State<'_, Arc<HostState>>) -> Result<$ok, $err> {
-            capy_host::cmd::$name(host_state.inner(), $($arg),*)
+        #[allow(clippy::too_many_arguments)]
+        pub fn $name($($arg: $ty,)* $($ch: Channel<Value>,)? host_state: State<'_, Arc<HostState>>) -> Result<$ok, $err> {
+            capy_host::cmd::$name(host_state.inner(), $($arg,)* $(stream($ch))?)
         }
     };
-    ($kind:ident, $name:ident, ($($arg:ident : $ty:ty),*), $ok:ty, $err:ty) => {
+    ($kind:ident, $name:ident, ($($arg:ident : $ty:ty),*), [$($ch:ident)?], $ok:ty, $err:ty) => {
         /// Shared command: see `capy_host::cmd`.
         #[tauri::command]
-        pub async fn $name($($arg: $ty,)* host_state: State<'_, Arc<HostState>>) -> Result<tauri_ok!($kind, $ok), $err> {
+        #[allow(clippy::too_many_arguments)]
+        pub async fn $name($($arg: $ty,)* $($ch: Channel<Value>,)? host_state: State<'_, Arc<HostState>>) -> Result<tauri_ok!($kind, $ok), $err> {
             let st = host_state.inner().clone();
-            let result: Result<$ok, $err> = tauri::async_runtime::spawn_blocking(move || capy_host::cmd::$name(&st, $($arg),*))
+            $( let $ch = stream($ch); )?
+            let result: Result<$ok, $err> = tauri::async_runtime::spawn_blocking(move || capy_host::cmd::$name(&st, $($arg,)* $($ch)?))
                 .await
                 .map_err(|e| <$err>::from(e.to_string()))?;
             result.map(|value| tauri_value!($kind, value))
@@ -42,8 +51,8 @@ macro_rules! tauri_command {
 }
 
 macro_rules! tauri_commands {
-    ($( $kind:ident fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ok:ty, $err:ty; )*) => {
-        $( tauri_command!($kind, $name, ($($arg: $ty),*), $ok, $err); )*
+    ($( $kind:ident fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $(stream $ch:ident)? -> $ok:ty, $err:ty; )*) => {
+        $( tauri_command!($kind, $name, ($($arg: $ty),*), [$($ch)?], $ok, $err); )*
     };
 }
 
@@ -51,7 +60,7 @@ capy_host::host_commands!(tauri_commands);
 
 /// `tauri::generate_handler!` over every shared command, for [`invoke_handler`].
 macro_rules! shared_handler {
-    ($( $kind:ident fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ok:ty, $err:ty; )*) => {
+    ($( $kind:ident fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $(stream $ch:ident)? -> $ok:ty, $err:ty; )*) => {
         tauri::generate_handler![ $( $name ),* ]
     };
 }

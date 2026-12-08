@@ -12,13 +12,13 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Area (paths, flows) | Read | Decisions | Skill |
 | --- | --- | --- | --- |
 | Terminal emulation, frames (`crates/capy-term`, `app/src/terminal/{frame,renderer}.js`) | `.docs/daemon.md` §4 | D2 | `change-daemon-protocol` |
-| Daemon, sessions, protocol (`crates/capyd`, `crates/capy-proto`, `app/src-tauri/src/{daemon,terminal}.rs`) | `.docs/daemon.md`, `.docs/security.md` §1 | D3, D4 | `change-daemon-protocol` |
+| Daemon, sessions, protocol (`crates/capyd`, `crates/capy-proto`, `crates/capy-host/src/{daemon,cmd/terminal}.rs`, `app/src-tauri/src/daemon.rs`) | `.docs/daemon.md`, `.docs/security.md` §1 | D3, D4 | `change-daemon-protocol` |
 | Agent detection and notifications (`crates/capyd/src/agents.rs`, `app/src/agents/`) | `.docs/domain-model.md` §3, `.docs/daemon.md` §5 | D10 | `change-daemon-protocol` |
 | Layout, spaces, tabs, floating panels (`app/src/layout/`) | `.docs/domain-model.md` §1 | D6, D7, D19 | `add-panel-kind` |
 | Viewers and panel kinds (`app/src/viewers/`, `PanelFrame.svelte`, `App.svelte` `openFile`) | `.docs/domain-model.md` §1, `.docs/design.md` §4 | — | `add-panel-kind` |
 | Editor, save, hot exit (`app/src/editor/`, `crates/capy-core/src/{fs,backups}.rs`, `crates/capy-host/src/cmd.rs`) | `.docs/domain-model.md` §2 | D9, D13 | `add-tauri-command` |
 | Explorer, search, file index (`app/src/explorer/`, `app/src/search/`, `crates/capy-core/src/{files,search,index}.rs`) | `.docs/domain-model.md` §5 | D18 | `add-tauri-command` |
-| Git panel (`app/src/git/`, `crates/capy-core/src/git.rs`, `app/src-tauri/src/git.rs`) | `.docs/domain-model.md` §4, `.docs/security.md` §4 | D11 | `add-tauri-command` |
+| Git panel (`app/src/git/`, `crates/capy-core/src/git.rs`, `crates/capy-host/src/cmd/git.rs`) | `.docs/domain-model.md` §4, `.docs/security.md` §4 | D11 | `add-tauri-command` |
 | Palette and shortcuts (`app/src/palette/`, `app/src/keymap/`, `app/src/commands/`) | `.docs/manual.md` (atajos), `.docs/architecture.md` D8, D12 | D8, D12 | `add-command` |
 | Settings and config files (`app/src/lib/settings.js`, `app/src/settings/`, `crates/capy-core/src/config.rs`) | `.docs/architecture.md` §3 | D16 | `add-setting` |
 | Notes (`app/src/notes/`, `crates/capy-note`, `app/src-tauri/src/notes.rs`) | `.docs/notes.md`, `.docs/third-party.md` §3 | D21–D24 | `change-note-format` |

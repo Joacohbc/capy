@@ -391,7 +391,9 @@ name = "capy-host"
 version = "0.1.0"
 dependencies = [
  "capy-core",
+ "capy-proto",
  "capy-rpc",
+ "libc",
  "serde",
  "serde_json",
 ]

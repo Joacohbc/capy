@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use capy_host::{HostWorkspaces, RemoteHosts};
+use capy_core::search::Options;
+use capy_host::{Channel, HostWorkspaces, RemoteHosts};
 use capy_rpc::local::LocalWorkspace;
 use capy_rpc::ops::RemoteWorkspace;
 use capy_rpc::{RpcRequest, Workspace};
@@ -19,6 +20,16 @@ impl RemoteHosts for RemotePool {
 
     fn send(&self, host: &str, msg: RpcRequest) -> Result<(), String> {
         self.worker(host)?.send(msg)
+    }
+
+    fn start_search(&self, host: &str, id: u64, root: String, query: String, options: Options, events: Channel) -> Result<(), String> {
+        self.worker(host)?.start_search(id, root, query, options, events)
+    }
+
+    fn cancel_search(&self, host: &str) {
+        if let Ok(worker) = self.worker(host) {
+            worker.cancel_search();
+        }
     }
 }
 

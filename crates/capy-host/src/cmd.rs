@@ -1,5 +1,7 @@
 //! Bodies of the shared commands ([`crate::host_commands!`]). Blocking: each transport runs them
 //! off its event loop.
+// Signatures mirror the UI's arguments one to one.
+#![allow(clippy::too_many_arguments)]
 
 use std::path::PathBuf;
 
@@ -11,6 +13,16 @@ use capy_rpc::RpcRequest;
 use serde_json::Value;
 
 use crate::state::{remote_host, HostState};
+
+mod app;
+mod git;
+mod search;
+mod terminal;
+
+pub use app::*;
+pub use git::*;
+pub use search::*;
+pub use terminal::*;
 
 pub fn fs_list(st: &HostState, path: String, host: Option<String>) -> Result<Listing, String> {
     st.workspaces.run(host, move |w| w.fs_list(path))

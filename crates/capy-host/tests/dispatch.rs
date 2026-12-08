@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use capy_core::backups::Backups;
 use capy_core::config::ConfigStore;
-use capy_host::{dispatch, HostState, HostWorkspaces, Reply};
+use capy_core::state::StateStore;
+use capy_host::daemon::DaemonPool;
+use capy_host::{Channel, HostState, HostWorkspaces, RepoWatcher, Reply};
 use capy_rpc::local::LocalWorkspace;
 use serde_json::{json, Value};
 
@@ -24,6 +26,11 @@ fn host(name: &str) -> (HostState, Dir) {
     let local = Arc::new(LocalWorkspace::with_spaces_dir(Duration::from_secs(5), dir.join("spaces")));
     let st = HostState {
         workspaces: Arc::new(HostWorkspaces::new(local, None)),
+        daemons: DaemonPool::new(),
+        repo_watcher: RepoWatcher { watcher: None, roots: Default::default() },
+        searches: Default::default(),
+        state: StateStore::new(dir.join("state")),
+        info: json!({ "version": "test" }),
         dir_watcher: None,
         open_files: None,
         backups: Backups::new(dir.join("backups")),
@@ -31,6 +38,11 @@ fn host(name: &str) -> (HostState, Dir) {
         home: dir.clone(),
     };
     (st, Dir(dir))
+}
+
+/// Dispatch with stream arguments rejected, like a client that never opens one.
+fn dispatch(st: &HostState, name: &str, args: Value) -> Result<Reply, Value> {
+    capy_host::dispatch(st, name, args, &|_| Err("sin canal".into()))
 }
 
 fn s(p: &std::path::Path) -> String {
@@ -78,4 +90,45 @@ fn backups_round_trip_and_commands_without_arguments_accept_null() {
     let (st, _d) = host("backups");
     dispatch(&st, "backup_write", json!({ "key": "p-1", "json": "{\"a\":1}" })).unwrap();
     assert_eq!(dispatch(&st, "backup_keys", Value::Null).unwrap(), Reply::Json(json!(["p-1"])));
+}
+
+#[test]
+fn a_stream_argument_becomes_the_channel_the_command_pushes_to() {
+    let (st, d) = host("stream");
+    std::fs::write(d.0.join("files/a.txt"), "needle here\n").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    let tx = std::sync::Mutex::new(tx);
+    let open = move |v: &Value| {
+        assert_eq!(v, &json!("chan-7"));
+        let tx = tx.lock().unwrap().clone();
+        Ok(Channel::new(move |event| tx.send(event).is_ok()))
+    };
+    let args = json!({ "id": 3, "root": s(&d.0.join("files")), "query": "needle", "options": {}, "events": "chan-7" });
+    capy_host::dispatch(&st, "search_start", args, &open).unwrap();
+    let mut kinds = Vec::new();
+    while let Ok(event) = rx.recv_timeout(Duration::from_secs(5)) {
+        assert_eq!(event["id"], 3);
+        kinds.push(event["kind"].as_str().unwrap().to_owned());
+        if kinds.last().map(String::as_str) == Some("done") {
+            break;
+        }
+    }
+    assert_eq!(kinds, ["file", "done"]);
+}
+
+#[test]
+fn a_command_with_a_stream_fails_cleanly_without_one() {
+    let (st, d) = host("nostream");
+    let args = json!({ "id": 1, "root": s(&d.0), "query": "x", "options": {} });
+    assert_eq!(dispatch(&st, "search_start", args), Err(json!("sin canal")));
+}
+
+#[test]
+fn app_state_and_space_layouts_round_trip() {
+    let (st, _d) = host("state");
+    assert_eq!(dispatch(&st, "app_info", Value::Null).unwrap(), Reply::Json(json!({ "version": "test" })));
+    dispatch(&st, "state_save", json!({ "name": "workspace", "json": "{}" })).unwrap();
+    assert_eq!(dispatch(&st, "state_load", json!({ "name": "workspace" })).unwrap(), Reply::Json(json!("{}")));
+    let Reply::Json(saved) = dispatch(&st, "space_state_save", json!({ "id": "s1", "baseRev": 0, "json": "{}" })).unwrap() else { panic!() };
+    assert_eq!(saved, json!({ "saved": { "rev": 1 } }));
 }

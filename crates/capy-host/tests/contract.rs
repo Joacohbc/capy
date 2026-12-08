@@ -75,7 +75,7 @@ fn the_desktop_serves_exactly_the_commands_not_shared() {
 
 #[test]
 fn commands_whose_calls_must_not_overtake_each_other_are_ordered() {
-    for name in ["fs_watch", "file_watch", "backup_write", "backup_delete", "config_set_key"] {
+    for name in ["fs_watch", "file_watch", "backup_write", "backup_delete", "config_set_key", "state_load", "state_save", "term_input", "term_resize", "term_scroll", "term_select", "term_detach", "term_kill", "search_start", "search_cancel", "git_watch", "agents_listen", "agents_set"] {
         assert!(REGISTRY.iter().any(|c| c.name == name && c.ordered), "{name} must be `ordered`");
     }
 }

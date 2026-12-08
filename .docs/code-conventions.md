@@ -13,7 +13,7 @@ Se aplican los principios de `hbc-code-design`: código autoexplicativo, nombres
 | `app/src/**/*.svelte` | Vistas: estado local, eventos, `invoke` | Reglas de negocio (van al módulo puro) |
 | `plugins/<id>/` | Solo la API `capy` y el ui-kit | Imports de `app/src` (el plugin se carga por `capy-plugin://`) |
 
-Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vista); `capy-core::git` (parseo y comandos) ↔ `app/src-tauri/src/git.rs` (adaptador); `docker-monitor/parse.js` (puro) ↔ `index.js` (vista).
+Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vista); `capy-core::git` (parseo y comandos) ↔ `crates/capy-host/src/cmd/git.rs` (adaptador); `docker-monitor/parse.js` (puro) ↔ `index.js` (vista).
 
 ## 2. Rust
 

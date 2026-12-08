@@ -7,23 +7,34 @@
 //! Commands that only make sense on the desktop (windows, updates, SSH, notes, local apps) stay
 //! in `app/src-tauri` and are named in [`registry::DESKTOP_ONLY`].
 
+mod channel;
 pub mod cmd;
+pub mod daemon;
 pub mod registry;
 pub mod state;
 
 pub use registry::{dispatch, is_shared, CommandInfo, Reply, REGISTRY};
-pub use state::{HostState, HostWorkspaces, RemoteHosts};
+pub use channel::Channel;
+pub use state::{HostState, HostWorkspaces, RemoteHosts, RepoWatcher};
 
 /// Types named in [`host_commands!`], reachable from any crate that expands it.
 pub mod re {
     pub use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
     pub use capy_core::fs::Listing;
     pub use capy_core::index::Results as IndexResults;
+    pub use capy_core::gh::{GithubMarkdown, PrInfo, PullRequest};
+    pub use capy_core::git::{Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
+    pub use capy_core::search::Options as SearchOptions;
+    pub use capy_core::space_state::{SaveOutcome, StoredSpace};
+    pub use capy_proto::{AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use serde_json::Value;
 }
 
 /// Calls `$generator! { … }` with every shared command, one per line:
-/// `<kind> fn <name>(<arg>: <type>, …) -> <ok type>, <error type>;`
+/// `<kind> fn <name>(<arg>: <type>, …) [stream <arg>] -> <ok type>, <error type>;`
+///
+/// `stream <arg>` adds a last argument, a [`Channel`] the command keeps to push events to the UI
+/// (terminal output, search results); the UI passes it under that name.
 ///
 /// `kind` is `json` (the result travels as JSON), `bytes` (a `Vec<u8>` sent as a raw binary
 /// response, never base64) or `ordered` (JSON, but each client's calls must run in the order sent:
@@ -56,6 +67,68 @@ macro_rules! host_commands {
             json fn backup_keys() -> Vec<String>, String;
             json fn index_search(root: String, query: String, host: Option<String>) -> $crate::re::IndexResults, String;
             json fn index_invalidate(host: Option<String>) -> (), String;
+            // App state, config and the layout of each Space on its host (D41)
+            json fn app_info() -> $crate::re::Value, String;
+            ordered fn state_load(name: String) -> Option<String>, String;
+            ordered fn state_save(name: String, json: String) -> (), String;
+            json fn config_read(name: String) -> Option<String>, String;
+            json fn config_dir_path() -> String, String;
+            json fn space_state_list(host: Option<String>) -> Vec<$crate::re::StoredSpace>, String;
+            json fn space_state_load(id: String, host: Option<String>) -> Option<$crate::re::StoredSpace>, String;
+            json fn space_state_save(id: String, base_rev: u64, json: String, host: Option<String>) -> $crate::re::SaveOutcome, String;
+            json fn space_state_delete(id: String, host: Option<String>) -> (), String;
+            // Search
+            ordered fn search_start(id: u64, root: String, query: String, options: $crate::re::SearchOptions, host: Option<String>) stream events -> (), String;
+            ordered fn search_cancel(host: Option<String>) -> (), String;
+            // Git and GitHub
+            json fn git_status(dir: String, host: Option<String>) -> Option<$crate::re::Status>, String;
+            json fn git_discover(dir: String, max_depth: u32, host: Option<String>) -> Vec<String>, String;
+            json fn git_worktrees(root: String, host: Option<String>) -> Vec<$crate::re::Worktree>, String;
+            json fn git_diff(root: String, path: String, orig: Option<String>, staged: bool, host: Option<String>) -> $crate::re::Diff, String;
+            json fn git_hunk(root: String, path: String, hunk: $crate::re::Hunk, action: $crate::re::HunkAction, host: Option<String>) -> (), String;
+            json fn git_files(root: String, paths: Vec<String>, action: $crate::re::FileAction, host: Option<String>) -> (), String;
+            json fn git_commit(root: String, message: String, mode: $crate::re::CommitMode, host: Option<String>) -> String, String;
+            json fn git_head_pushed(root: String, host: Option<String>) -> bool, String;
+            json fn git_last_message(root: String, host: Option<String>) -> Option<String>, String;
+            json fn git_push(root: String, host: Option<String>) -> String, String;
+            json fn git_pull(root: String, host: Option<String>) -> String, String;
+            json fn git_commit_diff(root: String, commit: String, path: String, orig: Option<String>, host: Option<String>) -> $crate::re::Diff, String;
+            json fn git_stash_list(root: String, host: Option<String>) -> Vec<$crate::re::Stash>, String;
+            json fn git_stash_push(root: String, mode: $crate::re::StashMode, message: String, host: Option<String>) -> (), String;
+            json fn git_stash_action(root: String, index: u32, action: $crate::re::StashAction, host: Option<String>) -> (), String;
+            json fn git_stash_clear(root: String, host: Option<String>) -> (), String;
+            json fn git_log(root: String, branch: String, query: String, skip: u32, host: Option<String>) -> Vec<$crate::re::Commit>, String;
+            json fn git_branches(root: String, host: Option<String>) -> Vec<String>, String;
+            json fn git_refs(root: String, host: Option<String>) -> Vec<String>, String;
+            json fn git_commit_files(root: String, commit: String, host: Option<String>) -> Vec<$crate::re::CommitFile>, String;
+            json fn git_compare_files(root: String, base: String, head: String, three_dot: bool, host: Option<String>) -> $crate::re::CompareSummary, String;
+            json fn git_compare_diff(root: String, base: String, head: String, path: String, orig: Option<String>, three_dot: bool, host: Option<String>) -> $crate::re::Diff, String;
+            json fn git_compare_diff_batch(root: String, base: String, head: String, files: Vec<$crate::re::DiffTarget>, three_dot: bool, host: Option<String>) -> Vec<$crate::re::Diff>, String;
+            json fn gh_available_cmd(host: Option<String>) -> bool, String;
+            json fn gh_prs(root: String, state: String, query: String, host: Option<String>) -> Option<Vec<$crate::re::PullRequest>>, String;
+            json fn gh_pr_checkout(root: String, number: u32, host: Option<String>) -> (), String;
+            json fn gh_pr_info(root: String, number: u32, host: Option<String>) -> $crate::re::PrInfo, String;
+            json fn gh_pr_fetch(root: String, number: u32, url: String, base_oid: String, head_oid: String, host: Option<String>) -> (), String;
+            ordered fn git_watch(roots: Vec<String>, host: Option<String>) -> (), String;
+            json fn gh_render_markdown(text: String, path: Option<String>, host: Option<String>) -> $crate::re::GithubMarkdown, String;
+            // Terminals and agents (each client's input, resizes and selection stay in order)
+            json fn term_spawn(host: Option<String>, cwd: Option<String>, argv: Option<Vec<String>>, restore_from: Option<$crate::re::SessionId>, cols: u16, rows: u16) stream events -> $crate::re::SessionInfo, String;
+            json fn term_attach(host: Option<String>, id: $crate::re::SessionId) stream events -> $crate::re::SessionInfo, String;
+            ordered fn term_detach(host: Option<String>, id: $crate::re::SessionId) -> (), String;
+            ordered fn term_kill(host: Option<String>, id: $crate::re::SessionId) -> (), String;
+            ordered fn term_input(host: Option<String>, id: $crate::re::SessionId, data: String) -> (), String;
+            ordered fn term_resize(host: Option<String>, id: $crate::re::SessionId, cols: u16, rows: u16) -> (), String;
+            ordered fn term_scroll(host: Option<String>, id: $crate::re::SessionId, lines: i32) -> (), String;
+            ordered fn term_select(host: Option<String>, id: $crate::re::SessionId, action: String, col: u16, row: u16) -> (), String;
+            bytes fn term_frame(host: Option<String>, id: $crate::re::SessionId, full: bool) -> Vec<u8>, String;
+            json fn term_selection_text(host: Option<String>, id: $crate::re::SessionId) -> Option<String>, String;
+            json fn term_list(host: Option<String>) -> Vec<$crate::re::SessionInfo>, String;
+            json fn term_cwd(host: Option<String>, id: $crate::re::SessionId) -> Option<String>, String;
+            json fn term_saved_session(host: Option<String>, id: $crate::re::SessionId) -> Option<$crate::re::SavedSessionInfo>, String;
+            ordered fn term_clear_saved_session(host: Option<String>, id: $crate::re::SessionId) -> (), String;
+            json fn term_clear_recovery(host: Option<String>) -> u64, String;
+            ordered fn agents_listen() stream events -> (), String;
+            ordered fn agents_set(agents: Vec<$crate::re::AgentSpec>) -> (), String;
         }
     };
 }
