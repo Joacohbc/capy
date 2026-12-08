@@ -70,7 +70,7 @@ capy pet link --pet Lola       # Lola sigue al agente de esta terminal (unlink l
 
 ### Ícono de la aplicación
 
-En Ajustes -> Apariencia -> «Ícono de la app» se elige entre Asoma (por defecto), Onsen y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran recién al reabrir la app).
+En Ajustes -> Apariencia -> «Ícono de la app» se elige entre Asoma (por defecto), Onsen y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran solo después de reabrir la app).
 
 ### Actualizaciones
 
@@ -100,6 +100,8 @@ Las terminales son las mismas que las del escritorio de esa máquina; el layout 
 ## Terminales persistentes
 
 `capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.
+
+Una misma terminal puede estar abierta en varios clientes a la vez (dos equipos contra el mismo servidor SSH, o el escritorio y `capy-web`): todos ven la misma salida, el scroll y la selección son compartidos, y la terminal toma el tamaño del último cliente que escribió en ella o la abrió ([daemon.md §4.1](daemon.md#41-varios-clientes-en-una-sesión)).
 
 Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, `aider`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
 

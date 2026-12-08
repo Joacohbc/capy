@@ -67,7 +67,7 @@
 
 ### 4.1 Varios clientes en una sesión
 
-Varios clientes pueden estar suscritos a la misma sesión (dos ventanas, el escritorio y `capy-web`, o dos equipos contra el mismo host) ([D40](architecture.md#5-decisiones)):
+Varios clientes pueden estar suscritos a la misma sesión (dos ventanas, el escritorio y `capy-web`, o dos equipos contra el mismo host) ([D40](architecture.md#5-decisiones-d1dn)):
 
 - **Frames:** las filas modificadas son un solo registro dentro de `alacritty_terminal`, y el frame que las lee lo vacía. Por eso un `Frame` sale **completo** si hay más de un suscriptor o si el último frame lo leyó otro cliente. Con un solo cliente, que es el caso normal, sigue siendo incremental.
 - **Tamaño (`latest`):** `capyd` recuerda el último `Resize` de cada cliente. La PTY toma el tamaño del **cliente activo**: el último que mandó `Input`, hizo `Spawn` o `Attach`. Un `Resize` de otro cliente se guarda y se aplica cuando ese cliente escribe. Si el cliente activo se va (`Detach` o desconexión), toma el control otro suscriptor con tamaño conocido. La UI vuelve a anunciar su tamaño al recuperar el foco de la terminal.
