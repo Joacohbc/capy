@@ -1,5 +1,4 @@
-import { describe, expect, it } from "vitest";
-import { afterEach } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { setPluginBase } from "@/lib/platform.js";
 import { appIconUrl, pluginUrl } from "@/plugins/url.js";
 

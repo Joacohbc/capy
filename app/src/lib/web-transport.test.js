@@ -315,7 +315,7 @@ describe("reconnection", () => {
     sockets[0].emitText(hello);
     sockets[0].emitText({ type: "ok", id: 1, value: { id: 7 } });
     await attached;
-    transport.invoke("term_kill", { id: 7 });
+    transport.invoke("term_kill", { id: 7 }).catch(() => {});
 
     sockets[0].close();
     vi.advanceTimersByTime(300);
@@ -362,9 +362,9 @@ describe("replay after reconnect", () => {
       },
     });
     const hello = { type: "hello", webProtocolVersion: 1, features: {} };
-    transport.invoke("fs_watch", { dirs: ["/a"] });
-    transport.invoke("fs_watch", { dirs: ["/b"] });
-    transport.invoke("git_watch", { roots: ["/r"], host: null });
+    transport.invoke("fs_watch", { dirs: ["/a"] }).catch(() => {});
+    transport.invoke("fs_watch", { dirs: ["/b"] }).catch(() => {});
+    transport.invoke("git_watch", { roots: ["/r"], host: null }).catch(() => {});
     sockets[0].emitOpen();
     sockets[0].emitText(hello);
     sockets[0].close();
@@ -401,7 +401,7 @@ describe("authentication and lifecycle", () => {
   it("sends the token before anything else and stops for good when denied", () => {
     const denied = vi.fn();
     const { sockets, transport } = setup({ token: () => "secret", onDenied: denied });
-    transport.invoke("term_list");
+    transport.invoke("term_list").catch(() => {});
     sockets[0].emitOpen();
     expect(JSON.parse(sockets[0].log[0])).toEqual({ type: "auth", token: "secret" });
     sockets[0].emitText({ type: "denied" });
@@ -458,6 +458,35 @@ describe("authentication and lifecycle", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(seen).toEqual([]);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+});
+
+describe("plugin samplers across reconnects", () => {
+  it("subscribes every live plugin_watch again, but not the ones undone", () => {
+    vi.useFakeTimers();
+    const sockets = [];
+    const transport = createWebTransport({
+      url: () => "ws://x/ws",
+      createSocket: () => {
+        const ws = makeFakeSocket();
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    const hello = { type: "hello", webProtocolVersion: 1, features: {} };
+    transport.invoke("plugin_watch", { id: "system-monitor", key: "snap", spec: { system: "snapshot", every: 2000 } }).catch(() => {});
+    transport.invoke("plugin_watch", { id: "ports-monitor", key: "ports", spec: { system: "ports", every: 2000 } }).catch(() => {});
+    transport.invoke("plugin_unwatch", { id: "ports-monitor", key: "ports" }).catch(() => {});
+    sockets[0].emitOpen();
+    sockets[0].emitText(hello);
+    sockets[0].close();
+    vi.advanceTimersByTime(300);
+    sockets[1].emitOpen();
+    sockets[1].emitText(hello);
+    const again = sockets[1].sent.map((m) => JSON.parse(m)).filter((m) => m.cmd === "plugin_watch");
+    expect(again.map((m) => m.args.id)).toEqual(["system-monitor"]);
     transport.dispose();
     vi.useRealTimers();
   });

@@ -311,7 +311,12 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
             403 => "403 Forbidden",
             _ => "404 Not Found",
         };
-        return write_http_response(&mut stream, status, &[("Content-Type", asset.mime), ("Cache-Control", asset.cache)], &asset.body);
+        // An SVG opened as a page would run its scripts in the UI's origin: never let it.
+        let mut headers = vec![("Content-Type", asset.mime), ("Cache-Control", asset.cache)];
+        if asset.mime == "image/svg+xml" {
+            headers.push(("Content-Security-Policy", "sandbox"));
+        }
+        return write_http_response(&mut stream, status, &headers, &asset.body);
     }
 
     let Some(file_path) = resolve_static_path(&cfg.dist_dir, &req.target) else {
@@ -424,16 +429,16 @@ fn is_ordered_cmd(cmd: &str) -> bool {
     capy_host::REGISTRY.iter().any(|c| c.name == cmd && c.ordered)
 }
 
-fn start_ordered_worker(client_id: WsClientId) -> SyncSender<InvokeJob> {
-    let (tx, rx) = mpsc::sync_channel::<InvokeJob>(ORDERED_QUEUE_CAP);
-    let _ = std::thread::Builder::new()
-        .name(format!("capy-web-ordered-{client_id}"))
-        .spawn(move || {
-            while let Ok(job) = rx.recv() {
-                run_invoke(job);
-            }
-        });
-    tx
+/// Runs one client's `ordered` calls in order. Joining the handle after dropping the sender
+/// waits for the calls still queued, so none (a `plugin_watch`, say) runs after the client left.
+fn start_ordered_worker<J: Send + 'static>(client_id: WsClientId, run: impl Fn(J) + Send + 'static) -> io::Result<(SyncSender<J>, std::thread::JoinHandle<()>)> {
+    let (tx, rx) = mpsc::sync_channel::<J>(ORDERED_QUEUE_CAP);
+    let handle = std::thread::Builder::new().name(format!("capy-web-ordered-{client_id}")).spawn(move || {
+        while let Ok(job) = rx.recv() {
+            run(job);
+        }
+    })?;
+    Ok((tx, handle))
 }
 
 fn handle_websocket(
@@ -471,7 +476,7 @@ fn handle_websocket(
     let (tx, raw_rx) = mpsc::channel::<WsOut>();
     let backlog = Arc::new(AtomicUsize::new(0));
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
-    let ordered_tx = start_ordered_worker(client_id);
+    let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
 
     let host = cfg.state.connect(client_id, tx.clone());
 
@@ -573,6 +578,7 @@ fn handle_websocket(
     }
 
     drop(ordered_tx);
+    let _ = ordered_worker.join();
     cfg.state.disconnect(client_id, &host);
     Ok(())
 }
@@ -597,5 +603,27 @@ fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<Invoke
         }
     } else {
         pool.submit(job);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ordered_worker_finishes_queued_calls_before_its_client_is_let_go() {
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let seen = done.clone();
+        let (tx, worker) = start_ordered_worker(1, move |n: u32| {
+            std::thread::sleep(Duration::from_millis(20));
+            seen.lock().unwrap().push(n);
+        })
+        .unwrap();
+        for n in 0..3 {
+            tx.send(n).unwrap();
+        }
+        drop(tx);
+        worker.join().unwrap();
+        assert_eq!(*done.lock().unwrap(), vec![0, 1, 2], "disconnect must come after every queued call");
     }
 }

@@ -95,7 +95,7 @@ Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en
 2. Desde el otro equipo abre un túnel: `ssh -L 7474:127.0.0.1:7474 <usuario>@<host>`.
 3. Abre la URL `http://127.0.0.1:7474/#token=…` que imprime `capy-web`. El navegador guarda el token para ese puerto y la dirección queda limpia.
 
-Las terminales son las mismas que las del escritorio de esa máquina; el layout del navegador es propio. Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni (por ahora) los módulos laterales y mascotas. Instalar la página como aplicación en Chrome/Edge evita que el navegador se quede con atajos como `Ctrl+W`. Detalle en `.docs/web.md`.
+Las terminales son las mismas que las del escritorio de esa máquina; el layout del navegador es propio. Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni el lanzador de navegadores; los módulos laterales y las mascotas sí. Instalar la página como aplicación en Chrome/Edge evita que el navegador se quede con atajos como `Ctrl+W`. Detalle en `.docs/web.md`.
 
 ## Terminales persistentes
 

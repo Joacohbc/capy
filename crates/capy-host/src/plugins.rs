@@ -198,8 +198,13 @@ fn mime(path: &Path) -> &'static str {
     }
 }
 
-/// `capy-plugin://<id>/<path>` → the file from that plugin's folder.
+/// Plugin id under which [`Plugins::asset`] serves app icons (`_appicon/<program>?name=<label>`).
 const APP_ICON_HOST: &str = "_appicon";
+
+/// A program or window name an icon is looked up by: no path separators, NUL or leading dot.
+fn icon_key(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
+}
 
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -238,6 +243,10 @@ impl Plugins {
         if id == APP_ICON_HOST {
             let program = percent_decode(path.trim_start_matches('/'));
             let label = query.and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("name="))).map(percent_decode).unwrap_or_default();
+            // Names to look up, never paths: the icon lookup takes absolute and `..` paths as-is.
+            if !icon_key(&program) || !(label.is_empty() || icon_key(&label)) {
+                return plain(404, b"");
+            }
             let found = self.app_icons.lock().ok().and_then(|mut icons| icons.lookup(&program, &label));
             return match found.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))) {
                 Some((path, body)) => Asset { status: 200, mime: mime(&path), body, cache: "max-age=3600" },
@@ -489,5 +498,19 @@ mod tests {
         assert_eq!(plugins.asset("demo", "/%2e%2e/secret.txt", None).status, 403, "decoded before the check");
         assert_eq!(plugins.asset("nope", "/index.js", None).status, 404);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn app_icons_are_looked_up_by_name_never_by_path() {
+        let plugins = Plugins::new(std::env::temp_dir().join("capy-no-builtins"), std::env::temp_dir().join("capy-no-user-plugins"));
+        // A real, lowercase SVG outside any icon theme: before the fix it was served.
+        let probe = format!("/tmp/capy-icon-probe-{}.svg", std::process::id());
+        std::fs::write(&probe, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let encoded = probe.replace('/', "%2F");
+        for (program, query) in [(encoded.clone(), None), ("..%2F..%2Fa.png".to_owned(), None), (".hidden".to_owned(), None), ("code".to_owned(), Some(format!("name={encoded}")))] {
+            assert_eq!(plugins.asset(APP_ICON_HOST, &format!("/{program}"), query.as_deref()).status, 404, "{program} {query:?}");
+        }
+        let _ = std::fs::remove_file(&probe);
+        assert!(icon_key("code") && icon_key("Visual Studio Code") && !icon_key("a\0b"));
     }
 }

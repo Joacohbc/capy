@@ -1,7 +1,7 @@
 import { Channel as TauriChannel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import { createWebTransport, WebChannel, WEB_PROTOCOL_VERSION } from "@/lib/web-transport.js";
-import { featuresFromHello, setFeatures, setPluginBase } from "@/lib/platform.js";
+import { featuresFromHello, pluginBase, setFeatures, setPluginBase } from "@/lib/platform.js";
 import { t } from "@/lib/i18n.js";
 
 export function isTauriRuntime() {
@@ -24,6 +24,9 @@ function onHello(hello) {
     return globalThis.location?.reload();
   }
   if (hello.webProtocolVersion === WEB_PROTOCOL_VERSION) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
+  // A restarted server serves plugin files under a new key: modules, pets and icons already
+  // loaded point at the old one, so start over (layout and unsaved buffers are kept by the server).
+  if (pluginBase() && hello.pluginBase !== pluginBase()) return globalThis.location?.reload();
   setFeatures(featuresFromHello(hello));
   setPluginBase(hello.pluginBase);
   helloSeen(hello);

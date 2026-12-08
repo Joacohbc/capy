@@ -12,7 +12,8 @@
  * Reconnection: when the socket drops, every open channel gets `{ kind: "disconnected" }`; once a
  * new socket says hello, the subscriptions in `RESUBSCRIBE` (terminals, agents) are made again on
  * the same channel object, which then gets `{ kind: "reconnected" }` or `{ kind: "gone" }`, and
- * the last call of each `REPLAY` command (per host) is sent again.
+ * the last call of each `REPLAY` command (per host) is sent again, as is every `plugin_watch` not
+ * yet undone by its `plugin_unwatch` (one per plugin, key and host).
  * - Server → Client (binary frame, never base64):
  *   `[req_id: u32 LE][raw payload bytes]` → resolves `invoke` with `ArrayBuffer`.
  */
@@ -226,6 +227,12 @@ export function createWebTransport({
       }
     }
     if (REPLAY.has(cmd)) replay.set(`${cmd}\u0000${args.host ?? ""}`, [cmd, args]);
+    // Plugin samplers die with the connection (each tab is its own client): keep the live ones.
+    if (cmd === "plugin_watch" || cmd === "plugin_unwatch") {
+      const key = `plugin_watch\u0000${args.id}\u0000${args.key}\u0000${args.host ?? ""}`;
+      if (cmd === "plugin_watch") replay.set(key, [cmd, args]);
+      else replay.delete(key);
+    }
     const events = rawArgs?.events;
     const again = events instanceof WebChannel ? RESUBSCRIBE[cmd] : null;
     const onOk = again ? (value) => subscriptions.set(events, again(args, value)) : null;

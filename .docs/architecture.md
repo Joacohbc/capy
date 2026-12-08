@@ -43,7 +43,7 @@ flowchart LR
 | `crates/capyd` | Binario del daemon: socket, `Hub`, sesiones, detección de agentes, recuperación, puente `--stdio` y worker `--workspace-stdio`. Test de integración en `crates/capyd/tests/daemon.rs`. | `capy-term` + `capy-proto` + `capy-rpc`. Nada de lógica de UI. |
 | `crates/capy-core` | Servicios de la UI sin Tauri: `fs`, `files`, `git`, `search`, `index`, `config`, `state`, `backups`, `recovery`, `theme`, `sysinfo`, `appicons`, `env`. | Sin Tauri: todo se testea con `cargo test`. |
 | `crates/capy-note` | Formato `.capynote` (zip) e historial git. Compartido con el editor multimedia (D23). | Sin Tauri. |
-| `app/src-tauri` | Binario `capy`: `#[tauri::command]` finos sobre `capy-core`, `capy-note` y el cliente del daemon; host de plugins; actualizaciones; foco; lanzador web. | Adaptador: la lógica testeable va a un crate. |
+| `app/src-tauri` | Binario `capy`: `#[tauri::command]` de lo que solo existe en el escritorio; sirve `capy-plugin://` sobre `capy_host::plugins`; actualizaciones; foco; lanzador web. | Adaptador: la lógica testeable va a un crate. |
 | `app/src` | Shell Svelte 5. Módulos puros (`model.js`, `workspace.js`, `keymap.js`, `doc.js`…) con sus tests Vitest al lado, y componentes `.svelte` que los usan. | Lógica pura fuera de los `.svelte`. |
 | `plugins/` | Plugins incluidos (`system-monitor`, `ports-monitor`, `docker-monitor`, `ai-usage`), embebidos con `include_dir!`. | Solo la API `capy` ([plugins.md](plugins.md)). |
 | `bench/` | Puertas de rendimiento y capturas en Xvfb. | — |
