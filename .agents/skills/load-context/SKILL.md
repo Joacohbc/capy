@@ -16,7 +16,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Agent detection and notifications (`crates/capyd/src/agents.rs`, `app/src/agents/`) | `.docs/domain-model.md` §3, `.docs/daemon.md` §5 | D10 | `change-daemon-protocol` |
 | Layout, spaces, tabs, floating panels (`app/src/layout/`) | `.docs/domain-model.md` §1 | D6, D7, D19 | `add-panel-kind` |
 | Viewers and panel kinds (`app/src/viewers/`, `PanelFrame.svelte`, `App.svelte` `openFile`) | `.docs/domain-model.md` §1, `.docs/design.md` §4 | — | `add-panel-kind` |
-| Editor, save, hot exit (`app/src/editor/`, `crates/capy-core/src/{fs,backups}.rs`, `app/src-tauri/src/editor.rs`) | `.docs/domain-model.md` §2 | D9, D13 | `add-tauri-command` |
+| Editor, save, hot exit (`app/src/editor/`, `crates/capy-core/src/{fs,backups}.rs`, `crates/capy-host/src/cmd.rs`) | `.docs/domain-model.md` §2 | D9, D13 | `add-tauri-command` |
 | Explorer, search, file index (`app/src/explorer/`, `app/src/search/`, `crates/capy-core/src/{files,search,index}.rs`) | `.docs/domain-model.md` §5 | D18 | `add-tauri-command` |
 | Git panel (`app/src/git/`, `crates/capy-core/src/git.rs`, `app/src-tauri/src/git.rs`) | `.docs/domain-model.md` §4, `.docs/security.md` §4 | D11 | `add-tauri-command` |
 | Palette and shortcuts (`app/src/palette/`, `app/src/keymap/`, `app/src/commands/`) | `.docs/manual.md` (atajos), `.docs/architecture.md` D8, D12 | D8, D12 | `add-command` |
@@ -27,6 +27,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | UI text and languages (`app/src/lib/i18n.js`, `locales/en.js`) | `.docs/i18n.md` | D25 | — |
 | Themes (`crates/capy-core/src/theme.rs`, `app/src/lib/vscode-theme.js`, `app/src/editor/highlight.js`) | `.docs/design.md` §1, `.docs/third-party.md` §4 | D15, D26 | — |
 | Self-update, focus, app icon, installer (`app/src-tauri/src/{update,focus,app_icon}.rs`, `install.sh`, `uninstall.sh`, `.github/`) | `.docs/releases.md` | D27, D28 | `run-local` |
+| Shared UI commands, transports (`crates/capy-host`, `app/src-tauri/src/host.rs`) | `.docs/architecture.md` §2 | D42 | `add-tauri-command` |
 | Web launcher (`app/src-tauri/src/web.rs`, `app/src/lib/WebLauncher.svelte`) | `.docs/context.md` | — | `add-tauri-command` |
 | Bench and performance (`bench/`, `app/src/lib/bench.js`) | `.docs/testing.md` §3, `.docs/product.md` §4 | D17 | `run-local` |
 | Dependencies and copied code (`app/package.json`, `Cargo.toml`, `assets/fonts/`) | `.docs/third-party.md` | — | — |

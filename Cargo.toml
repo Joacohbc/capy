@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/capy-term", "crates/capy-proto", "crates/capy-rpc", "crates/capyd", "crates/capy-core", "crates/capy-note", "app/src-tauri"]
+members = ["crates/capy-term", "crates/capy-proto", "crates/capy-rpc", "crates/capyd", "crates/capy-core", "crates/capy-note", "crates/capy-host", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

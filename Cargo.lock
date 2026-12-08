@@ -352,6 +352,7 @@ name = "capy"
 version = "0.1.0"
 dependencies = [
  "capy-core",
+ "capy-host",
  "capy-note",
  "capy-proto",
  "capy-rpc",
@@ -383,6 +384,16 @@ dependencies = [
  "serde",
  "serde_json",
  "trash",
+]
+
+[[package]]
+name = "capy-host"
+version = "0.1.0"
+dependencies = [
+ "capy-core",
+ "capy-rpc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

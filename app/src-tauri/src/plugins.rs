@@ -348,7 +348,7 @@ pub struct Polls {
 impl Polls {
     pub fn new(workspaces: &Workspaces, remotes: Arc<RemotePool>, app: AppHandle) -> Self {
         let emit: Emit = Arc::new(move |key, result| emit_poll(&app, None, key, result));
-        Self { local: Poller::new(workspaces.local.clone(), emit), specs: Mutex::default(), remotes }
+        Self { local: Poller::new(workspaces.local(), emit), specs: Mutex::default(), remotes }
     }
 
     fn update(&self, host: Option<String>, change: impl FnOnce(&mut BTreeMap<String, PollSpec>)) -> Result<(), String> {

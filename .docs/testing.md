@@ -23,6 +23,7 @@ Todo se compila y prueba **dentro del devcontainer**; nada se instala en el host
 | Keymap | `app/src/keymap/keymap.test.js` | Tecla física + contexto → comando; `keys.json` que reemplaza o desactiva |
 | Git | `crates/capy-core/src/git.rs` (tests) + `app/src/git/*.test.js` | Parseo de `--porcelain=v2 -z`, stage por bloque, grafo |
 | Archivos | `crates/capy-core/src/fs.rs`, `files.rs`, `backups.rs`, `state.rs` | Versión esperada, escritura atómica, topes, JSON corrupto → `.bak` |
+| Comandos compartidos | `crates/capy-host/tests/{contract,dispatch}.rs` | Todo `invoke("…")` de la UI declarado una vez; `main.rs` sirve exactamente `DESKTOP_ONLY` ∪ `PENDING`; los comandos que no deben adelantarse son `ordered`; argumentos camelCase, errores tipados y respuestas binarias del despachador JSON |
 | Búsqueda e índice | `crates/capy-core/src/search.rs`, `index.rs` | Árboles temporales con `.gitignore`, topes, cancelación |
 | Notas | `crates/capy-note/src/tests.rs`, `app/src/notes/notes.test.js` | Ida y vuelta del zip, límites, bundles de Herdr, markdown idéntico al de Herdr |
 | i18n | `app/src/lib/i18n.test.js` | Cada `t("…")` tiene traducción y los placeholders coinciden |

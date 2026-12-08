@@ -279,7 +279,7 @@ pub async fn note_export_prompt(
     host: Option<String>,
     ws: State<'_, Workspaces>,
 ) -> Result<Exported, String> {
-    let local = ws.local.clone();
+    let local = ws.local();
     let remote = host.as_deref().filter(|h| !h.is_empty()).map(|h| ws.get(Some(h))).transpose()?;
     blocking(move || {
         let staged = stage(&token)?.join("assets");

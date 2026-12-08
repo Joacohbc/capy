@@ -18,19 +18,25 @@ description: Expose a new backend capability (filesystem, git, search, system, n
    - Arguments and result must encode with `postcard`: no `#[serde(tag)]`, `untagged`, `flatten` or `skip_serializing_if` (mirror such types, like `RpcReadError`); derive `Clone, Serialize, Deserialize`.
    - Bump `WORKSPACE_RPC_VERSION` in `crates/capy-rpc/src/lib.rs` (the probe reinstalls `capyd` on mismatch) and add a case to the `server.rs` tests.
    - Periodic data for the sidebar is a `capy.watch` subscription (push, `capy_rpc::poll`), not a command polled from the UI; only read-style calls are `pollable`.
-3. **Adapter in `app/src-tauri/src/<area>.rs`:**
+3. **Shared command (default): declare it once in `crates/capy-host` (D42).** Everything that is not tied to the desktop (windows, updates, SSH, notes, local apps) must work in `capy-web` too:
+   - One line in `host_commands!` (`crates/capy-host/src/lib.rs`): `json|bytes|ordered fn name(arg: Type, …) -> Ok, Err;` (`bytes` = raw binary reply; `ordered` = a client's calls must run in order, like terminal input). Name types through `$crate::re::…`.
+   - The body in `crates/capy-host/src/cmd.rs`: `pub fn name(st: &HostState, args…) -> Result<Ok, Err>`, blocking, thin; workspace operations are `st.workspaces.run(host, move |w| w.name(args))`. The error type needs `From<String>`.
+   - Nothing else: Tauri (`app/src-tauri/src/host.rs`) and the JSON dispatcher (`capy_host::dispatch`) are generated from the same list; a signature mismatch does not compile.
+   - Add a case to `crates/capy-host/tests/dispatch.rs` when the arguments or the reply have a new shape.
+4. **Desktop-only command:** only then write a `#[tauri::command]` in `app/src-tauri/src/<area>.rs`, register it in the `generate_handler!` list in `main.rs` and add its name to `DESKTOP_ONLY` in `crates/capy-host/src/registry.rs`. The contract test (`crates/capy-host/tests/contract.rs`) fails for any `invoke("…")` declared nowhere.
+5. **Rules for desktop-only adapters** (shared bodies follow the same spirit: Spanish errors, validated paths, no base64, bounded work):
    - Workspace operations are one line: `on(&ws, host, move |w| w.name(args)).await` with `ws: State<'_, Workspaces>` (`workspace.rs`); never `match host { local, remote }` by hand.
    - `#[tauri::command]` returning `Result<T, String>`; error text in **Spanish** (the UI shows it as-is).
    - Blocking work (disk walks, `/proc`, git, network) inside `tauri::async_runtime::spawn_blocking` from an `async` command.
    - Shared state through `app.manage(...)` in `main.rs` `setup`, read with `State<...>`.
    - Binary payloads: return/accept raw bytes (`tauri::ipc::Response`, raw request body) or stream with `Channel`; never base64 in JSON.
    - Validate every path or name from the UI (no `..`, names `[A-Za-z0-9_-]` where it is an identifier).
-4. **Register** the function in `tauri::generate_handler![...]` in `app/src-tauri/src/main.rs`.
-5. **Watchers/events:** if the UI must react to changes, emit an event (`fs-changed`, `file-changed`, `git-changed`, `config-changed` exist) from a capped `DirWatcher` instead of polling.
-6. **Frontend:** call it with `invoke("name", { camelCaseArgs })` from the `.svelte` view or a small JS module; visible messages through `t()`.
+6. **Watchers/events:** if the UI must react to changes, emit an event (`fs-changed`, `file-changed`, `git-changed`, `config-changed` exist) from a capped `DirWatcher` instead of polling.
+7. **Frontend:** call it with `invoke("name", { camelCaseArgs })` from the `.svelte` view or a small JS module; visible messages through `t()`.
 
 ## Verification
 
+- `cargo test -p capy-host` (contract + dispatch) for any new or renamed command.
 - `cargo test -p capy-core` (or the crate) with temp dirs: happy path, cap reached, invalid input rejected, external tool missing.
 - If it writes files: expected-version conflict and atomicity.
 - `cd app && pnpm test` when a JS module changed (i18n test checks new strings).

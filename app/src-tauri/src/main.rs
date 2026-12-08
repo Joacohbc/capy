@@ -1,9 +1,9 @@
 mod app_icon;
 mod askpass;
 mod daemon;
-mod editor;
 mod files;
 mod focus;
+mod host;
 mod git;
 mod notes;
 mod plugins;
@@ -179,15 +179,12 @@ fn main() {
             })
             .map_err(|e| eprintln!("capy: explorer watch disabled: {e}"))
             .ok();
-            app.manage(dir_watcher);
             let file_handle = app.handle().clone();
             let open_files = capy_core::fs::DirWatcher::new(move |_, path| {
                 let _ = file_handle.emit("file-changed", path.to_string_lossy());
             })
             .map_err(|e| eprintln!("capy: open-file watch disabled: {e}"))
             .ok();
-            app.manage(editor::OpenFileWatcher(open_files));
-            app.manage(capy_core::backups::Backups::new(state_dir().join("backups")));
             app.manage(search::Searches::default());
             let git_handle = app.handle().clone();
             let repo_watcher = capy_core::fs::DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
@@ -203,6 +200,14 @@ fn main() {
             app.manage(askpass_server.clone());
             let remotes = remote::RemotePool::new(askpass_server, app.handle().clone());
             let workspaces = workspace::Workspaces::new(remotes.clone());
+            app.manage(std::sync::Arc::new(capy_host::HostState {
+                workspaces: workspaces.0.clone(),
+                dir_watcher,
+                open_files,
+                backups: capy_core::backups::Backups::new(state_dir().join("backups")),
+                config: ConfigStore::new(config_dir()),
+                home: std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into()),
+            }));
             app.manage(plugins::Polls::new(&workspaces, remotes.clone(), app.handle().clone()));
             app.manage(workspaces);
             app.manage(remotes);
@@ -211,7 +216,7 @@ fn main() {
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(host::invoke_handler(tauri::generate_handler![
             focus::pet_control_reply,
             app_info,
             bench_config,
@@ -236,26 +241,7 @@ fn main() {
             plugins::sys_snapshot,
             plugins::sys_ports,
             terminal::term_cwd,
-            files::fs_list,
-            files::fs_create,
-            files::fs_rename,
-            files::fs_trash,
-            files::fs_watch,
-            files::theme_load,
-            files::theme_list,
-            files::config_set_key,
-            editor::file_read,
-            editor::file_write,
-            editor::file_version,
-            editor::file_watch,
-            editor::backup_write,
-            editor::backup_read,
-            editor::backup_delete,
-            editor::backup_keys,
-            editor::index_search,
-            editor::index_invalidate,
-            editor::file_bytes,
-            editor::open_path,
+            files::open_path,
             notes::note_create,
             notes::note_open,
             notes::note_draft,
@@ -327,7 +313,7 @@ fn main() {
             remote::ssh_disconnect,
             remote::ssh_reconnect,
             remote::ssh_askpass_reply,
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("failed to run capy");
 }
