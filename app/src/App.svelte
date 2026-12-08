@@ -163,6 +163,22 @@
       invoke("state_save", { name: "workspace", json: W.serialize(ws) });
       for (const space of hostedSpaces(latestWs)) queueSpaceSync(() => pushSpace(space.id));
     }, SAVE_DEBOUNCE_MS);
+    countDetached();
+  }
+
+  // Running terminals of the current machine with no panel here: the tab bar offers them only
+  // when there are some. Counted on layout changes, window focus and agent events (no polling).
+  let detachedCount = $state(0);
+  let detachedTimer;
+  function countDetached() {
+    clearTimeout(detachedTimer);
+    detachedTimer = setTimeout(async () => {
+      const current = latestWs && W.activeSpace(latestWs);
+      const host = current?.host ?? null;
+      if (!current || !hostReady(host)) return (detachedCount = 0);
+      const sessions = await invoke("term_list", { host }).catch(() => null);
+      if (sessions) detachedCount = detachedSessions(sessions, latestWs, host).length;
+    }, SAVE_DEBOUNCE_MS);
   }
 
   // Layout of every Space kept on its machine (the SSH host, D41, or this one, D45) so any client
@@ -515,6 +531,7 @@
     const key = sessionKey(host, event.id);
     const next = normalizeState(event.state);
     const prev = agentStates[key]?.state ?? "idle";
+    if (!agentStates[key]) countDetached();
     agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
     const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
@@ -1598,6 +1615,7 @@
     const onWindowFocus = () => {
       refreshGit(0);
       pullHostedSpaces();
+      countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
     stopGitWatch = () => { stopGit(); stopPetControl(); window.removeEventListener("focus", onWindowFocus); };
@@ -1680,7 +1698,8 @@
     <div class="column">
     <TabBar
       bind:this={tabBar}
-      onOpenSessions={pickSession}
+      onOpenSessions={detachedCount ? pickSession : null}
+      detachedCount={detachedCount}
       tabs={space.tabs}
       activeTab={tab.id}
       testing={testingBuild}
