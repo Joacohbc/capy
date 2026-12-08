@@ -173,3 +173,32 @@ fn plugins_enforce_their_permissions_and_samples_reach_the_client_that_asked() {
     assert!(payload["value"].is_object(), "{payload}");
     dispatch(&st, "plugin_unwatch", json!({ "id": "demo", "key": "snap" })).unwrap();
 }
+
+#[test]
+fn a_handoff_package_describes_the_repository_and_lands_where_agents_read_prompts() {
+    let (st, dir) = host("handoff");
+    let repo = dir.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    git(&["init", "-q", "-b", "trunk"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@t"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("a.txt"), "1\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    std::fs::write(repo.join("a.txt"), "2\n").unwrap();
+
+    let Ok(Reply::Json(summary)) = dispatch(&st, "handoff_summary", json!({ "cwd": s(&repo) })) else { panic!("handoff_summary") };
+    assert_eq!((summary["branch"].as_str(), summary["dirtyTotal"].as_u64()), (Some("trunk"), Some(1)));
+    assert!(summary["patch"].is_null(), "the summary never carries the patch");
+
+    let args = json!({ "cwd": s(&repo), "agent": "claude", "conversationId": "abc-1", "patch": true, "note": "Terminar el parser" });
+    let Ok(Reply::Json(exported)) = dispatch(&st, "handoff_export", args) else { panic!("handoff_export") };
+    let md = std::fs::read_to_string(exported["mdPath"].as_str().unwrap()).unwrap();
+    assert!(md.contains("`trunk`") && md.contains("Terminar el parser") && md.contains("+2") && md.contains("abc-1"));
+    let _ = std::fs::remove_dir_all(exported["dir"].as_str().unwrap());
+
+    let bad = dispatch(&st, "handoff_export", json!({ "cwd": s(&repo), "agent": "rm -rf", "patch": false, "note": "" }));
+    assert!(bad.is_err(), "agent names end up in typed commands: only plain tokens");
+}

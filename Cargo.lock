@@ -429,6 +429,7 @@ name = "capy-rpc"
 version = "0.1.0"
 dependencies = [
  "capy-core",
+ "libc",
  "postcard",
  "serde",
  "serde_json",

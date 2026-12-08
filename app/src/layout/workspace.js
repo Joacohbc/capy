@@ -93,6 +93,13 @@ export function newTab(cwd, title = null) {
   return { id: newId("t"), title, tree: first, focus: first.id, zoom: false };
 }
 
+/** A new tab in `spaceId` with one terminal panel of `state` (`cwd`, `draft`…), selected. */
+export function addTerminalTab(ws, spaceId, state) {
+  if (!ws.spaces.some((s) => s.id === spaceId)) return ws;
+  const first = panel("terminal", state);
+  return addTab(selectSpace(ws, spaceId), { id: newId("t"), title: null, tree: first, focus: first.id, zoom: false });
+}
+
 export function newSpace(name, cwd, host = null) {
   const tab = newTab(cwd);
   const cleanHost = cleanSshHost(host);

@@ -33,6 +33,8 @@
     argv = null,
     run = null,
     keepOpen = true,
+    // Typed into a fresh shell without Enter: the user reviews it before running it.
+    draft = null,
     closeOnExit = false,
     focused = true,
     focusTick = 0,
@@ -153,6 +155,7 @@
       savedRecovery = null;
       const line = typeLine ?? (run && keepOpen ? run : null);
       if (line) send(line + "\r");
+      else if (draft) send(draft);
       onSession(info);
       pull();
       return true;

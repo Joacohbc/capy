@@ -29,6 +29,8 @@ pub mod re {
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
     pub use capy_proto::{AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
+    pub use capy_core::handoff::Summary as HandoffSummary;
+    pub use capy_rpc::ops::Exported;
     pub use capy_core::sysinfo::{Port, Snapshot};
     pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
@@ -139,6 +141,8 @@ macro_rules! host_commands {
             json fn sys_ports(id: String, host: Option<String>) -> Vec<$crate::re::Port>, String;
             ordered fn plugin_watch(id: String, key: String, spec: $crate::re::WatchSpec, host: Option<String>) -> (), String;
             ordered fn plugin_unwatch(id: String, key: String, host: Option<String>) -> (), String;
+            json fn handoff_summary(host: Option<String>, cwd: String) -> $crate::re::HandoffSummary, String;
+            json fn handoff_export(from: Option<String>, to: Option<String>, cwd: String, agent: String, conversation_id: Option<String>, patch: bool, note: String) -> $crate::re::Exported, String;
         }
     };
 }

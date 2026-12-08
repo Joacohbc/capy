@@ -16,6 +16,7 @@ use capy_core::exec::ExecResult;
 use capy_core::files::{TextFile, Version};
 use capy_core::fs::Listing;
 use capy_core::gh::{PrInfo, PullRequest};
+use capy_core::handoff::Summary as HandoffSummary;
 use capy_core::git::{
     Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
@@ -163,6 +164,10 @@ workspace_ops! {
     /// Refused with the current copy when `base_rev` is not the stored revision (0 = new).
     SpaceStateSave => fn space_state_save(id: String, base_rev: u64, json: String) -> SaveOutcome;
     SpaceStateDelete => fn space_state_delete(id: String) -> ();
+
+    // Handoff: what an agent's work in `cwd` would leave behind on this machine (D44)
+    /// Branch, uncommitted files and commits on no remote; with `patch`, `git diff HEAD` too.
+    HandoffSummary => fn handoff_summary(cwd: String, patch: bool) -> HandoffSummary;
 
     // Sidebar plugins
     SysSnapshot => fn sys_snapshot() -> Snapshot;

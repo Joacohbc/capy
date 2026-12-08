@@ -50,6 +50,7 @@
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
+  import HandoffModal from "@/agents/HandoffModal.svelte";
   import FolderPicker from "@/explorer/FolderPicker.svelte";
   import { spaceNameFor } from "@/explorer/tree.js";
   import AskpassModal from "@/remote/AskpassModal.svelte";
@@ -70,6 +71,8 @@
   let resizeMode = $state(false);
   let passthrough = $state(false);
   let notice = $state("");
+  /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
+  let handoff = $state(null);
   let keymap = new Keymap();
   let layout = $state();
   let saveTimer;
@@ -275,6 +278,17 @@
     if (p?.kind !== "terminal") return space.cwd;
     if (p.state.sessionId == null) return p.state.cwd ?? space.cwd;
     return (await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null)) ?? p.state.cwd ?? space.cwd;
+  }
+
+  async function startHandoff() {
+    const p = findPanel(tab.tree, tab.focus);
+    const host = space.host ?? null;
+    const agent = p?.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)]?.agent : null;
+    if (!agent) {
+      notice = t("Enfoca la terminal de un agente para continuarlo en otro Space.");
+      return;
+    }
+    handoff = { spaceId: space.id, host, cwd: await focusedCwd(), agent, sessionId: p.state.sessionId };
   }
 
   async function openTerminal(cwd) {
@@ -1255,6 +1269,7 @@
       const sections = ui.nav.sections ?? {};
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
+    commands.register("agents.handoff", t("Agentes: continuar en otro Space…"), startHandoff);
     commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
       if (!waiting.length) return;
@@ -1709,6 +1724,7 @@
                 cwd={p.state.cwd ?? space.cwd}
                 run={p.state.run ?? null}
                 keepOpen={p.state.keepOpen ?? true}
+                draft={p.state.draft ?? null}
                 closeOnExit={!p.state.run && !p.state.ran}
                 focused={p.id === tab.focus}
                 {focusTick}
@@ -1719,7 +1735,7 @@
                 onExitPassthrough={() => (passthrough = false)}
                 agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, ran: p.state.ran || !!p.state.run })}
+                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, draft: undefined, ran: p.state.ran || !!p.state.run })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
                 onClosed={() => closePanel(p.id)}
                 onOpenFile={(path) => openFile(path)}
@@ -1924,6 +1940,18 @@
       {/if}
       {#if webLauncher}
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
+      {/if}
+      {#if handoff}
+        <HandoffModal
+          from={handoff}
+          spaces={ws.spaces.filter((s) => !s.archived)}
+          onDone={(target, line) => {
+            handoff = null;
+            setWs(W.addTerminalTab(latestWs ?? ws, target.id, { cwd: target.cwd, draft: line }));
+            focusTick++;
+          }}
+          onClose={() => { handoff = null; focusTick++; }}
+        />
       {/if}
       {#if sshConnectOpen}
         <SshConnectModal

@@ -582,6 +582,42 @@ pub fn head_pushed(root: &Path) -> bool {
     .unwrap_or(false)
 }
 
+/// Local commits not on any remote branch (`<short hash> <subject>`), newest first, at most `max`.
+/// Empty in a repository without remotes: there is nowhere to push them.
+pub fn unpushed(root: &Path, max: usize) -> Result<Vec<String>, String> {
+    if remote_urls(root).is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = run({
+        let mut c = git(root);
+        c.args(["log", "--format=%h %s", &format!("--max-count={max}"), "HEAD", "--not", "--remotes", "--"]);
+        c
+    })?;
+    Ok(text(out).lines().map(str::to_owned).collect())
+}
+
+/// Uncommitted changes to tracked files (staged and not) as one patch against `HEAD`, read up to
+/// `max` bytes (`true` when there was more: git is stopped, the rest never held in memory).
+pub fn worktree_patch(root: &Path, max: usize) -> Result<(String, bool), String> {
+    use std::io::Read;
+    let mut cmd = git(root);
+    cmd.args(["diff", "--no-color", "--no-ext-diff", "HEAD", "--"]).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| format!("no se pudo ejecutar git: {e}"))?;
+    let mut out = Vec::new();
+    let read = child.stdout.take().expect("piped stdout").take(max as u64 + 1).read_to_end(&mut out);
+    let more = out.len() > max;
+    if more {
+        out.truncate(max);
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    read.map_err(|e| e.to_string())?;
+    if !more && !status.success() {
+        return Err("git diff falló".into());
+    }
+    Ok((String::from_utf8_lossy(&out).into_owned(), more))
+}
+
 pub fn last_message(root: &Path) -> Option<String> {
     let out = run({
         let mut c = git(root);
