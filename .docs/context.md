@@ -38,6 +38,8 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Daemon | `capyd` (`crates/capyd`) | Proceso que es dueño de las PTY y del estado de cada terminal. Sobrevive a la UI. Ver [daemon.md](daemon.md). |
 | Sesión | `SessionId`, `SessionInfo` (`capy-proto`) | Una terminal viva dentro de `capyd`. Un panel `terminal` guarda su `sessionId` para volver a engancharse. |
 | Cliente activo | `Viewers::active` (`capyd/src/session.rs`) | El cliente que manda el tamaño de una sesión con varios clientes: el último que escribió, hizo `Spawn` o `Attach` ([daemon.md §4.1](daemon.md#41-varios-clientes-en-una-sesión), D40). |
+| capy-web | `crates/capy-web`, `app/src/lib/web-transport.js` | Servidor que muestra la UI de capy en un navegador desde la máquina donde corren las terminales (D43, `.docs/web.md`). |
+| Feature (del transporte) | `features` del `hello`, `hasFeature()` en `app/src/lib/platform.js` | Capacidad que ofrece el transporte actual (`ssh`, `notes`, `updates`, `window`, `desktopApps`, `desktopNotifications`, `plugins`). El escritorio las tiene todas; la UI oculta lo que falta. |
 | Comando compartido | `host_commands!`, `capy_host::cmd`, `REGISTRY` (`crates/capy-host`) | Comando de la UI declarado una vez que sirven el escritorio y `capy-web` (D42). Los que solo tienen sentido en el escritorio están en `DESKTOP_ONLY`. |
 | Layout en el host | `SpaceStore` (`capy-core/src/space_state.rs`), `space_state_*`, `app/src/layout/space-sync.js` | Copia del layout de un Space SSH guardada en su host con revisión, para retomarlo desde otro equipo (D41). |
 | Recuperados | `mergeSpace` (`app/src/layout/workspace.js`) | Pestaña que agrega el merge con los paneles de este cliente que no entraron en la estructura del host. |

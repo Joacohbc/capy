@@ -117,10 +117,35 @@ jobs:
         with:
           key: capyd-${{ matrix.target }}
 
-      - name: Build static capyd (${{ matrix.arch }})
+      - name: Build static capyd and capy-web (${{ matrix.arch }})
         env:
           ${{ matrix.linker_env }}: rust-lld
-        run: cargo build --release -p capyd --target "${{ matrix.target }}"
+        run: cargo build --release -p capyd -p capy-web --target "${{ matrix.target }}"
+
+      - uses: pnpm/action-setup@v4
+        if: inputs.upload
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        if: inputs.upload
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Package capy-web (${{ matrix.arch }})
+        if: inputs.upload
+        # The browser UI is the same bundle as the desktop's; capy-web serves it from `dist/`
+        # next to the binary and starts the capyd beside it.
+        run: |
+          (cd app && pnpm install --frozen-lockfile && pnpm build)
+          name="capy-web-${{ inputs.version || 'dev' }}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/capy-web" "target/${{ matrix.target }}/release/capyd" README.md "dist/$name/"
+          cp -r app/dist "dist/$name/dist"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          rm -rf "dist/$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
       - name: Package static capyd (${{ matrix.arch }})
         if: inputs.upload
@@ -133,6 +158,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.upload
         with:
+          # capyd and capy-web tarballs of this architecture.
           name: capyd-linux-${{ matrix.arch }}
           path: |
             dist/*.tar.gz

@@ -1,8 +1,10 @@
 <script>
+  import { openUrl } from "@/lib/links.js";
+  import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, onMount } from "svelte";
-  import { Channel, invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { Channel, invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
+  import { getCurrentWindow } from "@/lib/window.js";
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
   import LayoutView from "@/layout/LayoutView.svelte";
   import TabBar from "@/layout/TabBar.svelte";
@@ -504,7 +506,7 @@
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[key] ?? 0, now })) return;
     lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
-    invoke("notify_desktop", { title: next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent }), body: place });
+    if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title: next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent }), body: place });
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
@@ -539,6 +541,7 @@
   /** Looks for a newer release; in "auto" mode installs it right away (it applies on restart). */
   async function checkUpdates(manual = false) {
     const mode = settings["updates.mode"] ?? "auto";
+    if (!hasFeature("updates")) return;
     if ((mode === "off" && !manual) || update?.state === "installing" || update?.state === "ready") return;
     let info;
     try {
@@ -1126,7 +1129,7 @@
       // Labels are resolved once at startup, so a language change reloads the window; terminals
       // live in capyd and the layout is saved, so nothing is lost.
       if (resolveLang(settings["ui.language"]) !== getLang()) return location.reload();
-      if (settings["ui.appIcon"] !== appliedIcon) {
+      if (hasFeature("window") && settings["ui.appIcon"] !== appliedIcon) {
         appliedIcon = settings["ui.appIcon"];
         invoke("app_icon_apply", { name: appliedIcon }).catch((e) => (notice = String(e)));
       }
@@ -1191,7 +1194,8 @@
   }
 
   async function pickFont(key, monospace) {
-    const fonts = withBundledFonts(await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; }));
+    const system = hasFeature("desktopApps") ? await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; }) : [];
+    const fonts = withBundledFonts(system);
     palette = {
       initial: "",
       picker: {
@@ -1469,7 +1473,7 @@
     } catch {
       // Without the last agreed copies the first sync merges with no base: nothing is lost.
     }
-    invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
+    if (hasFeature("notes")) invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {
       if (savedUi) {
@@ -1518,7 +1522,7 @@
     });
     stopSshEvents = () => { stopAskpass(); stopSshStatus(); };
     // Auto-connect any saved SSH spaces in the background so their terminals and explorers attach.
-    const savedHosts = [...new Set(initial.spaces.map((s) => s.host).filter(Boolean))];
+    const savedHosts = hasFeature("ssh") ? [...new Set(initial.spaces.map((s) => s.host).filter(Boolean))] : [];
     for (const h of savedHosts) {
       sshStatuses = { ...sshStatuses, [h]: "connecting" };
       invoke("ssh_connect", { host: h, forceRestartDaemon: false })
@@ -1903,7 +1907,7 @@
             onCommand={runCommand}
             onSwitch={switchTo}
             onRun={runInTerminal}
-            onOpenLink={(url) => (webLauncher = { url })}
+            onOpenLink={(url) => (hasFeature("desktopApps") ? (webLauncher = { url }) : openUrl(url).catch((e) => (notice = String(e))))}
             onClose={() => { palette = null; focusTick++; }}
           />
         {/key}

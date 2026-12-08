@@ -1,12 +1,11 @@
 <script>
+  import { openUrl } from "@/lib/links.js";
   // .capynote editor (.docs/notes.md): a contenteditable with one element per block. The DOM is the
   // live state; doc.json is produced from it for saving, drafts and history checkpoints.
   import { onDestroy, onMount, tick } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { readImage, readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
-  import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+  import { invoke } from "@/lib/ipc.js";
+  import { getCurrentWebview, openDialog, saveDialog } from "@/lib/window.js";
+  import { readImage, readText, writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { MIME, extensionOf } from "@/viewers/kinds.js";
   import {
@@ -1360,7 +1359,7 @@
     const a = e.target.closest?.("a[href]");
     if (a && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      invoke("open_url", { url: a.getAttribute("href") }).catch((err) => onNotice(String(err)));
+      openUrl(a.getAttribute("href")).catch((err) => onNotice(String(err)));
     }
   }
 

@@ -1,0 +1,71 @@
+# `capy-web`: la interfaz en un navegador
+
+`capy-web` sirve la misma interfaz de capy a un navegador desde la máquina Linux donde corren las terminales (un PC, una Raspberry Pi). Sirve para retomar desde Windows, otra laptop o una tablet las terminales, agentes, archivos, editor, búsqueda y git que dejaste en esa máquina. Es un binario aparte, sin WebKitGTK, que se instala solo donde se quiera (D43).
+
+## 1. Piezas
+
+```mermaid
+flowchart LR
+  B["Navegador (app/dist)"] -- "HTTP + WebSocket /ws" --> W["capy-web"]
+  W -- "capy_host::dispatch (D42)" --> H["capy-host"]
+  H -- "capy-proto, un cliente por navegador" --> D["capyd"]
+  H --> C["capy-core / capy-rpc (archivos, git, búsqueda)"]
+```
+
+- **Comandos:** `capy-web` no declara comandos propios. Recibe `{ type: "invoke", id, cmd, args, channels }` y lo pasa a `capy_host::dispatch`, la misma lista que usa el escritorio (D42). Lo que solo existe en el escritorio (`DESKTOP_ONLY`) responde error y la UI no lo ofrece (§3).
+- **Orden:** los comandos `ordered` (entrada y tamaño de terminal, watches, backups, estado) de un navegador corren en una cola propia, en el orden enviado; el resto, en un pool fijo de 16 workers.
+- **Binarios:** `term_frame` y `file_bytes` viajan como frames binarios `[id: u32 LE][bytes]`, nunca en base64.
+- **Eventos:** los canales de un comando (`stream events`: salida de terminal, búsqueda, agentes) llegan como `{ type: "chan", id, data }`; los eventos de la app (`fs-changed`, `file-changed`, `git-changed`, `config-changed`) como `{ type: "event", event, payload }` a todos los navegadores.
+- **Un cliente de `capyd` por navegador:** cada pestaña conectada abre su propia conexión a `capyd`, así el daemon la trata como otro cliente (D40): cada una recibe sus frames completos y el tamaño del PTY sigue a la última que escribió o cambió de tamaño. Al cerrar la pestaña se cierra esa conexión y el tamaño vuelve al de otro cliente.
+- **Estado aparte:** el layout, el historial y los backups del navegador se guardan en `$XDG_STATE_HOME/capy/web/`, separados de los del escritorio, para que una ventana de escritorio y un navegador abiertos a la vez no se pisen. Las terminales sí son las mismas (las de `capyd`).
+- **Vigilancias por pestaña:** los watchers de carpetas, archivos abiertos y repos son compartidos, pero cada pestaña tiene su propio conjunto y el watcher sigue la unión (`SharedWatcher`); una pestaña no pisa las de otra, y al cerrarse se deja de vigilar lo que solo ella miraba. El `hello` se envía antes de que la pestaña reciba eventos.
+
+## 2. Protocolo y reconexión
+
+- Al abrir `/ws` el servidor manda `{ type: "hello", webProtocolVersion, features }`. `WEB_PROTOCOL_VERSION` (hoy 1) cambia cuando cambian estos mensajes; si no coincide con el de la UI, la página se recarga una vez para traer la UI del servidor.
+- La UI no se monta hasta recibir el `hello` (`transportReady()` en `app/src/main.js`).
+- Si se corta el WebSocket, cada canal abierto recibe `{ kind: "disconnected" }` (la terminal muestra «Reconectando…») y el transporte reintenta con espera exponencial (250 ms → 5 s). Con el nuevo `hello`:
+  - las terminales se vuelven a adjuntar (`term_attach` con el mismo canal) y reciben `reconnected` (o `gone` si la sesión ya no existe); el panel vuelve a anunciar su tamaño;
+  - la lista de agentes se vuelve a suscribir;
+  - se reenvía la última llamada de `fs_watch`, `file_watch`, `git_watch` y `agents_set` de cada host, porque el servidor las pierde al reiniciarse.
+- Las tablas `RESUBSCRIBE` y `REPLAY` están en `app/src/lib/web-transport.js`.
+
+## 3. Lo que no está en el navegador
+
+`features` del `hello` dice qué ofrece el servidor; la UI oculta el resto en vez de fallar (`app/src/lib/platform.js`, `app/src/commands/availability.js`):
+
+| Feature | En `capy-web` | Qué se oculta |
+| --- | --- | --- |
+| `ssh` | no | Espacios SSH, botón de servidor, comandos `SSH: …` |
+| `notes` | no | Crear notas; un `.capynote` no abre el visor de notas |
+| `updates` | no | Búsqueda e instalación de actualizaciones |
+| `window` | no | Controles y bordes de ventana, ícono de la app |
+| `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, lanzador web, fuentes del sistema |
+| `desktopNotifications` | no | Notificaciones de agentes |
+| `plugins` | no (S4) | Módulos laterales y mascotas |
+
+Los enlaces externos se abren en una pestaña nueva (`app/src/lib/links.js`), con la misma regla que el escritorio: solo `https` o `http` locales.
+
+## 4. Seguridad
+
+Resumen; el detalle está en `.docs/security.md` §8.
+
+- Escucha en `127.0.0.1` por defecto y avisa si se enlaza fuera de loopback: el cifrado lo pone el túnel (`ssh -L`) o un proxy TLS.
+- Token de 256 bits. `capy-web` imprime `http://…/#token=…`: el fragmento nunca viaja al servidor; la UI lo guarda en el `localStorage` de ese origen (que incluye el puerto) y lo quita de la barra de direcciones.
+- La página y sus archivos son públicos (el mismo bundle del release). Lo que exige el token es el WebSocket: el upgrade de `/ws` exige que `Origin` coincida con `Host`, y el primer mensaje debe ser `{type:"auth", token}`; si no coincide responde `{type:"denied"}` y cierra, y la UI deja de reconectar y pide abrir la URL de nuevo.
+- Sin cookies: el navegador manda una cookie de `127.0.0.1` a cualquier puerto, así que cualquier servidor local que el usuario visitara podría reutilizarla.
+- Los archivos estáticos se resuelven dentro de `dist/` (sin `..`).
+
+## 5. Atajos del navegador
+
+El navegador se reserva algunos atajos (`Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+Tab`). Instalar la página como aplicación (Chrome/Edge: «Instalar capy») devuelve la mayoría a capy; si no, usar la paleta (`Ctrl+Shift+P`) o los atajos con `Alt`.
+
+## 6. Archivos
+
+| Qué | Dónde |
+| --- | --- |
+| Servidor HTTP/WS, colas, frames binarios | `crates/capy-web/src/server.rs` |
+| Token, `Origin`, archivos estáticos | `crates/capy-web/src/auth.rs` |
+| Estado compartido, un `HostState` por navegador, `hello` | `crates/capy-web/src/state.rs` |
+| Transporte del navegador | `app/src/lib/{ipc,web-transport,platform,links,clipboard,window}.js` |
+| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,platform}.test.js`, `app/src/commands/availability.test.js` |

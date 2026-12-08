@@ -8,7 +8,7 @@ use capy_core::backups::Backups;
 use capy_core::config::ConfigStore;
 use capy_core::state::StateStore;
 use capy_host::daemon::DaemonPool;
-use capy_host::{Channel, HostState, HostWorkspaces, RepoWatcher, Reply};
+use capy_host::{Channel, HostState, HostWorkspaces, RepoWatcher, Reply, SharedWatcher};
 use capy_rpc::local::LocalWorkspace;
 use serde_json::{json, Value};
 
@@ -27,14 +27,15 @@ fn host(name: &str) -> (HostState, Dir) {
     let st = HostState {
         workspaces: Arc::new(HostWorkspaces::new(local, None)),
         daemons: DaemonPool::new(),
-        repo_watcher: RepoWatcher { watcher: None, roots: Default::default() },
+        repo_watcher: Arc::new(RepoWatcher::new(None)),
         searches: Default::default(),
-        state: StateStore::new(dir.join("state")),
+        state: Arc::new(StateStore::new(dir.join("state"))),
         info: json!({ "version": "test" }),
-        dir_watcher: None,
-        open_files: None,
-        backups: Backups::new(dir.join("backups")),
-        config: ConfigStore::new(dir.join("config")),
+        dir_watcher: Arc::new(SharedWatcher::new(None)),
+        open_files: Arc::new(SharedWatcher::new(None)),
+        client: "test".into(),
+        backups: Arc::new(Backups::new(dir.join("backups"))),
+        config: Arc::new(ConfigStore::new(dir.join("config"))),
         home: dir.clone(),
     };
     (st, Dir(dir))

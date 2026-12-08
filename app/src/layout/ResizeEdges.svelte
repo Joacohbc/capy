@@ -1,7 +1,9 @@
 <script>
   // Undecorated windows lose the WM borders; these thin edges hand resizing back to the compositor.
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { isWebMode } from "@/lib/ipc.js";
+  import { getCurrentWindow } from "@/lib/window.js";
 
+  const web = isWebMode();
   const EDGES = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"];
   const win = getCurrentWindow();
 
@@ -12,10 +14,12 @@
   }
 </script>
 
+{#if !web}
 {#each EDGES as edge (edge)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="edge {edge}" onmousedown={(e) => start(e, edge)}></div>
 {/each}
+{/if}
 
 <style>
   .edge { position: fixed; z-index: 100; }

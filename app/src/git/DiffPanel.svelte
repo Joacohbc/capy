@@ -1,7 +1,7 @@
 <script>
   import Icon from "@/lib/Icon.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import { EditorSelection, EditorState } from "@codemirror/state";
   import { EditorView } from "@codemirror/view";
   import { basicSetup } from "codemirror";

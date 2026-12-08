@@ -54,3 +54,16 @@ El repo `Joacohbc/capy` es público. **Nunca** commitear datos personales, rutas
 - **Crear una nota nunca pisa un archivo:** `note_create` comprueba que el destino no exista también en un host SSH (antes, en remoto, sobrescribía sin avisar).
 - **Sin procesos huérfanos en el servidor:** los comandos `exec` de plugins en el worker remoto llevan `PR_SET_PDEATHSIG(SIGKILL)`; si el worker termina (ventana cerrada, reconexión), mueren con él en vez de quedar colgados de PID 1.
 - **Auto-bootstrap:** las descargas desde GitHub Releases se verifican con `sha256sum -c` y se instalan de forma atómica (`tmp + mv -f`) en `~/.local/bin/capyd`. Con la misma arquitectura se sube el propio `capyd` de esta build; tras instalar se repite la sonda y, si las versiones no coinciden (por ejemplo, un binario viejo en `~/.cache/capy/remote-bin`), la conexión falla con un mensaje claro en vez de reinstalar en cada intento.
+
+## 8. Interfaz web (`capy-web`, D43)
+
+- **Solo loopback por defecto:** escucha en `127.0.0.1:7474` y avisa en `stderr` si se enlaza fuera de loopback, porque no tiene TLS. Para acceso remoto: túnel SSH (`ssh -L 7474:127.0.0.1:7474 <host>`) o un proxy TLS.
+- **Token:** aleatorio de 256 bits (`getrandom`) o `CAPY_WEB_TOKEN`/`--token` validado (≥ 16 caracteres `[A-Za-z0-9_-]`, comparado en tiempo constante; `--token` avisa que queda visible en la lista de procesos). `capy-web` lo quita de su entorno al arrancar y `spawn_daemon` lo borra del de `capyd`, así que ninguna shell ni agente lo hereda. Se entrega en el fragmento (`/#token=…`), que no llega a servidores ni logs; la UI lo guarda en `localStorage`, que está aislado por origen con puerto.
+- **Sin cookie:** los navegadores no separan cookies por puerto y `SameSite` trata todo `127.0.0.1` como el mismo sitio; una cookie con el token llegaría a cualquier servidor local (de un repo, de un agente, de otro usuario) que podría reutilizarla. Por eso el HTTP estático es público y solo el WebSocket pide el token.
+- **WebSocket:** el upgrade de `/ws` exige que `Origin` coincida con `Host` (contra CSWSH) y el primer mensaje debe ser `{type:"auth", token}` en 10 s; si falla responde `denied` y cierra.
+- **Cabeceras:** toda respuesta lleva `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` y `Referrer-Policy: no-referrer` (otra página de `127.0.0.1` no puede enmarcar la UI).
+- **Recursos:** la cabecera HTTP tiene un plazo total de 10 s; cada navegador tiene a lo sumo 8192 mensajes pendientes y 8 MiB en el buffer de escritura; si no lee, se lo desconecta (reconecta solo).
+- **Archivos estáticos:** se resuelven con `canonicalize()` dentro de `dist/`; `..` y enlaces que salen de la carpeta dan 404.
+- **Comandos:** solo los de `capy_host::REGISTRY` (D42); los de escritorio (SSH, notas, actualizaciones, apps locales) no existen en este transporte. Los argumentos se validan igual que en el escritorio.
+- **Límites:** 128 conexiones, timeouts HTTP de 5 s, mensajes WS de hasta 16 MB, pool fijo de 16 workers y cola ordenada acotada por navegador; si se llenan, el comando responde error en vez de crecer sin tope. Pipes con `O_CLOEXEC` para no filtrar descriptores a los procesos hijos.
+- **`capyd`:** cada navegador abre su conexión al socket `0600` de siempre (`SO_PEERCRED`); `capy-web` corre como el mismo usuario.

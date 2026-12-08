@@ -83,6 +83,20 @@ Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. 
 | `CAPY_GPU_COMPOSITING=1` | Reactiva el compositing acelerado de WebKit (desactivado por defecto: ~100 MB menos con NVIDIA) |
 | `CAPY_BENCH=1` | Imprime marcas de tiempo para `bench/` |
 
+## Interfaz web (`capy-web`)
+
+Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en una máquina Linux, sin instalar la app nativa:
+
+1. En la máquina Linux, descomprime `capy-web-<versión>-linux-<arch>.tar.gz` (trae `capy-web`, `capyd` y la interfaz en `dist/`) y ejecuta:
+   ```bash
+   ./capy-web
+   ```
+   Opciones: `--bind <addr>` (`127.0.0.1`), `--port <puerto>` (`7474`), `--dist <carpeta>`, `--socket <ruta>` del `capyd`; `CAPY_WEB_TOKEN` fija el token (si no, genera uno).
+2. Desde el otro equipo abre un túnel: `ssh -L 7474:127.0.0.1:7474 <usuario>@<host>`.
+3. Abre la URL `http://127.0.0.1:7474/#token=…` que imprime `capy-web`. El navegador guarda el token para ese puerto y la dirección queda limpia.
+
+Las terminales son las mismas que las del escritorio de esa máquina; el layout del navegador es propio. Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni (por ahora) los módulos laterales y mascotas. Instalar la página como aplicación en Chrome/Edge evita que el navegador se quede con atajos como `Ctrl+W`. Detalle en `.docs/web.md`.
+
 ## Terminales persistentes
 
 `capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.

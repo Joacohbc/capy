@@ -44,9 +44,7 @@ pub fn fs_trash(st: &HostState, path: String, host: Option<String>) -> Result<()
 pub fn fs_watch(st: &HostState, dirs: Vec<String>, host: Option<String>) -> Result<(), String> {
     match remote_host(host.as_deref()) {
         None => {
-            if let Some(w) = &st.dir_watcher {
-                w.set(&dirs.into_iter().map(PathBuf::from).collect::<Vec<_>>());
-            }
+            st.dir_watcher.set(&st.client, dirs.into_iter().map(PathBuf::from).collect());
         }
         Some(h) => {
             let _ = st.workspaces.send(h, RpcRequest::FsWatch { dirs });
@@ -96,9 +94,7 @@ pub fn file_version(st: &HostState, path: String, host: Option<String>) -> Resul
 pub fn file_watch(st: &HostState, paths: Vec<String>, host: Option<String>) -> Result<(), String> {
     match remote_host(host.as_deref()) {
         None => {
-            if let Some(w) = &st.open_files {
-                w.set(&capy_core::fs::parent_dirs(&paths));
-            }
+            st.open_files.set(&st.client, capy_core::fs::parent_dirs(&paths));
         }
         Some(h) => {
             let _ = st.workspaces.send(h, RpcRequest::FileWatch { paths });

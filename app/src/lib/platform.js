@@ -1,0 +1,23 @@
+/**
+ * What the current transport offers. The desktop has everything; `capy-web` says in its hello
+ * which features it serves, and the UI hides the rest instead of failing with «no disponible».
+ */
+
+// `desktopApps`: opening files and folders in local apps (VS Code, file manager, browsers).
+const DESKTOP = Object.freeze({ ssh: true, notes: true, updates: true, window: true, plugins: true, desktopNotifications: true, desktopApps: true });
+
+let current = DESKTOP;
+
+/** Features from a `capy-web` hello; anything it does not name is off. */
+export function featuresFromHello(hello) {
+  const offered = hello?.features && typeof hello.features === "object" ? hello.features : {};
+  return Object.freeze(Object.fromEntries(Object.keys(DESKTOP).map((name) => [name, offered[name] === true])));
+}
+
+export function setFeatures(features) {
+  current = features;
+}
+
+export function hasFeature(name) {
+  return current[name] === true;
+}

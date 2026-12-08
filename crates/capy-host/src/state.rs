@@ -85,29 +85,103 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Watches the active repositories; `roots` remembers which ones to avoid re-walking them.
+/// One watcher shared by every client of a transport: each client sets its own folders and the
+/// watcher follows their union, so one browser tab never drops another's watches.
+pub struct SharedWatcher {
+    watcher: Option<DirWatcher>,
+    sets: Mutex<HashMap<String, Vec<PathBuf>>>,
+}
+
+impl SharedWatcher {
+    /// `None` when inotify is unavailable: every call is then a no-op.
+    pub fn new(watcher: Option<DirWatcher>) -> Self {
+        Self { watcher, sets: Mutex::default() }
+    }
+
+    /// Replaces `client`'s folders and returns what is watched now.
+    pub fn set(&self, client: &str, dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut sets = lock(&self.sets);
+        if dirs.is_empty() {
+            sets.remove(client);
+        } else {
+            sets.insert(client.to_owned(), dirs);
+        }
+        self.apply(&sets)
+    }
+
+    /// A client that left: its folders stop being watched (unless another client has them).
+    pub fn forget(&self, client: &str) -> Vec<PathBuf> {
+        self.set(client, Vec::new())
+    }
+
+    fn apply(&self, sets: &HashMap<String, Vec<PathBuf>>) -> Vec<PathBuf> {
+        let mut union: Vec<PathBuf> = sets.values().flatten().cloned().collect();
+        union.sort();
+        union.dedup();
+        if let Some(w) = &self.watcher {
+            w.set(&union);
+        }
+        union
+    }
+}
+
+/// Watches the active repositories of every client; `roots` remembers each client's last set to
+/// avoid re-walking it.
 pub struct RepoWatcher {
-    pub watcher: Option<DirWatcher>,
-    pub roots: Mutex<Vec<PathBuf>>,
+    pub watch: SharedWatcher,
+    pub roots: Mutex<HashMap<String, Vec<PathBuf>>>,
+}
+
+impl RepoWatcher {
+    pub fn new(watcher: Option<DirWatcher>) -> Self {
+        Self { watch: SharedWatcher::new(watcher), roots: Mutex::default() }
+    }
+
+    pub fn forget(&self, client: &str) {
+        lock(&self.roots).remove(client);
+        self.watch.forget(client);
+    }
 }
 
 /// Running local searches by id, to cancel them.
 pub type Searches = Mutex<HashMap<u64, Arc<AtomicBool>>>;
 
+/// Cheap to clone: a transport with several clients (`capy-web`) gives each its own `daemons`
+/// and `searches` and shares the rest.
+#[derive(Clone)]
 pub struct HostState {
     pub workspaces: Arc<HostWorkspaces>,
     pub daemons: Arc<DaemonPool>,
     /// Git folders of the open repositories (`git-changed`).
-    pub repo_watcher: RepoWatcher,
-    pub searches: Searches,
-    pub state: StateStore,
+    pub repo_watcher: Arc<RepoWatcher>,
+    pub searches: Arc<Searches>,
+    pub state: Arc<StateStore>,
     /// What `app_info` answers: version, `home` and display facts only the transport knows.
     pub info: Value,
-    /// Explorer folders; `None` when inotify is unavailable.
-    pub dir_watcher: Option<DirWatcher>,
+    /// Explorer folders.
+    pub dir_watcher: Arc<SharedWatcher>,
     /// Folders of open files, kept apart from the explorer's.
-    pub open_files: Option<DirWatcher>,
-    pub backups: Backups,
-    pub config: ConfigStore,
+    pub open_files: Arc<SharedWatcher>,
+    /// Who is calling: subscriptions shared between clients (watches, plugin polls) are kept per
+    /// client. The desktop's only window is `main`; `capy-web` numbers its browsers.
+    pub client: Arc<str>,
+    pub backups: Arc<Backups>,
+    pub config: Arc<ConfigStore>,
     pub home: PathBuf,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_watcher_follows_the_union_of_its_clients() {
+        let w = SharedWatcher::new(None);
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(w.set("1", vec![p("/a"), p("/b")]), vec![p("/a"), p("/b")]);
+        assert_eq!(w.set("2", vec![p("/b"), p("/c")]), vec![p("/a"), p("/b"), p("/c")]);
+        assert_eq!(w.set("1", vec![p("/d")]), vec![p("/b"), p("/c"), p("/d")], "a client replaces only its own set");
+        assert_eq!(w.forget("2"), vec![p("/d")]);
+        assert_eq!(w.set("1", vec![]), Vec::<PathBuf>::new());
+    }
 }

@@ -1,8 +1,9 @@
 <script>
+  import { openUrl } from "@/lib/links.js";
   import { onDestroy, onMount, tick } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
+  import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import Icon from "@/lib/Icon.svelte";
   import {
@@ -336,6 +337,10 @@
     if (gen !== renderGen) return;
 
     const isLight = document.documentElement.dataset.light === "1";
+    // Mermaid measures labels while rendering: with the web font still loading (always the case
+    // in a browser's first paint) boxes come out sized for the fallback and clip the text.
+    await document.fonts?.ready;
+    if (gen !== renderGen) return;
     mermaid.initialize(mermaidConfig(readThemeTokens(), isLight));
 
     for (const block of blocks) {
@@ -485,7 +490,7 @@
       return;
     }
     if (/^https?:/i.test(href)) {
-      invoke("open_url", { url: href.replace(/^http:/i, "https:") }).catch((err) => onNotice(String(err)));
+      openUrl(href.replace(/^http:/i, "https:")).catch((err) => onNotice(String(err)));
       return;
     }
     const local = resolveRelative(path, href);

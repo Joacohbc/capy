@@ -1,6 +1,7 @@
 <script>
+  import { openUrl } from "@/lib/links.js";
   import { onDestroy, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import { dateTimeAgo, ensurePrCommits } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
@@ -74,7 +75,7 @@
     }
   }
 
-  const open = (pr) => invoke("open_url", { url: pr.url }).catch((e) => onNotice(String(e)));
+  const open = (pr) => openUrl(pr.url).catch((e) => onNotice(String(e)));
 
   $effect(() => {
     void root;

@@ -126,12 +126,11 @@ pub fn git_watch(st: &HostState, roots: Vec<String>, host: Option<String>) -> Re
         let _ = st.workspaces.send(h, RpcRequest::GitWatch { roots });
         return Ok(());
     }
-    let Some(watcher) = &st.repo_watcher.watcher else { return Ok(()) };
     let next: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
     let mut current = lock(&st.repo_watcher.roots);
-    if *current != next {
-        watcher.set(&git::watch_dirs_many(&next));
-        *current = next;
+    if current.get(&*st.client) != Some(&next) {
+        st.repo_watcher.watch.set(&st.client, git::watch_dirs_many(&next));
+        current.insert(st.client.to_string(), next);
     }
     Ok(())
 }

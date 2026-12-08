@@ -1,9 +1,12 @@
 // Command registry shared by keybindings, the palette (S3) and plugins (S11).
 
+import { commandAvailable } from "@/commands/availability.js";
+
 export class CommandRegistry {
   #commands = new Map();
 
   register(id, title, run) {
+    if (!commandAvailable(id)) return () => {};
     this.#commands.set(id, { id, title, run });
     return () => this.#commands.delete(id);
   }

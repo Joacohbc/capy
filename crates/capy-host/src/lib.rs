@@ -15,7 +15,7 @@ pub mod state;
 
 pub use registry::{dispatch, is_shared, CommandInfo, Reply, REGISTRY};
 pub use channel::Channel;
-pub use state::{HostState, HostWorkspaces, RemoteHosts, RepoWatcher};
+pub use state::{HostState, HostWorkspaces, RemoteHosts, RepoWatcher, SharedWatcher};
 
 /// Types named in [`host_commands!`], reachable from any crate that expands it.
 pub mod re {

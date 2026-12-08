@@ -1,0 +1,124 @@
+//! What `capy-web` serves: the shared commands of `capy-host` (D42) over one `HostState`, plus the
+//! connected browsers, which receive the app events (`fs-changed`, `git-changed`, …).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use capy_core::backups::Backups;
+use capy_core::config::ConfigStore;
+use capy_core::fs::DirWatcher;
+use capy_core::state::StateStore;
+use capy_host::daemon::DaemonPool;
+use capy_host::{HostState, HostWorkspaces, RepoWatcher, SharedWatcher};
+use capy_rpc::local::LocalWorkspace;
+use serde_json::{json, Value};
+
+/// Bumped when the browser ↔ `capy-web` messages change; the UI reloads on a mismatch.
+pub const WEB_PROTOCOL_VERSION: u32 = 1;
+
+pub type WsClientId = u64;
+
+pub enum WsOut {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
+type Clients = Arc<Mutex<HashMap<WsClientId, Sender<WsOut>>>>;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct WebState {
+    host: HostState,
+    socket: PathBuf,
+    clients: Clients,
+    _config_watcher: Option<notify::RecommendedWatcher>,
+}
+
+impl WebState {
+    /// `state_dir` is capy's; the browser keeps its layout and hot-exit backups in `web/` inside
+    /// it, so a desktop window and a browser open at once never overwrite each other's (D43).
+    pub fn new(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf) -> Arc<Self> {
+        let state_dir = state_dir.join("web");
+        let clients: Clients = Arc::default();
+        let config = ConfigStore::new(config_dir);
+        let c = clients.clone();
+        let config_watcher = config.watch(move |name| broadcast(&c, "config-changed", json!(name))).ok();
+        let c = clients.clone();
+        let dir_watcher = DirWatcher::new(move |dir, _| broadcast(&c, "fs-changed", json!(dir.to_string_lossy()))).ok();
+        let c = clients.clone();
+        let open_files = DirWatcher::new(move |_, path| broadcast(&c, "file-changed", json!(path.to_string_lossy()))).ok();
+        let c = clients.clone();
+        let repo_watcher = DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
+            if capy_core::git::is_relevant_change(path) {
+                broadcast(&c, "git-changed", Value::Null);
+            }
+        })
+        .ok();
+        let local = Arc::new(LocalWorkspace::new(capy_host::state::LOCAL_EXEC_TIMEOUT));
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into());
+        let host = HostState {
+            workspaces: Arc::new(HostWorkspaces::new(local, None)),
+            daemons: DaemonPool::with_socket(socket.clone()),
+            repo_watcher: Arc::new(RepoWatcher::new(repo_watcher)),
+            searches: Arc::default(),
+            state: Arc::new(StateStore::new(state_dir.clone())),
+            info: json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "gpuCompositing": true,
+                "home": home.to_string_lossy(),
+                "isRelease": option_env!("CAPY_RELEASE").is_some(),
+            }),
+            dir_watcher: Arc::new(SharedWatcher::new(dir_watcher)),
+            open_files: Arc::new(SharedWatcher::new(open_files)),
+            client: "".into(),
+            backups: Arc::new(Backups::new(state_dir.join("backups"))),
+            config: Arc::new(config),
+            home,
+        };
+        Arc::new(Self { host, socket, clients, _config_watcher: config_watcher })
+    }
+
+    /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
+    /// has its own connection to `capyd` (so the daemon sees one client per browser, D40), its
+    /// own searches and its own watch sets; the rest is shared.
+    pub fn connect(&self, id: WsClientId, tx: Sender<WsOut>) -> Arc<HostState> {
+        let _ = tx.send(WsOut::Text(self.hello().to_string()));
+        lock(&self.clients).insert(id, tx);
+        Arc::new(HostState {
+            daemons: DaemonPool::with_socket(self.socket.clone()),
+            searches: Arc::default(),
+            client: id.to_string().into(),
+            ..self.host.clone()
+        })
+    }
+
+    /// The browser left: its `capyd` connection closes, so the daemon drops its sizes and views,
+    /// and the folders only it watched stop being watched.
+    pub fn disconnect(&self, id: WsClientId, host: &HostState) {
+        lock(&self.clients).remove(&id);
+        host.daemons.close();
+        host.dir_watcher.forget(&host.client);
+        host.open_files.forget(&host.client);
+        host.repo_watcher.forget(&host.client);
+    }
+
+    /// What this server offers, so the UI hides the rest (SSH, notes, updates, window controls).
+    pub fn hello(&self) -> Value {
+        json!({
+            "type": "hello",
+            "webProtocolVersion": WEB_PROTOCOL_VERSION,
+            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": false, "desktopNotifications": false },
+        })
+    }
+}
+
+fn broadcast(clients: &Clients, event: &str, payload: Value) {
+    let msg = json!({ "type": "event", "event": event, "payload": payload }).to_string();
+    for tx in lock(clients).values() {
+        let _ = tx.send(WsOut::Text(msg.clone()));
+    }
+}

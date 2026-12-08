@@ -1,7 +1,9 @@
 // Plugin host (.docs/plugins.md): loads trusted ES-module plugins and gives each one a `capy` API.
 // Sections mount only while visible, and their timers stop when unmounted or the window hides.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { hasFeature } from "@/lib/platform.js";
+import { openUrl } from "@/lib/links.js";
+import { invoke } from "@/lib/ipc.js";
+import { listen } from "@/lib/ipc.js";
 import * as kit from "@/plugins/kit.js";
 import { getLang, t } from "@/lib/i18n.js";
 import { parsePetSpec, parseStructure, parseTileset } from "@/pets/spec.js";
@@ -99,6 +101,7 @@ const ensurePollListener = () => (pollListening ??= listen("plugin-poll", (ev) =
 export const shellQuote = (argv) => argv.map((a) => `'${String(a).replace(/'/g, "'\\''")}'`).join(" ");
 
 export async function loadPlugins({ disabled = [], onError = () => {} } = {}) {
+  if (!hasFeature("plugins")) return [];
   const infos = await invoke("plugins_list").catch((e) => { onError(String(e)); return []; });
   const loaded = [];
   for (const info of infos) {
@@ -238,7 +241,7 @@ export function createApi(info, hooks, section) {
       snapshot: () => invoke("sys_snapshot", { id: info.id, host: pluginTargetHost(info, hooks.activeHost?.()) }),
       ports: () => invoke("sys_ports", { id: info.id, host: pluginTargetHost(info, hooks.activeHost?.()) }),
     },
-    openUrl: (url) => invoke("open_url", { url }).catch((e) => hooks.notice(String(e))),
+    openUrl: (url) => openUrl(url).catch((e) => hooks.notice(String(e))),
     /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */
     openWebLauncher: (url = "") => hooks.openWebLauncher?.(url),
     terminal: {

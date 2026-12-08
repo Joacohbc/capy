@@ -1,7 +1,8 @@
 <script>
+  import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { t } from "@/lib/i18n.js";
 
@@ -100,7 +101,7 @@
     <button class:on={!zoom} onclick={() => setZoom(0)}>{t("Ancho")}</button>
     <button onclick={() => setZoom(Math.max(0.25, (zoom || 1) / 1.25))}>−</button>
     <button onclick={() => setZoom(Math.min(5, (zoom || 1) * 1.25))}>+</button>
-    <button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>
+    {#if hasFeature("desktopApps")}<button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>{/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="stage" bind:this={stage} role="document" aria-label="PDF" tabindex="0" onkeydown={onKey}>

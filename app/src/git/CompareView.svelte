@@ -1,6 +1,7 @@
 <script>
+  import { openUrl as openLink } from "@/lib/links.js";
   import { onDestroy, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { checkSummary, compareOverview, compareTotals, defaultCompareBase, dateTimeAgo, isLocalRef, isPinnedCompare, LOCAL_REF, shortRef, syncCompareRoot } from "@/git/model.js";
@@ -62,7 +63,7 @@
   }
 
   const when = (iso) => (iso ? dateTimeAgo(Date.parse(iso) / 1000) : "");
-  const openUrl = (url) => url && invoke("open_url", { url }).catch(() => {});
+  const openUrl = (url) => url && openLink(url).catch(() => {});
   const overview = $derived(compareOverview(summary));
   const STATUS_LABELS = [
     ["A", () => t("agregados")],
@@ -194,7 +195,7 @@
       <span class="pr-num">PR #{model.pr.number}</span>
       <span class="pr-title">{model.pr.title}</span>
       {#if model.pr.url}
-        <button type="button" class="icon-btn" title={t("Abrir en navegador")} onclick={() => invoke("open_url", { url: model.pr.url }).catch(() => {})}><Icon name="external" size={13} /></button>
+        <button type="button" class="icon-btn" title={t("Abrir en navegador")} onclick={() => openUrl(model.pr.url)}><Icon name="external" size={13} /></button>
       {/if}
       <button type="button" class="icon-btn" title={t("Dejar de comparar el PR")} onclick={() => (model.pr = null)}><Icon name="close" size={13} /></button>
     </div>

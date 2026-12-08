@@ -29,6 +29,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct ActiveTransport {
     writer: Box<dyn Write + Send>,
     child: Option<Child>,
+    /// The local socket, shut down on close: the reader thread holds a clone, so dropping the
+    /// writer alone would leave the connection open.
+    socket: Option<UnixStream>,
 }
 
 /// A fresh connection to a daemon. `child` is the bridge process (ssh) when there is one, and
@@ -51,6 +54,9 @@ pub trait DaemonEndpoint: Send + Sync {
 
 impl Drop for ActiveTransport {
     fn drop(&mut self) {
+        if let Some(socket) = self.socket.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -66,6 +72,9 @@ enum Endpoint {
 pub struct DaemonClient {
     endpoint: Endpoint,
     out: Mutex<Option<ActiveTransport>>,
+    /// Held while connecting, so callers racing on a fresh client share one connection instead
+    /// of each opening one (and closing the other's).
+    connecting: Mutex<()>,
     pending: Mutex<HashMap<RequestId, Sender<DaemonMsg>>>,
     listeners: Mutex<HashMap<SessionId, Channel>>,
     next_req: AtomicU64,
@@ -78,13 +87,11 @@ pub struct DaemonClient {
 }
 
 impl DaemonClient {
-    pub fn local(
-        agent_listener: Arc<Mutex<Option<Channel>>>,
-        agents: Arc<Mutex<Option<Vec<AgentSpec>>>>,
-    ) -> Arc<Self> {
+    pub fn local(socket: PathBuf, agent_listener: Arc<Mutex<Option<Channel>>>, agents: Arc<Mutex<Option<Vec<AgentSpec>>>>) -> Arc<Self> {
         Arc::new(Self {
-            endpoint: Endpoint::Local { socket: capy_proto::default_socket_path() },
+            endpoint: Endpoint::Local { socket },
             out: Mutex::new(None),
+            connecting: Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
             listeners: Mutex::new(HashMap::new()),
             next_req: AtomicU64::new(1),
@@ -99,6 +106,7 @@ impl DaemonClient {
         Arc::new(Self {
             endpoint: Endpoint::Remote(endpoint),
             out: Mutex::new(None),
+            connecting: Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
             listeners: Mutex::new(HashMap::new()),
             next_req: AtomicU64::new(1),
@@ -135,16 +143,21 @@ impl DaemonClient {
         if lock(&self.out).is_some() {
             return Ok(());
         }
-        let (mut reader, mut writer, child, stderr_buf) = match &self.endpoint {
+        let _connecting = lock(&self.connecting);
+        if lock(&self.out).is_some() {
+            return Ok(());
+        }
+        let (mut reader, mut writer, child, stderr_buf, socket) = match &self.endpoint {
             Endpoint::Local { socket } => {
                 let stream = connect_or_spawn(socket)?;
                 let r: Box<dyn Read + Send> = Box::new(stream.try_clone().map_err(|e| e.to_string())?);
+                let shutdown = stream.try_clone().map_err(|e| e.to_string())?;
                 let w: Box<dyn Write + Send> = Box::new(stream);
-                (BufReader::new(r), w, None, None)
+                (BufReader::new(r), w, None, None, Some(shutdown))
             }
             Endpoint::Remote(endpoint) => {
                 let t = endpoint.connect()?;
-                (BufReader::new(t.reader), t.writer, t.child, t.stderr)
+                (BufReader::new(t.reader), t.writer, t.child, t.stderr, None)
             }
         };
 
@@ -203,7 +216,7 @@ impl DaemonClient {
         if let Some(agents) = lock(&self.agents).clone() {
             write_msg(&mut writer, &ClientMsg::SetAgents { agents }).map_err(|e| e.to_string())?;
         }
-        *lock(&self.out) = Some(ActiveTransport { writer, child });
+        *lock(&self.out) = Some(ActiveTransport { writer, child, socket });
         self.emit_remote_status("connected", None);
 
         let me = self.clone();
@@ -351,9 +364,14 @@ pub struct DaemonPool {
 
 impl DaemonPool {
     pub fn new() -> Arc<Self> {
+        Self::with_socket(capy_proto::default_socket_path())
+    }
+
+    /// A pool whose local daemon listens on `socket` (`capy-web --socket`, tests).
+    pub fn with_socket(socket: PathBuf) -> Arc<Self> {
         let agent_listener = Arc::new(Mutex::new(None));
         let agents = Arc::new(Mutex::new(None));
-        let local = DaemonClient::local(agent_listener.clone(), agents.clone());
+        let local = DaemonClient::local(socket, agent_listener.clone(), agents.clone());
         Arc::new(Self {
             local,
             remotes: Mutex::new(HashMap::new()),
@@ -381,6 +399,15 @@ impl DaemonPool {
         client.ensure_connected()?;
         lock(&self.remotes).insert(host, client.clone());
         Ok(client)
+    }
+
+    /// Closes every connection for good (a browser of `capy-web` left): each daemon sees its
+    /// client go and forgets its sizes (D40).
+    pub fn close(&self) {
+        self.local.close();
+        for (_, client) in lock(&self.remotes).drain() {
+            client.close();
+        }
     }
 
     pub fn disconnect(&self, host: &str) {
@@ -448,6 +475,8 @@ fn spawn_daemon(socket: &PathBuf) -> Result<(), String> {
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(daemon_binary());
     cmd.arg("--socket").arg(socket).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
+    // Sessions inherit capyd's environment: never the `capy-web` token.
+    cmd.env_remove("CAPY_WEB_TOKEN");
     unsafe {
         cmd.pre_exec(|| {
             libc::setsid();

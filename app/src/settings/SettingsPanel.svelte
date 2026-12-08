@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import Combo from "@/lib/Combo.svelte";
   import { DEFAULT_SETTINGS, matchesQuery, settingsSchema, withBundledFonts } from "@/lib/settings.js";

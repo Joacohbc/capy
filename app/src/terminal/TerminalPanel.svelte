@@ -4,10 +4,11 @@
 </script>
 
 <script>
+  import { openUrl } from "@/lib/links.js";
   import { onMount, untrack } from "svelte";
-  import { invoke, Channel } from "@tauri-apps/api/core";
+  import { invoke, Channel } from "@/lib/ipc.js";
   import { onSshConnected } from "@/remote/status.js";
-  import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { readText, writeText } from "@/lib/clipboard.js";
   import { TerminalRenderer } from "@/terminal/renderer.js";
   import {
     decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE, MODE_MOUSE_DRAG,
@@ -100,7 +101,8 @@
         if (closeOnExit && event.code === 0) return close();
         return schedulePull();
       case "disconnected": status = "disconnected"; return;
-      case "reconnected": status = "running"; forceFull = true; return schedulePull();
+      // A new daemon connection is a new client to capyd (D40): announce the size again.
+      case "reconnected": status = "running"; forceFull = true; handleResize(true); return schedulePull();
       case "gone": status = "gone"; return;
     }
   }
@@ -341,7 +343,7 @@
     const target = linkTarget(uri);
     if (!target) return onNotice(t("No se puede abrir este enlace: {uri}", { uri }));
     if (target.kind === "file") return onOpenFile(target.path);
-    invoke("open_url", { url: target.url }).catch((err) => onNotice(String(err)));
+    openUrl(target.url).catch((err) => onNotice(String(err)));
   }
 
   function onMouseDown(e) {

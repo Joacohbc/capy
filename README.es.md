@@ -68,6 +68,8 @@ sh ~/.local/share/capy/uninstall.sh --remote mi-servidor --stop --purge
 
 </details>
 
+**Desde un navegador:** cada release trae también `capy-web-<versión>-linux-<arch>.tar.gz` (`x86_64`, `aarch64`, estático) con `capy-web`, `capyd` y la interfaz, para usar las terminales de una máquina Linux, como una Raspberry Pi, desde cualquier navegador. Ver [`.docs/web.md`](.docs/web.md).
+
 ---
 
 ## Primeros pasos
@@ -138,7 +140,7 @@ El binario compilado queda en `target/release/capy`.
 | --- | --- |
 | `app/src` | Interfaz Svelte 5 |
 | `app/src-tauri` | Proceso UI Tauri v2 (binario `capy`) |
-| `crates/` | Crates Rust del núcleo (`capy-term`, `capy-proto`, `capy-rpc`, `capyd`, `capy-core`, `capy-note`) |
+| `crates/` | Crates Rust del núcleo (`capy-term`, `capy-proto`, `capy-rpc`, `capyd`, `capy-core`, `capy-note`, `capy-host`, `capy-web`) |
 | `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage, Pets) |
 | `skills/` | Skills para usuarios de capy (`pet-creator`) |
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas bajo Xvfb (`drive.sh`) |

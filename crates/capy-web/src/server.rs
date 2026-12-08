@@ -1,0 +1,586 @@
+//! HTTP + WebSocket server for `capy-web`.
+//!
+//! Serves static assets from `dist_dir` behind a constant-time token cookie and upgrades `/ws`
+//! after verifying both the cookie and the `Origin` header. Terminal frames and binary files are
+//! sent as binary WebSocket frames `[req_id: u32 LE][payload]` without base64.
+
+use std::collections::HashMap;
+use std::io::{self, Cursor, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tungstenite::protocol::WebSocketConfig;
+use tungstenite::{Error as WsError, Message};
+
+use crate::auth::{content_type, ct_eq, origin_allowed, resolve_static_path};
+use capy_host::{HostState, Reply};
+
+use crate::state::{WebState, WsClientId, WsOut};
+
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 128;
+const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(5);
+const WORKER_THREADS: usize = 16;
+const WORKER_QUEUE_CAP: usize = 256;
+const ORDERED_QUEUE_CAP: usize = 256;
+/// Whole request header, however slowly it trickles in.
+const HTTP_HEADER_DEADLINE: Duration = Duration::from_secs(10);
+/// Time a new WebSocket has to send its token.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Messages waiting for a browser that stopped reading (a suspended tab, a frozen tunnel); past
+/// this it is disconnected instead of growing without bound. It reconnects on its own.
+const MAX_BACKLOG: usize = 8192;
+const MAX_WRITE_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// On every HTTP response: the UI must not be framed by another page (another port of
+/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type.
+const SECURITY_HEADERS: &[(&str, &str)] = &[
+    ("X-Frame-Options", "DENY"),
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+];
+
+pub struct ServerConfig {
+    pub token: String,
+    pub dist_dir: PathBuf,
+    pub state: Arc<WebState>,
+}
+
+pub struct RunningServer {
+    pub addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+}
+
+impl RunningServer {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = TcpStream::connect(self.addr);
+    }
+}
+
+struct InvokeJob {
+    req: IncomingInvoke,
+    tx: Sender<WsOut>,
+    host: Arc<HostState>,
+}
+
+/// A `stream` argument arrives as the id of a channel the browser opened (`channels` map); its
+/// events go back as `{ type: "chan", id, data }`.
+fn open_channel(tx: &Sender<WsOut>, id: &Value) -> Result<capy_host::Channel, String> {
+    let id = id.as_u64().ok_or("falta el canal de eventos")?;
+    let tx = tx.clone();
+    Ok(capy_host::Channel::new(move |data| {
+        tx.send(WsOut::Text(json!({ "type": "chan", "id": id, "data": data }).to_string())).is_ok()
+    }))
+}
+
+fn run_invoke(job: InvokeJob) {
+    let mut args = if job.req.args.is_null() { json!({}) } else { job.req.args };
+    if let Value::Object(map) = &mut args {
+        for (name, id) in job.req.channels {
+            map.insert(name, json!(id));
+        }
+    }
+    let tx = job.tx.clone();
+    match capy_host::dispatch(&job.host, &job.req.cmd, args, &|id| open_channel(&tx, id)) {
+        Ok(Reply::Json(value)) => {
+            let msg = json!({ "type": "ok", "id": job.req.id, "value": value }).to_string();
+            let _ = job.tx.send(WsOut::Text(msg));
+        }
+        Ok(Reply::Bytes(bytes)) => {
+            let _ = job.tx.send(WsOut::Binary(encode_binary_reply(job.req.id, bytes)));
+        }
+        Err(error) => {
+            let msg = json!({ "type": "err", "id": job.req.id, "error": error }).to_string();
+            let _ = job.tx.send(WsOut::Text(msg));
+        }
+    }
+}
+
+/// Fixed-size worker pool bounding concurrent `invoke` execution across all WebSocket clients.
+struct WorkerPool {
+    tx: SyncSender<InvokeJob>,
+}
+
+impl WorkerPool {
+    fn new(workers: usize, queue_cap: usize) -> Arc<Self> {
+        let (tx, rx) = mpsc::sync_channel::<InvokeJob>(queue_cap);
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..workers {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("capy-web-worker-{i}"))
+                .spawn(move || loop {
+                    let job = {
+                        let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.recv()
+                    };
+                    match job {
+                        Ok(job) => run_invoke(job),
+                        Err(_) => break,
+                    }
+                });
+        }
+        Arc::new(Self { tx })
+    }
+
+    fn submit(&self, job: InvokeJob) {
+        if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = self.tx.try_send(job) {
+            let msg = json!({ "type": "err", "id": job.req.id, "error": "servidor ocupado, intenta de nuevo" }).to_string();
+            let _ = job.tx.send(WsOut::Text(msg));
+        }
+    }
+}
+
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Starts the HTTP/WS server on `bind_addr` in a background thread and returns its bound address.
+pub fn start(bind_addr: &str, config: ServerConfig) -> io::Result<RunningServer> {
+    let listener = TcpListener::bind(bind_addr)?;
+    let addr = listener.local_addr()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    let config = Arc::new(config);
+    let pool = WorkerPool::new(WORKER_THREADS, WORKER_QUEUE_CAP);
+    let active_conns = Arc::new(AtomicUsize::new(0));
+    let next_client = Arc::new(AtomicU64::new(1));
+
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok(mut stream) = incoming else { continue };
+            let prev = active_conns.fetch_add(1, Ordering::Relaxed);
+            if prev >= MAX_CONNECTIONS {
+                active_conns.fetch_sub(1, Ordering::Relaxed);
+                let _ = write_http_response(&mut stream, "503 Service Unavailable", &[("Content-Type", "text/plain")], b"too many connections");
+                continue;
+            }
+            let guard = ConnGuard(Arc::clone(&active_conns));
+            let cfg = Arc::clone(&config);
+            let pool = Arc::clone(&pool);
+            let client_id = next_client.fetch_add(1, Ordering::Relaxed);
+            let _ = std::thread::Builder::new()
+                .name(format!("capy-web-conn-{client_id}"))
+                .spawn(move || {
+                    let _guard = guard;
+                    let _ = handle_connection(stream, cfg, pool, client_id);
+                });
+        }
+    });
+
+    Ok(RunningServer { addr, stop })
+}
+
+struct PrefixedStream {
+    prefix: Cursor<Vec<u8>>,
+    inner: TcpStream,
+}
+
+impl Read for PrefixedStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.prefix.read(buf)?;
+        if n > 0 {
+            return Ok(n);
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Write for PrefixedStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+struct ParsedRequest {
+    method: String,
+    target: String,
+    headers: HashMap<String, String>,
+    raw: Vec<u8>,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> io::Result<Option<ParsedRequest>> {
+    let mut raw = Vec::with_capacity(1024);
+    let mut byte = [0u8; 1];
+    let started = std::time::Instant::now();
+    while raw.len() < MAX_HEADER_BYTES {
+        if started.elapsed() > HTTP_HEADER_DEADLINE {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "HTTP header too slow"));
+        }
+        let n = stream.read(&mut byte)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        raw.push(byte[0]);
+        if raw.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    if !raw.ends_with(b"\r\n\r\n") {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "HTTP header too large or incomplete"));
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let mut lines = text.split("\r\n");
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let target = parts.next().unwrap_or("").to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    Ok(Some(ParsedRequest { method, target, headers, raw }))
+}
+
+fn write_http_response(stream: &mut TcpStream, status: &str, extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+    let mut resp = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    for (k, v) in SECURITY_HEADERS.iter().chain(extra_headers) {
+        resp.push_str(&format!("{k}: {v}\r\n"));
+    }
+    resp.push_str("\r\n");
+    stream.write_all(resp.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<WorkerPool>, client_id: WsClientId) -> io::Result<()> {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(HTTP_IO_TIMEOUT));
+
+    let Some(req) = read_http_request(&mut stream)? else {
+        return Ok(());
+    };
+
+    if req.method != "GET" {
+        return write_http_response(&mut stream, "405 Method Not Allowed", &[("Content-Type", "text/plain")], b"method not allowed");
+    }
+
+    let path_only = req.target.split('?').next().unwrap_or("/");
+    let is_upgrade = req
+        .headers
+        .get("upgrade")
+        .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+
+    // The page and its files are public (the same bundle as the release); what needs the token
+    // is the WebSocket, which gets it in its first message (see `authenticate`). Never a cookie:
+    // browsers send a 127.0.0.1 cookie to every port, so any local server could replay it.
+    if is_upgrade && path_only == "/ws" {
+        let origin = req.headers.get("origin").map(String::as_str);
+        let host = req.headers.get("host").map(String::as_str);
+        if !origin_allowed(origin, host) {
+            return write_http_response(&mut stream, "403 Forbidden", &[("Content-Type", "text/plain")], b"forbidden origin");
+        }
+        return handle_websocket(stream, req.raw, cfg, pool, client_id);
+    }
+
+    let Some(file_path) = resolve_static_path(&cfg.dist_dir, &req.target) else {
+        return write_http_response(&mut stream, "404 Not Found", &[("Content-Type", "text/plain")], b"not found");
+    };
+    let bytes = match std::fs::read(&file_path) {
+        Ok(b) => b,
+        Err(_) => return write_http_response(&mut stream, "404 Not Found", &[("Content-Type", "text/plain")], b"not found"),
+    };
+    let mime = content_type(&file_path);
+    let cache = if file_path.ends_with("index.html") { "no-cache" } else { "public, max-age=3600" };
+    write_http_response(&mut stream, "200 OK", &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
+}
+
+#[derive(Deserialize)]
+struct IncomingInvoke {
+    #[serde(rename = "type")]
+    kind: String,
+    id: u32,
+    cmd: String,
+    #[serde(default)]
+    args: Value,
+    #[serde(default)]
+    channels: HashMap<String, u64>,
+}
+
+/// Pipe-backed wakeup notifier with `O_CLOEXEC | O_NONBLOCK` so the WebSocket loop sleeps in
+/// `poll()` with zero idle CPU and never leaks FDs to spawned child processes.
+struct Wakeup {
+    read_fd: i32,
+    write_fd: i32,
+}
+
+impl Wakeup {
+    fn new() -> io::Result<Self> {
+        let mut fds = [0i32; 2];
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { read_fd: fds[0], write_fd: fds[1] })
+    }
+
+    fn wake(&self) {
+        let b = [1u8; 1];
+        unsafe {
+            libc::write(self.write_fd, b.as_ptr().cast(), 1);
+        }
+    }
+
+    fn drain(&self) {
+        let mut buf = [0u8; 64];
+        loop {
+            let n = unsafe { libc::read(self.read_fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 {
+                break;
+            }
+        }
+    }
+}
+
+impl Drop for Wakeup {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.read_fd);
+            libc::close(self.write_fd);
+        }
+    }
+}
+
+/// Wraps an `mpsc::Sender<WsOut>` to wake the WebSocket `poll()` loop whenever a message is queued.
+/// Counts what is waiting in `backlog`; past [`MAX_BACKLOG`] it stops relaying, which the loop
+/// sees as a dead client.
+fn start_relay(raw_rx: Receiver<WsOut>, wake: Arc<Wakeup>, backlog: Arc<AtomicUsize>) -> Receiver<WsOut> {
+    let (out_tx, out_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(msg) = raw_rx.recv() {
+            if backlog.fetch_add(1, Ordering::Relaxed) >= MAX_BACKLOG || out_tx.send(msg).is_err() {
+                break;
+            }
+            wake.wake();
+        }
+        wake.wake();
+    });
+    out_rx
+}
+
+/// The first message must be `{ type: "auth", token }` with the server's token.
+fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, token: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Auth {
+        #[serde(rename = "type")]
+        kind: String,
+        token: String,
+    }
+    match ws.read() {
+        Ok(Message::Text(text)) => serde_json::from_str::<Auth>(&text).is_ok_and(|a| a.kind == "auth" && ct_eq(&a.token, token)),
+        _ => false,
+    }
+}
+
+fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + payload.len());
+    out.extend_from_slice(&id.to_le_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// Commands whose calls from one browser must run in the order sent (D42 `ordered`).
+fn is_ordered_cmd(cmd: &str) -> bool {
+    capy_host::REGISTRY.iter().any(|c| c.name == cmd && c.ordered)
+}
+
+fn start_ordered_worker(client_id: WsClientId) -> SyncSender<InvokeJob> {
+    let (tx, rx) = mpsc::sync_channel::<InvokeJob>(ORDERED_QUEUE_CAP);
+    let _ = std::thread::Builder::new()
+        .name(format!("capy-web-ordered-{client_id}"))
+        .spawn(move || {
+            while let Ok(job) = rx.recv() {
+                run_invoke(job);
+            }
+        });
+    tx
+}
+
+fn handle_websocket(
+    stream: TcpStream,
+    raw_header: Vec<u8>,
+    cfg: Arc<ServerConfig>,
+    pool: Arc<WorkerPool>,
+    client_id: WsClientId,
+) -> io::Result<()> {
+    let ws_fd = stream.as_raw_fd();
+    let prefixed = PrefixedStream { prefix: Cursor::new(raw_header), inner: stream };
+    let ws_cfg = WebSocketConfig {
+        max_message_size: Some(MAX_WS_MESSAGE_BYTES),
+        max_frame_size: Some(MAX_WS_MESSAGE_BYTES),
+        max_write_buffer_size: MAX_WRITE_BUFFER_BYTES,
+        ..Default::default()
+    };
+
+    let mut ws = match tungstenite::accept_with_config(prefixed, Some(ws_cfg)) {
+        Ok(ws) => ws,
+        Err(_) => return Ok(()),
+    };
+    let _ = ws.get_mut().inner.set_read_timeout(Some(AUTH_TIMEOUT));
+    if !authenticate(&mut ws, &cfg.token) {
+        let _ = ws.send(Message::Text(json!({ "type": "denied" }).to_string()));
+        let _ = ws.close(None);
+        let _ = ws.flush();
+        return Ok(());
+    }
+    let _ = ws.get_mut().inner.set_read_timeout(None);
+    let _ = ws.get_mut().inner.set_write_timeout(None);
+    ws.get_mut().inner.set_nonblocking(true)?;
+
+    let wake = Arc::new(Wakeup::new()?);
+    let (tx, raw_rx) = mpsc::channel::<WsOut>();
+    let backlog = Arc::new(AtomicUsize::new(0));
+    let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
+    let ordered_tx = start_ordered_worker(client_id);
+
+    let host = cfg.state.connect(client_id, tx.clone());
+
+    let mut alive = true;
+    let mut need_flush = false;
+
+    while alive {
+        if backlog.load(Ordering::Relaxed) > MAX_BACKLOG {
+            break;
+        }
+        // 1. Drain outgoing messages; tungstenite buffers frames internally, so WouldBlock during
+        //    write/flush means we just wait for POLLOUT and retry flush().
+        if !need_flush {
+            let mut wrote_any = false;
+            while alive {
+                let out = match rx.try_recv() {
+                    Ok(out) => out,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    // The relay gave up: too much waiting for this browser.
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        alive = false;
+                        break;
+                    }
+                };
+                backlog.fetch_sub(1, Ordering::Relaxed);
+                let msg = match out {
+                    WsOut::Text(s) => Message::Text(s),
+                    WsOut::Binary(b) => Message::Binary(b),
+                };
+                match ws.write(msg) {
+                    Ok(()) => wrote_any = true,
+                    Err(e) if is_would_block(&e) => {
+                        wrote_any = true;
+                        break;
+                    }
+                    Err(_) => {
+                        alive = false;
+                        break;
+                    }
+                }
+            }
+            if wrote_any {
+                need_flush = true;
+            }
+        }
+        if !alive {
+            break;
+        }
+        if need_flush {
+            match ws.flush() {
+                Ok(()) => need_flush = false,
+                Err(e) if is_would_block(&e) => {}
+                Err(_) => break,
+            }
+        }
+
+        // 2. Drain all incoming WebSocket messages without blocking.
+        loop {
+            match ws.read() {
+                Ok(Message::Text(text)) => {
+                    route_invoke(text, &tx, &ordered_tx, &pool, &host);
+                }
+                Ok(Message::Ping(_)) => {
+                    // tungstenite automatically queues the Pong frame; flush it on next iteration.
+                    need_flush = true;
+                }
+                Ok(Message::Close(_)) => {
+                    alive = false;
+                    break;
+                }
+                Ok(_) => {}
+                Err(WsError::Io(ref e)) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    alive = false;
+                    break;
+                }
+            }
+        }
+        if !alive {
+            break;
+        }
+
+        // 3. Sleep until socket readable (or writable if flush is pending) or an outgoing message arrives.
+        let ws_events = if need_flush { libc::POLLIN | libc::POLLOUT } else { libc::POLLIN };
+        let mut fds = [
+            libc::pollfd { fd: ws_fd, events: ws_events, revents: 0 },
+            libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
+        ];
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+        if (fds[1].revents & libc::POLLIN) != 0 {
+            wake.drain();
+        }
+    }
+
+    drop(ordered_tx);
+    cfg.state.disconnect(client_id, &host);
+    Ok(())
+}
+
+fn is_would_block(err: &WsError) -> bool {
+    matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
+}
+
+fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>) {
+    let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
+        return;
+    };
+    if req.kind != "invoke" {
+        return;
+    }
+    let ordered = is_ordered_cmd(&req.cmd);
+    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host) };
+    if ordered {
+        if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = ordered_tx.try_send(job) {
+            let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
+            let _ = job.tx.send(WsOut::Text(msg));
+        }
+    } else {
+        pool.submit(job);
+    }
+}

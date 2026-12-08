@@ -1,6 +1,7 @@
 <script>
+  import { hasFeature } from "@/lib/platform.js";
   import Icon from "@/lib/Icon.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import { iconUrl } from "@/icons/icons.js";
   import { sections, splitPath } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
@@ -153,7 +154,9 @@
       <button title="Push" disabled={!!busy} onclick={() => act("push", () => invoke("git_push", { root, host: remoteHost }))}><Icon name="push" size={14} />{status.ahead || ""}</button>
       <button title={t("Buscar repositorios en subcarpetas")} class:on={scanOpen} onclick={() => (scanOpen = !scanOpen)}><Icon name="search" size={14} /></button>
       <button title={t("Actualizar")} onclick={onRefresh}><Icon name="refresh" size={14} /></button>
-      <button title={t("Abrir en VS Code")} onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
+      {#if hasFeature("desktopApps")}
+        <button title={t("Abrir en VS Code")} onclick={() => invoke("open_in_vscode", { path: root }).catch((e) => onNotice(String(e)))}><Icon name="code" size={14} /></button>
+      {/if}
     </div>
     {#if scanOpen}
       <div class="scan-bar">

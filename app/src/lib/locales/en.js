@@ -1,6 +1,11 @@
 // English for the Spanish source text (see ../i18n.js). Keys are the exact Spanish strings.
 export default {
   "Vista previa": "Preview",
+  "Error desconocido": "Unknown error",
+  "capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.": "capy-web rejected the token: open the URL with #token=… it printed when it started.",
+  "Solo se abren enlaces https o http locales": "Only https or local http links can be opened",
+  "Conexión cerrada con capy-web": "Connection closed with capy-web",
+  "Pegar imágenes no está disponible en modo web": "Pasting images is not available in web mode",
   "Ver texto (raw)": "View text (raw)",
   "Sin ajuste de línea": "No line wrap",
   "Ajuste de línea": "Line wrap",

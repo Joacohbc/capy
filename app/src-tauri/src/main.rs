@@ -179,14 +179,15 @@ fn main() {
             app.manage(std::sync::Arc::new(capy_host::HostState {
                 workspaces: workspaces.0.clone(),
                 daemons: daemons.clone(),
-                repo_watcher: capy_host::RepoWatcher { watcher: repo_watcher, roots: std::sync::Mutex::new(Vec::new()) },
+                repo_watcher: std::sync::Arc::new(capy_host::RepoWatcher::new(repo_watcher)),
                 searches: Default::default(),
-                state: StateStore::new(state_dir()),
+                state: std::sync::Arc::new(StateStore::new(state_dir())),
                 info: serde_json::to_value(app_info()).unwrap_or_default(),
-                dir_watcher,
-                open_files,
-                backups: capy_core::backups::Backups::new(state_dir().join("backups")),
-                config: ConfigStore::new(config_dir()),
+                dir_watcher: std::sync::Arc::new(capy_host::SharedWatcher::new(dir_watcher)),
+                open_files: std::sync::Arc::new(capy_host::SharedWatcher::new(open_files)),
+                client: "main".into(),
+                backups: std::sync::Arc::new(capy_core::backups::Backups::new(state_dir().join("backups"))),
+                config: std::sync::Arc::new(ConfigStore::new(config_dir())),
                 home: std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into()),
             }));
             app.manage(plugins::Polls::new(&workspaces, remotes.clone(), app.handle().clone()));

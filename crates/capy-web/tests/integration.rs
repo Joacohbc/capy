@@ -1,0 +1,354 @@
+//! Integration tests for `capy-web`: HTTP token/cookie auth, Origin validation on WebSocket
+//! upgrade, path traversal protection, file IO, and real `capyd` terminal binary frames.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use capy_web::state::WebState;
+use capy_web::server::{self, RunningServer, ServerConfig};
+use serde_json::{json, Value};
+use tungstenite::http::Request;
+use tungstenite::Message;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct TestDaemon {
+    child: Child,
+    socket: PathBuf,
+}
+
+impl TestDaemon {
+    fn start(dir: &Path) -> Self {
+        let socket = dir.join("capyd.sock");
+        let state_dir = dir.join("terminals");
+        // In the profile folder this test was built in (the nearest ancestor holding `deps/` and
+        // `build/`, wherever cargo put the test under it), never a stale one further up.
+        // Prerequisite: `cargo build -p capyd` (see .docs/testing.md).
+        let exe = std::env::current_exe().unwrap();
+        let profile = exe.ancestors().find(|d| d.join("deps").is_dir() && d.join("build").is_dir()).expect("profile folder");
+        let bin = profile.join("capyd");
+        assert!(bin.is_file(), "capyd not built: run cargo build -p capyd");
+        let child = Command::new(&bin)
+            .args([
+                "--socket",
+                socket.to_str().unwrap(),
+                "--state-dir",
+                state_dir.to_str().unwrap(),
+                "--idle-exit-secs",
+                "30",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("failed to spawn {}: {e}", bin.display()));
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if socket.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(socket.exists(), "capyd socket did not appear");
+        Self { child, socket }
+    }
+}
+
+impl Drop for TestDaemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn http_raw(addr: std::net::SocketAddr, req: &str) -> String {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out
+}
+
+fn start_server(tmp: &Path, socket: PathBuf, token: &str) -> RunningServer {
+    let dist = tmp.join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<!doctype html><title>capy</title>").unwrap();
+    let state = WebState::new(socket, tmp.join("config"), tmp.join("state"));
+    server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state }).unwrap()
+}
+
+/// Opens `/ws` like the UI: same-origin, then the token as the first message.
+fn connect_ws(addr: std::net::SocketAddr, token: &str) -> tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>> {
+    let host = addr.to_string();
+    let req = Request::builder()
+        .uri(format!("ws://{host}/ws"))
+        .header("Host", &host)
+        .header("Origin", format!("http://{host}"))
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(())
+        .unwrap();
+    let (mut ws, _) = tungstenite::connect(req).expect("WS connect failed");
+    ws.send(Message::Text(json!({ "type": "auth", "token": token }).to_string())).unwrap();
+    ws
+}
+
+fn next_json(ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>) -> Value {
+    loop {
+        if let Message::Text(text) = ws.read().unwrap() {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+#[test]
+fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
+    let tmp = TempDir::new("capy-web-auth");
+    let token = "test-secret-token-1234";
+    let srv = start_server(tmp.path(), tmp.path().join("unused.sock"), token);
+    let host = srv.addr.to_string();
+
+    // The page is the public bundle: no cookie is set or needed, and it cannot be framed.
+    let r = http_raw(srv.addr, &format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    assert!(r.starts_with("HTTP/1.1 200"), "expected 200, got: {r}");
+    assert!(r.contains("<title>capy</title>"));
+    assert!(!r.contains("Set-Cookie"), "no cookie: browsers share 127.0.0.1 cookies across ports: {r}");
+    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+
+    // Path traversal blocked
+    let r = http_raw(srv.addr, &format!("GET /../etc/passwd HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    assert!(r.starts_with("HTTP/1.1 404"), "expected 404, got: {r}");
+
+    // WebSocket upgrade with foreign Origin → 403
+    let r = http_raw(
+        srv.addr,
+        &format!(
+            "GET /ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\
+             Origin: http://evil.example\r\n\r\n"
+        ),
+    );
+    assert!(r.starts_with("HTTP/1.1 403"), "expected 403, got: {r}");
+
+    // A wrong token is denied and nothing else is sent.
+    let mut ws = connect_ws(srv.addr, "wrong-token-wrong-token");
+    assert_eq!(next_json(&mut ws)["type"], "denied");
+
+    // The right one gets the hello first.
+    let mut ws = connect_ws(srv.addr, token);
+    assert_eq!(next_json(&mut ws)["type"], "hello");
+    srv.stop();
+}
+
+#[test]
+fn websocket_file_io_and_binary_terminal_frame() {
+    let tmp = TempDir::new("capy-web-e2e");
+    let daemon = TestDaemon::start(tmp.path());
+    let token = "e2e-secret-token-5678";
+    let srv = start_server(tmp.path(), daemon.socket.clone(), token);
+    let mut ws = connect_ws(srv.addr, token);
+
+    // 0. The server introduces itself: protocol version and what it offers.
+    let hello: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(hello["webProtocolVersion"], 1);
+    assert_eq!(hello["features"]["ssh"], false);
+
+    // 1. Versioned file write + read
+    let file_path = tmp.path().join("hello.txt");
+    ws.send(Message::Text(
+        json!({
+            "type": "invoke",
+            "id": 1,
+            "cmd": "file_write",
+            "args": { "path": file_path.to_str().unwrap(), "text": "hola mundo\n", "expected": null, "force": true }
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    let reply: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
+    assert_eq!(reply["type"], "ok");
+    assert_eq!(reply["id"], 1);
+
+    ws.send(Message::Text(
+        json!({ "type": "invoke", "id": 2, "cmd": "file_read", "args": { "path": file_path.to_str().unwrap() } }).to_string(),
+    ))
+    .unwrap();
+    let reply: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
+    assert_eq!(reply["type"], "ok");
+    assert_eq!(reply["value"]["text"], "hola mundo\n");
+
+    // 2. Spawn a terminal against real capyd and pull a binary frame
+    ws.send(Message::Text(
+        json!({
+            "type": "invoke",
+            "id": 3,
+            "cmd": "term_spawn",
+            "args": { "cols": 80, "rows": 24, "argv": ["/bin/sh", "-c", "printf 'CAPY_WEB_OK'; sleep 2"] },
+            "channels": { "events": 100 }
+        })
+        .to_string(),
+    ))
+    .unwrap();
+
+    let mut session_id = None;
+    let mut got_dirty = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && (session_id.is_none() || !got_dirty) {
+        let msg: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
+        if msg["type"] == "ok" && msg["id"] == 3 {
+            session_id = msg["value"]["id"].as_u64();
+        } else if msg["type"] == "chan" && msg["id"] == 100 && msg["data"]["kind"] == "dirty" {
+            got_dirty = true;
+        }
+    }
+    let sid = session_id.expect("term_spawn did not return session id");
+    assert!(got_dirty, "did not receive dirty event on channel");
+
+    // 3. Request frame and assert it arrives as a binary WS frame `[id: u32 LE][capy-term frame]`
+    ws.send(Message::Text(
+        json!({ "type": "invoke", "id": 4, "cmd": "term_frame", "args": { "id": sid, "full": true } }).to_string(),
+    ))
+    .unwrap();
+
+    let mut frame_bytes: Option<Vec<u8>> = None;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && frame_bytes.is_none() {
+        match ws.read().unwrap() {
+            Message::Binary(bin) => {
+                assert!(bin.len() >= 24, "binary reply too short: {}", bin.len());
+                let req_id = u32::from_le_bytes(bin[0..4].try_into().unwrap());
+                if req_id == 4 {
+                    frame_bytes = Some(bin[4..].to_vec());
+                }
+            }
+            Message::Text(_) => {}
+            other => panic!("unexpected WS message: {other:?}"),
+        }
+    }
+    let frame = frame_bytes.expect("did not receive binary frame reply");
+    assert!(frame.len() >= 20, "capy-term frame header must be at least 20 bytes");
+
+    // 4. Shared commands of every area answer through the same dispatcher (D42).
+    for (id, cmd, args) in [
+        (10, "git_status", json!({ "dir": tmp.path().to_str().unwrap() })),
+        (11, "fs_list", json!({ "path": tmp.path().to_str().unwrap() })),
+        (12, "app_info", json!({})),
+        (13, "space_state_list", json!({})),
+    ] {
+        ws.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": cmd, "args": args }).to_string())).unwrap();
+        let reply = loop {
+            if let Message::Text(text) = ws.read().unwrap() {
+                let msg: Value = serde_json::from_str(&text).unwrap();
+                if msg["id"] == id && msg["type"] != "chan" {
+                    break msg;
+                }
+            }
+        };
+        assert_eq!(reply["type"], "ok", "{cmd}: {reply}");
+    }
+
+    // 5. A desktop-only command is not served.
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 20, "cmd": "ssh_connect", "args": { "host": "x" } }).to_string())).unwrap();
+    let reply = loop {
+        if let Message::Text(text) = ws.read().unwrap() {
+            let msg: Value = serde_json::from_str(&text).unwrap();
+            if msg["id"] == 20 && msg["type"] != "chan" {
+                break msg;
+            }
+        }
+    };
+    assert_eq!(reply["type"], "err");
+
+    // Clean up session
+    ws.send(Message::Text(
+        json!({ "type": "invoke", "id": 5, "cmd": "term_kill", "args": { "id": sid } }).to_string(),
+    ))
+    .unwrap();
+    let _ = ws.close(None);
+    srv.stop();
+}
+
+#[test]
+fn concurrent_first_calls_share_one_daemon_connection() {
+    let tmp = TempDir::new("capy-web-race");
+    let daemon = TestDaemon::start(tmp.path());
+    let token = "race-secret-token-0000";
+    let srv = start_server(tmp.path(), daemon.socket.clone(), token);
+    let mut ws = connect_ws(srv.addr, token);
+    let _hello = ws.read().unwrap();
+    // The worker pool runs these at once, each the first to need the daemon.
+    for id in 1..=8 {
+        ws.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "term_list", "args": {} }).to_string())).unwrap();
+    }
+    let mut ok = 0;
+    while ok < 8 {
+        let msg: Value = serde_json::from_str(&ws.read().unwrap().into_text().unwrap()).unwrap();
+        assert_eq!(msg["type"], "ok", "{msg}");
+        ok += 1;
+    }
+    let _ = ws.close(None);
+    srv.stop();
+}
+
+#[test]
+fn each_browser_keeps_its_own_watch_set() {
+    let tmp = TempDir::new("capy-web-watch");
+    let token = "watch-secret-token-0000";
+    let srv = start_server(tmp.path(), tmp.path().join("unused.sock"), token);
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let mut one = connect_ws(srv.addr, token);
+    let mut two = connect_ws(srv.addr, token);
+    let _ = (next_json(&mut one), next_json(&mut two));
+    let watch = |ws: &mut tungstenite::WebSocket<_>, dir: &Path| {
+        ws.send(Message::Text(json!({ "type": "invoke", "id": 1, "cmd": "fs_watch", "args": { "dirs": [dir.to_str().unwrap()] } }).to_string())).unwrap();
+        assert_eq!(next_json(ws)["type"], "ok");
+    };
+    watch(&mut one, &a);
+    watch(&mut two, &b);
+    // The second browser's watch must not replace the first one's.
+    fs::write(a.join("x.txt"), "1").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut seen = false;
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = one.get_mut() {
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    }
+    while Instant::now() < deadline && !seen {
+        let msg = next_json(&mut one);
+        seen = msg["type"] == "event" && msg["event"] == "fs-changed" && msg["payload"] == a.to_str().unwrap();
+    }
+    assert!(seen, "the first browser stopped getting changes of its own folder");
+    srv.stop();
+}

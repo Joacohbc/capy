@@ -28,6 +28,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Themes (`crates/capy-core/src/theme.rs`, `app/src/lib/vscode-theme.js`, `app/src/editor/highlight.js`) | `.docs/design.md` §1, `.docs/third-party.md` §4 | D15, D26 | — |
 | Self-update, focus, app icon, installer (`app/src-tauri/src/{update,focus,app_icon}.rs`, `install.sh`, `uninstall.sh`, `.github/`) | `.docs/releases.md` | D27, D28 | `run-local` |
 | Shared UI commands, transports (`crates/capy-host`, `app/src-tauri/src/host.rs`) | `.docs/architecture.md` §2 | D42 | `add-tauri-command` |
+| Browser UI (`crates/capy-web`, `app/src/lib/{ipc,web-transport,platform,links}.js`) | `.docs/web.md`, `.docs/security.md` §8 | D43 | `add-tauri-command` |
 | Web launcher (`app/src-tauri/src/web.rs`, `app/src/lib/WebLauncher.svelte`) | `.docs/context.md` | — | `add-tauri-command` |
 | Bench and performance (`bench/`, `app/src/lib/bench.js`) | `.docs/testing.md` §3, `.docs/product.md` §4 | D17 | `run-local` |
 | Dependencies and copied code (`app/package.json`, `Cargo.toml`, `assets/fonts/`) | `.docs/third-party.md` | — | — |

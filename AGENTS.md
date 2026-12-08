@@ -22,6 +22,7 @@ This file holds the rules an agent must follow. Detailed documentation lives in 
 | Devcontainer, build order, env vars, troubleshooting | `.docs/dev-environment.md` |
 | Test suites, seams, performance gates | `.docs/testing.md` |
 | CI, releases, self-update, installer | `.docs/releases.md` |
+| Browser UI (`capy-web`), `hello`/features, reconnection | `.docs/web.md` |
 | What comes from other projects (Material Icon Theme, fonts, adapted code, licenses) | `.docs/third-party.md` |
 | Domain vocabulary | `.docs/context.md` |
 | User manual (shortcuts, settings, features) | `.docs/manual.md` (short intro in `README.md` / `README.es.md`) |
@@ -50,7 +51,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 - `capyd` is the sole owner of PTYs and terminal state; the UI can close, crash or reload and terminals survive.
 - UI ↔ daemon talk only through `capy-proto` (length-prefixed `postcard`) over a `0600` Unix socket checked with `SO_PEERCRED`.
 - Logic lives in Tauri-free crates (`capy-core`, `capy-note`, `capy-term`, `capy-proto`) and pure JS modules; `#[tauri::command]`s and `.svelte` files stay thin.
-- UI commands are declared once in `crates/capy-host` (`host_commands!`) and served by every transport (D42); `app/src-tauri` keeps the desktop-only ones and, until migrated, those listed in `PENDING`. A new command goes to `capy-host` unless it only makes sense on the desktop.
+- UI commands are declared once in `crates/capy-host` (`host_commands!`) and served by every transport (D42); `app/src-tauri` keeps the desktop-only ones and, until migrated, those listed in `PENDING`. A new command goes to `capy-host` unless it only makes sense on the desktop; then the UI hides it behind a feature (`hasFeature()`, `.docs/web.md` §3) so `capy-web` never shows a button that fails.
 - The WebView never touches disk or processes directly: every side effect is a Tauri command.
 - Plugins are trusted ES modules with a manifest; Rust enforces their permissions.
 

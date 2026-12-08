@@ -2,7 +2,7 @@
   // Folder-only view of the explorer tree (same tree.js model, rows and icons) for pickers. It
   // never calls `fs_watch`: that call replaces the watched set of the host, which belongs to the
   // space's explorer.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import { untrack } from "svelte";
   import { iconUrl } from "@/icons/icons.js";
   import { collapse, expand, flatten, parentOf, prune } from "@/explorer/tree.js";
