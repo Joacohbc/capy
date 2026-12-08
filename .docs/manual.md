@@ -95,7 +95,7 @@ Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en
 2. Desde el otro equipo abre un túnel: `ssh -L 7474:127.0.0.1:7474 <usuario>@<host>`.
 3. Abre la URL `http://127.0.0.1:7474/#token=…` que imprime `capy-web`. El navegador guarda el token para ese puerto y la dirección queda limpia.
 
-Las terminales son las mismas que las del escritorio de esa máquina; el layout del navegador es propio. Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni el lanzador de navegadores; los módulos laterales y las mascotas sí. Instalar la página como aplicación en Chrome/Edge evita que el navegador se quede con atajos como `Ctrl+W`. Detalle en `.docs/web.md`.
+Las terminales son las mismas que las del escritorio de esa máquina, pero el layout del navegador es propio: para ver ahí una terminal abierta en el escritorio usa la paleta -> **Terminal: abrir una sesión en curso…**, o haz clic en su agente en la lista de agentes. Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni el lanzador de navegadores; los módulos laterales y las mascotas sí. Instalar la página como aplicación en Chrome/Edge evita que el navegador se quede con atajos como `Ctrl+W`. Detalle en `.docs/web.md`.
 
 ## Terminales persistentes
 
@@ -333,6 +333,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 - `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode` y `aider` (también si corren con `node`).
 - Estados: **trabajando** (imprimió algo en los últimos 3 s), **esperando** (campana, notificación OSC 9/777, un prompt conocido como «Do you want to proceed?», o se quedó en silencio), **terminó** (el agente salió; vuelve a inactivo cuando escribes).
+- La lista incluye los agentes de terminales que no tienen panel en esta ventana (abiertas en otro cliente, o cuyo panel se cerró sin matar la terminal), marcados «sin panel»; clic las abre en una pestaña nueva, adjuntas a la misma sesión.
 - `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
 - Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
 - **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, y deja elegir el Space destino.

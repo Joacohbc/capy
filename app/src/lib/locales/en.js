@@ -2,6 +2,11 @@
 export default {
   "Vista previa": "Preview",
   "Error desconocido": "Unknown error",
+  "sin panel": "no panel",
+  "terminal {id}": "terminal {id}",
+  "No hay terminales en curso fuera de tu layout": "No running terminals outside your layout",
+  "Elige la terminal en curso que quieres abrir": "Pick the running terminal to open",
+  "Terminal: abrir una sesión en curso…": "Terminal: open a running session…",
   "Continuando…": "Continuing…",
   "El paquete se escribió en un lugar inesperado: {path}": "The package was written somewhere unexpected: {path}",
   "Este agente no sabe reanudar una conversación: se escribe un paquete de contexto (rama, cambios, commits y tu nota) en /tmp/capy-prompts y se deja escrito el comando para el agente, sin ejecutarlo.": "This agent cannot resume a conversation: a context package (branch, changes, commits and your note) is written to /tmp/capy-prompts and the agent's command is typed, not run.",

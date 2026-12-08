@@ -51,6 +51,7 @@
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
+  import { detachedAgents, detachedSessions, sessionName } from "@/terminal/sessions.js";
   import FolderPicker from "@/explorer/FolderPicker.svelte";
   import { spaceNameFor } from "@/explorer/tree.js";
   import AskpassModal from "@/remote/AskpassModal.svelte";
@@ -546,7 +547,43 @@
     return out;
   });
 
+  /** The Space a terminal of `host` opens in: the current one if it is on that machine. */
+  function spaceForHost(host) {
+    if (space && (space.host ?? null) === (host ?? null)) return space;
+    return ws?.spaces.find((s) => !s.archived && (s.host ?? null) === (host ?? null)) ?? null;
+  }
+
+  // The list also shows agents running in terminals that have no panel here (opened by another
+  // client, or a panel closed without killing its terminal): selecting one opens it.
+  const agentListEntries = $derived.by(() => [
+    ...agentEntries,
+    ...detachedAgents(agentStates, ws, spaceForHost).map((e) => ({ ...e, space: t("sin panel"), label: t("terminal {id}", { id: e.sessionId }), cwd: "" })),
+  ]);
+
+  /** Opens a running capyd session in a new tab of `spaceId`, attached (never respawned). */
+  function openSession(spaceId, sessionId, cwd = null) {
+    setWs(W.addTerminalTab(latestWs ?? ws, spaceId, { cwd, sessionId }));
+    focusTick++;
+  }
+
+  async function pickSession() {
+    const host = space.host ?? null;
+    const sessions = await invoke("term_list", { host }).catch(() => []);
+    const list = detachedSessions(sessions, latestWs ?? ws, host);
+    if (!list.length) return (notice = t("No hay terminales en curso fuera de tu layout"));
+    const spaceId = space.id;
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Elige la terminal en curso que quieres abrir"),
+        items: list.map((s) => ({ key: String(s.id), label: sessionName(s), detail: s.cwd ?? "", iconUrl: s.agent ? agentIcon(s.agent) : "/icons/console.svg" })),
+        onPick: (item) => openSession(spaceId, Number(item.key), list.find((s) => String(s.id) === item.key)?.cwd ?? null),
+      },
+    };
+  }
+
   function selectAgent(entry) {
+    if (entry.detached) return openSession(entry.spaceId, entry.sessionId);
     const next = W.selectTab(W.selectSpace(ws, entry.spaceId), entry.tabId);
     setWs(W.updateTab(next, (t) => ({ ...t, focus: entry.panelId, zoom: false })));
     focusTick++;
@@ -1066,7 +1103,7 @@
   }
   const hasRemoteSpaces = $derived(Boolean(ws?.spaces.some((s) => s.host)));
   const navSections = $derived([
-    { key: "agents", title: t("Agentes"), badge: `(${agentEntries.length})` },
+    { key: "agents", title: t("Agentes"), badge: `(${agentListEntries.length})` },
     ...pluginSections(loadedPlugins).map((s) => ({
       ...s,
       badge: pluginHeaders[s.key]?.badge ?? "",
@@ -1269,6 +1306,7 @@
       const sections = ui.nav.sections ?? {};
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
+    commands.register("terminal.attach", t("Terminal: abrir una sesión en curso…"), pickSession);
     commands.register("agents.handoff", t("Agentes: continuar en otro Space…"), startHandoff);
     commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
@@ -1624,7 +1662,7 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={ui.nav.open} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
