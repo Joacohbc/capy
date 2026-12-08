@@ -14,7 +14,7 @@
   import { chordFromEvent, Keymap, parseKeysJson } from "@/keymap/keymap.js";
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
-  import { hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
+  import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -165,7 +165,8 @@
     }, SAVE_DEBOUNCE_MS);
   }
 
-  // Layout of SSH Spaces kept on their host so any client resumes them (D41). `spaceSync` holds,
+  // Layout of every Space kept on its machine (the SSH host, D41, or this one, D45) so any client
+  // of that machine resumes it. `spaceSync` holds,
   // per Space, the last copy this client and the host agreed on: the base of a three-way merge.
   let spaceSync = {};
   // Spaces closed while their host was unreachable: the tombstone is written on reconnect, so the
@@ -173,7 +174,7 @@
   let pendingDeletes = {};
   let spaceSyncQueue = Promise.resolve();
   const queueSpaceSync = (job) => (spaceSyncQueue = spaceSyncQueue.then(job, job));
-  const hostReady = (host) => sshStatuses[host] === "connected";
+  const hostReady = (host) => !host || sshStatuses[host] === "connected";
   const spaceById = (id) => latestWs?.spaces.find((s) => s.id === id) ?? null;
   const unsavedPanelIds = () => new Set(allPanels().filter(({ panel: p }) => unsaved(p)).map(({ panel: p }) => p.id));
   const saveSpaceSync = () => invoke("state_save", { name: "space-sync", json: JSON.stringify({ synced: spaceSync, pendingDeletes }) }).catch(() => {});
@@ -221,16 +222,17 @@
 
   async function pushSpace(id, retry = true) {
     const space = spaceById(id);
-    if (!space?.host || !hostReady(space.host) || !layoutChanged(space, spaceSync[id], home)) return;
+    if (!space || !hostReady(space.host) || !layoutChanged(space, spaceSync[id], home)) return;
     const json = spaceJson(space);
-    const res = await invoke("space_state_save", { host: space.host, id, baseRev: spaceSync[id]?.rev ?? 0, json }).catch(() => null);
+    const res = await invoke("space_state_save", { host: space.host ?? null, id, baseRev: spaceSync[id]?.rev ?? 0, json }).catch(() => null);
     if (res?.saved) return setSynced(id, { rev: res.saved.rev, json });
     if (res?.conflict && retry && adoptStored(id, res.conflict.current)) await pushSpace(id, false);
   }
 
   async function pullSpace(id) {
-    const host = spaceById(id)?.host;
-    if (!host || !hostReady(host)) return;
+    const space = spaceById(id);
+    if (!space || !hostReady(space.host)) return;
+    const host = space.host ?? null;
     const stored = await invoke("space_state_load", { host, id }).catch(() => undefined);
     if (stored !== undefined && adoptStored(id, stored)) await pushSpace(id);
   }
@@ -244,7 +246,7 @@
       setWs({ ...latestWs, spaces: [...latestWs.spaces, ...found.map((f) => f.space)] });
       for (const { stored } of found) setSynced(stored.id, stored);
     }
-    for (const space of latestWs.spaces.filter((s) => s.host === host)) await pullSpace(space.id);
+    for (const space of latestWs.spaces.filter((s) => (s.host ?? null) === (host ?? null))) await pullSpace(space.id);
   }
 
   function pullHostedSpaces() {
@@ -811,8 +813,7 @@
     const nextWs = W.removeSpace(latestWs, spaceId, home);
     setWs(nextWs);
     delete gitModels[spaceId];
-    if (!target.host) return;
-    const host = target.host;
+    const host = target.host ?? null;
     const lastOnHost = !nextWs.spaces.some((s) => s.host === host);
     // Queued behind any save of this Space still in flight, so that save cannot recreate it.
     queueSpaceSync(async () => {
@@ -822,7 +823,7 @@
         forgetSynced(spaceId);
         saveSpaceSync();
       }
-      if (lastOnHost) invoke("ssh_disconnect", { host }).catch(() => {});
+      if (host && lastOnHost) invoke("ssh_disconnect", { host }).catch(() => {});
     });
   }
 
@@ -1514,7 +1515,10 @@
     }
     home = info.home ?? "/";
     testingBuild = info.is_release === false;
-    let initial = saved ? W.deserialize(saved, home) : W.emptyWorkspace(home);
+    // A client with no workspace of its own (the first browser on this machine) starts from the
+    // Spaces the machine keeps rather than a new "main" the other clients would then import.
+    const adopted = saved ? null : adoptedWorkspace(await invoke("space_state_list", { host: null }).catch(() => []), home);
+    let initial = saved ? W.deserialize(saved, home) : (adopted?.ws ?? W.emptyWorkspace(home));
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
@@ -1526,6 +1530,8 @@
     } catch {
       // Without the last agreed copies the first sync merges with no base: nothing is lost.
     }
+    for (const { stored } of adopted?.found ?? []) setSynced(stored.id, stored);
+    queueSpaceSync(() => syncHost(null));
     if (hasFeature("notes")) invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { panel, panels } from "@/layout/model.js";
 import { mergeSpace, newSpace, newTab } from "@/layout/workspace.js";
-import { hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
+import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
 
 const ids = (space) => space.tabs.map((t) => panels(t.tree).map((p) => p.id));
 const withTab = (space, tab) => ({ ...space, tabs: [...space.tabs, tab] });
@@ -93,9 +93,26 @@ describe("hostedSpaces and missingSpaces", () => {
     const other = newSpace("pi-2", "/home/pi", "pi");
     const elsewhere = newSpace("lab", "/", "lab");
     const ws = { spaces: [here, newSpace("local", "/")] };
-    expect(hostedSpaces(ws).map((s) => s.id)).toEqual([here.id]);
+    expect(hostedSpaces(ws)).toHaveLength(2);
     const stored = [here, other, elsewhere].map((s, i) => ({ id: s.id, rev: i + 1, json: spaceJson(s) }));
     expect(missingSpaces(ws, "pi", stored, "/").map(({ space }) => space.id)).toEqual([other.id]);
+  });
+
+  it("keeps local Spaces apart from Spaces another machine saved here over SSH", () => {
+    const mine = newSpace("main", "/w");
+    const desktop = newSpace("api", "/w/api");
+    const viaSsh = newSpace("pi", "/home/pi", "pi");
+    const stored = [mine, desktop, viaSsh].map((s, i) => ({ id: s.id, rev: i + 1, json: spaceJson(s) }));
+    expect(missingSpaces({ spaces: [mine] }, null, stored, "/").map(({ space }) => space.id)).toEqual([desktop.id]);
+  });
+
+  it("lets a fresh client start from the Spaces this machine keeps", () => {
+    const desktop = newSpace("api", "/w/api");
+    const deleted = { id: "w-gone", rev: 3, json: "{}", deleted: true };
+    const adopted = adoptedWorkspace([{ id: desktop.id, rev: 2, json: spaceJson(desktop) }, deleted], "/");
+    expect(adopted.ws.spaces.map((s) => s.id)).toEqual([desktop.id]);
+    expect(adopted.ws.activeSpace).toBe(desktop.id);
+    expect(adoptedWorkspace([deleted], "/")).toBeNull();
   });
 });
 

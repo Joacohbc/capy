@@ -1,11 +1,22 @@
-// Decides how one remote Space's layout syncs with the copy on its host (D41). Pure: App.svelte
-// does the I/O (`space_state_*`) and keeps `synced`, the last copy both sides agreed on.
+// Decides how one Space's layout syncs with the copy kept on the machine it runs on: its SSH host
+// (D41) or this machine for local Spaces (D45), so every client of that machine resumes it.
+// Pure: App.svelte does the I/O (`space_state_*`) and keeps `synced`, the last agreed copy.
 
 import { panels } from "@/layout/model.js";
-import { cleanSpace, mergeSpace } from "@/layout/workspace.js";
+import { cleanSpace, mergeSpace, WORKSPACE_VERSION } from "@/layout/workspace.js";
 
-/** Spaces whose layout lives on their SSH host. */
-export const hostedSpaces = (ws) => ws.spaces.filter((s) => s.host);
+/** Spaces whose layout also lives on their machine: every one (`host` null = this machine). */
+export const hostedSpaces = (ws) => ws.spaces;
+
+/**
+ * The Spaces a client with no saved workspace starts with: those this machine already keeps
+ * (opened by another client), instead of a fresh "main" of its own. `null`: none, start empty.
+ */
+export function adoptedWorkspace(storedList, home) {
+  const found = missingSpaces({ spaces: [] }, null, storedList, home);
+  if (!found.length) return null;
+  return { found, ws: { version: WORKSPACE_VERSION, spaces: found.map((f) => f.space), activeSpace: found[0].space.id, closedTabs: [] } };
+}
 
 /** Spaces taken from one host at a time; the host side lists at most 256. */
 export const MAX_IMPORTED_SPACES = 64;
@@ -70,5 +81,5 @@ export function missingSpaces(ws, host, storedList, home) {
     .filter((st) => !known.has(st.id) && !st.deleted)
     .slice(0, MAX_IMPORTED_SPACES)
     .map((st) => ({ stored: st, space: parseSpace(st.json, home) }))
-    .filter(({ stored, space }) => space && space.id === stored.id && space.host === host);
+    .filter(({ stored, space }) => space && space.id === stored.id && (space.host ?? null) === (host ?? null));
 }
