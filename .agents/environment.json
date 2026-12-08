@@ -1,0 +1,3 @@
+{
+  "install": "bash .devcontainer-scripts/tauri-deps.sh && pnpm --dir app install --frozen-lockfile && pnpm --dir app build && cargo fetch --locked"
+}
