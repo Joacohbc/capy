@@ -4,7 +4,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t, tn } from "@/lib/i18n.js";
   import { cleanConversationId } from "@/agents/recovery.js";
-  import { handoffPlan, handoffTargets, packageLine } from "@/agents/handoff.js";
+  import { handoffLine, handoffTargets } from "@/agents/handoff.js";
 
   /** `from`: `{ spaceId, host, cwd, agent, sessionId }` of the focused terminal. */
   let { from, spaces = [], onDone = () => {}, onClose = () => {} } = $props();
@@ -15,15 +15,12 @@
   const target = $derived(targets.find((s) => s.id === targetId) ?? null);
   let summary = $state(null);
   let conversationId = $state("");
-  let note = $state("");
-  let withPatch = $state(false);
-  let busy = $state(false);
   // Until the summary and the saved conversation arrive: resuming earlier would drop the id.
   let loading = $state(true);
   let error = $state("");
   let conversationEl = $state();
 
-  const plan = $derived(target ? handoffPlan({ agent: from.agent, conversationId, fromHost: from.host, toHost: target.host }) : null);
+  const line = $derived(handoffLine(from.agent, conversationId));
 
   onMount(async () => {
     targetId = targets[0]?.id ?? null;
@@ -40,32 +37,8 @@
     loading = false;
   });
 
-  async function confirm() {
-    if (!target || !plan || busy) return;
-    busy = true;
-    error = "";
-    try {
-      if (plan.mode === "resume") return onDone(target, plan.line);
-      const exported = await invoke("handoff_export", {
-        from: from.host,
-        to: target.host,
-        cwd: from.cwd,
-        agent: from.agent,
-        conversationId: cleanConversationId(conversationId),
-        patch: withPatch,
-        note,
-      });
-      const line = packageLine(from.agent, exported.mdPath, t("Lee {path} y continúa el trabajo que describe.", { path: exported.mdPath }));
-      if (!line) {
-        error = t("El paquete se escribió en un lugar inesperado: {path}", { path: exported.mdPath });
-        return;
-      }
-      onDone(target, line);
-    } catch (e) {
-      error = String(e);
-    } finally {
-      busy = false;
-    }
+  function confirm() {
+    if (target && line && !loading) onDone(target, line);
   }
 
   function onKeyDown(e) {
@@ -122,38 +95,22 @@
           {/each}
         </div>
       {:else}
-        <p class="sub">{t("No hay otro Space. Crea uno primero.")}</p>
+        <p class="sub">{t("No hay otro Space en esta máquina. Crea uno primero.")}</p>
       {/if}
     </div>
 
-    {#if plan?.mode === "resume"}
-      <p class="hint">{t("Mismo equipo: se abre una terminal en el destino con el comando para reanudar la conversación, sin ejecutarlo. Cierra el agente del origen antes de reanudar.")}</p>
-      <code>{plan.line}</code>
-    {:else if plan?.mode === "package"}
-      {#if plan.reason === "noResume"}
-        <p class="hint">{t("Este agente no sabe reanudar una conversación: se escribe un paquete de contexto (rama, cambios, commits y tu nota) en /tmp/capy-prompts y se deja escrito el comando para el agente, sin ejecutarlo.")}</p>
-      {:else}
-        <p class="hint">{t("Otro equipo: la conversación no viaja. Se escribe un paquete de contexto (rama, cambios, commits y tu nota) en /tmp/capy-prompts del destino y se escribe el comando para el agente, sin ejecutarlo.")}</p>
-      {/if}
-      <label class="field">
-        <span>{t("Nota para el agente")}</span>
-        <textarea bind:value={note} rows="3" placeholder={t("Qué falta hacer")}></textarea>
-      </label>
-      {#if summary?.dirtyTotal > 0}
-        <label class="check">
-          <input type="checkbox" bind:checked={withPatch} />
-          <span>{t("Incluir un patch de los cambios sin commitear")}</span>
-        </label>
-        {#if withPatch}<p class="warn">{t("El patch puede contener secretos: queda en /tmp/capy-prompts del destino, solo legible por tu usuario.")}</p>{/if}
-      {/if}
-      {#if summary?.unpushed.length}<p class="warn">{t("Los commits sin pushear solo existen en el origen: haz push allí y pull en el destino.")}</p>{/if}
+    {#if !line}
+      <p class="warn">{t("{agent} no sabe reanudar una conversación, así que no se puede continuar en otro Space.", { agent: from.agent })}</p>
+    {:else if target}
+      <p class="hint">{t("Se abre una terminal en el destino, en la misma carpeta, con el comando para reanudar la conversación, sin ejecutarlo. Cierra el agente del origen antes de reanudar.")}</p>
+      <code>{line}</code>
     {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
 
     <div class="actions">
       <button class="ghost" onclick={onClose}>{t("Cancelar")}</button>
-      <button class="primary" disabled={!plan || busy || loading} onclick={confirm}>{busy ? t("Continuando…") : t("Continuar")}</button>
+      <button class="primary" disabled={!target || !line || loading} onclick={confirm}>{t("Continuar")}</button>
     </div>
   </div>
 </div>
@@ -175,10 +132,8 @@
   .files { margin: 2px 0 0; padding-left: 16px; font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); }
   .more { list-style: none; }
   .field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--fg-muted); }
-  input:not([type="checkbox"]), textarea { background: var(--bg-app); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 9px; color: var(--fg); font-family: var(--font-mono); font-size: 12px; resize: vertical; }
-  input:not([type="checkbox"]):focus, textarea:focus { outline: none; border-color: var(--accent); }
-  .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg); }
-  .check input { accent-color: var(--accent); margin: 0; }
+  input { background: var(--bg-app); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 9px; color: var(--fg); font-family: var(--font-mono); font-size: 12px; }
+  input:focus { outline: none; border-color: var(--accent); }
   .list { display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
   .item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-ctl); background: transparent; color: var(--fg); cursor: pointer; text-align: left; transition: background var(--ease); }
   .item:hover { background: var(--bg-hover); }

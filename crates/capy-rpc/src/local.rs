@@ -324,8 +324,8 @@ impl Workspace for LocalWorkspace {
         Ok(self.sampler.lock().unwrap_or_else(|e| e.into_inner()).ports())
     }
 
-    fn handoff_summary(&self, cwd: String, patch: bool) -> Result<capy_core::handoff::Summary, String> {
-        capy_core::handoff::summarize(Path::new(&cwd), patch)
+    fn handoff_summary(&self, cwd: String) -> Result<capy_core::handoff::Summary, String> {
+        capy_core::handoff::summarize(Path::new(&cwd))
     }
 
     fn space_state_list(&self) -> Result<Vec<StoredSpace>, String> {

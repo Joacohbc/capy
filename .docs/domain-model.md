@@ -79,7 +79,7 @@ stateDiagram-v2
 
 - `Waiting` tiene prioridad sobre `Working`: una señal o un prompt visible gana aunque haya salida.
 - Si el agente sale del primer plano, cambia por otro o la sesión termina, se olvida todo (`forget`): vuelve a `Idle` sin agente.
-- **Continuar en otro Space (D44):** `app/src/agents/handoff.js` decide el modo: mismo host → `resume` con `resumeCommand`; otro host o agente sin comando de reanudación → `package` (`capy_core::handoff`). La terminal nueva del destino recibe la línea como `draft` (escrita, sin Enter).
+- **Continuar en otro Space (D44):** solo entre Spaces de la misma máquina (`handoffTargets` en `app/src/agents/handoff.js`); la terminal nueva del destino recibe `resumeCommand` como `draft` (escrito, sin Enter). Un agente sin comando de reanudación no se puede continuar.
 - La UI (`app/src/agents/agents.js`) manda una notificación de escritorio cuando un agente pasa a `waiting` o `done` y su panel no está a la vista (o la ventana no tiene foco). Máximo una cada 30 s por agente (`NOTIFY_INTERVAL_MS`).
 
 ## 4. Git
