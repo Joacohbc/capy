@@ -1,6 +1,6 @@
 <script>
   import { openUrl } from "@/lib/links.js";
-  import { hasFeature } from "@/lib/platform.js";
+  import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount } from "svelte";
   import { Channel, invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
@@ -78,6 +78,9 @@
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
+  // capy-web: the terminal that should open its file picker, and a counter so asking twice works.
+  let attachRequest = $state({ panelId: null, n: 0 });
+  const requestAttach = (panelId) => (attachRequest = { panelId, n: attachRequest.n + 1 });
   // In a browser tab the browser keeps some chords (Ctrl+W, Ctrl+T…): leave them unbound there.
   const reservedChords = () => (hasFeature("window") ? null : BROWSER_RESERVED);
   let keymap = new Keymap(undefined, [], reservedChords());
@@ -1341,6 +1344,13 @@
       const sections = ui.nav.sections ?? {};
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
+    if (uploadUrl()) {
+      commands.register("terminal.attach.files", t("Terminal: adjuntar archivos o imágenes para el agente…"), () => {
+        const p = findPanel(tab.tree, tab.focus);
+        if (p?.kind === "terminal") requestAttach(p.id);
+        else notice = t("Enfoca una terminal para adjuntarle archivos");
+      });
+    }
     commands.register("terminal.copy", t("Terminal: copiar la selección"), copyTerminalSelection);
     if (!hasFeature("desktopNotifications")) {
       commands.register("notifications.enable", t("Notificaciones: avisarme en este navegador cuando un agente espera"), async () => {
@@ -1665,6 +1675,7 @@
     preview={p.kind === "editor" && viewerFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
+    attach={p.kind === "terminal" && uploadUrl() ? () => requestAttach(p.id) : null}
     zoomed={tab.zoom && tab.focus === p.id}
     floating={!!tab.floats?.[p.id]}
     onFloat={() => toggleFloat(p)}
@@ -1812,6 +1823,7 @@
                 cwd={p.state.cwd ?? space.cwd}
                 run={p.state.run ?? null}
                 keepOpen={p.state.keepOpen ?? true}
+                attach={attachRequest.panelId === p.id ? attachRequest.n : 0}
                 draft={p.state.draft ?? null}
                 closeOnExit={!p.state.run && !p.state.ran}
                 focused={p.id === tab.focus}

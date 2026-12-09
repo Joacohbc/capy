@@ -32,3 +32,14 @@ export function setPluginBase(base) {
 export function pluginBase() {
   return plugins;
 }
+
+let uploads = null;
+
+/** Where `capy-web` takes files for agents (`hello.uploadUrl`); `null` on the desktop. */
+export function setUploadUrl(url) {
+  uploads = typeof url === "string" && url.startsWith("/capy-upload/") ? url : null;
+}
+
+export function uploadUrl() {
+  return uploads;
+}

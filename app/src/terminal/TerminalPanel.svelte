@@ -9,7 +9,8 @@
   import { invoke, Channel } from "@/lib/ipc.js";
   import { onSshConnected } from "@/remote/status.js";
   import { readText, writeText } from "@/lib/clipboard.js";
-  import { hasFeature } from "@/lib/platform.js";
+  import { hasFeature, uploadUrl } from "@/lib/platform.js";
+  import { pastedImageName, pathsLine, transferFiles, uploadAll } from "@/lib/upload.js";
   import { TerminalRenderer } from "@/terminal/renderer.js";
   import {
     decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE, MODE_MOUSE_DRAG,
@@ -51,6 +52,8 @@
     onFocusRequest = () => {},
     onOpenFile = () => {},
     onNotice = () => {},
+    // Bumped by the panel menu's "attach": opens the file picker (capy-web only).
+    attach = 0,
   } = $props();
 
   let host;
@@ -265,12 +268,64 @@
   // palette) copy and paste through the clipboard API.
   const browser = !hasFeature("window");
 
+  // Files for the agent (pasted image, dropped or attached file) go up to the machine and
+  // their paths are typed, which agents such as Claude Code attach.
+  const canUpload = browser && !!uploadUrl();
+  let dropping = $state(false);
+  let fileInput = $state();
+
+  async function handFiles(files) {
+    if (!files.length || !canUpload) return;
+    onNotice(t("Subiendo {n} archivo(s)…", { n: files.length }));
+    try {
+      const paths = await uploadAll(files);
+      onNotice("");
+      pasteText(`${pathsLine(paths)} `);
+    } catch (err) {
+      onNotice(String(err?.message ?? err));
+    }
+    input?.focus();
+  }
+
   function onPaste(e) {
     if (!browser) return;
     e.preventDefault();
     const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text) return pasteText(text);
+    const images = transferFiles(e.clipboardData).map((f) => new File([f], pastedImageName(f.type), { type: f.type }));
+    handFiles(images);
+  }
+
+  /** Alt+V in a browser: an image on the clipboard is uploaded, otherwise its text is pasted. */
+  async function browserPaste() {
+    const items = await navigator.clipboard?.read?.().catch(() => null);
+    for (const item of items ?? []) {
+      const type = item.types.find((ty) => ty.startsWith("image/"));
+      if (type && !item.types.includes("text/plain")) {
+        const blob = await item.getType(type);
+        return handFiles([new File([blob], pastedImageName(type), { type })]);
+      }
+    }
+    const text = await readText().catch(() => "");
     if (text) pasteText(text);
   }
+
+  function onDragOver(e) {
+    if (!canUpload || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dropping = true;
+  }
+
+  function onDrop(e) {
+    if (!canUpload || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dropping = false;
+    handFiles(transferFiles(e.dataTransfer));
+  }
+
+  $effect(() => {
+    if (attach > 0 && canUpload) untrack(() => fileInput?.click());
+  });
 
   function pasteText(text) {
     const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
@@ -302,7 +357,7 @@
     // The browser's own copy/paste chords are taken (DevTools, native paste): Alt+C / Alt+V instead.
     const altOnly = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
     if (browser && altOnly && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
-    if (browser && altOnly && e.code === "KeyV") { e.preventDefault(); return paste(); }
+    if (browser && altOnly && e.code === "KeyV") { e.preventDefault(); return browserPaste(); }
     if (ctrlShift && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
     if ((ctrlShift && e.code === "KeyV") || (e.shiftKey && e.key === "Insert")) { e.preventDefault(); return paste(); }
     if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown") && !(renderer.modes & MODE_ALT_SCREEN)) {
@@ -573,14 +628,19 @@
 <div
   class="term"
   class:link={hoverUri}
+  class:dropping
   title={hoverUri ?? undefined}
   bind:this={host}
   onmousedown={onMouseDown}
   onmousemove={onMouseMove}
   onmouseleave={() => { clearLinkHover(); lastMotionCell = null; }}
   onwheel={onWheel}
+  ondragover={onDragOver}
+  ondragleave={() => (dropping = false)}
+  ondrop={onDrop}
 >
   <canvas bind:this={canvas}></canvas>
+  {#if canUpload}<input class="files" type="file" multiple bind:this={fileInput} onchange={() => { handFiles([...fileInput.files]); fileInput.value = ""; }} />{/if}
   <textarea
     bind:this={input}
     class="input"
@@ -657,6 +717,8 @@
   .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
   .term.link { cursor: pointer; }
   canvas { display: block; }
+  .files { display: none; }
+  .term.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
   .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; caret-color: transparent; pointer-events: none; }
   .agent { position: absolute; right: 8px; top: 6px; display: flex; align-items: center; gap: 5px; font-size: 10px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--bg-elevated) 85%, transparent); border: 1px solid var(--border); color: var(--fg-muted); pointer-events: none; z-index: 2; }
   .agent.shifted { top: 26px; }

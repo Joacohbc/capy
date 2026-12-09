@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod plugins;
 pub mod registry;
 pub mod state;
+pub mod upload;
 
 pub use registry::{dispatch, is_shared, CommandInfo, Reply, REGISTRY};
 pub use channel::Channel;

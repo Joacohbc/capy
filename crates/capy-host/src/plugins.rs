@@ -206,7 +206,8 @@ fn icon_key(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
 }
 
-fn percent_decode(text: &str) -> String {
+/// `%xx` escapes of a URL path or query, decoded once (invalid UTF-8 is replaced).
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

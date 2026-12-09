@@ -33,6 +33,8 @@ const WORKER_QUEUE_CAP: usize = 256;
 const ORDERED_QUEUE_CAP: usize = 256;
 /// Whole request header, however slowly it trickles in.
 const HTTP_HEADER_DEADLINE: Duration = Duration::from_secs(10);
+/// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
+const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
 /// Time a new WebSocket has to send its token.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages waiting for a browser that stopped reading (a suspended tab, a frozen tunnel); past
@@ -268,6 +270,43 @@ fn write_http_response(stream: &mut TcpStream, status: &str, extra_headers: &[(&
     stream.flush()
 }
 
+/// `POST /capy-upload/<key>?name=<file>` with the raw bytes as the body: the key is only handed
+/// out in the authenticated hello, the request must come from this page (`Origin` = `Host`, so
+/// another local site cannot post with a leaked key), and the body is capped and read with a
+/// deadline.
+fn handle_upload(stream: &mut TcpStream, req: &ParsedRequest, key: &str, cfg: &ServerConfig) -> io::Result<()> {
+    let text = |stream: &mut TcpStream, status: &str, body: &str| write_http_response(stream, status, &[("Content-Type", "text/plain; charset=utf-8")], body.as_bytes());
+    if !origin_allowed(req.headers.get("origin").map(String::as_str), req.headers.get("host").map(String::as_str)) {
+        return text(stream, "403 Forbidden", "forbidden origin");
+    }
+    let Some(len) = req.headers.get("content-length").and_then(|v| v.trim().parse::<usize>().ok()) else {
+        return text(stream, "411 Length Required", "length required");
+    };
+    if len > capy_core::paste::MAX_UPLOAD_BYTES {
+        return text(stream, "413 Payload Too Large", &format!("el archivo supera {} MB", capy_core::paste::MAX_UPLOAD_BYTES / (1024 * 1024)));
+    }
+    let name = req.target.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("name="))).map(capy_host::plugins::percent_decode).unwrap_or_default();
+    let mut body = vec![0u8; len];
+    let started = std::time::Instant::now();
+    let mut read = 0;
+    while read < len {
+        if started.elapsed() > UPLOAD_DEADLINE {
+            return text(stream, "408 Request Timeout", "upload too slow");
+        }
+        match stream.read(&mut body[read..]) {
+            Ok(0) => return Ok(()),
+            Ok(n) => read += n,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    match cfg.state.upload(key, &name, body) {
+        None => text(stream, "404 Not Found", "not found"),
+        Some(Err(e)) => text(stream, "400 Bad Request", &e),
+        Some(Ok(path)) => write_http_response(stream, "200 OK", &[("Content-Type", "application/json"), ("Cache-Control", "no-store")], json!({ "path": path }).to_string().as_bytes()),
+    }
+}
+
 fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<WorkerPool>, client_id: WsClientId) -> io::Result<()> {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
@@ -277,11 +316,16 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         return Ok(());
     };
 
+    let path_only = req.target.split('?').next().unwrap_or("/");
+    if req.method == "POST" {
+        if let Some(key) = path_only.strip_prefix("/capy-upload/") {
+            return handle_upload(&mut stream, &req, key, &cfg);
+        }
+    }
     if req.method != "GET" {
         return write_http_response(&mut stream, "405 Method Not Allowed", &[("Content-Type", "text/plain")], b"method not allowed");
     }
 
-    let path_only = req.target.split('?').next().unwrap_or("/");
     let is_upgrade = req
         .headers
         .get("upgrade")

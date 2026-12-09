@@ -202,3 +202,14 @@ fn a_handoff_package_describes_the_repository_and_lands_where_agents_read_prompt
     let bad = dispatch(&st, "handoff_export", json!({ "cwd": s(&repo), "agent": "rm -rf", "patch": false, "note": "" }));
     assert!(bad.is_err(), "agent names end up in typed commands: only plain tokens");
 }
+
+#[test]
+fn an_upload_lands_privately_under_its_sanitized_name() {
+    let (st, _dir) = host("upload");
+    let path = capy_host::upload::stage_upload(&st, None, "../Captura 1.png", b"\x89PNG\r\n\x1a\nxx".to_vec()).unwrap();
+    assert!(path.starts_with("/tmp/capy-prompts/upload-") && path.ends_with("/assets/Captura_1.png"), "{path}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"\x89PNG\r\n\x1a\nxx");
+    let _ = std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap().parent().unwrap());
+    assert!(capy_host::upload::stage_upload(&st, None, "a.png", Vec::new()).is_err());
+    assert!(capy_host::upload::stage_upload(&st, None, "a.bin", vec![0; capy_core::paste::MAX_UPLOAD_BYTES + 1]).is_err());
+}

@@ -2,6 +2,12 @@
 export default {
   "Vista previa": "Preview",
   "Error desconocido": "Unknown error",
+  "Subiendo {n} archivo(s)…": "Uploading {n} file(s)…",
+  "Adjuntar archivos o imágenes para el agente": "Attach files or images for the agent",
+  "Terminal: adjuntar archivos o imágenes para el agente…": "Terminal: attach files or images for the agent…",
+  "Enfoca una terminal para adjuntarle archivos": "Focus a terminal to attach files to it",
+  "Subir archivos solo está disponible en el navegador": "Uploading files is only available in the browser",
+  "{name} supera {mb} MB": "{name} is over {mb} MB",
   "Terminal: copiar la selección": "Terminal: copy the selection",
   "Notificaciones: avisarme en este navegador cuando un agente espera": "Notifications: tell me in this browser when an agent waits",
   "Notificaciones activadas en este navegador": "Notifications enabled in this browser",

@@ -50,6 +50,7 @@ Los enlaces externos se abren en una pestaña nueva (`app/src/lib/links.js`), co
 
 ## 4. Seguridad
 
+- **Subidas para agentes:** `POST /capy-upload/<clave>?name=…` con los bytes crudos (sin base64). Misma clave aleatoria por arranque que los plugins, solo en el `hello` autenticado; además exige `Origin` = `Host`, `Content-Length` hasta 20 MiB (`MAX_UPLOAD_BYTES`) y un plazo de 120 s. El nombre se reduce a un componente `[A-Za-z0-9._-]` y el archivo va a una carpeta nueva y privada de `/tmp/capy-prompts` (`capy_host::upload::stage_upload`).
 Resumen; el detalle está en `.docs/security.md` §8.
 
 - Escucha en `127.0.0.1` por defecto y avisa si se enlaza fuera de loopback: el cifrado lo pone el túnel (`ssh -L`) o un proxy TLS.
@@ -63,7 +64,7 @@ Resumen; el detalle está en `.docs/security.md` §8.
 El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`, `Ctrl+Shift+W`, `Ctrl+T`, `Ctrl+Shift+T`, `Ctrl+N`, `Ctrl+Shift+N`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+PgUp`/`PgDn` y `Ctrl+1…9` (`BROWSER_RESERVED` en `app/src/keymap/keymap.js`). En `capy-web` esos atajos no se asignan, así que la paleta no muestra un atajo que no funciona; sus acciones siguen en la paleta (`Ctrl+Shift+P`).
 
 - **Copiar en la terminal:** `Ctrl+Shift+C` abre las DevTools en Chrome, así que en el navegador no se intercepta; se copia con `Alt+C` o con la paleta («Terminal: copiar la selección»).
-- **Pegar:** `Ctrl+Shift+V` (o `Shift+Insert`) es el pegado propio del navegador: la terminal lee el evento `paste`, sin pedir permiso de portapapeles. `Alt+V` pega leyendo el portapapeles con la API del navegador (Chrome pide permiso la primera vez; Firefox muestra un botón «Pegar»). Pegar imágenes para un agente no está disponible: el agente lee el portapapeles de la máquina remota.
+- **Pegar:** `Ctrl+Shift+V` (o `Shift+Insert`) es el pegado propio del navegador: la terminal lee el evento `paste`, sin pedir permiso de portapapeles. `Alt+V` pega leyendo el portapapeles con la API del navegador (Chrome pide permiso la primera vez; Firefox muestra un botón «Pegar»). Una imagen pegada (con `Ctrl+Shift+V` o `Alt+V`), un archivo soltado sobre la terminal o adjuntado con el clip de la cabecera del panel (o «Terminal: adjuntar archivos o imágenes para el agente…») **se sube** a la máquina y su ruta se escribe en la terminal; los agentes como Claude Code la adjuntan. El agente no puede leer el portapapeles del navegador, así que este es el camino (`app/src/lib/upload.js`).
 - **Notificaciones:** paleta -> «Notificaciones: avisarme en este navegador cuando un agente espera» pide permiso; desde ahí un agente que espera o termina avisa con una notificación del navegador (`app/src/lib/notify.js`).
 
 ## 6. Archivos

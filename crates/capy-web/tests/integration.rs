@@ -177,6 +177,22 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     assert!(r.starts_with("HTTP/1.1 200") && r.contains("\"id\""), "{r}");
     assert!(get("/capy-plugin/wrong-key/system-monitor/plugin.json").starts_with("HTTP/1.1 404"));
     assert!(get(&format!("{base}/system-monitor/..%2F..%2Fplugins.json")).starts_with("HTTP/1.1 403"));
+
+    // Uploads for agents: only with this run's key, only from this page, capped.
+    let upload = hello["uploadUrl"].as_str().unwrap().to_owned();
+    let post = |path: &str, origin: &str, body: &str, len: usize| {
+        http_raw(srv.addr, &format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nContent-Length: {len}\r\n\r\n{body}"))
+    };
+    let same = format!("http://{host}");
+    let r = post(&format!("{upload}?name=..%2Fnota%20QA.txt"), &same, "hola", 4);
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    let path = serde_json::from_str::<Value>(r.split("\r\n\r\n").nth(1).unwrap()).unwrap()["path"].as_str().unwrap().to_owned();
+    assert!(path.ends_with("/assets/nota_QA.txt"), "{path}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "hola");
+    let _ = fs::remove_dir_all(Path::new(&path).parent().unwrap().parent().unwrap());
+    assert!(post("/capy-upload/wrong-key?name=a.txt", &same, "hola", 4).starts_with("HTTP/1.1 404"));
+    assert!(post(&format!("{upload}?name=a.txt"), "http://evil.example", "hola", 4).starts_with("HTTP/1.1 403"));
+    assert!(post(&format!("{upload}?name=a.txt"), &same, "", 64 * 1024 * 1024).starts_with("HTTP/1.1 413"));
     srv.stop();
 }
 

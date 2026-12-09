@@ -123,6 +123,12 @@ impl WebState {
         crate::auth::ct_eq(key, &self.asset_key).then(|| self.host.plugins.asset(id, path, query))
     }
 
+    /// A file a browser hands to an agent (`POST /capy-upload/<key>?name=…`), if `key` is this
+    /// run's: written under /tmp/capy-prompts and answered with its path.
+    pub fn upload(&self, key: &str, name: &str, bytes: Vec<u8>) -> Option<Result<String, String>> {
+        crate::auth::ct_eq(key, &self.asset_key).then(|| capy_host::upload::stage_upload(&self.host, None, name, bytes))
+    }
+
     /// What this server offers, so the UI hides the rest (SSH, notes, updates, window controls).
     pub fn hello(&self) -> Value {
         json!({
@@ -130,6 +136,7 @@ impl WebState {
             "webProtocolVersion": WEB_PROTOCOL_VERSION,
             "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false },
             "pluginBase": format!("/capy-plugin/{}", self.asset_key),
+            "uploadUrl": format!("/capy-upload/{}", self.asset_key),
         })
     }
 }

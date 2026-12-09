@@ -4,7 +4,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { preview = null, raw = null, wrap = null, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
+  let { preview = null, raw = null, wrap = null, attach = null, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
 
   let menu = $state(null);
 
@@ -12,6 +12,7 @@
     preview && { label: t("Vista previa"), icon: "eye", run: preview },
     raw && { label: t("Ver texto (raw)"), icon: "code", run: raw },
     wrap && { label: wrap.on ? t("Sin ajuste de línea") : t("Ajuste de línea"), icon: "wrap", run: wrap.toggle },
+    attach && { label: t("Adjuntar archivos o imágenes para el agente"), icon: "paperclip", run: attach },
     onFloat && { label: floating ? t("Volver al layout") : t("Dejar flotante"), icon: floating ? "dock" : "float", run: onFloat },
     { label: zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)"), icon: zoomed ? "minimize" : "maximize", run: onZoom },
     { label: t("Dividir a la derecha"), icon: "split", run: onSplitRight },
@@ -37,7 +38,8 @@
     {#if preview}<button class="text" title={t("Ver la vista previa en este panel")} onclick={preview}><Icon name="eye" size={13} /> {t("Vista previa")}</button>{/if}
     {#if raw}<button class="text" title={t("Ver el texto en este panel")} onclick={raw}><Icon name="code" size={13} /> Raw</button>{/if}
     {#if wrap}<button class:on={wrap.on} title={t("Ajuste de línea")} aria-pressed={wrap.on} onclick={wrap.toggle}><Icon name="wrap" size={14} /></button>{/if}
-    {#if preview || raw || wrap}<span class="sep"></span>{/if}
+    {#if attach}<button title={t("Adjuntar archivos o imágenes para el agente")} onclick={attach}><Icon name="paperclip" size={13} /></button>{/if}
+    {#if preview || raw || wrap || attach}<span class="sep"></span>{/if}
     {#if onFloat}<button class:on={floating} title={floating ? t("Volver al layout") : t("Dejar flotante")} onclick={onFloat}><Icon name={floating ? "dock" : "float"} size={14} /></button>{/if}
     <button class:on={zoomed} title={zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)")} onclick={onZoom}><Icon name={zoomed ? "minimize" : "maximize"} size={13} /></button>
     <button title={t("Dividir a la derecha")} onclick={onSplitRight}><Icon name="split" size={14} /></button>
