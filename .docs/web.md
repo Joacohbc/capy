@@ -1,6 +1,6 @@
 # `capy-web`: la interfaz en un navegador
 
-`capy-web` sirve la misma interfaz de capy a un navegador desde la máquina Linux donde corren las terminales (un PC, una Raspberry Pi). Sirve para retomar desde Windows, otra laptop o una tablet las terminales, agentes, archivos, editor, búsqueda y git que dejaste en esa máquina. Es un binario aparte, sin WebKitGTK, que se instala solo donde se quiera (D43).
+`capy-web` sirve la misma interfaz de capy a un navegador desde la máquina Linux donde corren las terminales (un PC, una Raspberry Pi). Sirve para retomar desde Windows, otra laptop o una tablet las terminales, agentes, archivos, editor, búsqueda y git que dejaste en esa máquina. Es un binario aparte, sin WebKitGTK, que se instala solo donde se quiera (D43). Nunca arranca solo: se lanza desde la consola (`capy-web`) o desde la app de escritorio (paleta -> «capy-web: abrir esta máquina en un navegador…», `app/src-tauri/src/webserve.rs`), que lo inicia como hijo, lee la URL con el token que imprime y lo detiene a pedido o al cerrarse (`PR_SET_PDEATHSIG`). La pestaña del navegador usa el ícono de capy (`app/public/favicon.svg`).
 
 ## 1. Piezas
 

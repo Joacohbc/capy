@@ -1,0 +1,194 @@
+//! Starts `capy-web` on demand from the desktop, so this machine's terminals, agents and Spaces can
+//! be opened from a browser (D43). Off until the user asks; it dies with this window.
+
+use std::io::{BufRead, BufReader, Read};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::State;
+
+const DEFAULT_PORT: u16 = 7474;
+const READY_TIMEOUT: Duration = Duration::from_secs(8);
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct WebServe {
+    /// What to open in the browser, token included (`http://127.0.0.1:<port>/#token=…`).
+    pub url: String,
+    pub port: u16,
+}
+
+/// The running capy-web: its pid and whether it has exited (set by the thread that waits on it).
+struct Running {
+    pid: i32,
+    exited: Arc<AtomicBool>,
+    info: WebServe,
+}
+
+impl Running {
+    fn stop(&self) {
+        if !self.exited.load(Ordering::SeqCst) {
+            // SAFETY: plain kill(2) on the child we spawned and still wait on.
+            unsafe { libc::kill(self.pid, libc::SIGTERM) };
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct WebServer(Mutex<Option<Running>>);
+
+impl Drop for WebServer {
+    fn drop(&mut self) {
+        if let Some(running) = self.0.get_mut().ok().and_then(Option::take) {
+            running.stop();
+        }
+    }
+}
+
+/// The URL `capy-web` prints once it listens (the indented `http://…/#token=…` line).
+pub fn ready_url(line: &str) -> Option<String> {
+    let line = line.trim();
+    (line.starts_with("http://") && line.contains("/#token=")).then(|| line.to_owned())
+}
+
+/// `capy-web` next to this binary (installed or `target/release`), else the one on `PATH`.
+fn binary(exe: &Path) -> PathBuf {
+    exe.parent().map(|d| d.join("capy-web")).filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("capy-web"))
+}
+
+/// The UI bundle `capy-web` serves when it would not find it itself: in a development build
+/// (`target/release/capy`) it is the repository's `app/dist`.
+pub fn dev_dist(exe: &Path) -> Option<PathBuf> {
+    let repo = exe.parent()?.parent()?.parent()?;
+    let dist = repo.join("app/dist");
+    dist.join("index.html").is_file().then_some(dist)
+}
+
+fn lock(server: &WebServer) -> std::sync::MutexGuard<'_, Option<Running>> {
+    server.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[tauri::command]
+pub fn web_serve_status(server: State<WebServer>) -> Option<WebServe> {
+    let mut slot = lock(&server);
+    if slot.as_ref().is_some_and(|r| r.exited.load(Ordering::SeqCst)) {
+        *slot = None;
+    }
+    slot.as_ref().map(|r| r.info.clone())
+}
+
+/// Starts `capy-web` on `port` (default 7474), or returns the running one.
+#[tauri::command]
+pub async fn web_serve_start(port: Option<u16>, server: State<'_, WebServer>) -> Result<WebServe, String> {
+    if let Some(info) = web_serve_status(server.clone()) {
+        return Ok(info);
+    }
+    let port = port.unwrap_or(DEFAULT_PORT);
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(binary(&exe));
+    cmd.arg("--port").arg(port.to_string()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(dist) = dev_dist(&exe) {
+        cmd.env("CAPY_WEB_DIST", dist);
+    }
+    cmd.env_remove("CAPY_WEB_TOKEN");
+    capy_core::env::scrub_agent_markers(&mut cmd);
+    // SAFETY: prctl is async-signal-safe; it only asks the kernel to stop capy-web with us.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    // Spawned and waited on by a thread of its own: PR_SET_PDEATHSIG fires when the thread that
+    // spawned the child ends, so it must live exactly as long as capy-web.
+    let exited = Arc::new(AtomicBool::new(false));
+    let (spawned_tx, spawned_rx) = mpsc::channel();
+    let (url_tx, url_rx) = mpsc::channel();
+    let done = exited.clone();
+    std::thread::Builder::new().name("capy-web".into()).spawn(move || {
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                done.store(true, Ordering::SeqCst);
+                let _ = spawned_tx.send(Err(format!("no se pudo iniciar capy-web: {e}")));
+                return;
+            }
+        };
+        let stdout = child.stdout.take();
+        let mut stderr = child.stderr.take();
+        let _ = spawned_tx.send(Ok(child.id() as i32));
+        // Keeps draining stdout after the URL so capy-web never blocks on a full pipe.
+        let ready_tx = url_tx.clone();
+        let reader = std::thread::spawn(move || {
+            let mut sent = false;
+            for line in stdout.into_iter().flat_map(|o| BufReader::new(o).lines().map_while(Result::ok)) {
+                if !sent {
+                    if let Some(url) = ready_url(&line) {
+                        let _ = ready_tx.send(Ok(url));
+                        sent = true;
+                    }
+                }
+            }
+            sent
+        });
+        let mut why = String::new();
+        if let Some(err) = stderr.as_mut() {
+            let _ = err.read_to_string(&mut why);
+        }
+        let _ = child.wait();
+        done.store(true, Ordering::SeqCst);
+        if !reader.join().unwrap_or(true) {
+            let why = why.lines().last().unwrap_or("terminó sin decir por qué").trim().to_owned();
+            let _ = url_tx.send(Err(format!("capy-web no arrancó: {why}")));
+        }
+    }).map_err(|e| e.to_string())?;
+    let pid = spawned_rx.recv().map_err(|e| e.to_string())??;
+    let waited = tauri::async_runtime::spawn_blocking(move || url_rx.recv_timeout(READY_TIMEOUT)).await;
+    let url = match waited {
+        Ok(Ok(Ok(url))) => url,
+        Ok(Ok(Err(why))) => return Err(why),
+        _ => {
+            Running { pid, exited, info: WebServe { url: String::new(), port } }.stop();
+            return Err("capy-web no respondió a tiempo".into());
+        }
+    };
+    let info = WebServe { url, port };
+    *lock(&server) = Some(Running { pid, exited, info: info.clone() });
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn web_serve_stop(server: State<WebServer>) {
+    if let Some(running) = lock(&server).take() {
+        running.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ready_line_is_the_url_with_its_token() {
+        assert_eq!(ready_url("  http://127.0.0.1:7474/#token=abc").as_deref(), Some("http://127.0.0.1:7474/#token=abc"));
+        assert_eq!(ready_url("capy-web escuchando en http://127.0.0.1:7474"), None);
+        assert_eq!(ready_url("Abre esta URL (o reenvía el puerto por SSH: ssh -L 7474:127.0.0.1:7474 <host>):"), None);
+    }
+
+    #[test]
+    fn a_development_build_serves_the_repository_bundle() {
+        let root = std::env::temp_dir().join(format!("capy-webserve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("app/dist")).unwrap();
+        std::fs::create_dir_all(root.join("target/release")).unwrap();
+        let exe = root.join("target/release/capy");
+        assert_eq!(dev_dist(&exe), None, "no bundle built yet");
+        std::fs::write(root.join("app/dist/index.html"), "<html>").unwrap();
+        assert_eq!(dev_dist(&exe), Some(root.join("app/dist")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

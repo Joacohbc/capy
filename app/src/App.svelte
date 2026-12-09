@@ -51,6 +51,7 @@
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
+  import WebServeModal from "@/lib/WebServeModal.svelte";
   import { detachedAgents, detachedSessions, sessionName } from "@/terminal/sessions.js";
   import FolderPicker from "@/explorer/FolderPicker.svelte";
   import { spaceNameFor } from "@/explorer/tree.js";
@@ -74,6 +75,7 @@
   let notice = $state("");
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
+  let webServeOpen = $state(false);
   let keymap = new Keymap();
   let layout = $state();
   let saveTimer;
@@ -1315,6 +1317,7 @@
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
+    commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => (webServeOpen = true));
     commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; setSpaceUi({ gitOpen: true }); });
     commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; setSpaceUi({ gitOpen: true }); });
     commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; setSpaceUi({ gitOpen: true }); });
@@ -2004,6 +2007,9 @@
       {/if}
       {#if webLauncher}
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
+      {/if}
+      {#if webServeOpen}
+        <WebServeModal onClose={() => { webServeOpen = false; focusTick++; }} />
       {/if}
       {#if handoff}
         <HandoffModal

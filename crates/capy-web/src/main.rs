@@ -35,6 +35,8 @@ fn find_dist_dir() -> PathBuf {
             .ok()
             .and_then(|p| p.parent().and_then(|d| d.parent()).map(|d| d.join("share/capy/dist")))
             .unwrap_or_default(),
+        // Where install.sh puts it when XDG_DATA_HOME is not ~/.local/share.
+        std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("capy/dist")).unwrap_or_default(),
     ];
     for c in candidates {
         if c.join("index.html").is_file() {

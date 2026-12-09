@@ -86,7 +86,7 @@ stop_capy() {
 
 stop_capy
 
-remove "$BIN_DIR/capy" "$BIN_DIR/capyd" "$BIN_DIR/.capy.new" "$BIN_DIR/.capyd.new"
+remove "$BIN_DIR/capy" "$BIN_DIR/capyd" "$BIN_DIR/capy-web" "$BIN_DIR/.capy.new" "$BIN_DIR/.capyd.new" "$BIN_DIR/.capy-web.new"
 remove "$DATA_DIR/applications/capy.desktop"
 remove "$DATA_DIR"/icons/hicolor/*/apps/capy.png "$DATA_DIR"/icons/hicolor/*/apps/capy.svg
 remove "$DATA_DIR/capy"

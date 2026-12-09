@@ -12,6 +12,7 @@ mod remote;
 mod terminal;
 mod update;
 mod web;
+mod webserve;
 mod workspace;
 
 use capy_core::config::{config_dir, ConfigStore};
@@ -196,6 +197,7 @@ fn main() {
             }));
             app.manage(workspaces);
             app.manage(remotes);
+            app.manage(webserve::WebServer::default());
             app.manage(daemons);
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
@@ -226,6 +228,9 @@ fn main() {
             git::open_in_vscode,
             web::web_browsers,
             web::web_launch,
+            webserve::web_serve_start,
+            webserve::web_serve_stop,
+            webserve::web_serve_status,
             terminal::term_paste_image,
             terminal::notify_desktop,
             remote::ssh_config_hosts,

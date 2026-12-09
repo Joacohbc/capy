@@ -189,7 +189,9 @@ fi
 
 # Replace by rename: a running capy or capyd keeps its old file and picks the new one on restart.
 mkdir -p "$BIN_DIR"
-for bin in capy capyd; do
+for bin in capy capyd capy-web; do
+  # Releases before capy-web was packaged lack it.
+  [ -f "$src/$bin" ] || continue
   install -m 755 "$src/$bin" "$BIN_DIR/.$bin.new"
   mv -f "$BIN_DIR/.$bin.new" "$BIN_DIR/$bin"
 done
@@ -221,6 +223,15 @@ StartupWMClass=Capy
 Categories=Development;System;TerminalEmulator;
 DESKTOP
 has update-desktop-database && update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
+
+# The UI bundle capy-web serves (it looks for it in <bin>/../share/capy/dist and in here).
+if [ -d "$src/dist" ]; then
+  mkdir -p "$DATA_DIR/capy"
+  rm -rf "$DATA_DIR/capy/.dist.new"
+  cp -r "$src/dist" "$DATA_DIR/capy/.dist.new"
+  rm -rf "$DATA_DIR/capy/dist"
+  mv "$DATA_DIR/capy/.dist.new" "$DATA_DIR/capy/dist"
+fi
 
 # Releases before uninstall.sh was packaged simply lack it.
 if [ -f "$src/uninstall.sh" ]; then

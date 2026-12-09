@@ -31,7 +31,7 @@ pub const DESKTOP_ONLY: &[&str] = &[
     "note_checkpoint", "note_close", "note_create", "note_draft", "note_export_prompt", "note_gc",
     "note_history", "note_jump", "note_open", "note_save", "note_stage_bytes", "note_stage_file",
     "open_in_vscode", "open_path", "open_url", "pet_control_reply", "ssh_askpass_reply", "ssh_config_hosts",
-    "ssh_connect", "ssh_disconnect", "ssh_reconnect", "term_paste_image", "update_check", "update_install", "web_browsers", "web_launch",
+    "ssh_connect", "ssh_disconnect", "ssh_reconnect", "term_paste_image", "update_check", "update_install", "web_browsers", "web_launch", "web_serve_start", "web_serve_status", "web_serve_stop",
 ];
 
 

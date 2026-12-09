@@ -16,6 +16,7 @@ git tag v0.3.0 && git push origin v0.3.0
 - CI exporta `CAPY_RELEASE=<versión>` en compilación: es lo que habilita la auto-actualización.
 - Publica `capy-<versión>-linux-x86_64.tar.gz` (con `capy`, `capyd`, `README.md` e íconos) y los binarios estáticos `musl` de `capyd` para servidores remotos (`capyd-<versión>-linux-x86_64.tar.gz` y `capyd-<versión>-linux-aarch64.tar.gz`), cada uno con su `.sha256`. Las notas listan los commits desde el tag anterior.
 - Antes de etiquetar: las puertas de [testing.md §3](testing.md#3-puertas-de-rendimiento) deben pasar.
+- **`capy-web` con el escritorio:** el tar de escritorio también trae `capy-web` y la interfaz en `dist/`; `install.sh` instala `capy-web` en `~/.local/bin` y la interfaz en `~/.local/share/capy/dist` (donde `capy-web` la busca), y `uninstall.sh` los borra.
 - **`capy-web`:** el job de binarios estáticos (`x86_64` y `aarch64` musl) también compila `capy-web` y publica `capy-web-<versión>-linux-<arch>.tar.gz` (con su `.sha256`) con `capy-web`, `capyd`, `README.md` y `dist/` (la misma interfaz, compilada en el mismo job). No se auto-actualiza.
 
 ## 3. Auto-actualización

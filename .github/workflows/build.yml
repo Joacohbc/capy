@@ -74,7 +74,9 @@ jobs:
         run: |
           name="capy-${{ inputs.version || 'dev' }}-linux-x86_64"
           mkdir -p "dist/$name"
-          cp target/release/capy target/release/capyd README.md uninstall.sh "dist/$name/"
+          cp target/release/capy target/release/capyd target/release/capy-web README.md uninstall.sh "dist/$name/"
+          # capy-web (started on demand from the desktop or the shell) serves the same UI bundle.
+          cp -r app/dist "dist/$name/dist"
           mkdir -p "dist/$name/icons"
           cp app/src-tauri/icons/128x128.png "dist/$name/capy.png"
           cp assets/app-icons/peek.svg "dist/$name/icons/capy.svg"
