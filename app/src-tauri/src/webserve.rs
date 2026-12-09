@@ -225,7 +225,9 @@ mod tests {
         let exe = root.join("target/release/capy");
         assert_eq!(dev_dist(&exe), None, "no bundle built yet");
         std::fs::write(root.join("app/dist/index.html"), "<html>").unwrap();
-        assert_eq!(dev_dist(&exe), Some(root.join("app/dist")));
+        // A release never serves a bundle found by walking up from its binary.
+        let expected = option_env!("CAPY_RELEASE").is_none().then(|| root.join("app/dist"));
+        assert_eq!(dev_dist(&exe), expected);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
