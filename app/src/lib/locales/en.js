@@ -2,6 +2,13 @@
 export default {
   "Vista previa": "Preview",
   "Error desconocido": "Unknown error",
+  "Terminal: copiar la selección": "Terminal: copy the selection",
+  "Notificaciones: avisarme en este navegador cuando un agente espera": "Notifications: tell me in this browser when an agent waits",
+  "Notificaciones activadas en este navegador": "Notifications enabled in this browser",
+  "Este navegador no permite notificaciones": "This browser does not support notifications",
+  "El navegador no dio permiso para notificaciones": "The browser did not allow notifications",
+  "Enfoca una terminal con texto seleccionado": "Focus a terminal with selected text",
+  "No hay texto seleccionado en la terminal": "No text is selected in the terminal",
   "capy-web: abrir esta máquina en un navegador…": "capy-web: open this machine in a browser…",
   "Abrir esta máquina en un navegador": "Open this machine in a browser",
   "Iniciando capy-web…": "Starting capy-web…",

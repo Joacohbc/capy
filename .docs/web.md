@@ -60,7 +60,11 @@ Resumen; el detalle está en `.docs/security.md` §8.
 
 ## 5. Atajos del navegador
 
-El navegador se reserva algunos atajos (`Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+Tab`). Instalar la página como aplicación (Chrome/Edge: «Instalar capy») devuelve la mayoría a capy; si no, usar la paleta (`Ctrl+Shift+P`) o los atajos con `Alt`.
+El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`, `Ctrl+Shift+W`, `Ctrl+T`, `Ctrl+Shift+T`, `Ctrl+N`, `Ctrl+Shift+N`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+PgUp`/`PgDn` y `Ctrl+1…9` (`BROWSER_RESERVED` en `app/src/keymap/keymap.js`). En `capy-web` esos atajos no se asignan, así que la paleta no muestra un atajo que no funciona; sus acciones siguen en la paleta (`Ctrl+Shift+P`).
+
+- **Copiar en la terminal:** `Ctrl+Shift+C` abre las DevTools en Chrome, así que en el navegador no se intercepta; se copia con la paleta («Terminal: copiar la selección»).
+- **Pegar:** `Ctrl+Shift+V` (o `Shift+Insert`) es el pegado propio del navegador: la terminal lee el evento `paste`, sin pedir permiso de portapapeles. Pegar imágenes para un agente no está disponible: el agente lee el portapapeles de la máquina remota.
+- **Notificaciones:** paleta -> «Notificaciones: avisarme en este navegador cuando un agente espera» pide permiso; desde ahí un agente que espera o termina avisa con una notificación del navegador (`app/src/lib/notify.js`).
 
 ## 6. Archivos
 

@@ -1,6 +1,7 @@
 <script>
   import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, onMount, untrack } from "svelte";
+  import { benchConfig, mark } from "@/lib/bench.js";
   import { invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { basicSetup } from "codemirror";
@@ -215,7 +216,7 @@
     }
     status = "ready";
     if (isFocused) view.focus();
-    invoke("bench_mark", { label: "editor-ready" });
+    benchConfig().then((c) => c.enabled && mark("editor-ready"));
   }
 
   async function open() {

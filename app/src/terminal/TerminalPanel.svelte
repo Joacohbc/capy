@@ -9,6 +9,7 @@
   import { invoke, Channel } from "@/lib/ipc.js";
   import { onSshConnected } from "@/remote/status.js";
   import { readText, writeText } from "@/lib/clipboard.js";
+  import { hasFeature } from "@/lib/platform.js";
   import { TerminalRenderer } from "@/terminal/renderer.js";
   import {
     decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE, MODE_MOUSE_DRAG,
@@ -256,6 +257,21 @@
   async function paste() {
     const text = await readText().catch(() => "");
     if (!text) return pasteRemoteImage();
+    pasteText(text);
+  }
+
+  // In a browser the page cannot take Ctrl+Shift+C (DevTools) nor read the clipboard without a
+  // permission prompt: copying is a palette command, and pasting is the browser's own paste.
+  const browser = !hasFeature("window");
+
+  function onPaste(e) {
+    if (!browser) return;
+    e.preventDefault();
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text) pasteText(text);
+  }
+
+  function pasteText(text) {
     const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
     if (!bracketed && text.includes("\n")) {
       pendingPaste = text;
@@ -281,6 +297,7 @@
       return;
     }
     const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey;
+    if (browser && ((ctrlShift && (e.code === "KeyC" || e.code === "KeyV")) || (e.shiftKey && e.key === "Insert"))) return;
     if (ctrlShift && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
     if ((ctrlShift && e.code === "KeyV") || (e.shiftKey && e.key === "Insert")) { e.preventDefault(); return paste(); }
     if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown") && !(renderer.modes & MODE_ALT_SCREEN)) {
@@ -569,6 +586,7 @@
     aria-label="Terminal"
     onkeydown={onKeyDown}
     oninput={onInput}
+    onpaste={onPaste}
     oncompositionend={onCompositionEnd}
     onfocus={() => onFocusChange(true)}
     onblur={() => onFocusChange(false)}

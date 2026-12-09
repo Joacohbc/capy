@@ -11,7 +11,7 @@
   import StatusBar from "@/layout/StatusBar.svelte";
   import ResizeEdges from "@/layout/ResizeEdges.svelte";
   import { CommandRegistry } from "@/commands/registry.js";
-  import { chordFromEvent, Keymap, parseKeysJson } from "@/keymap/keymap.js";
+  import { chordFromEvent, Keymap, parseKeysJson, BROWSER_RESERVED } from "@/keymap/keymap.js";
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
   import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
@@ -52,6 +52,8 @@
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
   import WebServeModal from "@/lib/WebServeModal.svelte";
+  import { writeText } from "@/lib/clipboard.js";
+  import { enableBrowserNotifications, notifyBrowser } from "@/lib/notify.js";
   import { detachedAgents, detachedSessions, sessionName } from "@/terminal/sessions.js";
   import FolderPicker from "@/explorer/FolderPicker.svelte";
   import { spaceNameFor } from "@/explorer/tree.js";
@@ -76,7 +78,9 @@
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
-  let keymap = new Keymap();
+  // In a browser tab the browser keeps some chords (Ctrl+W, Ctrl+T…): leave them unbound there.
+  const reservedChords = () => (hasFeature("window") ? null : BROWSER_RESERVED);
+  let keymap = new Keymap(undefined, [], reservedChords());
   let layout = $state();
   let saveTimer;
   let mruCycling = false;
@@ -542,7 +546,9 @@
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[key] ?? 0, now })) return;
     lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
-    if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title: next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent }), body: place });
+    const title = next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent });
+    if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title, body: place });
+    else notifyBrowser(title, place, key);
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
@@ -585,6 +591,14 @@
   function openSession(spaceId, sessionId, cwd = null) {
     setWs(W.addTerminalTab(latestWs ?? ws, spaceId, { cwd, sessionId }));
     focusTick++;
+  }
+
+  async function copyTerminalSelection() {
+    const p = findPanel(tab.tree, tab.focus);
+    if (p?.kind !== "terminal" || p.state.sessionId == null) return (notice = t("Enfoca una terminal con texto seleccionado"));
+    const text = await invoke("term_selection_text", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
+    if (!text) return (notice = t("No hay texto seleccionado en la terminal"));
+    await writeText(text).then(() => (notice = t("Copiado")), (e) => (notice = String(e)));
   }
 
   async function pickSession() {
@@ -1327,6 +1341,13 @@
       const sections = ui.nav.sections ?? {};
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
+    commands.register("terminal.copy", t("Terminal: copiar la selección"), copyTerminalSelection);
+    if (!hasFeature("desktopNotifications")) {
+      commands.register("notifications.enable", t("Notificaciones: avisarme en este navegador cuando un agente espera"), async () => {
+        const result = await enableBrowserNotifications();
+        notice = result === "granted" ? t("Notificaciones activadas en este navegador") : result === "unsupported" ? t("Este navegador no permite notificaciones") : t("El navegador no dio permiso para notificaciones");
+      });
+    }
     commands.register("terminal.attach", t("Terminal: abrir una sesión en curso…"), pickSession);
     commands.register("agents.handoff", t("Agentes: continuar en otro Space…"), startHandoff);
     commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
@@ -1467,7 +1488,7 @@
   async function loadKeys() {
     try {
       const text = await invoke("config_read", { name: "keys" });
-      const next = new Keymap(undefined, text ? parseKeysJson(JSON.parse(text)) : []);
+      const next = new Keymap(undefined, text ? parseKeysJson(JSON.parse(text)) : [], reservedChords());
       const conflicts = next.conflicts();
       keymap = next;
       notice = conflicts.length ? t("keys.json: conflicto en {keys}", { keys: conflicts.map((c) => c.key).join(", ") }) : "";

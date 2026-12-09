@@ -86,6 +86,16 @@ export const DEFAULT_BINDINGS = [
   { key: "ctrl+alt+shift+k", command: "terminal.togglePassthrough", passthrough: true },
 ];
 
+/**
+ * Chords a browser keeps for itself (tabs and windows): a page never receives them, so in
+ * capy-web they are not bound and their commands stay reachable from the palette.
+ */
+export const BROWSER_RESERVED = Object.freeze(new Set([
+  "ctrl+w", "ctrl+shift+w", "ctrl+t", "ctrl+shift+t", "ctrl+n", "ctrl+shift+n",
+  "ctrl+tab", "ctrl+shift+tab", "ctrl+pageup", "ctrl+pagedown",
+  ...Array.from({ length: 9 }, (_, i) => `ctrl+${i + 1}`),
+]));
+
 function matchesWhen(when, ctx) {
   if (!when) return !ctx.resizeMode;
   if (when.startsWith("!")) return !ctx[when.slice(1)] && !ctx.resizeMode;
@@ -93,10 +103,12 @@ function matchesWhen(when, ctx) {
 }
 
 export class Keymap {
-  constructor(bindings = DEFAULT_BINDINGS, overrides = []) {
+  /** `reserved`: chords left unbound (the browser's, see `BROWSER_RESERVED`). */
+  constructor(bindings = DEFAULT_BINDINGS, overrides = [], reserved = null) {
     const merged = new Map();
     for (const b of [...bindings, ...overrides]) {
       const key = normalizeChord(b.key);
+      if (reserved?.has(key)) continue;
       const slot = `${key}|${b.when ?? ""}`;
       if (b.command === "-" || !b.command) merged.delete(slot);
       else merged.set(slot, { ...b, key });
