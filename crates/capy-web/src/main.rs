@@ -54,25 +54,11 @@ fn find_dist_dir() -> PathBuf {
             return PathBuf::from(env_dir);
         }
     }
-    let candidates = [
-        PathBuf::from("app/dist"),
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("dist")))
-            .unwrap_or_default(),
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().and_then(|d| d.parent()).map(|d| d.join("share/capy/dist")))
-            .unwrap_or_default(),
-        // Where install.sh puts it when XDG_DATA_HOME is not ~/.local/share.
-        std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("capy/dist")).unwrap_or_default(),
-    ];
-    for c in candidates {
-        if c.join("index.html").is_file() {
-            return c;
-        }
-    }
-    PathBuf::from("app/dist")
+    let exe = std::env::current_exe().unwrap_or_default();
+    let data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let candidates = capy_web::auth::dist_candidates(&exe, data_home.as_deref(), home.as_deref(), option_env!("CAPY_RELEASE").is_some());
+    candidates.iter().find(|c| c.join("index.html").is_file()).cloned().unwrap_or_else(|| candidates[0].clone())
 }
 
 fn main() {
@@ -146,7 +132,21 @@ fn main() {
     // In the fragment: the browser keeps it for this origin and never sends it in a request.
     println!("  http://{}/#token={}", running.addr, token);
 
+    // The desktop that started this capy-web hands one-time codes for "Abrir" through stdin
+    // (`otk <code>`), never on a command line other users can read.
+    let otk_state = cleanup_state.clone();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if let Some(code) = line.trim().strip_prefix("otk ") {
+                otk_state.add_otk(code.trim());
+            }
+        }
+    });
+
     wait_for_stop(&signals);
+    // No new connections while cleaning up.
+    running.stop();
     let kept = cleanup_state.cleanup();
     if kept > 0 {
         eprintln!("capy-web: se conservan {kept} copias de archivos sin guardar del navegador");

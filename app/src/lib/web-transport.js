@@ -96,7 +96,9 @@ export function createWebTransport({
     socket.onopen = () => {
       if (ws !== socket) return;
       backoffMs = INITIAL_BACKOFF_MS;
-      socket.send(JSON.stringify({ type: "auth", token: token() }));
+      // A string is the token; `{ otk }` a one-time code from the desktop's "Abrir".
+      const credential = token();
+      socket.send(JSON.stringify(credential && typeof credential === "object" ? { type: "auth", ...credential } : { type: "auth", token: credential }));
       while (queue.length > 0 && socket.readyState === 1) {
         socket.send(queue.shift());
       }

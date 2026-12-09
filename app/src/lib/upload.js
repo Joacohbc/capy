@@ -26,6 +26,14 @@ export function pathsLine(paths) {
   return paths.map((p) => (/^[A-Za-z0-9_./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`)).join(" ");
 }
 
+/**
+ * Whether the panel menu asked to attach since this terminal last looked: the request counter
+ * outlives remounts (switching tabs), and only a rise is a new request.
+ */
+export function attachAsked(seen, now) {
+  return now > seen;
+}
+
 /** Uploads one file; resolves to its path on the machine. */
 export async function uploadFile(blob, name, url = uploadUrl(), fetcher = globalThis.fetch) {
   if (!url) throw new Error(t("Subir archivos solo está disponible en el navegador"));

@@ -413,6 +413,15 @@ describe("authentication and lifecycle", () => {
     vi.useRealTimers();
   });
 
+  it("signs in with a one-time code when that is what it has", () => {
+    const { sockets, transport } = setup({ token: () => ({ otk: "c0de" }) });
+    transport.invoke("term_list").catch(() => {});
+    sockets[0].emitOpen();
+    expect(JSON.parse(sockets[0].log[0])).toEqual({ type: "auth", otk: "c0de" });
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
   it("keeps a terminal subscribed when the link drops again during its re-attach", async () => {
     const { sockets, transport } = setup();
     const ch = new WebChannel();

@@ -33,6 +33,17 @@ const WORKER_QUEUE_CAP: usize = 256;
 const ORDERED_QUEUE_CAP: usize = 256;
 /// Whole request header, however slowly it trickles in.
 const HTTP_HEADER_DEADLINE: Duration = Duration::from_secs(10);
+static UPLOADS_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+const MAX_UPLOADS_IN_FLIGHT: usize = 4;
+
+/// Releases an upload slot however the request ends.
+struct UploadSlot;
+impl Drop for UploadSlot {
+    fn drop(&mut self) {
+        UPLOADS_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
 /// Time a new WebSocket has to send its token.
@@ -279,11 +290,20 @@ fn handle_upload(stream: &mut TcpStream, req: &ParsedRequest, key: &str, cfg: &S
     if !origin_allowed(req.headers.get("origin").map(String::as_str), req.headers.get("host").map(String::as_str)) {
         return text(stream, "403 Forbidden", "forbidden origin");
     }
+    if !cfg.state.upload_key_ok(key) {
+        return text(stream, "404 Not Found", "not found");
+    }
     let Some(len) = req.headers.get("content-length").and_then(|v| v.trim().parse::<usize>().ok()) else {
         return text(stream, "411 Length Required", "length required");
     };
     if len > capy_core::paste::MAX_UPLOAD_BYTES {
         return text(stream, "413 Payload Too Large", &format!("el archivo supera {} MB", capy_core::paste::MAX_UPLOAD_BYTES / (1024 * 1024)));
+    }
+    // A few at a time: each holds its body in memory until it is written.
+    let in_flight = UPLOADS_IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+    let _slot = UploadSlot;
+    if in_flight >= MAX_UPLOADS_IN_FLIGHT {
+        return text(stream, "429 Too Many Requests", "too many uploads");
     }
     let name = req.target.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("name="))).map(capy_host::plugins::percent_decode).unwrap_or_default();
     let mut body = vec![0u8; len];
@@ -447,18 +467,31 @@ fn start_relay(raw_rx: Receiver<WsOut>, wake: Arc<Wakeup>, backlog: Arc<AtomicUs
     out_rx
 }
 
-/// The first message must be `{ type: "auth", token }` with the server's token.
-fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, token: &str) -> bool {
+/// How a WebSocket signed in.
+enum Auth {
+    Token,
+    /// With a one-time code from the desktop: the page is then given the token.
+    OneTime,
+}
+
+/// The first message must be `{ type: "auth", token }` with the server's token, or
+/// `{ type: "auth", otk }` with an unspent one-time code.
+fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, token: &str, state: &WebState) -> Option<Auth> {
     #[derive(Deserialize)]
-    struct Auth {
+    struct Msg {
         #[serde(rename = "type")]
         kind: String,
-        token: String,
+        #[serde(default)]
+        token: Option<String>,
+        #[serde(default)]
+        otk: Option<String>,
     }
-    match ws.read() {
-        Ok(Message::Text(text)) => serde_json::from_str::<Auth>(&text).is_ok_and(|a| a.kind == "auth" && ct_eq(&a.token, token)),
-        _ => false,
+    let Ok(Message::Text(text)) = ws.read() else { return None };
+    let msg = serde_json::from_str::<Msg>(&text).ok().filter(|m| m.kind == "auth")?;
+    if msg.token.is_some_and(|t| ct_eq(&t, token)) {
+        return Some(Auth::Token);
     }
+    msg.otk.filter(|code| state.take_otk(code)).map(|_| Auth::OneTime)
 }
 
 fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
@@ -506,12 +539,12 @@ fn handle_websocket(
         Err(_) => return Ok(()),
     };
     let _ = ws.get_mut().inner.set_read_timeout(Some(AUTH_TIMEOUT));
-    if !authenticate(&mut ws, &cfg.token) {
+    let Some(auth) = authenticate(&mut ws, &cfg.token, &cfg.state) else {
         let _ = ws.send(Message::Text(json!({ "type": "denied" }).to_string()));
         let _ = ws.close(None);
         let _ = ws.flush();
         return Ok(());
-    }
+    };
     let _ = ws.get_mut().inner.set_read_timeout(None);
     let _ = ws.get_mut().inner.set_write_timeout(None);
     ws.get_mut().inner.set_nonblocking(true)?;
@@ -522,7 +555,7 @@ fn handle_websocket(
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
 
-    let host = cfg.state.connect(client_id, tx.clone());
+    let host = cfg.state.connect(client_id, tx.clone(), matches!(auth, Auth::OneTime).then_some(cfg.token.as_str()));
 
     let mut alive = true;
     let mut need_flush = false;

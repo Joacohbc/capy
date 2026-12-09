@@ -1651,6 +1651,7 @@
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
     const onWindowFocus = () => {
       refreshGit(0);
+      if (hasFeature("desktopApps")) invoke("web_serve_status").then((r) => (webServing = !!r)).catch(() => {});
       pullHostedSpaces();
       countDetached();
     };

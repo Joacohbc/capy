@@ -19,10 +19,15 @@ export async function enableBrowserNotifications() {
 /** Shows one if allowed; `tag` replaces an earlier one from the same agent. */
 export function notifyBrowser(title, body, tag) {
   if (browserNotifications() !== "granted") return false;
-  const n = new Notification(title, { body, tag, icon: "/favicon.svg" });
-  n.onclick = () => {
-    globalThis.focus?.();
-    n.close();
-  };
-  return true;
+  try {
+    const n = new Notification(title, { body, tag, icon: "/favicon.svg" });
+    n.onclick = () => {
+      globalThis.focus?.();
+      n.close();
+    };
+    return true;
+  } catch {
+    // Browsers with only service-worker notifications (Chrome on Android) refuse the constructor.
+    return false;
+  }
 }

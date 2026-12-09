@@ -151,7 +151,8 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 download() {
   if [ -z "${GITHUB_TOKEN:-}" ] && has gh && gh auth status >/dev/null 2>&1; then
     tag=""; [ "$VERSION" = latest ] || tag="$VERSION"
-    gh release download $tag --repo "$REPO" --pattern 'capy-*-linux-x86_64.tar.gz*' --dir "$TMP" \
+    # capy-<version>, not capy-web-<version>: both end in -linux-x86_64.tar.gz.
+    gh release download $tag --repo "$REPO" --pattern 'capy-[0-9]*-linux-x86_64.tar.gz*' --dir "$TMP" \
       || die "gh could not download release ${tag:-latest}"
     return
   fi
@@ -161,19 +162,22 @@ download() {
   [ "$VERSION" = latest ] || api="https://api.github.com/repos/$REPO/releases/tags/$VERSION"
   curl -fsSL ${auth:+-H "$auth"} -H "Accept: application/vnd.github+json" "$api" -o "$TMP/release.json" \
     || die "cannot read release $VERSION (no such release, or a private fork without GITHUB_TOKEN)"
-  # Pairs each asset's API url with its name; the API url serves the file with the token too.
-  tr ',' '\n' <"$TMP/release.json" | sed -n 's/.*"url": *"\(https:[^"]*\/assets\/[0-9]*\)".*/\1/p' >"$TMP/urls"
-  tr ',' '\n' <"$TMP/release.json" | sed -n 's/.*"name": *"\(capy-[^"]*linux-x86_64[^"]*\)".*/\1/p' >"$TMP/names"
-  [ -s "$TMP/names" ] || die "release $VERSION has no linux-x86_64 build"
-  paste "$TMP/urls" "$TMP/names" | while IFS="$(printf '\t')" read -r url name; do
+  # Pairs each asset's API url with the name that follows it in the same asset (the API url
+  # serves the file with the token too), then keeps the desktop archive and its checksum only.
+  tr ',' '\n' <"$TMP/release.json" \
+    | sed -n -e 's/.*"url": *"\(https:[^"]*\/assets\/[0-9]*\)".*/U \1/p' -e 's/.*"name": *"\([^"]*\)".*/N \1/p' \
+    | awk '$1 == "U" { u = $2 } $1 == "N" && u != "" { print u "\t" $2; u = "" }' \
+    | grep -E "$(printf '\t')capy-[0-9][^$(printf '\t')]*-linux-x86_64\.tar\.gz(\.sha256)?\$" >"$TMP/assets" || true
+  [ -s "$TMP/assets" ] || die "release $VERSION has no linux-x86_64 build"
+  while IFS="$(printf '\t')" read -r url name; do
     curl -fsSL ${auth:+-H "$auth"} -H "Accept: application/octet-stream" "$url" -o "$TMP/$name" \
       || die "download of $name failed"
-  done
+  done <"$TMP/assets"
 }
 
 say "downloading $VERSION…"
 download
-archive=$(ls "$TMP"/capy-*-linux-x86_64.tar.gz 2>/dev/null | head -n1)
+archive=$(ls "$TMP"/capy-[0-9]*-linux-x86_64.tar.gz 2>/dev/null | head -n1)
 [ -n "$archive" ] || die "archive not found in the release"
 (cd "$TMP" && sha256sum -c "$(basename "$archive").sha256" >/dev/null) || die "checksum mismatch"
 tar -xzf "$archive" -C "$TMP"

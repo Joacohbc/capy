@@ -27,6 +27,9 @@ struct Running {
     pid: i32,
     exited: Arc<AtomicBool>,
     info: WebServe,
+    /// capy-web's stdin: "Abrir" hands it one-time codes (`otk <code>`) so the token never
+    /// lands on a command line other local users can read.
+    stdin: Option<std::process::ChildStdin>,
 }
 
 impl Running {
@@ -63,6 +66,9 @@ fn binary(exe: &Path) -> PathBuf {
 /// The UI bundle `capy-web` serves when it would not find it itself: in a development build
 /// (`target/release/capy`) it is the repository's `app/dist`.
 pub fn dev_dist(exe: &Path) -> Option<PathBuf> {
+    if option_env!("CAPY_RELEASE").is_some() {
+        return None;
+    }
     let repo = exe.parent()?.parent()?.parent()?;
     let dist = repo.join("app/dist");
     dist.join("index.html").is_file().then_some(dist)
@@ -90,7 +96,9 @@ pub async fn web_serve_start(port: Option<u16>, server: State<'_, WebServer>) ->
     let port = port.unwrap_or(DEFAULT_PORT);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(binary(&exe));
-    cmd.arg("--port").arg(port.to_string()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.arg("--port").arg(port.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Never the folder capy was started from: nothing there may stand in for the UI.
+    cmd.current_dir(std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("/")));
     if let Some(dist) = dev_dist(&exe) {
         cmd.env("CAPY_WEB_DIST", dist);
     }
@@ -120,7 +128,7 @@ pub async fn web_serve_start(port: Option<u16>, server: State<'_, WebServer>) ->
         };
         let stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
-        let _ = spawned_tx.send(Ok(child.id() as i32));
+        let _ = spawned_tx.send(Ok((child.id() as i32, child.stdin.take())));
         // Keeps draining stdout after the URL so capy-web never blocks on a full pipe.
         let ready_tx = url_tx.clone();
         let reader = std::thread::spawn(move || {
@@ -146,26 +154,55 @@ pub async fn web_serve_start(port: Option<u16>, server: State<'_, WebServer>) ->
             let _ = url_tx.send(Err(format!("capy-web no arrancó: {why}")));
         }
     }).map_err(|e| e.to_string())?;
-    let pid = spawned_rx.recv().map_err(|e| e.to_string())??;
+    let (pid, stdin) = spawned_rx.recv().map_err(|e| e.to_string())??;
     let waited = tauri::async_runtime::spawn_blocking(move || url_rx.recv_timeout(READY_TIMEOUT)).await;
     let url = match waited {
         Ok(Ok(Ok(url))) => url,
         Ok(Ok(Err(why))) => return Err(why),
         _ => {
-            Running { pid, exited, info: WebServe { url: String::new(), port } }.stop();
+            Running { pid, exited, info: WebServe { url: String::new(), port }, stdin: None }.stop();
             return Err("capy-web no respondió a tiempo".into());
         }
     };
     let info = WebServe { url, port };
-    *lock(&server) = Some(Running { pid, exited, info: info.clone() });
+    *lock(&server) = Some(Running { pid, exited, info: info.clone(), stdin });
     Ok(info)
 }
 
 #[tauri::command]
-pub fn web_serve_stop(server: State<WebServer>) {
-    if let Some(running) = lock(&server).take() {
-        running.stop();
-    }
+pub async fn web_serve_stop(server: State<'_, WebServer>) -> Result<(), String> {
+    let Some(running) = lock(&server).take() else { return Ok(()) };
+    running.stop();
+    // Until it has cleaned up and freed its port, so "Iniciar" right after works.
+    let exited = running.exited.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !exited.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Opens the running capy-web in the browser with a one-time code instead of the token: the URL
+/// goes through xdg-open's command line, readable by every local user; the code works once,
+/// within a minute, and the page then receives the token over the WebSocket.
+#[tauri::command]
+pub fn web_serve_open(server: State<WebServer>) -> Result<(), String> {
+    use std::io::Write;
+    let mut slot = lock(&server);
+    let running = slot.as_mut().filter(|r| !r.exited.load(Ordering::SeqCst)).ok_or("capy-web no está activo")?;
+    let code = one_time_code()?;
+    let stdin = running.stdin.as_mut().ok_or("capy-web no acepta códigos de un solo uso")?;
+    writeln!(stdin, "otk {code}").and_then(|_| stdin.flush()).map_err(|e| format!("capy-web no respondió: {e}"))?;
+    crate::git::open_url(format!("http://127.0.0.1:{}/#otk={code}", running.info.port))
+}
+
+fn one_time_code() -> Result<String, String> {
+    let mut bytes = [0u8; 24];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).map_err(|e| e.to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]

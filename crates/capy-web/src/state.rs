@@ -21,6 +21,18 @@ pub const WEB_PROTOCOL_VERSION: u32 = 1;
 
 pub type WsClientId = u64;
 
+const LOCK_FILE: &str = ".lock";
+const OTK_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_OTKS: usize = 4;
+
+fn shared_lock(dir: &Path) -> Option<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    std::fs::create_dir_all(dir).ok()?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(LOCK_FILE)).ok()?;
+    // SAFETY: flock on the descriptor just opened.
+    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH) } == 0).then_some(file)
+}
+
 pub enum WsOut {
     Text(String),
     Binary(Vec<u8>),
@@ -44,6 +56,11 @@ pub struct WebState {
     web_dir: PathBuf,
     /// Folders this run uploaded for agents, deleted on shutdown.
     uploads: Mutex<Vec<PathBuf>>,
+    /// One-time codes the desktop hands out to open a browser without the token on a command
+    /// line (`#otk=…`): each works once, within OTK_TTL.
+    otks: Mutex<Vec<(String, std::time::Instant)>>,
+    /// Shared lock on `web_dir/.lock` for this run, so cleanup can tell whether it is alone.
+    instance_lock: Option<std::fs::File>,
     _config_watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -94,14 +111,19 @@ impl WebState {
             config: Arc::new(config),
             home,
         };
-        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), web_dir: state_dir, uploads: Mutex::default(), _config_watcher: config_watcher })
+        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), web_dir: state_dir.clone(), uploads: Mutex::default(), otks: Mutex::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
     }
 
     /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
     /// has its own connection to `capyd` (so the daemon sees one client per browser, D40), its
     /// own searches and its own watch sets; the rest is shared.
-    pub fn connect(&self, id: WsClientId, tx: Sender<WsOut>) -> Arc<HostState> {
-        let _ = tx.send(WsOut::Text(self.hello().to_string()));
+    /// `token`: given to a page that signed in with a one-time code, so it can reconnect.
+    pub fn connect(&self, id: WsClientId, tx: Sender<WsOut>, token: Option<&str>) -> Arc<HostState> {
+        let mut hello = self.hello();
+        if let Some(token) = token {
+            hello["token"] = json!(token);
+        }
+        let _ = tx.send(WsOut::Text(hello.to_string()));
         lock(&self.clients).insert(id, tx);
         Arc::new(HostState {
             daemons: DaemonPool::with_socket(self.socket.clone()),
@@ -127,6 +149,40 @@ impl WebState {
         crate::auth::ct_eq(key, &self.asset_key).then(|| self.host.plugins.asset(id, path, query))
     }
 
+    /// Accepts a one-time code (from the desktop, through stdin). Codes are long random tokens;
+    /// a few at most are kept.
+    pub fn add_otk(&self, code: &str) -> bool {
+        if code.len() < 32 || code.len() > 128 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return false;
+        }
+        let mut otks = lock(&self.otks);
+        otks.retain(|(_, at)| at.elapsed() < OTK_TTL);
+        if otks.len() >= MAX_OTKS {
+            otks.remove(0);
+        }
+        otks.push((code.to_owned(), std::time::Instant::now()));
+        true
+    }
+
+    /// Spends a one-time code: true once, if it was handed out less than OTK_TTL ago.
+    pub fn take_otk(&self, code: &str) -> bool {
+        let mut otks = lock(&self.otks);
+        otks.retain(|(_, at)| at.elapsed() < OTK_TTL);
+        match otks.iter().position(|(c, _)| crate::auth::ct_eq(c, code)) {
+            Some(i) => {
+                otks.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether `key` is this run's upload key: checked before reading any body, so a client
+    /// without it cannot make capy-web hold 20 MiB per connection.
+    pub fn upload_key_ok(&self, key: &str) -> bool {
+        crate::auth::ct_eq(key, &self.asset_key)
+    }
+
     /// A file a browser hands to an agent (`POST /capy-upload/<key>?name=…`), if `key` is this
     /// run's: written under /tmp/capy-prompts and answered with its path.
     pub fn upload(&self, key: &str, name: &str, bytes: Vec<u8>) -> Option<Result<String, String>> {
@@ -145,25 +201,46 @@ impl WebState {
 
     /// What capy-web leaves behind, removed when it stops: this run's uploads and the browser's
     /// own state (`state_dir/web`: layout, view, plugin copies). Backups of unsaved browser
-    /// buffers are kept, so stopping never loses work; the Spaces and terminals are the
-    /// machine's and stay. Returns how many backups were kept.
+    /// buffers are never deleted (only their folder, when empty), so stopping never loses work.
+    /// The state is shared with any other capy-web running for this user: while one is, only the
+    /// uploads go. The Spaces and terminals are the machine's and stay. Returns the backups kept.
     pub fn cleanup(&self) -> usize {
         for dir in lock(&self.uploads).drain(..) {
             let _ = std::fs::remove_dir_all(dir);
         }
         let backups = self.web_dir.join("backups");
         let kept = std::fs::read_dir(&backups).map(|d| d.flatten().count()).unwrap_or(0);
+        if !self.alone() {
+            return kept;
+        }
         for entry in std::fs::read_dir(&self.web_dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path == backups && kept > 0 {
+            if path == backups || path.file_name().is_some_and(|n| n == LOCK_FILE) {
                 continue;
             }
             let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
         }
-        if kept == 0 {
-            let _ = std::fs::remove_dir(&self.web_dir);
-        }
+        // Fails while it holds anything (a backup written just now included).
+        let _ = std::fs::remove_dir(&backups);
+        self.share();
         kept
+    }
+
+    /// Back to the shared lock after cleaning up alone (a new instance may start again).
+    fn share(&self) {
+        use std::os::fd::AsRawFd;
+        if let Some(file) = &self.instance_lock {
+            // SAFETY: flock on a descriptor we own.
+            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH) };
+        }
+    }
+
+    /// Whether no other capy-web holds the state: each takes a shared lock for its whole run.
+    fn alone(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let Some(file) = &self.instance_lock else { return false };
+        // SAFETY: flock on a descriptor we own; upgrading fails while another instance holds it.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
     }
 
     /// What this server offers, so the UI hides the rest (SSH, notes, updates, window controls).
@@ -216,7 +293,7 @@ mod tests {
 
         assert_eq!(state.cleanup(), 0);
         assert!(!upload_dir.exists(), "this run's uploads are gone");
-        assert!(!web.exists(), "and the browser's own state");
+        assert!(!web.join("workspace.json").exists(), "and the browser's own state");
 
         std::fs::create_dir_all(web.join("backups")).unwrap();
         std::fs::write(web.join("backups/p1.json"), "{}").unwrap();
@@ -224,6 +301,13 @@ mod tests {
         assert_eq!(state.cleanup(), 1);
         assert!(web.join("backups/p1.json").is_file(), "unsaved buffers are never dropped");
         assert!(!web.join("workspace.json").exists());
+
+        // Another capy-web running on the same state: only this run's uploads go.
+        let other = WebState::new(root.join("none.sock"), root.join("config"), root.join("state"));
+        std::fs::write(web.join("workspace.json"), "{}").unwrap();
+        state.cleanup();
+        assert!(web.join("workspace.json").is_file(), "the other instance's live state stays");
+        drop(other);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

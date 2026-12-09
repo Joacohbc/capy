@@ -27,6 +27,8 @@ function onHello(hello) {
   // A restarted server serves plugin files under a new key: modules, pets and icons already
   // loaded point at the old one, so start over (layout and unsaved buffers are kept by the server).
   if (pluginBase() && hello.pluginBase !== pluginBase()) return globalThis.location?.reload();
+  if (typeof hello.token === "string") globalThis.localStorage?.setItem(TOKEN_KEY, hello.token);
+  pendingOtk = null;
   setFeatures(featuresFromHello(hello));
   setPluginBase(hello.pluginBase);
   setUploadUrl(hello.uploadUrl);
@@ -41,14 +43,18 @@ const TOKEN_KEY = "capy-web-token";
  * read) and removed from the address bar.
  */
 function webToken() {
-  const hash = globalThis.location?.hash ?? "";
-  const fromUrl = new URLSearchParams(hash.replace(/^#/, "")).get("token");
-  if (fromUrl) {
-    globalThis.localStorage?.setItem(TOKEN_KEY, fromUrl);
-    globalThis.history?.replaceState(null, "", globalThis.location.pathname + globalThis.location.search);
-  }
+  const params = new URLSearchParams((globalThis.location?.hash ?? "").replace(/^#/, ""));
+  const fromUrl = params.get("token");
+  const otk = params.get("otk");
+  if (fromUrl) globalThis.localStorage?.setItem(TOKEN_KEY, fromUrl);
+  if (otk) pendingOtk = otk;
+  if (fromUrl || otk) globalThis.history?.replaceState(null, "", globalThis.location.pathname + globalThis.location.search);
+  // A one-time code (the desktop's "Abrir") signs in once; the hello then brings the token.
+  if (pendingOtk) return { otk: pendingOtk };
   return globalThis.localStorage?.getItem(TOKEN_KEY) ?? null;
 }
+
+let pendingOtk = null;
 
 function onDenied() {
   globalThis.localStorage?.removeItem(TOKEN_KEY);

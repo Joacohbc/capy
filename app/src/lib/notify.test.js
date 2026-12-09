@@ -19,6 +19,17 @@ describe("browser notifications", () => {
     expect(shown).toEqual([{ title: "claude te espera", body: "main › api", tag: "local:1", icon: "/favicon.svg" }]);
   });
 
+  it("does not throw where only service-worker notifications exist", () => {
+    class Refusing {
+      static permission = "granted";
+      constructor() {
+        throw new TypeError("Illegal constructor");
+      }
+    }
+    vi.stubGlobal("Notification", Refusing);
+    expect(notifyBrowser("x", "y")).toBe(false);
+  });
+
   it("says when the browser has no notifications", () => {
     vi.stubGlobal("Notification", undefined);
     expect(browserNotifications()).toBe("unsupported");

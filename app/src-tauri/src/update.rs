@@ -115,6 +115,42 @@ fn replace(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::rename(&staged, to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
+/// The desktop archive of `version`: the release also carries capy-web and capyd tarballs whose
+/// names end the same way, so only the exact name will do.
+fn desktop_archive(version: &str) -> String {
+    format!("capy-{version}-linux-x86_64.tar.gz")
+}
+
+fn data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+}
+
+/// Replaces the installed UI bundle the way install.sh does: copied beside it, then swapped in.
+fn swap_dist(from: &Path, to: &Path) -> Result<(), String> {
+    let staged = to.with_file_name(".dist.new");
+    let _ = std::fs::remove_dir_all(&staged);
+    copy_dir(from, &staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+    let _ = std::fs::remove_dir_all(to);
+    std::fs::rename(&staged, to).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 fn install() -> Result<Installed, String> {
     if !ENABLED {
         return Err("this build does not update itself (built locally)".into());
@@ -126,7 +162,8 @@ fn install() -> Result<Installed, String> {
 
     let release = latest_release()?;
     let version = release.tag_name.trim_start_matches('v').to_string();
-    let archive = release.assets.iter().find(|a| a.name.ends_with("-linux-x86_64.tar.gz")).ok_or("the release has no linux-x86_64 build")?;
+    let wanted = desktop_archive(&version);
+    let archive = release.assets.iter().find(|a| a.name == wanted).ok_or("the release has no linux-x86_64 build")?;
     let checksum = release.assets.iter().find(|a| a.name == format!("{}.sha256", archive.name)).ok_or("the release has no checksum")?;
 
     let tmp = std::env::temp_dir().join(format!("capy-update-{}", std::process::id()));
@@ -144,6 +181,14 @@ fn install() -> Result<Installed, String> {
             .ok()
             .and_then(|out| String::from_utf8_lossy(&out).trim().parse::<u32>().ok());
         replace(&src.join("capyd"), &dir.join("capyd"))?;
+        // capy-web and its UI bundle ship with the desktop since they are started from it; older
+        // releases lack them.
+        if src.join("capy-web").is_file() {
+            replace(&src.join("capy-web"), &dir.join("capy-web"))?;
+        }
+        if src.join("dist/index.html").is_file() {
+            swap_dist(&src.join("dist"), &data_dir().join("capy/dist"))?;
+        }
         replace(&src.join("capy"), &dir.join("capy"))?;
         Ok(Installed { version: version.clone(), protocol_changed: matches!(protocol, Some(p) if p != capy_proto::PROTOCOL_VERSION) })
     })();
@@ -186,6 +231,28 @@ pub fn app_restart(app: tauri::AppHandle, stop_daemon: bool) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_update_takes_the_desktop_archive_not_capy_web_or_capyd() {
+        let names = ["capy-web-0.18.0-linux-x86_64.tar.gz", "capyd-0.18.0-linux-x86_64.tar.gz", "capy-0.18.0-linux-x86_64.tar.gz"];
+        assert_eq!(names.iter().find(|n| **n == desktop_archive("0.18.0")), Some(&"capy-0.18.0-linux-x86_64.tar.gz"));
+    }
+
+    #[test]
+    fn the_ui_bundle_is_swapped_whole() {
+        let root = std::env::temp_dir().join(format!("capy-update-dist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("new/assets")).unwrap();
+        std::fs::write(root.join("new/index.html"), "new").unwrap();
+        std::fs::write(root.join("new/assets/a.js"), "a").unwrap();
+        std::fs::create_dir_all(root.join("share/dist")).unwrap();
+        std::fs::write(root.join("share/dist/old.js"), "old").unwrap();
+        swap_dist(&root.join("new"), &root.join("share/dist")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("share/dist/index.html")).unwrap(), "new");
+        assert!(root.join("share/dist/assets/a.js").is_file());
+        assert!(!root.join("share/dist/old.js").exists(), "nothing of the old bundle stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn compares_versions() {

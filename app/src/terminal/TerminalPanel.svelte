@@ -10,19 +10,19 @@
   import { onSshConnected } from "@/remote/status.js";
   import { readText, writeText } from "@/lib/clipboard.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
-  import { pastedImageName, pathsLine, transferFiles, uploadAll } from "@/lib/upload.js";
+  import { attachAsked, pastedImageName, pathsLine, transferFiles, uploadAll } from "@/lib/upload.js";
   import { TerminalRenderer } from "@/terminal/renderer.js";
   import {
     decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE, MODE_MOUSE_DRAG,
     MODE_MOUSE_MOTION,
   } from "@/terminal/frame.js";
   import { linkTarget } from "@/terminal/links.js";
-  import { encodeKey, encodePaste, wantsRemoteImagePaste } from "@/terminal/keys.js";
+  import { encodeKey, encodePaste, pasteNeedsConfirm, wantsRemoteImagePaste } from "@/terminal/keys.js";
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
   import { terminalPalette } from "@/lib/theme.js";
   import { benchConfig, mark, percentile } from "@/lib/bench.js";
   import { resumeArgv, resumeCommand, shortConversationId } from "@/agents/recovery.js";
-  import { t } from "@/lib/i18n.js";
+  import { t, tn } from "@/lib/i18n.js";
   import Icon from "@/lib/Icon.svelte";
 
   const MIN_PULL_INTERVAL_MS = 8;
@@ -276,7 +276,7 @@
 
   async function handFiles(files) {
     if (!files.length || !canUpload) return;
-    onNotice(t("Subiendo {n} archivo(s)…", { n: files.length }));
+    onNotice(tn(files.length, "Subiendo 1 archivo…", "Subiendo {n} archivos…"));
     try {
       const paths = await uploadAll(files);
       onNotice("");
@@ -323,13 +323,17 @@
     handFiles(transferFiles(e.dataTransfer));
   }
 
+  // The request counter outlives this panel (a tab switch remounts it): act only on a rise.
+  let attachSeen = untrack(() => attach);
   $effect(() => {
-    if (attach > 0 && canUpload) untrack(() => fileInput?.click());
+    if (!canUpload || !attachAsked(attachSeen, attach)) return;
+    attachSeen = attach;
+    untrack(() => fileInput?.click());
   });
 
   function pasteText(text) {
     const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
-    if (!bracketed && text.includes("\n")) {
+    if (pasteNeedsConfirm(text, bracketed)) {
       pendingPaste = text;
       return;
     }

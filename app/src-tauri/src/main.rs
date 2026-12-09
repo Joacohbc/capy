@@ -233,6 +233,7 @@ fn main() {
             web::web_launch,
             webserve::web_serve_start,
             webserve::web_serve_stop,
+            webserve::web_serve_open,
             webserve::web_serve_status,
             terminal::term_paste_image,
             terminal::notify_desktop,

@@ -46,7 +46,19 @@ export function encodeKey(e, modes = 0) {
 export function encodePaste(text, bracketed) {
   const normalized = text.replace(/\r?\n/g, "\r");
   if (!bracketed) return normalized;
-  return "\x1b[200~" + normalized.replaceAll("\x1b[201~", "") + "\x1b[201~";
+  // Removing the end marker once can join a nested one ("\x1b[20\x1b[201~1~"): repeat until
+  // none is left, or pasted text could end the paste early and run what follows.
+  let body = normalized;
+  while (body.includes("\x1b[201~")) body = body.replaceAll("\x1b[201~", "");
+  return "\x1b[200~" + body + "\x1b[201~";
+}
+
+/**
+ * Whether a paste must be confirmed first: without bracketed paste any line break (\n or a
+ * bare \r) reaches the shell as Enter and runs what came before it.
+ */
+export function pasteNeedsConfirm(text, bracketed) {
+  return !bracketed && /[\r\n]/.test(text);
 }
 
 /**

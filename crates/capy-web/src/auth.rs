@@ -81,6 +81,25 @@ pub fn resolve_static_path(dist_dir: &Path, target: &str) -> Option<PathBuf> {
     }
 }
 
+/// Where capy-web looks for its UI bundle, in order: next to the binary, then where install.sh
+/// puts it. Never a path relative to the current folder in a release: run inside a cloned repo,
+/// that repo's `app/dist` would be served as capy and read the token. Development builds also
+/// try `./app/dist` (the repository's), last.
+pub fn dist_candidates(exe: &Path, data_home: Option<&Path>, home: Option<&Path>, release: bool) -> Vec<PathBuf> {
+    let bin = exe.parent().unwrap_or(Path::new("/"));
+    let mut out = vec![bin.join("dist"), bin.parent().unwrap_or(bin).join("share/capy/dist")];
+    // install.sh's own default, whatever CAPY_BIN_DIR was.
+    match (data_home, home) {
+        (Some(d), _) => out.push(d.join("capy/dist")),
+        (None, Some(h)) => out.push(h.join(".local/share/capy/dist")),
+        (None, None) => {}
+    }
+    if !release {
+        out.push(PathBuf::from("app/dist"));
+    }
+    out
+}
+
 pub fn content_type(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" => "text/html; charset=utf-8",
@@ -127,6 +146,17 @@ mod tests {
         assert!(validate_token("short").is_err());
         assert!(validate_token("0123456789abcdef; Path=/").is_err());
         assert!(validate_token("0123456789abcdef\r\nX-Injected: 1").is_err());
+    }
+
+    #[test]
+    fn a_release_never_serves_a_bundle_from_the_current_folder() {
+        let exe = Path::new("/home/u/.local/bin/capy-web");
+        let release = dist_candidates(exe, None, None, true);
+        assert_eq!(release, vec![PathBuf::from("/home/u/.local/bin/dist"), PathBuf::from("/home/u/.local/share/capy/dist")]);
+        assert!(release.iter().all(|p| p.is_absolute()));
+        assert_eq!(dist_candidates(exe, Some(Path::new("/d")), None, false).last().unwrap(), &PathBuf::from("app/dist"));
+        let custom_bin = dist_candidates(Path::new("/opt/bin/capy-web"), None, Some(Path::new("/home/u")), true);
+        assert_eq!(custom_bin.last().unwrap(), &PathBuf::from("/home/u/.local/share/capy/dist"), "install.sh's default with a custom CAPY_BIN_DIR");
     }
 
     #[test]

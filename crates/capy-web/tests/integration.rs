@@ -119,7 +119,10 @@ fn connect_ws(addr: std::net::SocketAddr, token: &str) -> tungstenite::WebSocket
         .body(())
         .unwrap();
     let (mut ws, _) = tungstenite::connect(req).expect("WS connect failed");
-    ws.send(Message::Text(json!({ "type": "auth", "token": token }).to_string())).unwrap();
+    // An empty token leaves the first message to the caller (one-time codes).
+    if !token.is_empty() {
+        ws.send(Message::Text(json!({ "type": "auth", "token": token }).to_string())).unwrap();
+    }
     ws
 }
 
@@ -191,6 +194,7 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "hola");
     let _ = fs::remove_dir_all(Path::new(&path).parent().unwrap().parent().unwrap());
     assert!(post("/capy-upload/wrong-key?name=a.txt", &same, "hola", 4).starts_with("HTTP/1.1 404"));
+    assert!(post("/capy-upload/wrong-key?name=a.txt", &same, "", 20 * 1024 * 1024).starts_with("HTTP/1.1 404"), "the key is checked before any body is read");
     assert!(post(&format!("{upload}?name=a.txt"), "http://evil.example", "hola", 4).starts_with("HTTP/1.1 403"));
     assert!(post(&format!("{upload}?name=a.txt"), &same, "", 64 * 1024 * 1024).starts_with("HTTP/1.1 413"));
     srv.stop();
@@ -344,6 +348,31 @@ fn concurrent_first_calls_share_one_daemon_connection() {
         ok += 1;
     }
     let _ = ws.close(None);
+    srv.stop();
+}
+
+#[test]
+fn a_one_time_code_signs_in_once_and_hands_the_page_the_token() {
+    let tmp = TempDir::new("capy-web-otk");
+    let token = "otk-secret-token-00000000";
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let code = "a".repeat(32);
+    assert!(state.add_otk(&code));
+    assert!(!state.add_otk("short"), "only long random codes");
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state }).unwrap();
+    let otk_ws = || {
+        let mut ws = connect_ws(srv.addr, "");
+        ws.send(Message::Text(json!({ "type": "auth", "otk": code }).to_string())).unwrap();
+        next_json(&mut ws)
+    };
+    let hello = otk_ws();
+    assert_eq!((hello["type"].as_str(), hello["token"].as_str()), (Some("hello"), Some(token)));
+    assert_eq!(otk_ws()["type"], "denied", "a code works only once");
+    let mut plain = connect_ws(srv.addr, token);
+    assert!(next_json(&mut plain).get("token").is_none(), "a page that already has the token is not sent it");
     srv.stop();
 }
 

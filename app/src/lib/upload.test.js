@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_UPLOAD_BYTES, pastedImageName, pathsLine, uploadAll, uploadFile } from "@/lib/upload.js";
+import { attachAsked, MAX_UPLOAD_BYTES, pastedImageName, pathsLine, uploadAll, uploadFile } from "@/lib/upload.js";
+
+describe("attachAsked", () => {
+  it("opens the picker only on a new request, not when a panel mounts with an old one", () => {
+    expect(attachAsked(3, 3)).toBe(false);
+    expect(attachAsked(3, 4)).toBe(true);
+  });
+});
 
 describe("upload", () => {
   it("names clipboard images by their type", () => {

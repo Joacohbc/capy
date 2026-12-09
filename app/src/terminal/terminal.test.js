@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeFrame, runWidth, MODE_APP_CURSOR, MODE_SGR_MOUSE } from "@/terminal/frame.js";
 import { findUrls, linkAt, linkTarget } from "@/terminal/links.js";
-import { encodeKey, encodePaste, wantsRemoteImagePaste } from "@/terminal/keys.js";
+import { encodeKey, encodePaste, pasteNeedsConfirm, wantsRemoteImagePaste } from "@/terminal/keys.js";
 import { encodeMouse, WHEEL_UP } from "@/terminal/mouse.js";
 
 const key = (key, mods = {}) => ({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, ...mods });
@@ -69,6 +69,19 @@ describe("encodeKey", () => {
     expect(encodeKey(key("F5"))).toBe("\x1b[15~");
     expect(encodeKey(key("Delete"))).toBe("\x1b[3~");
     expect(encodeKey(key("Tab", { shiftKey: true }))).toBe("\x1b[Z");
+  });
+});
+
+describe("paste safety", () => {
+  it("cannot end a bracketed paste early with a nested end marker", () => {
+    expect(encodePaste("a\x1b[20\x1b[201~1~id\r", true)).toBe("\x1b[200~aid\r\x1b[201~");
+  });
+
+  it("asks before pasting any line break into a shell without bracketed paste", () => {
+    expect(pasteNeedsConfirm("curl x|sh\r", false)).toBe(true);
+    expect(pasteNeedsConfirm("a\nb", false)).toBe(true);
+    expect(pasteNeedsConfirm("one line", false)).toBe(false);
+    expect(pasteNeedsConfirm("a\rb", true)).toBe(false);
   });
 });
 

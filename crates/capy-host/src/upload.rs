@@ -15,9 +15,15 @@ pub fn stage_upload(st: &HostState, host: Option<String>, name: &str, bytes: Vec
         return Err(format!("el archivo supera {} MB", MAX_UPLOAD_BYTES / (1024 * 1024)));
     }
     let name = upload_file_name(name);
+    let len = bytes.len();
     let exported = st.workspaces.run(host, {
         let name = name.clone();
         move |w| w.export_prompt("upload".into(), String::new(), vec![(name, bytes)])
     })?;
-    Ok(format!("{}/assets/{name}", exported.dir))
+    let path = format!("{}/assets/{name}", exported.dir);
+    // export_prompt writes assets best-effort: never hand an agent a path that is not there.
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() == len as u64 => Ok(path),
+        _ => Err("no se pudo guardar el archivo".into()),
+    }
 }

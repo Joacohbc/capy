@@ -3,7 +3,6 @@
   import { onMount, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
-  import { openUrl } from "@/lib/links.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
@@ -72,11 +71,12 @@
     {:else if phase === "running" && info}
       <p class="hint">{t("capy-web está activo. Abre esta URL en un navegador de esta máquina, o desde otra con un túnel: ssh -L {port}:127.0.0.1:{port} <esta máquina>. Quien tenga la URL controla tus terminales: no la compartas.", { port: info.port })}</p>
       <code title={info.url}>{info.url}</code>
+      {#if error}<p class="error">{error}</p>{/if}
       <div class="actions">
         <button class="ghost danger-text" onclick={stop}>{t("Detener")}</button>
         <span class="fill"></span>
         <button class="ghost" onclick={copy}>{copied ? t("Copiada") : t("Copiar URL")}</button>
-        <button class="primary" onclick={() => openUrl(info.url)}>{t("Abrir")}</button>
+        <button class="primary" onclick={() => invoke("web_serve_open").catch((e) => (error = String(e)))}>{t("Abrir")}</button>
       </div>
     {:else if phase === "stopped"}
       <p class="hint">{t("capy-web está detenido. Se borraron las subidas de esta sesión y el estado propio del navegador; los Spaces y las terminales siguen igual.")}</p>
