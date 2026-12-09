@@ -3,7 +3,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --check
+#   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --web
 #
+# --web installs only capy-web (with capyd and its UI bundle) from the static release tarball, for
+# x86_64 or aarch64 and without any desktop library: a server, a Raspberry Pi or a container.
 # --check only reports dependencies. A missing system library stops the install before anything
 # is replaced (CAPY_SKIP_DEPS=1 installs anyway); recommended and optional programs only warn.
 # The script never runs sudo: it prints the command that installs what is missing.
@@ -39,10 +42,12 @@ die() { printf 'capy: error: %s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
 CHECK_ONLY=0
+WEB=0
 case "${1:-}" in
   --check) CHECK_ONLY=1 ;;
+  --web) WEB=1 ;;
   "") ;;
-  *) die "unknown option $1 (use --check)" ;;
+  *) die "unknown option $1 (use --check or --web)" ;;
 esac
 
 # apt, dnf, pacman or empty, from /etc/os-release.
@@ -127,7 +132,19 @@ download_tools_missing() {
 }
 
 [ "$(uname -s)" = Linux ] || die "only Linux is supported"
-[ "$(uname -m)" = x86_64 ] || die "only x86_64 builds are published (this is $(uname -m))"
+# The desktop app ships for x86_64; capy-web (static) for x86_64 and aarch64.
+ARCH=$(uname -m)
+PREFIX=capy
+if [ "$WEB" = 1 ]; then
+  PREFIX=capy-web
+  case "$ARCH" in
+    x86_64 | aarch64) ;;
+    arm64) ARCH=aarch64 ;;
+    *) die "capy-web is published for x86_64 and aarch64 (this is $ARCH)" ;;
+  esac
+else
+  [ "$ARCH" = x86_64 ] || die "only x86_64 builds are published (this is $ARCH); for capy-web use --web"
+fi
 
 if [ "$CHECK_ONLY" = 1 ]; then
   tools=$(download_tools_missing)
@@ -151,8 +168,8 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 download() {
   if [ -z "${GITHUB_TOKEN:-}" ] && has gh && gh auth status >/dev/null 2>&1; then
     tag=""; [ "$VERSION" = latest ] || tag="$VERSION"
-    # capy-<version>, not capy-web-<version>: both end in -linux-x86_64.tar.gz.
-    gh release download $tag --repo "$REPO" --pattern 'capy-[0-9]*-linux-x86_64.tar.gz*' --dir "$TMP" \
+    # capy-<version> or capy-web-<version>: the version digit keeps one from matching the other.
+    gh release download $tag --repo "$REPO" --pattern "$PREFIX-[0-9]*-linux-$ARCH.tar.gz*" --dir "$TMP" \
       || die "gh could not download release ${tag:-latest}"
     return
   fi
@@ -163,12 +180,12 @@ download() {
   curl -fsSL ${auth:+-H "$auth"} -H "Accept: application/vnd.github+json" "$api" -o "$TMP/release.json" \
     || die "cannot read release $VERSION (no such release, or a private fork without GITHUB_TOKEN)"
   # Pairs each asset's API url with the name that follows it in the same asset (the API url
-  # serves the file with the token too), then keeps the desktop archive and its checksum only.
+  # serves the file with the token too), then keeps the wanted archive and its checksum only.
   tr ',' '\n' <"$TMP/release.json" \
     | sed -n -e 's/.*"url": *"\(https:[^"]*\/assets\/[0-9]*\)".*/U \1/p' -e 's/.*"name": *"\([^"]*\)".*/N \1/p' \
     | awk '$1 == "U" { u = $2 } $1 == "N" && u != "" { print u "\t" $2; u = "" }' \
-    | grep -E "$(printf '\t')capy-[0-9][^$(printf '\t')]*-linux-x86_64\.tar\.gz(\.sha256)?\$" >"$TMP/assets" || true
-  [ -s "$TMP/assets" ] || die "release $VERSION has no linux-x86_64 build"
+    | grep -E "$(printf '\t')$PREFIX-[0-9][^$(printf '\t')]*-linux-$ARCH\.tar\.gz(\.sha256)?\$" >"$TMP/assets" || true
+  [ -s "$TMP/assets" ] || die "release $VERSION has no $PREFIX linux-$ARCH build"
   while IFS="$(printf '\t')" read -r url name; do
     curl -fsSL ${auth:+-H "$auth"} -H "Accept: application/octet-stream" "$url" -o "$TMP/$name" \
       || die "download of $name failed"
@@ -177,11 +194,33 @@ download() {
 
 say "downloading $VERSION…"
 download
-archive=$(ls "$TMP"/capy-[0-9]*-linux-x86_64.tar.gz 2>/dev/null | head -n1)
+archive=$(ls "$TMP"/$PREFIX-[0-9]*-linux-$ARCH.tar.gz 2>/dev/null | head -n1)
 [ -n "$archive" ] || die "archive not found in the release"
 (cd "$TMP" && sha256sum -c "$(basename "$archive").sha256" >/dev/null) || die "checksum mismatch"
 tar -xzf "$archive" -C "$TMP"
 src="${archive%.tar.gz}"
+
+# The UI bundle capy-web serves (it looks for it in <bin>/../share/capy/dist and in here).
+install_dist() {
+  [ -d "$src/dist" ] || return 0
+  mkdir -p "$DATA_DIR/capy"
+  rm -rf "$DATA_DIR/capy/.dist.new"
+  cp -r "$src/dist" "$DATA_DIR/capy/.dist.new"
+  rm -rf "$DATA_DIR/capy/dist"
+  mv "$DATA_DIR/capy/.dist.new" "$DATA_DIR/capy/dist"
+}
+
+if [ "$WEB" = 1 ]; then
+  mkdir -p "$BIN_DIR"
+  for bin in capy-web capyd; do
+    install -m 755 "$src/$bin" "$BIN_DIR/.$bin.new"
+    mv -f "$BIN_DIR/.$bin.new" "$BIN_DIR/$bin"
+  done
+  install_dist
+  say "installed $(basename "$src") in $BIN_DIR; start it with: capy-web (capy-web --help)"
+  case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "add $BIN_DIR to your PATH" ;; esac
+  exit 0
+fi
 
 # Checked on the downloaded binary before touching the installed one.
 libs=$(missing_libs "$src/capy")
@@ -228,14 +267,7 @@ Categories=Development;System;TerminalEmulator;
 DESKTOP
 has update-desktop-database && update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
 
-# The UI bundle capy-web serves (it looks for it in <bin>/../share/capy/dist and in here).
-if [ -d "$src/dist" ]; then
-  mkdir -p "$DATA_DIR/capy"
-  rm -rf "$DATA_DIR/capy/.dist.new"
-  cp -r "$src/dist" "$DATA_DIR/capy/.dist.new"
-  rm -rf "$DATA_DIR/capy/dist"
-  mv "$DATA_DIR/capy/.dist.new" "$DATA_DIR/capy/dist"
-fi
+install_dist
 
 # Releases before uninstall.sh was packaged simply lack it.
 if [ -f "$src/uninstall.sh" ]; then

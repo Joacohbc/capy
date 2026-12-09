@@ -32,7 +32,7 @@ Código en `app/src-tauri/src/update.rs`.
 
 ## 4. Instalación
 
-`install.sh` baja el último release (o `CAPY_VERSION`), verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` (o `CAPY_BIN_DIR`), crea la entrada de menú, los íconos en `~/.local/share/icons/hicolor/` y copia `uninstall.sh` a `~/.local/share/capy/`. Volver a correrlo actualiza; un `capyd` en marcha sigue con la versión vieja hasta reiniciarse.
+`install.sh --web` instala solo `capy-web`, `capyd` y la interfaz desde el tarball estático (`x86_64` o `aarch64`), sin chequear WebKit ni crear la entrada de menú: para un servidor, una Raspberry Pi o un contenedor. Sin opciones, `install.sh` baja el último release (o `CAPY_VERSION`), verifica el `sha256`, deja `capy` y `capyd` en `~/.local/bin` (o `CAPY_BIN_DIR`), crea la entrada de menú, los íconos en `~/.local/share/icons/hicolor/` y copia `uninstall.sh` a `~/.local/share/capy/`. Volver a correrlo actualiza; un `capyd` en marcha sigue con la versión vieja hasta reiniciarse.
 
 **Dependencias** (D28). El script nunca corre `sudo`: imprime el comando de apt, dnf o pacman según `/etc/os-release`. `--check` solo informa y sale con error si falta algo necesario.
 
