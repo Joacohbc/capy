@@ -261,7 +261,8 @@
   }
 
   // In a browser the page cannot take Ctrl+Shift+C (DevTools) nor read the clipboard without a
-  // permission prompt: copying is a palette command, and pasting is the browser's own paste.
+  // permission prompt: Ctrl+Shift+V is the browser's own paste, and Alt+C / Alt+V (or the
+  // palette) copy and paste through the clipboard API.
   const browser = !hasFeature("window");
 
   function onPaste(e) {
@@ -298,6 +299,10 @@
     }
     const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey;
     if (browser && ((ctrlShift && (e.code === "KeyC" || e.code === "KeyV")) || (e.shiftKey && e.key === "Insert"))) return;
+    // The browser's own copy/paste chords are taken (DevTools, native paste): Alt+C / Alt+V instead.
+    const altOnly = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
+    if (browser && altOnly && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
+    if (browser && altOnly && e.code === "KeyV") { e.preventDefault(); return paste(); }
     if (ctrlShift && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
     if ((ctrlShift && e.code === "KeyV") || (e.shiftKey && e.key === "Insert")) { e.preventDefault(); return paste(); }
     if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown") && !(renderer.modes & MODE_ALT_SCREEN)) {
