@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findPanel, panels } from "@/layout/model.js";
 import {
-  activeSpace, activeTab, addSpace, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, DEFAULT_SPACE_UI, deserialize, emptyWorkspace,
+  activeSpace, activeTab, addSpace, addTerminalTab, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, DEFAULT_SPACE_UI, deserialize, emptyWorkspace,
   gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
 } from "@/layout/workspace.js";
 
@@ -429,5 +429,19 @@ describe("per-space UI state", () => {
     raw.spaces[0].ui = { mode: "bogus", filesOpen: "yes", leftView: "agents", gitOpen: true };
     const sanitized = deserialize(JSON.stringify(raw), "/home/u");
     expect(sanitized.spaces[0].ui).toEqual({ gitOpen: true });
+  });
+});
+
+describe("addTerminalTab", () => {
+  it("opens a terminal tab in another space and selects it, keeping the panel state", () => {
+    const ws = addSpace(base(), "two", "/b");
+    const one = ws.spaces[0];
+    const back = selectSpace(ws, one.id);
+    const next = addTerminalTab(back, ws.spaces[1].id, { cwd: "/b/x", draft: "claude --resume id" });
+    const space = next.spaces[1];
+    expect(space.tabs).toHaveLength(2);
+    expect(activeSpace(next).id).toBe(space.id);
+    expect(activeTab(next).tree.state).toMatchObject({ cwd: "/b/x", draft: "claude --resume id" });
+    expect(addTerminalTab(back, "missing", { cwd: "/" })).toBe(back);
   });
 });

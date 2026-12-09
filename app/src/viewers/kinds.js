@@ -1,5 +1,7 @@
 // Which viewer opens a path. Anything else goes to the text editor.
 
+import { hasFeature } from "@/lib/platform.js";
+
 const EXT = {
   image: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg"],
   pdf: ["pdf"],
@@ -16,7 +18,11 @@ export const extensionOf = (path) => {
 
 export function viewerFor(path) {
   const ext = extensionOf(path);
-  for (const [kind, list] of Object.entries(EXT)) if (list.includes(ext)) return kind;
+  for (const [kind, list] of Object.entries(EXT)) {
+    // Notes need the desktop (`capy-web` does not serve them): leave the file to the editor.
+    if (kind === "note" && !hasFeature("notes")) continue;
+    if (list.includes(ext)) return kind;
+  }
   return null;
 }
 

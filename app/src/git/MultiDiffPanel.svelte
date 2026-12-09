@@ -1,6 +1,6 @@
 <script>
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import FileDiffBlock from "@/git/FileDiffBlock.svelte";
   import ChangeTree from "@/git/ChangeTree.svelte";

@@ -1,7 +1,7 @@
 // Single `ssh-status` listener for the app. Panels that depend on an SSH host (terminals,
 // explorer, git, sidebar plugins) subscribe here instead of each listening on their own, so a
 // space restored before its host finished connecting picks up as soon as it does.
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "@/lib/ipc.js";
 
 /** Pure dispatcher, testable without Tauri. */
 export function createStatusHub() {

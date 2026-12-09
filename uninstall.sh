@@ -65,19 +65,20 @@ remove() {
   done
 }
 
-running() { pgrep -x capyd >/dev/null 2>&1 || pgrep -x capy >/dev/null 2>&1; }
+running() { pgrep -x capyd >/dev/null 2>&1 || pgrep -x capy >/dev/null 2>&1 || pgrep -x capy-web >/dev/null 2>&1; }
 
 stop_capy() {
   running || return 0
   [ "$STOP" = 1 ] || die "capy is running: uninstalling closes every terminal and agent. Close what you need and run again with --stop"
   if [ "$DRY_RUN" = 1 ]; then say "would stop capy and capyd"; return; fi
   pkill -x capy 2>/dev/null || true
+  pkill -x capy-web 2>/dev/null || true
   pkill -x capyd 2>/dev/null || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    running || { say "stopped capy and capyd"; return; }
+    running || { say "stopped capy, capy-web and capyd"; return; }
     sleep 0.5
   done
-  die "capy or capyd did not stop; nothing was removed"
+  die "capy, capy-web or capyd did not stop; nothing was removed"
 }
 
 # Refuses to delete a capyd that is not capy's (another program with the same name).
@@ -86,7 +87,7 @@ stop_capy() {
 
 stop_capy
 
-remove "$BIN_DIR/capy" "$BIN_DIR/capyd" "$BIN_DIR/.capy.new" "$BIN_DIR/.capyd.new"
+remove "$BIN_DIR/capy" "$BIN_DIR/capyd" "$BIN_DIR/capy-web" "$BIN_DIR/.capy.new" "$BIN_DIR/.capyd.new" "$BIN_DIR/.capy-web.new"
 remove "$DATA_DIR/applications/capy.desktop"
 remove "$DATA_DIR"/icons/hicolor/*/apps/capy.png "$DATA_DIR"/icons/hicolor/*/apps/capy.svg
 remove "$DATA_DIR/capy"

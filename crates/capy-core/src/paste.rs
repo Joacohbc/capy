@@ -24,6 +24,24 @@ pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
+/// Largest file a browser may upload for an agent (pasted image, dropped or attached file).
+pub const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
+
+/// A name an uploaded file can be written under: the last path component, only
+/// `[A-Za-z0-9._-]` (anything else becomes `_`), no leading dot, at most 80 characters, and
+/// `file` when nothing is left. Agents get its path typed into the terminal, so it must be inert
+/// in a shell too.
+pub fn upload_file_name(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
+    let clean = clean.trim_start_matches('.');
+    let mut out: String = clean.chars().take(80).collect();
+    if out.trim_matches(['_', '.']).is_empty() {
+        out = "file".into();
+    }
+    out
+}
+
 /// File name for a pasted image, unique per millisecond (`paste-<ms>.png`).
 pub fn paste_file_name(unix_millis: u128) -> String {
     format!("paste-{unix_millis}.png")
@@ -55,5 +73,17 @@ mod tests {
     #[test]
     fn names_are_plain_png_files() {
         assert_eq!(paste_file_name(1_733_200_000_123), "paste-1733200000123.png");
+    }
+
+    #[test]
+    fn uploaded_names_are_one_inert_path_component() {
+        assert_eq!(upload_file_name("Captura de pantalla 2026-12-09.png"), "Captura_de_pantalla_2026-12-09.png");
+        assert_eq!(upload_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(upload_file_name("C:\\Users\\a\\b.pdf"), "b.pdf");
+        assert_eq!(upload_file_name(".bashrc"), "bashrc");
+        assert_eq!(upload_file_name("$(rm -rf ~).png"), "__rm_-rf___.png");
+        assert_eq!(upload_file_name(""), "file");
+        assert_eq!(upload_file_name("..."), "file");
+        assert_eq!(upload_file_name(&"a".repeat(200)).len(), 80);
     }
 }

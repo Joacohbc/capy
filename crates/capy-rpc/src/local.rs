@@ -1,7 +1,6 @@
 //! The workspace on this machine: what the UI runs for local spaces and what
 //! `capyd --workspace-stdio` runs on an SSH host. One implementation for both.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +13,8 @@ use capy_core::git::{
     self, Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree,
 };
 use capy_core::index::{FileIndex, Results as IndexResults};
-use capy_core::state::write_atomic;
+use capy_core::space_state::{SaveOutcome, SpaceStore, StoredSpace};
+use capy_core::state::{state_dir, write_atomic};
 use capy_core::sysinfo::{Port, Sampler, Snapshot};
 
 use crate::ops::{Exported, Workspace};
@@ -29,34 +29,67 @@ pub struct LocalWorkspace {
     index: Arc<FileIndex>,
     sampler: Mutex<Sampler>,
     exec_timeout: Duration,
+    spaces: SpaceStore,
 }
 
 impl LocalWorkspace {
     /// `exec_timeout` bounds plugin commands: shorter on a remote worker, where the reply must
     /// beat the client's RPC timeout.
     pub fn new(exec_timeout: Duration) -> Self {
-        Self { index: Arc::new(FileIndex::default()), sampler: Mutex::new(Sampler::default()), exec_timeout }
+        Self::with_spaces_dir(exec_timeout, state_dir().join("spaces"))
+    }
+
+    pub fn with_spaces_dir(exec_timeout: Duration, spaces: PathBuf) -> Self {
+        Self {
+            index: Arc::new(FileIndex::default()),
+            sampler: Mutex::new(Sampler::default()),
+            exec_timeout,
+            spaces: SpaceStore::new(spaces),
+        }
     }
 
     /// Like [`Workspace::export_prompt`], but `write_assets` puts files into the assets folder
     /// itself, so local notes can copy large media instead of loading it in memory.
     pub fn export_prompt_with(&self, slug: &str, markdown: &str, write_assets: impl FnOnce(&Path)) -> Result<Exported, String> {
-        let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(MAX_SLUG).collect();
-        let root = Path::new(PROMPT_ROOT);
-        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
-        prune_prompts(root);
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let dir = root.join(format!("{}-{secs}", if slug.is_empty() { "note" } else { &slug }));
-        let assets = dir.join("assets");
-        std::fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        write_assets(&assets);
-        let markdown = markdown.replace("{{ASSETS}}/", &format!("{}/", assets.display()));
-        let md_path = dir.join("prompt.md");
-        std::fs::write(&md_path, &markdown).map_err(|e| e.to_string())?;
-        Ok(Exported { dir: dir.to_string_lossy().into_owned(), md_path: md_path.to_string_lossy().into_owned(), markdown })
+        export_prompt_in(Path::new(PROMPT_ROOT), slug, markdown, true, write_assets)
     }
+}
+
+/// Writes `<root>/<slug>-<time>/prompt.md` (and its assets) readable only by this user. `root`
+/// lives in a shared `/tmp`: it must be a real folder owned by this user and closed to others,
+/// or nothing is written (another user could read the prompt or swap a symlink in).
+/// `{{ASSETS}}/` becomes the assets folder only with `rewrite_assets`, so a patch quoting the
+/// placeholder is not changed.
+pub fn export_prompt_in(root: &Path, slug: &str, markdown: &str, rewrite_assets: bool, write_assets: impl FnOnce(&Path)) -> Result<Exported, String> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(MAX_SLUG).collect();
+    match std::fs::DirBuilder::new().mode(0o700).create(root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    if !meta.file_type().is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(format!("{} no es una carpeta privada de este usuario: no se escribe el prompt", root.display()));
+    }
+    prune_prompts(root);
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let base = format!("{}-{secs}", if slug.is_empty() { "note" } else { &slug });
+    let dir = (0..100)
+        .map(|n| root.join(if n == 0 { base.clone() } else { format!("{base}-{n}") }))
+        .find(|d| std::fs::DirBuilder::new().mode(0o700).create(d).is_ok())
+        .ok_or("no se pudo crear la carpeta del prompt")?;
+    let assets = dir.join("assets");
+    std::fs::DirBuilder::new().mode(0o700).create(&assets).map_err(|e| e.to_string())?;
+    write_assets(&assets);
+    let markdown = if rewrite_assets { markdown.replace("{{ASSETS}}/", &format!("{}/", assets.display())) } else { markdown.to_owned() };
+    let md_path = dir.join("prompt.md");
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&md_path).map_err(|e| e.to_string())?;
+    file.write_all(markdown.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Exported { dir: dir.to_string_lossy().into_owned(), md_path: md_path.to_string_lossy().into_owned(), markdown })
 }
 
 /// A name usable as one path component (no separators, `.`/`..` or NUL).
@@ -274,7 +307,7 @@ impl Workspace for LocalWorkspace {
     }
 
     fn export_prompt(&self, slug: String, markdown: String, assets: Vec<(String, Vec<u8>)>) -> Result<Exported, String> {
-        self.export_prompt_with(&slug, &markdown, |dir| {
+        export_prompt_in(Path::new(PROMPT_ROOT), &slug, &markdown, !assets.is_empty(), |dir| {
             for (name, bytes) in &assets {
                 if is_plain_name(name) {
                     let _ = std::fs::write(dir.join(name), bytes);
@@ -291,6 +324,26 @@ impl Workspace for LocalWorkspace {
         Ok(self.sampler.lock().unwrap_or_else(|e| e.into_inner()).ports())
     }
 
+    fn handoff_summary(&self, cwd: String) -> Result<capy_core::handoff::Summary, String> {
+        capy_core::handoff::summarize(Path::new(&cwd))
+    }
+
+    fn space_state_list(&self) -> Result<Vec<StoredSpace>, String> {
+        self.spaces.list()
+    }
+
+    fn space_state_load(&self, id: String) -> Result<Option<StoredSpace>, String> {
+        self.spaces.load(&id)
+    }
+
+    fn space_state_save(&self, id: String, base_rev: u64, json: String) -> Result<SaveOutcome, String> {
+        self.spaces.save(&id, base_rev, json)
+    }
+
+    fn space_state_delete(&self, id: String) -> Result<(), String> {
+        self.spaces.delete(&id)
+    }
+
     fn exec(&self, argv: Vec<String>, cwd: Option<String>) -> Result<ExecResult, String> {
         exec::run(&argv, cwd.as_deref(), self.exec_timeout)
     }
@@ -298,7 +351,61 @@ impl Workspace for LocalWorkspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prompts_are_refused_in_a_folder_other_users_can_reach() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("capy-prompts-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(super::export_prompt_in(&root, "x", "hi", false, |_| {}).is_err(), "a world-writable root is someone else's trap");
+        let link = std::env::temp_dir().join(format!("capy-prompts-link-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(super::export_prompt_in(&link, "x", "hi", false, |_| {}).is_err(), "a symlinked root is refused");
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prompts_are_private_and_never_overwrite_or_follow_what_is_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("capy-prompts-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let a = super::export_prompt_in(&root, "h", "uno {{ASSETS}}/x", false, |_| {}).unwrap();
+        let b = super::export_prompt_in(&root, "h", "dos", false, |_| {}).unwrap();
+        assert_ne!(a.dir, b.dir, "same second: a new folder, never the same file");
+        assert_eq!(std::fs::read_to_string(&a.md_path).unwrap(), "uno {{ASSETS}}/x", "no rewrite without assets");
+        assert_eq!(std::fs::metadata(&a.md_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(&a.dir).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
+
+    #[test]
+    fn space_state_ops_round_trip_over_the_wire_format() {
+        use crate::ops::{Call, Reply};
+        let dir = std::env::temp_dir().join(format!("capy-rpc-spaces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = LocalWorkspace::with_spaces_dir(Duration::from_secs(5), dir.clone());
+        let wire = |call: Call| -> Reply {
+            let call: Call = postcard::from_bytes(&postcard::to_stdvec(&call).unwrap()).unwrap();
+            let reply = call.run(&ws).unwrap();
+            postcard::from_bytes(&postcard::to_stdvec(&reply).unwrap()).unwrap()
+        };
+        let saved = wire(Call::SpaceStateSave { id: "w-1".into(), base_rev: 0, json: r#"{"tabs":[]}"#.into() });
+        assert!(matches!(saved, Reply::SpaceStateSave(SaveOutcome::Saved { rev: 1 })));
+        let stale = wire(Call::SpaceStateSave { id: "w-1".into(), base_rev: 0, json: "{}".into() });
+        assert!(matches!(stale, Reply::SpaceStateSave(SaveOutcome::Conflict { current }) if current.rev == 1));
+        assert!(matches!(wire(Call::SpaceStateLoad { id: "w-1".into() }), Reply::SpaceStateLoad(Some(s)) if s.json == r#"{"tabs":[]}"#));
+        assert!(matches!(wire(Call::SpaceStateList {}), Reply::SpaceStateList(list) if list.len() == 1));
+        assert!(matches!(wire(Call::SpaceStateDelete { id: "w-1".into() }), Reply::SpaceStateDelete(())));
+        assert!(matches!(wire(Call::SpaceStateLoad { id: "w-1".into() }), Reply::SpaceStateLoad(Some(s)) if s.deleted && s.rev == 2));
+        assert!(matches!(wire(Call::SpaceStateList {}), Reply::SpaceStateList(list) if list.is_empty()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn exported_prompts_keep_assets_inside_their_folder() {

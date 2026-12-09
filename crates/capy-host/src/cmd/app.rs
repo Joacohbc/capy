@@ -1,0 +1,44 @@
+//! App-wide state the UI keeps on this machine (window state, config files) and the layout of
+//! each Space on its host (D41).
+
+use capy_core::space_state::{SaveOutcome, StoredSpace};
+use serde_json::Value;
+
+use crate::state::HostState;
+
+/// Version, `home` and what the transport knows about its display; filled in by the transport.
+pub fn app_info(st: &HostState) -> Result<Value, String> {
+    Ok(st.info.clone())
+}
+
+pub fn state_load(st: &HostState, name: String) -> Result<Option<String>, String> {
+    st.state.load(&name).map_err(|e| e.to_string())
+}
+
+pub fn state_save(st: &HostState, name: String, json: String) -> Result<(), String> {
+    st.state.save(&name, &json).map_err(|e| e.to_string())
+}
+
+pub fn config_read(st: &HostState, name: String) -> Result<Option<String>, String> {
+    st.config.read(&name)
+}
+
+pub fn config_dir_path(st: &HostState) -> Result<String, String> {
+    Ok(st.config.dir().to_string_lossy().into_owned())
+}
+
+pub fn space_state_list(st: &HostState, host: Option<String>) -> Result<Vec<StoredSpace>, String> {
+    st.workspaces.run(host, move |w| w.space_state_list())
+}
+
+pub fn space_state_load(st: &HostState, id: String, host: Option<String>) -> Result<Option<StoredSpace>, String> {
+    st.workspaces.run(host, move |w| w.space_state_load(id))
+}
+
+pub fn space_state_save(st: &HostState, id: String, base_rev: u64, json: String, host: Option<String>) -> Result<SaveOutcome, String> {
+    st.workspaces.run(host, move |w| w.space_state_save(id, base_rev, json))
+}
+
+pub fn space_state_delete(st: &HostState, id: String, host: Option<String>) -> Result<(), String> {
+    st.workspaces.run(host, move |w| w.space_state_delete(id))
+}

@@ -1,5 +1,5 @@
 // Data for the palette's files mode: fuzzy index hits or path completion.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "@/lib/ipc.js";
 import { iconUrl } from "@/icons/icons.js";
 import { t } from "@/lib/i18n.js";
 

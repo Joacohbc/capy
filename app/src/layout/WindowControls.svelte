@@ -1,14 +1,17 @@
 <script>
   // Own minimize/maximize/close: the window runs undecorated so the header can host the tabs (.docs/design.md).
   import { onMount } from "svelte";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { isWebMode } from "@/lib/ipc.js";
+  import { getCurrentWindow } from "@/lib/window.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
+  const web = isWebMode();
   const win = getCurrentWindow();
   let maximized = $state(false);
 
   onMount(() => {
+    if (web) return;
     const sync = () => win.isMaximized().then((m) => (maximized = m)).catch(() => {});
     sync();
     const pending = win.onResized(sync);
@@ -16,11 +19,13 @@
   });
 </script>
 
+{#if !web}
 <div class="controls">
   <button title={t("Minimizar")} aria-label={t("Minimizar")} onclick={() => win.minimize()}><Icon name="winMinimize" size={14} /></button>
   <button title={maximized ? t("Restaurar") : t("Maximizar")} aria-label={maximized ? t("Restaurar") : t("Maximizar")} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "winRestore" : "winMaximize"} size={13} /></button>
   <button class="close" title={t("Cerrar")} aria-label={t("Cerrar")} onclick={() => win.close()}><Icon name="close" size={14} /></button>
 </div>
+{/if}
 
 <style>
   .controls { display: flex; align-items: center; gap: 2px; padding: 0 6px 0 4px; }

@@ -2,8 +2,8 @@
   // Opens a link (or just the browser) in an installed Chromium browser and profile: as a normal
   // window, as an app window, or in a throwaway clean session. Esc or clicking outside closes it.
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { readText } from "@tauri-apps/plugin-clipboard-manager";
+  import { invoke } from "@/lib/ipc.js";
+  import { readText } from "@/lib/clipboard.js";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";

@@ -55,6 +55,13 @@ pub enum ReadError {
     Io { message: String },
 }
 
+/// A failure outside the read itself (the host is unreachable, the call could not run).
+impl From<String> for ReadError {
+    fn from(message: String) -> Self {
+        Self::Io { message }
+    }
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WriteOutcome {

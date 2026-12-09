@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from "svelte";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import { iconUrl } from "@/icons/icons.js";
   import { layoutGraph } from "@/git/graph.js";
   import { orderCompareCommits, refChips, relativeTime, splitPath } from "@/git/model.js";

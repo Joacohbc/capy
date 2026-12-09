@@ -1,4 +1,5 @@
 <script>
+  import { hasFeature } from "@/lib/platform.js";
   import { onDestroy } from "svelte";
   import logo from "@assets/capy.svg?url";
   import testingLogo from "@assets/capy-testing.svg?url";
@@ -288,7 +289,7 @@
     <div class="section-head">
       <span>{t("Espacios")}</span>
       <span class="head-actions">
-        <button title={t("Conectar espacio por SSH")} onclick={onCreateSsh}><Icon name="server" size={14} /></button>
+        {#if hasFeature("ssh")}<button title={t("Conectar espacio por SSH")} onclick={onCreateSsh}><Icon name="server" size={14} /></button>{/if}
         <button title={t("Nuevo espacio desde carpeta (Ctrl+Shift+N)")} onclick={onCreate}><Icon name="plus" size={15} /></button>
       </span>
     </div>

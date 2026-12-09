@@ -1,5 +1,5 @@
 <script>
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import GitView from "@/git/GitView.svelte";
   import CompareView from "@/git/CompareView.svelte";

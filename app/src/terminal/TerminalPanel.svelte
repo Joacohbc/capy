@@ -4,22 +4,25 @@
 </script>
 
 <script>
+  import { openUrl } from "@/lib/links.js";
   import { onMount, untrack } from "svelte";
-  import { invoke, Channel } from "@tauri-apps/api/core";
+  import { invoke, Channel } from "@/lib/ipc.js";
   import { onSshConnected } from "@/remote/status.js";
-  import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { readText, writeText } from "@/lib/clipboard.js";
+  import { hasFeature, uploadUrl } from "@/lib/platform.js";
+  import { attachAsked, pastedImageName, pathsLine, transferFiles, uploadAll } from "@/lib/upload.js";
   import { TerminalRenderer } from "@/terminal/renderer.js";
   import {
     decodeFrame, MODE_ALT_SCREEN, MODE_APP_CURSOR, MODE_BRACKETED_PASTE, MODE_FOCUS_EVENTS, MODE_MOUSE, MODE_MOUSE_DRAG,
     MODE_MOUSE_MOTION,
   } from "@/terminal/frame.js";
   import { linkTarget } from "@/terminal/links.js";
-  import { encodeKey, encodePaste, wantsRemoteImagePaste } from "@/terminal/keys.js";
+  import { encodeKey, encodePaste, pasteNeedsConfirm, wantsRemoteImagePaste } from "@/terminal/keys.js";
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
   import { terminalPalette } from "@/lib/theme.js";
   import { benchConfig, mark, percentile } from "@/lib/bench.js";
   import { resumeArgv, resumeCommand, shortConversationId } from "@/agents/recovery.js";
-  import { t } from "@/lib/i18n.js";
+  import { t, tn } from "@/lib/i18n.js";
   import Icon from "@/lib/Icon.svelte";
 
   const MIN_PULL_INTERVAL_MS = 8;
@@ -32,6 +35,8 @@
     argv = null,
     run = null,
     keepOpen = true,
+    // Typed into a fresh shell without Enter: the user reviews it before running it.
+    draft = null,
     closeOnExit = false,
     focused = true,
     focusTick = 0,
@@ -47,6 +52,8 @@
     onFocusRequest = () => {},
     onOpenFile = () => {},
     onNotice = () => {},
+    // Bumped by the panel menu's "attach": opens the file picker (capy-web only).
+    attach = 0,
   } = $props();
 
   let host;
@@ -68,6 +75,8 @@
   let lastPull = 0;
   let pullTimer = null;
   let resizeTimer = null;
+  // The size this panel last asked capyd for; the frame's size may be another client's (D40).
+  let sent = { cols: 0, rows: 0 };
   let frameWaiter = null;
   let selecting = false;
   let selectionMoved = false;
@@ -98,7 +107,8 @@
         if (closeOnExit && event.code === 0) return close();
         return schedulePull();
       case "disconnected": status = "disconnected"; return;
-      case "reconnected": status = "running"; forceFull = true; return schedulePull();
+      // A new daemon connection is a new client to capyd (D40): announce the size again.
+      case "reconnected": status = "running"; forceFull = true; handleResize(true); return schedulePull();
       case "gone": status = "gone"; return;
     }
   }
@@ -144,10 +154,12 @@
       const effectiveArgv = typeLine ? [] : run && !keepOpen ? ["bash", "-lc", run] : argv;
       const info = await invoke("term_spawn", { host: remoteHost, cwd: spawnCwd, argv: effectiveArgv, restoreFrom, cols, rows, events: eventChannel() });
       id = info.id;
+      sent = { cols, rows };
       status = "running";
       savedRecovery = null;
       const line = typeLine ?? (run && keepOpen ? run : null);
       if (line) send(line + "\r");
+      else if (draft) send(draft);
       onSession(info);
       pull();
       return true;
@@ -167,7 +179,7 @@
         id = info.id;
         status = info.alive ? "running" : "exited";
         exitCode = info.exit_code;
-        if (info.cols !== cols || info.rows !== rows) await invoke("term_resize", { host: remoteHost, id, cols, rows });
+        await sendSize(cols, rows);
         onSession(info);
         if (info.title) onTitle(info.title);
         forceFull = true;
@@ -208,13 +220,19 @@
     input?.focus();
   }
 
-  function handleResize() {
+  // Always announced, even when it matches the PTY: capyd only applies a client's own size (D40).
+  async function sendSize(cols, rows) {
+    sent = { cols, rows };
+    await invoke("term_resize", { host: remoteHost, id, cols, rows });
+  }
+
+  function handleResize(force = false) {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(async () => {
       if (id === null) return;
       const { cols, rows } = gridSize();
-      if (cols === renderer.cols && rows === renderer.rows) return;
-      await invoke("term_resize", { host: remoteHost, id, cols, rows });
+      if (!force && cols === sent.cols && rows === sent.rows) return;
+      await sendSize(cols, rows);
       forceFull = true;
       schedulePull();
     }, RESIZE_DEBOUNCE_MS);
@@ -242,8 +260,80 @@
   async function paste() {
     const text = await readText().catch(() => "");
     if (!text) return pasteRemoteImage();
+    pasteText(text);
+  }
+
+  // In a browser the page cannot take Ctrl+Shift+C (DevTools) nor read the clipboard without a
+  // permission prompt: Ctrl+Shift+V is the browser's own paste, and Alt+C / Alt+V (or the
+  // palette) copy and paste through the clipboard API.
+  const browser = !hasFeature("window");
+
+  // Files for the agent (pasted image, dropped or attached file) go up to the machine and
+  // their paths are typed, which agents such as Claude Code attach.
+  const canUpload = browser && !!uploadUrl();
+  let dropping = $state(false);
+  let fileInput = $state();
+
+  async function handFiles(files) {
+    if (!files.length || !canUpload) return;
+    onNotice(tn(files.length, "Subiendo 1 archivo…", "Subiendo {n} archivos…"));
+    try {
+      const paths = await uploadAll(files);
+      onNotice("");
+      pasteText(`${pathsLine(paths)} `);
+    } catch (err) {
+      onNotice(String(err?.message ?? err));
+    }
+    input?.focus();
+  }
+
+  function onPaste(e) {
+    if (!browser) return;
+    e.preventDefault();
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text) return pasteText(text);
+    const images = transferFiles(e.clipboardData).map((f) => new File([f], pastedImageName(f.type), { type: f.type }));
+    handFiles(images);
+  }
+
+  /** Alt+V in a browser: an image on the clipboard is uploaded, otherwise its text is pasted. */
+  async function browserPaste() {
+    const items = await navigator.clipboard?.read?.().catch(() => null);
+    for (const item of items ?? []) {
+      const type = item.types.find((ty) => ty.startsWith("image/"));
+      if (type && !item.types.includes("text/plain")) {
+        const blob = await item.getType(type);
+        return handFiles([new File([blob], pastedImageName(type), { type })]);
+      }
+    }
+    const text = await readText().catch(() => "");
+    if (text) pasteText(text);
+  }
+
+  function onDragOver(e) {
+    if (!canUpload || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dropping = true;
+  }
+
+  function onDrop(e) {
+    if (!canUpload || !e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dropping = false;
+    handFiles(transferFiles(e.dataTransfer));
+  }
+
+  // The request counter outlives this panel (a tab switch remounts it): act only on a rise.
+  let attachSeen = untrack(() => attach);
+  $effect(() => {
+    if (!canUpload || !attachAsked(attachSeen, attach)) return;
+    attachSeen = attach;
+    untrack(() => fileInput?.click());
+  });
+
+  function pasteText(text) {
     const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
-    if (!bracketed && text.includes("\n")) {
+    if (pasteNeedsConfirm(text, bracketed)) {
       pendingPaste = text;
       return;
     }
@@ -267,6 +357,11 @@
       return;
     }
     const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey;
+    if (browser && ((ctrlShift && (e.code === "KeyC" || e.code === "KeyV")) || (e.shiftKey && e.key === "Insert"))) return;
+    // The browser's own copy/paste chords are taken (DevTools, native paste): Alt+C / Alt+V instead.
+    const altOnly = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
+    if (browser && altOnly && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
+    if (browser && altOnly && e.code === "KeyV") { e.preventDefault(); return browserPaste(); }
     if (ctrlShift && e.code === "KeyC") { e.preventDefault(); return copySelection(); }
     if ((ctrlShift && e.code === "KeyV") || (e.shiftKey && e.key === "Insert")) { e.preventDefault(); return paste(); }
     if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown") && !(renderer.modes & MODE_ALT_SCREEN)) {
@@ -332,7 +427,7 @@
     const target = linkTarget(uri);
     if (!target) return onNotice(t("No se puede abrir este enlace: {uri}", { uri }));
     if (target.kind === "file") return onOpenFile(target.path);
-    invoke("open_url", { url: target.url }).catch((err) => onNotice(String(err)));
+    openUrl(target.url).catch((err) => onNotice(String(err)));
   }
 
   function onMouseDown(e) {
@@ -413,6 +508,8 @@
   function onFocusChange(focused) {
     renderer?.setFocused(focused);
     if (renderer && renderer.modes & MODE_FOCUS_EVENTS) send(focused ? "\x1b[I" : "\x1b[O");
+    // Another client may own the PTY size (D40): re-announce ours so the first keystroke restores it.
+    if (focused) handleResize(true);
   }
 
   async function restart() {
@@ -501,7 +598,7 @@
   onMount(() => {
     renderer = new TerminalRenderer(canvas, palette());
     renderer.setFocused(document.activeElement === input);
-    const observer = new ResizeObserver(handleResize);
+    const observer = new ResizeObserver(() => handleResize());
     observer.observe(host);
     window.addEventListener("mouseup", onMouseUp);
     window.addEventListener("keydown", onCtrlKey);
@@ -535,14 +632,19 @@
 <div
   class="term"
   class:link={hoverUri}
+  class:dropping
   title={hoverUri ?? undefined}
   bind:this={host}
   onmousedown={onMouseDown}
   onmousemove={onMouseMove}
   onmouseleave={() => { clearLinkHover(); lastMotionCell = null; }}
   onwheel={onWheel}
+  ondragover={onDragOver}
+  ondragleave={() => (dropping = false)}
+  ondrop={onDrop}
 >
   <canvas bind:this={canvas}></canvas>
+  {#if canUpload}<input class="files" type="file" multiple bind:this={fileInput} onchange={() => { handFiles([...fileInput.files]); fileInput.value = ""; }} />{/if}
   <textarea
     bind:this={input}
     class="input"
@@ -553,6 +655,7 @@
     aria-label="Terminal"
     onkeydown={onKeyDown}
     oninput={onInput}
+    onpaste={onPaste}
     oncompositionend={onCompositionEnd}
     onfocus={() => onFocusChange(true)}
     onblur={() => onFocusChange(false)}
@@ -618,6 +721,8 @@
   .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
   .term.link { cursor: pointer; }
   canvas { display: block; }
+  .files { display: none; }
+  .term.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
   .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; caret-color: transparent; pointer-events: none; }
   .agent { position: absolute; right: 8px; top: 6px; display: flex; align-items: center; gap: 5px; font-size: 10px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--bg-elevated) 85%, transparent); border: 1px solid var(--border); color: var(--fg-muted); pointer-events: none; z-index: 2; }
   .agent.shifted { top: 26px; }

@@ -1,24 +1,24 @@
 mod app_icon;
 mod askpass;
 mod daemon;
-mod editor;
 mod files;
 mod focus;
+mod host;
 mod git;
 mod notes;
 mod plugins;
 mod platform;
 mod remote;
-mod search;
 mod terminal;
 mod update;
 mod web;
+mod webserve;
 mod workspace;
 
 use capy_core::config::{config_dir, ConfigStore};
 use capy_core::state::{state_dir, StateStore};
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, Manager};
 
 #[derive(Serialize)]
 struct AppInfo {
@@ -38,7 +38,7 @@ struct BenchConfig {
     open: Option<String>,
 }
 
-#[tauri::command]
+/// What `app_info` answers on the desktop (`capy_host::cmd::app_info`).
 fn app_info() -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
@@ -69,21 +69,6 @@ fn bench_mark(label: String) {
 }
 
 #[tauri::command]
-fn state_load(name: String, store: State<StateStore>) -> Result<Option<String>, String> {
-    store.load(&name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn state_save(name: String, json: String, store: State<StateStore>) -> Result<(), String> {
-    store.save(&name, &json).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn config_read(name: String, store: State<ConfigStore>) -> Result<Option<String>, String> {
-    store.read(&name)
-}
-
-#[tauri::command]
 fn font_list(monospace: bool) -> Result<Vec<String>, String> {
     // fontconfig is what WebKitGTK resolves font-family names against, so its family names are exact.
     let filter = if monospace { ":spacing=mono" } else { ":" };
@@ -99,11 +84,6 @@ fn font_list(monospace: bool) -> Result<Vec<String>, String> {
     Ok(families)
 }
 
-#[tauri::command]
-fn config_dir_path(store: State<ConfigStore>) -> String {
-    store.dir().to_string_lossy().into_owned()
-}
-
 /// Keeps the file watcher alive for the whole app lifetime.
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
@@ -113,7 +93,10 @@ const USAGE: &str = "usage: capy [--focus] | capy pet <command>
   --focus, --resume raise the capy window that is already open; open one if there is none
   pet <command>     talk to the pets of the open window (capy pet --help)
   --version         print the version
-  --help            show this help";
+  --help            show this help
+
+To use this machine from a browser, run capy-web (capy-web --help) or press the globe in the
+tab bar.";
 
 fn main() {
     if std::env::var_os("CAPY_ASKPASS").is_some() {
@@ -150,18 +133,18 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("capy-plugin", |ctx, request| {
             use tauri::Manager;
-            plugins::serve(&ctx.app_handle().state::<plugins::Plugins>(), &request)
+            plugins::serve(&ctx.app_handle().state::<std::sync::Arc<capy_host::HostState>>().plugins, &request)
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
-                plugins::forget_window(&window.state::<plugins::Polls>(), window.label());
+                let host = window.state::<std::sync::Arc<capy_host::HostState>>();
+                host.polls.forget(&host.workspaces, window.label());
             }
         })
         .setup(|app| {
             app.manage(std::sync::Arc::new(focus::PetReplies::default()));
             focus::listen(app.handle().clone());
-            app.manage(StateStore::new(state_dir()));
             app.manage(std::sync::Arc::new(capy_core::recovery::TerminalRecoveryStore::new(state_dir().join("terminals"))));
             let config = ConfigStore::new(config_dir());
             let handle = app.handle().clone();
@@ -178,16 +161,12 @@ fn main() {
             })
             .map_err(|e| eprintln!("capy: explorer watch disabled: {e}"))
             .ok();
-            app.manage(dir_watcher);
             let file_handle = app.handle().clone();
             let open_files = capy_core::fs::DirWatcher::new(move |_, path| {
                 let _ = file_handle.emit("file-changed", path.to_string_lossy());
             })
             .map_err(|e| eprintln!("capy: open-file watch disabled: {e}"))
             .ok();
-            app.manage(editor::OpenFileWatcher(open_files));
-            app.manage(capy_core::backups::Backups::new(state_dir().join("backups")));
-            app.manage(search::Searches::default());
             let git_handle = app.handle().clone();
             let repo_watcher = capy_core::fs::DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
                 if capy_core::git::is_relevant_change(path) {
@@ -196,61 +175,46 @@ fn main() {
             })
             .map_err(|e| eprintln!("capy: git watch disabled: {e}"))
             .ok();
-            app.manage(git::RepoWatcher { watcher: repo_watcher, roots: std::sync::Mutex::new(Vec::new()) });
             app.manage(config);
             let askpass_server = askpass::AskpassServer::start(app.handle().clone());
             app.manage(askpass_server.clone());
             let remotes = remote::RemotePool::new(askpass_server, app.handle().clone());
             let workspaces = workspace::Workspaces::new(remotes.clone());
-            app.manage(plugins::Polls::new(&workspaces, remotes.clone(), app.handle().clone()));
+            let daemons = capy_host::daemon::DaemonPool::new();
+            let polls = std::sync::Arc::new(capy_host::plugins::Polls::new(workspaces.0.local.clone(), plugins::sink(app.handle().clone())));
+            app.manage(std::sync::Arc::new(capy_host::HostState {
+                workspaces: workspaces.0.clone(),
+                daemons: daemons.clone(),
+                repo_watcher: std::sync::Arc::new(capy_host::RepoWatcher::new(repo_watcher)),
+                searches: Default::default(),
+                state: std::sync::Arc::new(StateStore::new(state_dir())),
+                info: serde_json::to_value(app_info()).unwrap_or_default(),
+                dir_watcher: std::sync::Arc::new(capy_host::SharedWatcher::new(dir_watcher)),
+                open_files: std::sync::Arc::new(capy_host::SharedWatcher::new(open_files)),
+                client: "main".into(),
+                plugins: std::sync::Arc::new(capy_host::plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins"))),
+                polls,
+                backups: std::sync::Arc::new(capy_core::backups::Backups::new(state_dir().join("backups"))),
+                config: std::sync::Arc::new(ConfigStore::new(config_dir())),
+                home: std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into()),
+            }));
             app.manage(workspaces);
             app.manage(remotes);
-            app.manage(daemon::DaemonPool::new());
-            app.manage(plugins::Plugins::new(state_dir().join("plugins"), config_dir().join("plugins")));
+            app.manage(webserve::WebServer::default());
+            app.manage(daemons);
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(host::invoke_handler(tauri::generate_handler![
             focus::pet_control_reply,
-            app_info,
             bench_config,
             bench_mark,
-            state_load,
-            state_save,
             app_icon::app_icon_apply,
             update::update_check,
             update::update_install,
             update::app_restart,
-            config_read,
-            config_dir_path,
             font_list,
-            plugins::plugins_list,
-            plugins::plugin_watch,
-            plugins::plugin_unwatch,
-            plugins::plugin_exec,
-            plugins::sys_snapshot,
-            plugins::sys_ports,
-            terminal::term_cwd,
-            files::fs_list,
-            files::fs_create,
-            files::fs_rename,
-            files::fs_trash,
-            files::fs_watch,
-            files::theme_load,
-            files::theme_list,
-            files::config_set_key,
-            editor::file_read,
-            editor::file_write,
-            editor::file_version,
-            editor::file_watch,
-            editor::backup_write,
-            editor::backup_read,
-            editor::backup_delete,
-            editor::backup_keys,
-            editor::index_search,
-            editor::index_invalidate,
-            editor::file_bytes,
-            editor::open_path,
+            files::open_path,
             notes::note_create,
             notes::note_open,
             notes::note_draft,
@@ -263,66 +227,22 @@ fn main() {
             notes::note_close,
             notes::note_gc,
             notes::note_export_prompt,
-            search::search_start,
-            search::search_cancel,
-            git::git_status,
-            git::git_discover,
-            git::git_worktrees,
-            git::git_watch,
-            git::git_diff,
-            git::git_hunk,
-            git::git_files,
-            git::git_commit,
-            git::git_head_pushed,
-            git::git_last_message,
-            git::git_push,
-            git::git_pull,
-            git::git_commit_diff,
-            git::git_stash_list,
-            git::git_stash_push,
-            git::git_stash_action,
-            git::git_stash_clear,
-            git::git_log,
-            git::git_branches,
-            git::git_refs,
-            git::git_commit_files,
-            git::git_compare_files,
-            git::git_compare_diff,
-            git::git_compare_diff_batch,
-            git::gh_prs,
-            git::gh_available_cmd,
-            git::gh_pr_checkout,
-            git::gh_pr_fetch,
-            git::gh_pr_info,
-            git::gh_render_markdown,
             git::open_url,
             git::open_in_vscode,
             web::web_browsers,
             web::web_launch,
-            terminal::term_spawn,
-            terminal::term_saved_session,
-            terminal::term_clear_saved_session,
-            terminal::term_clear_recovery,
-            terminal::term_attach,
-            terminal::term_detach,
-            terminal::term_kill,
-            terminal::term_input,
+            webserve::web_serve_start,
+            webserve::web_serve_stop,
+            webserve::web_serve_open,
+            webserve::web_serve_status,
             terminal::term_paste_image,
-            terminal::term_resize,
-            terminal::term_scroll,
-            terminal::term_frame,
-            terminal::term_select,
-            terminal::term_selection_text,
-            terminal::term_list,
-            terminal::agents_listen,
-            terminal::agents_set,
             terminal::notify_desktop,
             remote::ssh_config_hosts,
             remote::ssh_connect,
             remote::ssh_disconnect,
             remote::ssh_reconnect,
             remote::ssh_askpass_reply,
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("failed to run capy");
 }

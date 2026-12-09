@@ -70,7 +70,7 @@ capy pet link --pet Lola       # Lola sigue al agente de esta terminal (unlink l
 
 ### Ícono de la aplicación
 
-En Ajustes -> Apariencia -> «Ícono de la app» se elige entre Asoma (por defecto), Onsen y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran recién al reabrir la app).
+En Ajustes -> Apariencia -> «Ícono de la app» se elige entre Asoma (por defecto), Onsen y Yuzu. Cambia el ícono de la ventana y, si capy se instaló con `install.sh`, también el del menú y el panel del escritorio (algunos paneles lo muestran solo después de reabrir la app).
 
 ### Actualizaciones
 
@@ -83,9 +83,30 @@ Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. 
 | `CAPY_GPU_COMPOSITING=1` | Reactiva el compositing acelerado de WebKit (desactivado por defecto: ~100 MB menos con NVIDIA) |
 | `CAPY_BENCH=1` | Imprime marcas de tiempo para `bench/` |
 
+## Interfaz web (`capy-web`)
+
+Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en una máquina Linux, sin instalar la app nativa. `capy-web` nunca corre solo: se enciende cuando lo pides.
+
+- **Desde la app de escritorio:** el botón del globo en la barra superior (encendido mientras corre) o la paleta -> **capy-web: abrir esta máquina en un navegador…**. Lo inicia (puerto `7474`), muestra la URL con el token para copiarla, **Abrir** la abre en el navegador con un código de un solo uso (el token no pasa por la línea de comandos), y **Detener** lo apaga. También se apaga al cerrar capy.
+- **Al apagarse** (Detener, `Ctrl+C` o al cerrar capy) borra lo que dejó: los archivos subidos en esa sesión y el estado propio del navegador (`~/.local/state/capy/web/`). Las copias de archivos sin guardar del navegador se conservan, y los Spaces y las terminales no se tocan. El token muere con el proceso.
+- **Desde la consola:** el instalador deja `capy-web` junto a `capy` en `~/.local/bin`; ejecuta `capy-web` (y `Ctrl+C` para detenerlo). `capy-web --help` explica las opciones, variables de entorno, cómo abrirlo desde otro equipo y qué borra al apagarse.
+- **En una máquina sin la app (una Raspberry Pi):**
+
+1. Descomprime `capy-web-<versión>-linux-<arch>.tar.gz` (trae `capy-web`, `capyd` y la interfaz en `dist/`) y ejecuta:
+   ```bash
+   ./capy-web
+   ```
+   Opciones: `--bind <addr>` (`127.0.0.1`), `--port <puerto>` (`7474`), `--dist <carpeta>`, `--socket <ruta>` del `capyd`; `CAPY_WEB_TOKEN` fija el token (si no, genera uno).
+2. Desde el otro equipo abre un túnel: `ssh -L 7474:127.0.0.1:7474 <usuario>@<host>`.
+3. Abre la URL `http://127.0.0.1:7474/#token=…` que imprime `capy-web`. El navegador guarda el token para ese puerto y la dirección queda limpia.
+
+Las terminales y los Spaces son los mismos que los del escritorio de esa máquina (los Spaces se sincronizan entre los dos). Para ver una terminal que no tiene panel en el navegador (por ejemplo, una que abriste en otra ventana), usa el botón `>_` junto al `+` de las pestañas (o la paleta -> **Terminal: abrir una sesión en curso…**), o haz clic en su agente en la lista de agentes. Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni el lanzador de navegadores; los módulos laterales y las mascotas sí. En el navegador no se asignan los atajos que el navegador se reserva (`Ctrl+W`, `Ctrl+T`, `Ctrl+Tab`, `Ctrl+1…9`…): esas acciones están en la paleta. En la terminal se copia con `Alt+C` (o «Terminal: copiar la selección» en la paleta) y se pega con el `Ctrl+Shift+V` del navegador o con `Alt+V`. Para darle una imagen o un archivo a un agente: pégala, suéltalo sobre la terminal o usa el clip de la cabecera del panel; se sube a la máquina y su ruta queda escrita en la terminal. Para recibir avisos de agentes: paleta -> «Notificaciones: avisarme en este navegador…». Detalle en `.docs/web.md`.
+
 ## Terminales persistentes
 
 `capy` no es dueño de las terminales: las crea `capyd`, un daemon que la UI lanza sola la primera vez (socket en `$XDG_RUNTIME_DIR/capy/capyd.sock`, permisos `0600`, solo tu usuario). Si cierras o se cuelga la UI, las terminales y los agentes siguen corriendo; al reabrir, `capy` se reconecta con su contenido. El daemon se apaga solo tras 60 s sin terminales ni clientes.
+
+Una misma terminal puede estar abierta en varios clientes a la vez (dos equipos contra el mismo servidor SSH, o el escritorio y `capy-web`): todos ven la misma salida, el scroll y la selección son compartidos, y la terminal toma el tamaño del último cliente que escribió en ella o la abrió ([daemon.md §4.1](daemon.md#41-varios-clientes-en-una-sesión)).
 
 Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, `aider`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
 
@@ -168,7 +189,11 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 
 ### Espacios y modos
 
-Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar, elegir ícono, archivar o cerrar; doble clic sobre el nombre renombra, clic sobre su ícono abre «Elegir ícono…», y se pueden reordenar arrastrando. Al pasar el mouse o enfocar la fila aparecen a la derecha las flechas para reordenar, **Archivar** y **Cerrar**. **Archivar** oculta el espacio de la lista sin cerrarlo: sus terminales y agentes siguen vivos. Los archivados quedan en «Archivados (N)», al final de la lista; abrir uno (desde ahí, la paleta `@` o un agente) lo desarchiva. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo. Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
+Cada espacio es una carpeta. La barra lateral izquierda los lista: «+» abre el selector de carpetas de capy y el ícono de servidor conecta un espacio por SSH, que usa el mismo selector sobre el servidor. El selector muestra el árbol del explorador, solo con carpetas: clic expande, doble clic o `Enter` entra, `Retroceso` sube, se puede escribir una ruta (`~`, relativa o absoluta), «Ocultas» muestra las carpetas con punto y `Ctrl+Enter` abre la seleccionada. Clic derecho permite cambiar la carpeta, renombrar, elegir ícono, archivar o cerrar; doble clic sobre el nombre renombra, clic sobre su ícono abre «Elegir ícono…», y se pueden reordenar arrastrando. Al pasar el mouse o enfocar la fila aparecen a la derecha las flechas para reordenar, **Archivar** y **Cerrar**. **Archivar** oculta el espacio de la lista sin cerrarlo: sus terminales y agentes siguen vivos. Los archivados quedan en «Archivados (N)», al final de la lista; abrir uno (desde ahí, la paleta `@` o un agente) lo desarchiva. El explorador, la búsqueda, git y las terminales nuevas usan la carpeta del espacio activo.
+
+**Retomar un espacio desde otro equipo o el navegador:** el layout de cada espacio (pestañas, splits, archivos abiertos y terminales) también se guarda en la máquina donde corre: el servidor para un espacio SSH, esta máquina para uno local. Así la ventana de escritorio y `capy-web` comparten los espacios locales, y un navegador nuevo arranca con ellos. Si conectas otro equipo al mismo servidor, capy agrega los espacios de ese servidor que ese equipo todavía no tiene y abre las mismas terminales, que siguen vivas. Los cambios se sincronizan al guardar y al volver a la ventana. Si los dos equipos cambian el mismo espacio a la vez, gana la estructura del servidor, y lo que no entra queda en una pestaña «Recuperados»; un archivo con cambios sin guardar nunca se pierde. La pestaña activa y los paneles abiertos (Archivos, Git) son de cada equipo. Cerrar un espacio SSH lo cierra también en los otros equipos, salvo en uno que tenga archivos sin guardar en ese espacio; si el servidor no responde en ese momento, se avisa al reconectar.
+
+Debajo de los espacios están los agentes detectados y, al pie, «Ajustes» abre `settings.json`.
 
 El botón «Editor» de la barra de pestañas (`Ctrl+Shift+M`) fija el explorador; en modo Normal se oculta con `Ctrl+Shift+E`.
 
@@ -313,8 +338,10 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 - `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode` y `aider` (también si corren con `node`).
 - Estados: **trabajando** (imprimió algo en los últimos 3 s), **esperando** (campana, notificación OSC 9/777, un prompt conocido como «Do you want to proceed?», o se quedó en silencio), **terminó** (el agente salió; vuelve a inactivo cuando escribes).
+- La lista incluye los agentes de terminales que no tienen panel en esta ventana (abiertas en otro cliente, o cuyo panel se cerró sin matar la terminal), marcados «sin panel»; clic las abre en una pestaña nueva, adjuntas a la misma sesión.
 - `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
 - Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
+- **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, deja elegir otro Space **de la misma máquina** y abre ahí una terminal, en la misma carpeta, con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter. Solo para agentes que saben reanudar (`claude`, `codex`, `agy`, `opencode`, `aider`); el trabajo no pasa a otra máquina, porque los agentes guardan su historial en la máquina donde corren.
 - `~/.config/capy/agents.json` agrega o cambia agentes:
 
 ```json

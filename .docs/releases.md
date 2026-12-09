@@ -13,9 +13,11 @@ git tag v0.3.0 && git push origin v0.3.0
 ```
 
 - `.github/scripts/set-version.sh` estampa la versión del tag solo en el build de CI.
-- CI exporta `CAPY_RELEASE=<versión>` en compilación: es lo que habilita la auto-actualización.
+- CI exporta `CAPY_RELEASE=<versión>` en compilación: es lo que habilita la auto-actualización. La auto-actualización baja exactamente `capy-<versión>-linux-x86_64.tar.gz` (no el de `capy-web` ni el de `capyd`, que terminan igual) y reemplaza `capyd`, `capy-web`, la interfaz en `~/.local/share/capy/dist` y `capy`.
 - Publica `capy-<versión>-linux-x86_64.tar.gz` (con `capy`, `capyd`, `README.md` e íconos) y los binarios estáticos `musl` de `capyd` para servidores remotos (`capyd-<versión>-linux-x86_64.tar.gz` y `capyd-<versión>-linux-aarch64.tar.gz`), cada uno con su `.sha256`. Las notas listan los commits desde el tag anterior.
 - Antes de etiquetar: las puertas de [testing.md §3](testing.md#3-puertas-de-rendimiento) deben pasar.
+- **`capy-web` con el escritorio:** el tar de escritorio también trae `capy-web` y la interfaz en `dist/`; `install.sh` instala `capy-web` en `~/.local/bin` y la interfaz en `~/.local/share/capy/dist` (donde `capy-web` la busca), y `uninstall.sh` los borra.
+- **`capy-web`:** el job de binarios estáticos (`x86_64` y `aarch64` musl) también compila `capy-web` y publica `capy-web-<versión>-linux-<arch>.tar.gz` (con su `.sha256`) con `capy-web`, `capyd`, `README.md` y `dist/` (la misma interfaz, compilada en el mismo job). No se auto-actualiza.
 
 ## 3. Auto-actualización
 
@@ -42,7 +44,7 @@ Código en `app/src-tauri/src/update.rs`.
 
 `app/src/plugins/plugins.test.js` falla si un plugin incluido declara un `exec:<programa>` que no está en `OPTIONAL`.
 
-**Desinstalar.** `uninstall.sh [--remote HOST] [--stop] [--purge] [--dry-run]` borra `capy`, `capyd`, `capy.desktop`, los `capy.png`/`capy.svg` de `hicolor`, `~/.local/share/capy/` y la caché de binarios remotos (`~/.cache/capy`). Antes de borrar comprueba que `capyd --protocol-version` responda (no borra un `capyd` ajeno). Si `capy` o `capyd` están corriendo, corta salvo `--stop`. `--purge` también borra `~/.config/capy`, `~/.local/state/capy` (avisa cuántos backups de buffers sin guardar descarta), la carpeta de sockets (antes cierra con `ssh -O exit` las conexiones maestras de los espacios SSH), los perfiles temporales `capy-web-clean-*` y `/tmp/capy-prompts` si es del usuario. `--remote HOST` manda el mismo script por `ssh HOST sh -s` con las demás opciones (rechaza hosts que empiezan con `-`) para limpiar el `~/.local/bin/capyd` y el estado que capy dejó en un servidor; no toca la máquina local. CI empaqueta `uninstall.sh` en el tar y verifica la sintaxis de ambos scripts con `sh -n`.
+**Desinstalar.** `uninstall.sh [--remote HOST] [--stop] [--purge] [--dry-run]` detiene también `capy-web` (con `--stop`) y borra `capy`, `capyd`, `capy-web`, `capy.desktop`, los `capy.png`/`capy.svg` de `hicolor`, `~/.local/share/capy/` y la caché de binarios remotos (`~/.cache/capy`). Antes de borrar comprueba que `capyd --protocol-version` responda (no borra un `capyd` ajeno). Si `capy` o `capyd` están corriendo, corta salvo `--stop`. `--purge` también borra `~/.config/capy`, `~/.local/state/capy` (avisa cuántos backups de buffers sin guardar descarta), la carpeta de sockets (antes cierra con `ssh -O exit` las conexiones maestras de los espacios SSH), los perfiles temporales `capy-web-clean-*` y `/tmp/capy-prompts` si es del usuario. `--remote HOST` manda el mismo script por `ssh HOST sh -s` con las demás opciones (rechaza hosts que empiezan con `-`) para limpiar el `~/.local/bin/capyd` y el estado que capy dejó en un servidor; no toca la máquina local. CI empaqueta `uninstall.sh` en el tar y verifica la sintaxis de ambos scripts con `sh -n`.
 
 ## 5. Una sola ventana enfocable
 

@@ -582,6 +582,20 @@ pub fn head_pushed(root: &Path) -> bool {
     .unwrap_or(false)
 }
 
+/// Local commits not on any remote branch (`<short hash> <subject>`), newest first, at most `max`.
+/// Empty in a repository without remotes: there is nowhere to push them.
+pub fn unpushed(root: &Path, max: usize) -> Result<Vec<String>, String> {
+    if remote_urls(root).is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = run({
+        let mut c = git(root);
+        c.args(["log", "--format=%h %s", &format!("--max-count={max}"), "HEAD", "--not", "--remotes", "--"]);
+        c
+    })?;
+    Ok(text(out).lines().map(str::to_owned).collect())
+}
+
 pub fn last_message(root: &Path) -> Option<String> {
     let out = run({
         let mut c = git(root);

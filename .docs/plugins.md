@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos permisos se aplican en Rust. Aportan **secciones del sidebar**, **tipos de mascota** y **tilesets** (D29); por eso las notas son un panel nativo (D21).
+Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos permisos se aplican en Rust (`crates/capy-host/src/plugins.rs`, igual en el escritorio y en `capy-web`). Aportan **secciones del sidebar**, **tipos de mascota** y **tilesets** (D29); por eso las notas son un panel nativo (D21).
 
 ## 1. Carga
 
@@ -9,7 +9,8 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 - **Del usuario:** `~/.config/capy/plugins/<id>/`. Reemplazan a un incluido con el mismo id.
 - **Desactivar:** `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
 - El id solo admite `[a-z0-9-]`, hasta 64 caracteres, y **debe coincidir con el nombre de la carpeta**; si no, el plugin se ignora.
-- Los archivos se sirven por `capy-plugin://<id>/<ruta>`; `..`, rutas absolutas y cualquier escape de la carpeta se rechazan (`inside()`). `capy-plugin://_appicon/<programa>` sirve el ícono de escritorio de un programa.
+- Los archivos se sirven por `capy-plugin://<id>/<ruta>` en el escritorio y por `/capy-plugin/<clave>/<id>/<ruta>` en `capy-web` (la clave es aleatoria por arranque y llega solo en el `hello`, después del token). Ambos usan `Plugins::asset`: `..` (también codificado como `%2e%2e`), rutas absolutas y cualquier escape de la carpeta se rechazan (`inside()`). `_appicon/<programa>` sirve el ícono de escritorio de un programa. La UI arma las URLs con `pluginUrl()` (`app/src/plugins/url.js`); un plugin usa rutas relativas y funciona igual en los dos.
+- En `capy-web` los incluidos se escriben en `$XDG_STATE_HOME/capy/web/plugins/`, aparte de los del escritorio, para que dos versiones distintas no se pisen; los del usuario son los mismos.
 
 ## 2. Manifiesto (`plugin.json`)
 
@@ -120,7 +121,7 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 | `terminal.open(...)` | Abre una terminal con `argv` citado para la shell (`shellQuote`). |
 | `openUrl`, `openWebLauncher` | Abrir links en el navegador o con el lanzador web. |
 | `notice`, `confirm` | Avisos y confirmaciones de la app. |
-| `watch(key, spec, cb)` | **Forma preferida para datos periódicos.** Suscribe a muestras que toma la máquina del espacio (o este equipo, según `runsOn`) y que llegan solo cuando cambian: `spec` es `{ exec: argv }` o `{ system: "snapshot" \| "ports" }`, más `every` (ms, mínimo 1000) y opcional `wake` (argv de larga duración cuyas líneas adelantan la muestra, p. ej. `docker events`). `cb({ value })` o `cb({ error })`. Cada ventana tiene su propia suscripción; se pausa con la ventana oculta y se da de baja al desmontar o al cerrar la ventana. Rust exige `exec:<programa>` para el comando y para `wake`, y `system` para las muestras de sistema. |
+| `watch(key, spec, cb)` | **Forma preferida para datos periódicos.** Suscribe a muestras que toma la máquina del espacio (o este equipo, según `runsOn`) y que llegan solo cuando cambian: `spec` es `{ exec: argv }` o `{ system: "snapshot" \| "ports" }`, más `every` (ms, mínimo 1000) y opcional `wake` (argv de larga duración cuyas líneas adelantan la muestra, p. ej. `docker events`). `cb({ value })` o `cb({ error })`. Cada cliente (la ventana del escritorio o cada pestaña de `capy-web`) tiene su propia suscripción; se pausa con la ventana oculta y se da de baja al desmontar o al cerrar la ventana o la pestaña. Rust exige `exec:<programa>` para el comando y para `wake`, y `system` para las muestras de sistema. |
 | `every(ms, fn)` | Timer (mínimo 500 ms) que **no corre con la ventana oculta**, **salta el tick si la vuelta anterior sigue pendiente** (`nonOverlapping`) y se limpia solo al desmontar. |
 | `storage.get/set` | `localStorage` con prefijo del plugin, máximo 64 KB por clave. |
 | `events.on/emit` | Bus compartido entre plugins. |

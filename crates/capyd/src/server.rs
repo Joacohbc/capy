@@ -22,6 +22,7 @@ pub type ClientId = u64;
 fn session_of(msg: &ClientMsg) -> Option<SessionId> {
     match msg {
         ClientMsg::Attach { id, .. }
+        | ClientMsg::Detach { id }
         | ClientMsg::Resize { id, .. }
         | ClientMsg::Scroll { id, .. }
         | ClientMsg::Frame { id, .. }
@@ -270,8 +271,11 @@ impl Hub {
         }
 
         lock(&self.clients).remove(&client);
-        for session in lock(&self.sessions).values() {
+        // Collected first: a fallback resize reflows the scrollback and must not block other clients' lookups.
+        let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        for session in sessions {
             session.unsubscribe(client);
+            session.notify(&self);
         }
         self.touch();
         drop(tx);
@@ -299,25 +303,26 @@ impl Hub {
             ClientMsg::Hello { .. } => {}
             ClientMsg::Spawn { req, spec } => {
                 let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+                let size = (spec.cols.max(2), spec.rows.max(2));
                 let session = Session::spawn(id, spec, self.scrollback, self.clone()).map_err(|e| (Some(req), e))?;
-                session.subscribe(client);
+                session.subscribe(client, Some(size));
                 let info = session.info();
                 lock(&self.sessions).insert(id, session);
                 let _ = tx.send(DaemonMsg::Spawned { req, info });
             }
             ClientMsg::Attach { req, id } => {
                 let session = self.session(id).map_err(|e| (Some(req), e))?;
-                session.subscribe(client);
+                session.subscribe(client, None);
                 let _ = tx.send(DaemonMsg::Attached { req, info: session.info() });
             }
             ClientMsg::Detach { id } => self.session(id).map_err(no_req)?.unsubscribe(client),
             ClientMsg::Input { id, bytes } => {
-                self.session(id).map_err(no_req)?.input(&bytes).map_err(|e| (None, e.to_string()))?
+                self.session(id).map_err(no_req)?.input(client, &bytes).map_err(|e| (None, e.to_string()))?
             }
-            ClientMsg::Resize { id, cols, rows } => self.session(id).map_err(no_req)?.resize(cols, rows).map_err(no_req)?,
+            ClientMsg::Resize { id, cols, rows } => self.session(id).map_err(no_req)?.resize(client, cols, rows).map_err(no_req)?,
             ClientMsg::Scroll { id, lines } => self.session(id).map_err(no_req)?.scroll(lines),
             ClientMsg::Frame { req, id, full } => {
-                let bytes = self.session(id).map_err(|e| (Some(req), e))?.frame(full);
+                let bytes = self.session(id).map_err(|e| (Some(req), e))?.frame(client, full);
                 let _ = tx.send(DaemonMsg::Frame { req, id, bytes });
             }
             ClientMsg::SelectStart { id, col, row, kind } => {

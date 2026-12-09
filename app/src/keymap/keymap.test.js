@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chordFromEvent, chordLabel, Keymap, normalizeChord, parseKeysJson } from "@/keymap/keymap.js";
+import { chordFromEvent, chordLabel, Keymap, normalizeChord, parseKeysJson, BROWSER_RESERVED } from "@/keymap/keymap.js";
 
 const ev = (code, mods = {}) => ({ code, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
 
@@ -74,5 +74,18 @@ describe("Keymap", () => {
 
   it("has no conflicts by default", () => {
     expect(km.conflicts()).toEqual([]);
+  });
+});
+
+describe("chords a browser keeps", () => {
+  it("are left unbound in capy-web, so the palette shows no chord that cannot work", () => {
+    const web = new Keymap(undefined, [{ key: "ctrl+w", command: "pane.close" }], BROWSER_RESERVED);
+    expect(web.resolve("ctrl+w")).toBeNull();
+    expect(web.chordFor("tab.close")).toBeNull();
+    expect(web.chordFor("tab.new")).toBeNull();
+    expect(web.chordFor("space.next")).toBeNull();
+    expect(web.resolve("ctrl+3")).toBeNull();
+    expect(web.resolve("ctrl+shift+p")).toBe("palette.open");
+    expect(new Keymap().chordFor("tab.close")).toBe("ctrl+w");
   });
 });

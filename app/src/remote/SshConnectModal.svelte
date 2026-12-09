@@ -1,7 +1,7 @@
 <script>
   import { onDestroy, onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import { cleanSshHost, remoteStageLabel } from "@/remote/remote.js";
   import { t } from "@/lib/i18n.js";

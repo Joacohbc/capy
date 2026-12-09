@@ -1,0 +1,17 @@
+[package]
+name = "capy-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+capy-proto = { path = "../capy-proto" }
+capy-core = { path = "../capy-core" }
+capy-rpc = { path = "../capy-rpc" }
+capy-host = { path = "../capy-host" }
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+getrandom = "0.2"
+notify = "9"

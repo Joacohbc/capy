@@ -28,6 +28,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 - **Estado de UI por espacio (`space.ui`):** los toggles de Archivos (`filesOpen`, `leftView`), Modo Editor (`mode`) y panel de Git (`gitOpen`) pertenecen a cada `Space` (`spaceUi`, `updateSpaceUi`, con fallback a `ui.json` para espacios antiguos); los anchos de paneles siguen siendo globales en `ui.json`.
 - `sanitize()` valida el JSON restaurado: un nodo inválido se descarta en vez de romper el arranque.
 - El workspace se guarda como `workspace.json` en el estado ([architecture.md §3](architecture.md#3-persistencia-y-configuración)), con debounce de 400 ms.
+- **Spaces SSH:** su layout se guarda además en el host (`space_state_*`, D41), así otro equipo que se conecte al mismo host recupera las mismas pestañas y terminales. Al conectar, la UI agrega los Spaces de ese host que todavía no tiene y concilia los que ya tiene (`reconcile`, `mergeSpace` en `app/src/layout/{space-sync,workspace}.js`). Cerrar un Space SSH lo cierra también en los otros equipos (marca de borrado en el host, enviada al reconectar si el host no respondía), salvo en uno que tenga cambios sin guardar en ese Space.
 
 **Tipos de panel (`kind`)**: `terminal { cwd, sessionId }`, `editor { path, … }`, `diff`, `settings`, y los visores `image`, `pdf`, `csv`, `markdown`, `note`, que elige `viewerFor(path)` (`app/src/viewers/kinds.js`) según la extensión. Lo que no tiene visor va al editor.
 
@@ -78,6 +79,7 @@ stateDiagram-v2
 
 - `Waiting` tiene prioridad sobre `Working`: una señal o un prompt visible gana aunque haya salida.
 - Si el agente sale del primer plano, cambia por otro o la sesión termina, se olvida todo (`forget`): vuelve a `Idle` sin agente.
+- **Continuar en otro Space (D44):** solo entre Spaces de la misma máquina (`handoffTargets` en `app/src/agents/handoff.js`); la terminal nueva del destino recibe `resumeCommand` como `draft` (escrito, sin Enter). Un agente sin comando de reanudación no se puede continuar.
 - La UI (`app/src/agents/agents.js`) manda una notificación de escritorio cuando un agente pasa a `waiting` o `done` y su panel no está a la vista (o la ventana no tiene foco). Máximo una cada 30 s por agente (`NOTIFY_INTERVAL_MS`).
 
 ## 4. Git

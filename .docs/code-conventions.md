@@ -7,12 +7,13 @@ Se aplican los principios de `hbc-code-design`: código autoexplicativo, nombres
 | Capa | Qué va | Qué no va |
 | --- | --- | --- |
 | `crates/capy-*` | Lógica de dominio y de sistema con sus tests: formato de notas, git, búsqueda, índice, config, estado, emulador, protocolo | Tauri, estado de la UI |
-| `app/src-tauri/src/*.rs` | `#[tauri::command]` finos: validar, llamar al crate, mapear el error a `String`, mover el trabajo bloqueante a `spawn_blocking` | Lógica que merezca un test (va al crate) |
+| `crates/capy-host` | Comandos compartidos por escritorio y `capy-web`: una línea en `host_commands!` y un cuerpo fino en `cmd.rs` o `cmd/<área>.rs` (D42) | Lógica de negocio (va a `capy-core`/`capy-rpc`); comandos que solo tienen sentido en el escritorio |
+| `app/src-tauri/src/*.rs` | Comandos **solo de escritorio** (`#[tauri::command]` finos, listados en `DESKTOP_ONLY`) y el adaptador `host.rs` | Comandos que también sirven en `capy-web` (van a `capy-host`); lógica que merezca un test |
 | `app/src/**/<módulo>.js` | Lógica pura de la UI (layout, keymap, paleta, git, notas, visores) con `<módulo>.test.js` al lado | Acceso a Tauri o al DOM global cuando se puede evitar |
 | `app/src/**/*.svelte` | Vistas: estado local, eventos, `invoke` | Reglas de negocio (van al módulo puro) |
 | `plugins/<id>/` | Solo la API `capy` y el ui-kit | Imports de `app/src` (el plugin se carga por `capy-plugin://`) |
 
-Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vista); `capy-core::git` (parseo y comandos) ↔ `app/src-tauri/src/git.rs` (adaptador); `docker-monitor/parse.js` (puro) ↔ `index.js` (vista).
+Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vista); `capy-core::git` (parseo y comandos) ↔ `crates/capy-host/src/cmd/git.rs` (adaptador); `docker-monitor/parse.js` (puro) ↔ `index.js` (vista).
 
 ## 2. Rust
 
@@ -36,6 +37,7 @@ Ejemplos del repo: `layout/model.js` (árbol puro) ↔ `LayoutView.svelte` (vist
 - Estilos: solo tokens de `theme.css` ([design.md](design.md)).
 - Timers: se limpian al desmontar y no corren con la ventana oculta.
 - Binarios por IPC: bytes crudos (`ArrayBuffer`, `Channel`), nunca base64 en JSON.
+- Tauri solo detrás de `@/lib/ipc.js` (`invoke`, `Channel`, `listen`), `@/lib/clipboard.js` y `@/lib/window.js`: el resto de `app/src` no importa `@tauri-apps/*`, así la misma UI corre en `capy-web` ([web.md §1](web.md#1-piezas)).
 
 ## 4. Nombres e idiomas
 

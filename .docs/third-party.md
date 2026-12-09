@@ -70,6 +70,8 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | `x11rb` | MIT / Apache-2.0 | `_NET_ACTIVE_WINDOW` para `--focus` |
 | `include_dir` | MIT | Plugins incluidos en el binario |
 | `png` | MIT / Apache-2.0 | Codificar imágenes del portapapeles pegadas en espacios SSH |
+| `tungstenite` | MIT / Apache-2.0 | WebSocket de `capy-web` |
+| `getrandom` | MIT / Apache-2.0 | Token de sesión de `capy-web` |
 
 ## 6. Herramientas externas que capy invoca
 

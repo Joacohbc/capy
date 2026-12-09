@@ -1,9 +1,10 @@
 <script>
+  import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, tick, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
   import { onSshConnected } from "@/remote/status.js";
-  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { writeText } from "@/lib/clipboard.js";
   import { iconUrl } from "@/icons/icons.js";
   import { collapse, expand, flatten, formatSearchHits, MAX_COMPACT, parentOf, prune, relativeTo, singleChildDir } from "@/explorer/tree.js";
   import Confirm from "@/lib/Confirm.svelte";
@@ -426,7 +427,7 @@
   <div class="menu" use:fitMenu={menu} role="menu" tabindex="-1" onmousedown={(e) => e.stopPropagation()}>
     <button onclick={() => startCreate(row, false)}>{t("Nuevo archivo…")}</button>
     <button onclick={() => startCreate(row, true)}>{t("Nueva carpeta…")}</button>
-    <button onclick={() => startCreate(row, "note")}>{t("Nueva nota…")}</button>
+    {#if hasFeature("notes")}<button onclick={() => startCreate(row, "note")}>{t("Nueva nota…")}</button>{/if}
     <hr />
     <button onclick={() => { menu = null; onOpenTerminal(targetDir(row)); }}>{t("Abrir terminal aquí")}</button>
     {#if row}

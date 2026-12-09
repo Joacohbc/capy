@@ -1,7 +1,8 @@
 <script>
+  import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { extensionOf, MIME } from "@/viewers/kinds.js";
   import { t } from "@/lib/i18n.js";
@@ -51,7 +52,7 @@
   {#snippet actions()}
     <button class:on={fit} onclick={() => (fit = true)}>{t("Ajustar")}</button>
     <button class:on={!fit && zoom === 1} onclick={() => { fit = false; zoom = 1; }}>100%</button>
-    <button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>
+    {#if hasFeature("desktopApps")}<button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>{/if}
   {/snippet}
   <div class="stage" class:fit onwheel={onWheel}>
     {#if error}

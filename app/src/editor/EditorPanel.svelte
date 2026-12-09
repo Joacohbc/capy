@@ -1,7 +1,9 @@
 <script>
+  import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { benchConfig, mark } from "@/lib/bench.js";
+  import { invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
   import { basicSetup } from "codemirror";
   import { EditorSelection, EditorState } from "@codemirror/state";
   import { EditorView, keymap } from "@codemirror/view";
@@ -214,7 +216,7 @@
     }
     status = "ready";
     if (isFocused) view.focus();
-    invoke("bench_mark", { label: "editor-ready" });
+    benchConfig().then((c) => c.enabled && mark("editor-ready"));
   }
 
   async function open() {
@@ -413,7 +415,7 @@
       {:else if error?.kind === "binary"}
         <p>{t("{name} es un archivo binario.", { name: fileName(path) })}</p>
         {#if onOpenViewer}<button onclick={onOpenViewer}>{t("Abrir en el visor")}</button>{/if}
-        <button onclick={() => onOpenExternal(path)}>{t("Abrir con la aplicación del sistema")}</button>
+        {#if hasFeature("desktopApps")}<button onclick={() => onOpenExternal(path)}>{t("Abrir con la aplicación del sistema")}</button>{/if}
       {:else if error?.kind === "too_large"}
         <p>{t("{name} pesa {size} MB: es demasiado grande para el editor.", { name: fileName(path), size: (error.size / 1048576).toFixed(0) })}</p>
         <button onclick={() => onOpenInTerminal(`less -- ${JSON.stringify(path)}`)}>{t("Abrir con less en una terminal")}</button>

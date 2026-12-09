@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+libc.workspace = true
 capy-core = { path = "../capy-core" }
 serde.workspace = true
 serde_json.workspace = true

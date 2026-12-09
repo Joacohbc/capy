@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { commandAvailable } from "@/commands/availability.js";
+import { CommandRegistry } from "@/commands/registry.js";
+import { featuresFromHello, setFeatures } from "@/lib/platform.js";
+
+describe("command availability", () => {
+  it("keeps commands without a feature and those whose feature is offered", () => {
+    expect(commandAvailable("palette.open", () => false)).toBe(true);
+    expect(commandAvailable("space.connectSsh", (f) => f === "ssh")).toBe(true);
+    expect(commandAvailable("space.connectSsh", () => false)).toBe(false);
+  });
+
+  it("a web registry never lists desktop-only commands", () => {
+    setFeatures(featuresFromHello({ features: {} }));
+    try {
+      const registry = new CommandRegistry();
+      registry.register("ssh.reconnect", "SSH", () => {});
+      registry.register("tab.new", "Tab", () => {});
+      expect(registry.list().map((c) => c.id)).toEqual(["tab.new"]);
+      expect(registry.run("ssh.reconnect")).toBe(false);
+    } finally {
+      setFeatures(featuresFromHello({ features: { ssh: true, notes: true, updates: true, window: true, plugins: true, desktopNotifications: true, desktopApps: true } }));
+    }
+  });
+});

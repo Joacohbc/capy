@@ -93,6 +93,13 @@ export function newTab(cwd, title = null) {
   return { id: newId("t"), title, tree: first, focus: first.id, zoom: false };
 }
 
+/** A new tab in `spaceId` with one terminal panel of `state` (`cwd`, `draft`…), selected. */
+export function addTerminalTab(ws, spaceId, state) {
+  if (!ws.spaces.some((s) => s.id === spaceId)) return ws;
+  const first = panel("terminal", state);
+  return addTab(selectSpace(ws, spaceId), { id: newId("t"), title: null, tree: first, focus: first.id, zoom: false });
+}
+
 export function newSpace(name, cwd, host = null) {
   const tab = newTab(cwd);
   const cleanHost = cleanSshHost(host);
@@ -434,6 +441,42 @@ export function serialize(ws) {
   return JSON.stringify(ws);
 }
 
+/** Sanitizes one saved Space (from `workspace.json` or its host); null when nothing usable is left. */
+export function cleanSpace(s, home) {
+  if (!s || typeof s !== "object") return null;
+  const tabs = (Array.isArray(s.tabs) ? s.tabs : [])
+    .map((t) => {
+      const tree = sanitize(t.tree);
+      if (!tree) return null;
+      const focus = findPanel(tree, t.focus) ? t.focus : panels(tree)[0].id;
+      return { id: String(t.id ?? newId("t")), title: cleanTabTitle(t.title), tree, focus, zoom: Boolean(t.zoom) };
+    })
+    .filter(Boolean);
+  if (!tabs.length) return null;
+  const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
+  const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
+  const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
+  const host = cleanSshHost(s.host);
+  const gitRepos = cleanGitRepos(s.gitRepos);
+  const activeGitRepo = cleanRepoPath(s.activeGitRepo);
+  const ui = cleanSpaceUi(s.ui);
+  return {
+    id: String(s.id ?? newId("w")),
+    name: String(s.name ?? "space"),
+    cwd: typeof s.cwd === "string" && s.cwd ? s.cwd : home,
+    ...(host ? { host } : {}),
+    ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}),
+    ...(s.archived === true ? { archived: true } : {}),
+    ...(gitRepos.length ? { gitRepos } : {}),
+    ...(activeGitRepo ? { activeGitRepo } : {}),
+    ...(ui ? { ui } : {}),
+    tabs,
+    activeTab,
+    mru,
+    explorer,
+  };
+}
+
 /** Parses a saved workspace; anything malformed falls back to an empty one rooted at `home`. */
 export function deserialize(json, home) {
   let raw;
@@ -444,39 +487,7 @@ export function deserialize(json, home) {
   }
   if (!raw || raw.version !== WORKSPACE_VERSION || !Array.isArray(raw.spaces)) return emptyWorkspace(home);
   const spaces = raw.spaces
-    .map((s) => {
-      const tabs = (Array.isArray(s.tabs) ? s.tabs : [])
-        .map((t) => {
-          const tree = sanitize(t.tree);
-          if (!tree) return null;
-          const focus = findPanel(tree, t.focus) ? t.focus : panels(tree)[0].id;
-          return { id: String(t.id ?? newId("t")), title: cleanTabTitle(t.title), tree, focus, zoom: Boolean(t.zoom) };
-        })
-        .filter(Boolean);
-      if (!tabs.length) return null;
-      const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
-      const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
-      const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
-      const host = cleanSshHost(s.host);
-      const gitRepos = cleanGitRepos(s.gitRepos);
-      const activeGitRepo = cleanRepoPath(s.activeGitRepo);
-      const ui = cleanSpaceUi(s.ui);
-      return {
-        id: String(s.id ?? newId("w")),
-        name: String(s.name ?? "space"),
-        cwd: s.cwd ?? home,
-        ...(host ? { host } : {}),
-        ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}),
-        ...(s.archived === true ? { archived: true } : {}),
-        ...(gitRepos.length ? { gitRepos } : {}),
-        ...(activeGitRepo ? { activeGitRepo } : {}),
-        ...(ui ? { ui } : {}),
-        tabs,
-        activeTab,
-        mru,
-        explorer,
-      };
-    })
+    .map((s) => cleanSpace(s, home))
     .filter(Boolean);
   if (!spaces.length) return emptyWorkspace(home);
   const active = spaces.some((s) => s.id === raw.activeSpace) ? raw.activeSpace : spaces[0].id;
@@ -492,4 +503,55 @@ export function unsavedPanels(ws, dirty) {
   return ws.spaces.flatMap((space) =>
     space.tabs.flatMap((tab) => panels(tab.tree).filter((p) => dirty[p.id]).map((p) => ({ space, tab, panel: p }))),
   );
+}
+
+/**
+ * Three-way merge of one Space's layout (D41). `remote` is the copy on the Space's host, `base`
+ * the last copy this client and the host agreed on (null if unknown), `keep` the ids of panels
+ * with unsaved buffers here.
+ *
+ * The host's structure wins. What this client added since `base` survives: a whole new tab as is,
+ * a new panel inside an existing tab in an extra tab titled `rescuedTitle`. A panel the other device closed is
+ * dropped unless it has unsaved changes here. Active tab and view toggles stay this client's.
+ */
+export function mergeSpace(local, remote, base = null, keep = new Set(), rescuedTitle = null) {
+  const remoteTabIds = new Set(remote.tabs.map((t) => t.id));
+  const remotePanelIds = new Set(remote.tabs.flatMap((t) => panels(t.tree).map((p) => p.id)));
+  const baseTabIds = new Set((base?.tabs ?? []).map((t) => t.id));
+  const basePanelIds = new Set((base?.tabs ?? []).flatMap((t) => panels(t.tree).map((p) => p.id)));
+  const isOurs = (p) => !remotePanelIds.has(p.id) && (!basePanelIds.has(p.id) || keep.has(p.id));
+
+  const addedTabs = [];
+  const rescued = [];
+  for (const tab of local.tabs) {
+    if (remoteTabIds.has(tab.id)) {
+      rescued.push(...panels(tab.tree).filter(isOurs));
+      continue;
+    }
+    if (!baseTabIds.has(tab.id)) {
+      const tree = panels(tab.tree).filter((p) => remotePanelIds.has(p.id)).reduce((t, p) => (t ? remove(t, p.id) : t), tab.tree);
+      if (tree) addedTabs.push({ ...tab, tree, focus: findPanel(tree, tab.focus) ? tab.focus : panels(tree)[0].id });
+      continue;
+    }
+    rescued.push(...panels(tab.tree).filter((p) => keep.has(p.id) && !remotePanelIds.has(p.id)));
+  }
+
+  // Floating panels are this client's view: kept for tabs both sides have, if the panel still is.
+  const localFloats = new Map(local.tabs.map((t) => [t.id, t.floats]));
+  const withFloats = (tab) => {
+    const floats = Object.fromEntries(Object.entries(localFloats.get(tab.id) ?? {}).filter(([id]) => findPanel(tab.tree, id)));
+    return Object.keys(floats).length && panels(tab.tree).some((p) => !floats[p.id]) ? { ...tab, floats } : tab;
+  };
+  const tabs = [...remote.tabs.map(withFloats), ...addedTabs];
+  if (rescued.length) {
+    const [first, ...rest] = rescued;
+    const tree = rest.reduce((t, p, i) => split(t, rescued[i].id, p, "row"), first);
+    tabs.push({ id: newId("t"), title: rescuedTitle, tree, focus: first.id, zoom: false });
+  }
+  const hasTab = (id) => tabs.some((t) => t.id === id);
+  const activeTab = hasTab(local.activeTab) ? local.activeTab : hasTab(remote.activeTab) ? remote.activeTab : tabs[0].id;
+  const mru = [...new Set([...(local.mru ?? []), ...(remote.mru ?? [])])].filter(hasTab).slice(0, MAX_MRU);
+  // Where the Space runs is this client's: the host's copy never moves it to another machine.
+  const { host: _h, ...shared } = remote;
+  return { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), tabs, activeTab, mru };
 }

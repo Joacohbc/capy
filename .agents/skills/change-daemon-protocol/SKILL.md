@@ -1,6 +1,6 @@
 ---
 name: change-daemon-protocol
-description: Change the capy-proto messages, capyd session handling, terminal frames or agent detection without breaking running daemons or users' terminals. Use for any edit under crates/capy-proto, crates/capyd, crates/capy-term or app/src-tauri/src/daemon.rs.
+description: Change the capy-proto messages, capyd session handling, terminal frames or agent detection without breaking running daemons or users' terminals. Use for any edit under crates/capy-proto, crates/capyd, crates/capy-term, crates/capy-host/src/daemon.rs or app/src-tauri/src/daemon.rs.
 ---
 
 # change-daemon-protocol
@@ -24,7 +24,7 @@ Prefer designs that avoid a bump (for example, reuse `SetAgents` instead of a ne
 
 1. Edit `crates/capy-proto/src/lib.rs`; bump `PROTOCOL_VERSION` if the table says so.
 2. Handle it in `crates/capyd/src/server.rs` (`handle`) and `session.rs`. Keep per-session work inside the `catch_unwind` pump; never panic on client input — answer `DaemonMsg::Error { req, message }`.
-3. Client side: `app/src-tauri/src/daemon.rs` (`dispatch`, `send`) and the commands in `terminal.rs`. Events reach the WebView through the session `Channel`.
+3. Client side: `crates/capy-host/src/daemon.rs` (`DaemonClient::dispatch`, `send`; shared by desktop and `capy-web`) and the commands in `crates/capy-host/src/cmd/terminal.rs`. Events reach the UI through the session's `capy_host::Channel`. How the desktop reaches an SSH host's daemon is `app/src-tauri/src/daemon.rs` (`SshDaemon`, a `DaemonEndpoint`).
 4. Coalescing: output notifies with one `Dirty` per batch (`claim_notification`); do not add per-chunk events.
 5. Agent detection: pure state in `agents.rs::Tracker` with simulated `Instant`s; defaults in `default_agents()`; user overrides come from `agents.json` via `SetAgents`.
 6. If you bumped the version: update the note in `.docs/manual.md` (Agentes section) that tells users to close an older `capyd`; the updater already compares `capyd --protocol-version`.

@@ -4,11 +4,12 @@
   import logo from "@assets/capy.svg?url";
   import testingLogo from "@assets/capy-testing.svg?url";
   import WindowControls from "@/layout/WindowControls.svelte";
+  import { hasFeature } from "@/lib/platform.js";
   import { MAX_TAB_TITLE } from "@/layout/workspace.js";
   import { fitMenu } from "@/lib/menuPosition.js";
-  import { t } from "@/lib/i18n.js";
+  import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
 
   let menu = $state(null);
   let renaming = $state(null);
@@ -123,7 +124,7 @@
 
 <svelte:window onclick={() => (menu = null)} onkeydown={(e) => { if (e.key === "Escape" && menu) menu = null; }} />
 
-<header class="bar" data-tauri-drag-region>
+<header class="bar" class:bare={!hasFeature("window")} data-tauri-drag-region>
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
   <nav class="tabs" class:dropping={!!dragTab} bind:this={nav} data-tauri-drag-region>
     {#each tabs as tab, i (tab.id)}
@@ -177,9 +178,15 @@
       </div>
     {/each}
     <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
+    {#if onOpenSessions}<button class="new" title={tn(detachedCount, "1 terminal en curso sin panel aquí: abrirla", "{n} terminales en curso sin panel aquí: abrir una")} aria-label={t("Abrir una terminal en curso (abierta en otra ventana o navegador)")} onclick={onOpenSessions}><Icon name="terminal" size={14} /></button>{/if}
     {#if dropMark}<span class="tab-drop" style="left:{dropMark.x}px"></span>{/if}
   </nav>
   <span class="fill" data-tauri-drag-region></span>
+  {#if onWebServe}
+    <button class="tool" class:on={webServing} title={webServing ? t("capy-web activo: ver la URL o detenerlo") : t("Abrir esta máquina en un navegador (capy-web)")} aria-label="capy-web" onclick={onWebServe}>
+      <Icon name="globe" size={14} />{#if webServing}<span class="live"></span>{/if}
+    </button>
+  {/if}
   {#if !editorMode}
     <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} onclick={onToggleFiles}>
       <Icon name="files" size={14} /> {t("Archivos")}
@@ -217,7 +224,10 @@
 {/if}
 
 <style>
+  .live { width: 6px; height: 6px; border-radius: 50%; background: var(--success); margin-left: 4px; }
   .bar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 0 0 var(--gap); background: var(--bg-app); flex-shrink: 0; }
+  /* Without window controls (capy-web) the last button would touch the edge. */
+  .bar.bare { padding-right: var(--gap); }
   .logo { display: grid; place-items: center; background: none; border: 0; height: 28px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer; }
   .logo:hover { background: var(--bg-hover); }
   .tool, .git { display: flex; align-items: center; gap: 6px; height: 28px; background: none; border: 0; padding: 0 10px; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; transition: background var(--ease), color var(--ease); }

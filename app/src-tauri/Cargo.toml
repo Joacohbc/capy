@@ -18,7 +18,7 @@ capy-proto = { path = "../../crates/capy-proto" }
 capy-rpc = { path = "../../crates/capy-rpc" }
 capy-core = { path = "../../crates/capy-core" }
 capy-note = { path = "../../crates/capy-note" }
+capy-host = { path = "../../crates/capy-host" }
 notify = "9"
 notify-rust = "4"
-include_dir = "0.7"
 x11rb = "0.13"

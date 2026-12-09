@@ -1,5 +1,5 @@
 <script>
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "@/lib/ipc.js";
   import { t } from "@/lib/i18n.js";
 
   let { request, onClose = () => {} } = $props();

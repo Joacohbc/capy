@@ -18,11 +18,12 @@ use capy_rpc::client::{ConnectError, Connection, Connector, EventSink, LinkState
 use capy_rpc::{RpcRequest, RpcResponse, WORKSPACE_RPC_VERSION};
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::askpass::AskpassServer;
-use crate::daemon::{daemon_binary, DaemonPool};
+use capy_host::daemon::{daemon_binary, DaemonPool};
+
+use crate::daemon::SshDaemon;
 
 const REPO: &str = "Joacohbc/capy";
 const MAX_SSH_STDERR: u64 = 64 * 1024;
@@ -89,7 +90,7 @@ impl Connector for SshWorkerConnector {
     }
 }
 
-type SearchChannel = Arc<Mutex<Option<(u64, Channel<Value>)>>>;
+type SearchChannel = Arc<Mutex<Option<(u64, capy_host::Channel)>>>;
 
 /// Routes worker push events to the WebView: watcher changes as app events, search results to
 /// the channel of the search that is still current.
@@ -124,7 +125,12 @@ impl EventSink for TauriSink {
             RpcResponse::SearchFile { id, file } => self.to_search(id, json!({ "kind": "file", "id": id, "file": file })),
             RpcResponse::SearchDone { id, summary } => self.to_search(id, json!({ "kind": "done", "id": id, "summary": summary })),
             RpcResponse::SearchError { id, message } => self.to_search(id, json!({ "kind": "error", "id": id, "message": message })),
-            RpcResponse::Polled { key, result } => crate::plugins::emit_poll(&self.app, Some(&self.host), &key, result),
+            RpcResponse::Polled { key, result } => {
+                use tauri::Manager;
+                if let Some(host) = self.app.try_state::<std::sync::Arc<capy_host::HostState>>() {
+                    host.polls.deliver(Some(&self.host), &key, result);
+                }
+            }
             _ => {}
         }
     }
@@ -183,7 +189,7 @@ impl WorkspaceRpcClient {
         root: String,
         query: String,
         options: capy_core::search::Options,
-        events: Channel<Value>,
+        events: capy_host::Channel,
     ) -> Result<(), String> {
         *lock(&self.search) = Some((id, events));
         self.rpc.send(RpcRequest::SearchStart { id, root, query, options })
@@ -295,13 +301,13 @@ impl RemotePool {
         worker.ensure_connected()?;
         lock(&self.workers).insert(canonical.clone(), worker);
 
-        if let Err(e) = daemons.register_remote(
-            canonical.clone(),
+        if let Err(e) = daemons.register_remote(Box::new(SshDaemon {
+            host: canonical.clone(),
             target,
             capyd_path,
-            self.askpass.clone(),
-            self.app.clone(),
-        ) {
+            askpass: self.askpass.clone(),
+            app: self.app.clone(),
+        })) {
             self.disconnect(&canonical);
             return Err(e);
         }
@@ -492,6 +498,9 @@ pub async fn ssh_reconnect(
 }
 
 #[tauri::command]
-pub fn ssh_askpass_reply(id: u64, answer: Option<String>, askpass: State<'_, Arc<AskpassServer>>) {
+/// Async so it never waits for the main thread: an `ordered` terminal command may be holding it
+/// while ssh asks for this very password.
+pub async fn ssh_askpass_reply(id: u64, answer: Option<String>, askpass: State<'_, Arc<AskpassServer>>) -> Result<(), String> {
     askpass.reply(id, answer);
+    Ok(())
 }

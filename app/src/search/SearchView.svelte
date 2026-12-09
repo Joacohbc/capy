@@ -1,6 +1,6 @@
 <script>
   import { onDestroy, onMount } from "svelte";
-  import { invoke, Channel } from "@tauri-apps/api/core";
+  import { invoke, Channel } from "@/lib/ipc.js";
   import { iconUrl } from "@/icons/icons.js";
   import Icon from "@/lib/Icon.svelte";
   import { flattenResults, segments } from "@/search/results.js";

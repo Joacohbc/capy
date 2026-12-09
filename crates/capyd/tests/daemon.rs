@@ -546,3 +546,163 @@ fn recovery_queries_work_over_protocol_v4() {
     });
     assert!(count >= 1);
 }
+
+impl Client {
+    fn spawn(&mut self, req: u64, script: &str) -> SessionId {
+        self.send(ClientMsg::Spawn { req, spec: spawn_spec(script) });
+        self.recv_until(|m| match m {
+            DaemonMsg::Spawned { req: r, info } if r == req => Some(info.id),
+            _ => None,
+        })
+    }
+
+    fn attach(&mut self, req: u64, id: SessionId) {
+        self.send(ClientMsg::Attach { req, id });
+        self.recv_until(|m| matches!(m, DaemonMsg::Attached { req: r, .. } if r == req).then_some(()));
+    }
+
+    fn frame_text(&mut self, req: u64, id: SessionId, full: bool) -> String {
+        self.send(ClientMsg::Frame { req, id, full });
+        let bytes = self.recv_until(|m| match m {
+            DaemonMsg::Frame { req: r, bytes, .. } if r == req => Some(bytes),
+            _ => None,
+        });
+        let frame = Frame::decode(&bytes).unwrap();
+        (0..frame.rows).filter_map(|r| frame.line_text(r)).collect::<Vec<_>>().join("\n")
+    }
+
+    fn size(&mut self, req: u64, id: SessionId) -> (u16, u16) {
+        self.send(ClientMsg::List { req });
+        let sessions = self.recv_until(|m| match m {
+            DaemonMsg::Sessions { req: r, sessions } if r == req => Some(sessions),
+            _ => None,
+        });
+        let info = sessions.into_iter().find(|s| s.id == id).expect("session listed");
+        (info.cols, info.rows)
+    }
+}
+
+fn wait_size(c: &mut Client, id: SessionId, want: (u16, u16)) {
+    let mut req = 1000;
+    wait_for(
+        || {
+            req += 1;
+            c.size(req, id) == want
+        },
+        &format!("pty size {want:?}"),
+    );
+}
+
+#[test]
+fn two_clients_both_see_output_whoever_pulls_first() {
+    let daemon = start_daemon(60);
+    let mut a = Client::connect(&daemon.socket);
+    let mut b = Client::connect(&daemon.socket);
+    let id = a.spawn(1, "read go; printf 'hola-multi\n\n'; sleep 30");
+    a.frame_text(2, id, true);
+    b.attach(3, id);
+    b.frame_text(4, id, true);
+
+    a.send(ClientMsg::Input { id, bytes: b"\r".to_vec() });
+    assert!(a.screen_contains(id, "hola-multi"));
+    let text = b.frame_text(5, id, false);
+    assert!(text.contains("hola-multi"), "second reader must not get an empty delta: {text:?}");
+}
+
+#[test]
+fn a_client_that_did_not_read_last_gets_a_full_frame() {
+    let daemon = start_daemon(60);
+    let mut a = Client::connect(&daemon.socket);
+    let mut b = Client::connect(&daemon.socket);
+    let id = a.spawn(1, "printf 'keep-me\n\n'; sleep 30");
+    assert!(a.screen_contains(id, "keep-me"));
+    b.attach(2, id);
+    assert!(b.frame_text(3, id, false).contains("keep-me"));
+    b.send(ClientMsg::Detach { id });
+    b.size(5, id); // round trip: the Detach is handled before `a` asks for its frame
+    // Only `a` remains, but `b` read last: `a` must not get a delta built from `b`'s read.
+    assert!(a.frame_text(4, id, false).contains("keep-me"));
+}
+
+#[test]
+fn the_latest_client_to_interact_owns_the_pty_size() {
+    let daemon = start_daemon(60);
+    let mut a = Client::connect(&daemon.socket);
+    let mut b = Client::connect(&daemon.socket);
+    let id = a.spawn(1, "cat");
+    a.send(ClientMsg::Resize { id, cols: 80, rows: 24 });
+    wait_size(&mut a, id, (80, 24));
+
+    b.attach(2, id);
+    b.send(ClientMsg::Resize { id, cols: 120, rows: 40 });
+    wait_size(&mut b, id, (120, 40));
+
+    a.send(ClientMsg::Input { id, bytes: b"x".to_vec() });
+    wait_size(&mut a, id, (80, 24));
+
+    b.send(ClientMsg::Resize { id, cols: 100, rows: 30 });
+    assert_eq!(b.size(50, id), (80, 24), "a resize from a client that is not active is only remembered");
+
+    b.send(ClientMsg::Input { id, bytes: b"y".to_vec() });
+    wait_size(&mut b, id, (100, 30));
+}
+
+#[test]
+fn the_pty_size_falls_back_when_the_active_client_leaves() {
+    let daemon = start_daemon(60);
+    let mut a = Client::connect(&daemon.socket);
+    let id = a.spawn(1, "cat");
+    a.send(ClientMsg::Resize { id, cols: 80, rows: 24 });
+    {
+        let mut b = Client::connect(&daemon.socket);
+        b.attach(2, id);
+        b.send(ClientMsg::Resize { id, cols: 120, rows: 40 });
+        wait_size(&mut b, id, (120, 40));
+    }
+    wait_size(&mut a, id, (80, 24));
+}
+
+#[test]
+fn an_explicit_detach_restores_the_size_and_announces_it() {
+    let daemon = start_daemon(60);
+    let mut a = Client::connect(&daemon.socket);
+    let mut b = Client::connect(&daemon.socket);
+    let id = a.spawn(1, "cat");
+    a.send(ClientMsg::Resize { id, cols: 80, rows: 24 });
+    wait_size(&mut a, id, (80, 24));
+    b.attach(2, id);
+    b.send(ClientMsg::Resize { id, cols: 120, rows: 40 });
+    wait_size(&mut b, id, (120, 40));
+    a.frame_text(3, id, true);
+
+    b.send(ClientMsg::Detach { id });
+    a.recv_until(|m| matches!(m, DaemonMsg::Dirty { id: d } if d == id).then_some(()));
+    assert_eq!(a.size(4, id), (80, 24));
+}
+
+#[test]
+fn an_attach_without_a_size_does_not_freeze_resizes() {
+    let daemon = start_daemon(60);
+    let mut a = Client::connect(&daemon.socket);
+    let mut b = Client::connect(&daemon.socket);
+    let id = a.spawn(1, "cat");
+    b.attach(2, id);
+    a.send(ClientMsg::Resize { id, cols: 90, rows: 30 });
+    wait_size(&mut a, id, (90, 30));
+}
+
+#[test]
+fn asking_for_help_never_starts_a_daemon() {
+    let dir = std::env::temp_dir().join(format!("capyd-help-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("capyd.sock");
+    for flag in ["--help", "-h", "--version"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_capyd")).args(["--socket", socket.to_str().unwrap(), flag]).output().unwrap();
+        assert!(out.status.success(), "{flag}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(if flag == "--version" { text.starts_with("capyd ") } else { text.contains("usage: capyd") }, "{flag}: {text}");
+        assert!(!socket.exists(), "{flag} must not take the socket");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,17 +1,20 @@
 <script>
+  import { openUrl } from "@/lib/links.js";
+  import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount } from "svelte";
-  import { Channel, invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { Channel, invoke } from "@/lib/ipc.js";
+  import { listen } from "@/lib/ipc.js";
+  import { getCurrentWindow } from "@/lib/window.js";
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
   import LayoutView from "@/layout/LayoutView.svelte";
   import TabBar from "@/layout/TabBar.svelte";
   import StatusBar from "@/layout/StatusBar.svelte";
   import ResizeEdges from "@/layout/ResizeEdges.svelte";
   import { CommandRegistry } from "@/commands/registry.js";
-  import { chordFromEvent, Keymap, parseKeysJson } from "@/keymap/keymap.js";
+  import { chordFromEvent, Keymap, parseKeysJson, BROWSER_RESERVED } from "@/keymap/keymap.js";
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
+  import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -47,6 +50,11 @@
   import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
+  import HandoffModal from "@/agents/HandoffModal.svelte";
+  import WebServeModal from "@/lib/WebServeModal.svelte";
+  import { writeText } from "@/lib/clipboard.js";
+  import { enableBrowserNotifications, notifyBrowser } from "@/lib/notify.js";
+  import { detachedAgents, detachedSessions, sessionName } from "@/terminal/sessions.js";
   import FolderPicker from "@/explorer/FolderPicker.svelte";
   import { spaceNameFor } from "@/explorer/tree.js";
   import AskpassModal from "@/remote/AskpassModal.svelte";
@@ -67,7 +75,17 @@
   let resizeMode = $state(false);
   let passthrough = $state(false);
   let notice = $state("");
-  let keymap = new Keymap();
+  /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
+  let handoff = $state(null);
+  let webServeOpen = $state(false);
+  // Whether this desktop's capy-web is running (lights the globe in the tab bar).
+  let webServing = $state(false);
+  // capy-web: the terminal that should open its file picker, and a counter so asking twice works.
+  let attachRequest = $state({ panelId: null, n: 0 });
+  const requestAttach = (panelId) => (attachRequest = { panelId, n: attachRequest.n + 1 });
+  // In a browser tab the browser keeps some chords (Ctrl+W, Ctrl+T…): leave them unbound there.
+  const reservedChords = () => (hasFeature("window") ? null : BROWSER_RESERVED);
+  let keymap = new Keymap(undefined, [], reservedChords());
   let layout = $state();
   let saveTimer;
   let mruCycling = false;
@@ -152,7 +170,114 @@
     latestWs = next;
     ws = next;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => invoke("state_save", { name: "workspace", json: W.serialize(ws) }), SAVE_DEBOUNCE_MS);
+    saveTimer = setTimeout(() => {
+      invoke("state_save", { name: "workspace", json: W.serialize(ws) });
+      for (const space of hostedSpaces(latestWs)) queueSpaceSync(() => pushSpace(space.id));
+    }, SAVE_DEBOUNCE_MS);
+    countDetached();
+  }
+
+  // Running terminals of the current machine with no panel here: the tab bar offers them only
+  // when there are some. Counted on layout changes, window focus and agent events (no polling).
+  let detachedCount = $state(0);
+  let detachedTimer;
+  function countDetached() {
+    clearTimeout(detachedTimer);
+    detachedTimer = setTimeout(async () => {
+      const current = latestWs && W.activeSpace(latestWs);
+      const host = current?.host ?? null;
+      if (!current || !hostReady(host)) return (detachedCount = 0);
+      const sessions = await invoke("term_list", { host }).catch(() => null);
+      if (sessions) detachedCount = detachedSessions(sessions, latestWs, host).length;
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  // Layout of every Space kept on its machine (the SSH host, D41, or this one, D45) so any client
+  // of that machine resumes it. `spaceSync` holds,
+  // per Space, the last copy this client and the host agreed on: the base of a three-way merge.
+  let spaceSync = {};
+  // Spaces closed while their host was unreachable: the tombstone is written on reconnect, so the
+  // host does not hand them back as Spaces "opened on another device".
+  let pendingDeletes = {};
+  let spaceSyncQueue = Promise.resolve();
+  const queueSpaceSync = (job) => (spaceSyncQueue = spaceSyncQueue.then(job, job));
+  const hostReady = (host) => !host || sshStatuses[host] === "connected";
+  const spaceById = (id) => latestWs?.spaces.find((s) => s.id === id) ?? null;
+  const unsavedPanelIds = () => new Set(allPanels().filter(({ panel: p }) => unsaved(p)).map(({ panel: p }) => p.id));
+  const saveSpaceSync = () => invoke("state_save", { name: "space-sync", json: JSON.stringify({ synced: spaceSync, pendingDeletes }) }).catch(() => {});
+
+  function forgetSynced(id) {
+    if (!spaceSync[id]) return;
+    const { [id]: _, ...rest } = spaceSync;
+    spaceSync = rest;
+    saveSpaceSync();
+  }
+
+  async function deleteOnHost(host, id) {
+    const ok = await invoke("space_state_delete", { host, id }).then(() => true, () => false);
+    const left = (pendingDeletes[host] ?? []).filter((x) => x !== id);
+    pendingDeletes = { ...pendingDeletes, [host]: ok ? left : [...left, id] };
+    if (!pendingDeletes[host].length) delete pendingDeletes[host];
+    forgetSynced(id);
+    saveSpaceSync();
+  }
+
+  function setSynced(id, stored) {
+    spaceSync = { ...spaceSync, [id]: { rev: stored.rev, json: stored.json } };
+    saveSpaceSync();
+  }
+
+  /** Brings the host's copy into this workspace; returns whether ours must be written back. */
+  function adoptStored(id, stored) {
+    const local = spaceById(id);
+    if (!local) return false;
+    const { space, push } = reconcile({ local, stored, synced: spaceSync[id] ?? null, keep: unsavedPanelIds(), home, rescuedTitle: t("Recuperados") });
+    if (stored) setSynced(id, stored);
+    if (space === local) return push;
+    // Panels the other device closed leave like a normal close (its terminals are already gone).
+    const kept = new Set((space?.tabs ?? []).flatMap((tab) => panels(tab.tree).map((p) => p.id)));
+    local.tabs.forEach((tab) => panels(tab.tree).filter((p) => !kept.has(p.id)).forEach(forgetEditor));
+    if (space) {
+      setWs(W.updateSpace(latestWs, id, () => space));
+      return push;
+    }
+    forgetSynced(id);
+    delete gitModels[id];
+    setWs(W.removeSpace(latestWs, id, home));
+    return false;
+  }
+
+  async function pushSpace(id, retry = true) {
+    const space = spaceById(id);
+    if (!space || !hostReady(space.host) || !layoutChanged(space, spaceSync[id], home)) return;
+    const json = spaceJson(space);
+    const res = await invoke("space_state_save", { host: space.host ?? null, id, baseRev: spaceSync[id]?.rev ?? 0, json }).catch(() => null);
+    if (res?.saved) return setSynced(id, { rev: res.saved.rev, json });
+    if (res?.conflict && retry && adoptStored(id, res.conflict.current)) await pushSpace(id, false);
+  }
+
+  async function pullSpace(id) {
+    const space = spaceById(id);
+    if (!space || !hostReady(space.host)) return;
+    const host = space.host ?? null;
+    const stored = await invoke("space_state_load", { host, id }).catch(() => undefined);
+    if (stored !== undefined && adoptStored(id, stored)) await pushSpace(id);
+  }
+
+  /** Adds the host's Spaces opened from another device, then reconciles every Space on it. */
+  async function syncHost(host) {
+    for (const id of pendingDeletes[host] ?? []) await deleteOnHost(host, id);
+    const list = await invoke("space_state_list", { host }).catch(() => []);
+    const found = missingSpaces(latestWs, host, list, home);
+    if (found.length) {
+      setWs({ ...latestWs, spaces: [...latestWs.spaces, ...found.map((f) => f.space)] });
+      for (const { stored } of found) setSynced(stored.id, stored);
+    }
+    for (const space of latestWs.spaces.filter((s) => (s.host ?? null) === (host ?? null))) await pullSpace(space.id);
+  }
+
+  function pullHostedSpaces() {
+    for (const space of hostedSpaces(latestWs ?? { spaces: [] })) queueSpaceSync(() => pullSpace(space.id));
   }
 
   const setTab = (fn) => setWs(W.updateTab(latestWs, fn));
@@ -183,6 +308,17 @@
     if (p?.kind !== "terminal") return space.cwd;
     if (p.state.sessionId == null) return p.state.cwd ?? space.cwd;
     return (await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null)) ?? p.state.cwd ?? space.cwd;
+  }
+
+  async function startHandoff() {
+    const p = findPanel(tab.tree, tab.focus);
+    const host = space.host ?? null;
+    const agent = p?.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)]?.agent : null;
+    if (!agent) {
+      notice = t("Enfoca la terminal de un agente para continuarlo en otro Space.");
+      return;
+    }
+    handoff = { spaceId: space.id, host, cwd: await focusedCwd(), agent, sessionId: p.state.sessionId };
   }
 
   async function openTerminal(cwd) {
@@ -406,6 +542,7 @@
     const key = sessionKey(host, event.id);
     const next = normalizeState(event.state);
     const prev = agentStates[key]?.state ?? "idle";
+    if (!agentStates[key]) countDetached();
     agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
     const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
@@ -414,7 +551,9 @@
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[key] ?? 0, now })) return;
     lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
-    invoke("notify_desktop", { title: next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent }), body: place });
+    const title = next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent });
+    if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title, body: place });
+    else notifyBrowser(title, place, key);
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
@@ -440,7 +579,51 @@
     return out;
   });
 
+  /** The Space a terminal of `host` opens in: the current one if it is on that machine. */
+  function spaceForHost(host) {
+    if (space && (space.host ?? null) === (host ?? null)) return space;
+    return ws?.spaces.find((s) => !s.archived && (s.host ?? null) === (host ?? null)) ?? null;
+  }
+
+  // The list also shows agents running in terminals that have no panel here (opened by another
+  // client, or a panel closed without killing its terminal): selecting one opens it.
+  const agentListEntries = $derived.by(() => [
+    ...agentEntries,
+    ...detachedAgents(agentStates, ws, spaceForHost).map((e) => ({ ...e, space: t("sin panel"), label: t("terminal {id}", { id: e.sessionId }), cwd: "" })),
+  ]);
+
+  /** Opens a running capyd session in a new tab of `spaceId`, attached (never respawned). */
+  function openSession(spaceId, sessionId, cwd = null) {
+    setWs(W.addTerminalTab(latestWs ?? ws, spaceId, { cwd, sessionId }));
+    focusTick++;
+  }
+
+  async function copyTerminalSelection() {
+    const p = findPanel(tab.tree, tab.focus);
+    if (p?.kind !== "terminal" || p.state.sessionId == null) return (notice = t("Enfoca una terminal con texto seleccionado"));
+    const text = await invoke("term_selection_text", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
+    if (!text) return (notice = t("No hay texto seleccionado en la terminal"));
+    await writeText(text).then(() => (notice = t("Copiado")), (e) => (notice = String(e)));
+  }
+
+  async function pickSession() {
+    const host = space.host ?? null;
+    const sessions = await invoke("term_list", { host }).catch(() => []);
+    const list = detachedSessions(sessions, latestWs ?? ws, host);
+    if (!list.length) return (notice = t("No hay terminales en curso fuera de tu layout"));
+    const spaceId = space.id;
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Elige la terminal en curso que quieres abrir"),
+        items: list.map((s) => ({ key: String(s.id), label: sessionName(s), detail: s.cwd ?? "", iconUrl: s.agent ? agentIcon(s.agent) : "/icons/console.svg" })),
+        onPick: (item) => openSession(spaceId, Number(item.key), list.find((s) => String(s.id) === item.key)?.cwd ?? null),
+      },
+    };
+  }
+
   function selectAgent(entry) {
+    if (entry.detached) return openSession(entry.spaceId, entry.sessionId);
     const next = W.selectTab(W.selectSpace(ws, entry.spaceId), entry.tabId);
     setWs(W.updateTab(next, (t) => ({ ...t, focus: entry.panelId, zoom: false })));
     focusTick++;
@@ -449,6 +632,7 @@
   /** Looks for a newer release; in "auto" mode installs it right away (it applies on restart). */
   async function checkUpdates(manual = false) {
     const mode = settings["updates.mode"] ?? "auto";
+    if (!hasFeature("updates")) return;
     if ((mode === "off" && !manual) || update?.state === "installing" || update?.state === "ready") return;
     let info;
     try {
@@ -667,9 +851,18 @@
     const nextWs = W.removeSpace(latestWs, spaceId, home);
     setWs(nextWs);
     delete gitModels[spaceId];
-    if (target.host && !nextWs.spaces.some((s) => s.host === target.host)) {
-      invoke("ssh_disconnect", { host: target.host }).catch(() => {});
-    }
+    const host = target.host ?? null;
+    const lastOnHost = !nextWs.spaces.some((s) => s.host === host);
+    // Queued behind any save of this Space still in flight, so that save cannot recreate it.
+    queueSpaceSync(async () => {
+      if (hostReady(host)) await deleteOnHost(host, spaceId);
+      else {
+        pendingDeletes = { ...pendingDeletes, [host]: [...new Set([...(pendingDeletes[host] ?? []), spaceId])] };
+        forgetSynced(spaceId);
+        saveSpaceSync();
+      }
+      if (host && lastOnHost) invoke("ssh_disconnect", { host }).catch(() => {});
+    });
   }
 
   function savePaletteState(next) {
@@ -949,7 +1142,7 @@
   }
   const hasRemoteSpaces = $derived(Boolean(ws?.spaces.some((s) => s.host)));
   const navSections = $derived([
-    { key: "agents", title: t("Agentes"), badge: `(${agentEntries.length})` },
+    { key: "agents", title: t("Agentes"), badge: `(${agentListEntries.length})` },
     ...pluginSections(loadedPlugins).map((s) => ({
       ...s,
       badge: pluginHeaders[s.key]?.badge ?? "",
@@ -1026,7 +1219,7 @@
       // Labels are resolved once at startup, so a language change reloads the window; terminals
       // live in capyd and the layout is saved, so nothing is lost.
       if (resolveLang(settings["ui.language"]) !== getLang()) return location.reload();
-      if (settings["ui.appIcon"] !== appliedIcon) {
+      if (hasFeature("window") && settings["ui.appIcon"] !== appliedIcon) {
         appliedIcon = settings["ui.appIcon"];
         invoke("app_icon_apply", { name: appliedIcon }).catch((e) => (notice = String(e)));
       }
@@ -1091,7 +1284,8 @@
   }
 
   async function pickFont(key, monospace) {
-    const fonts = withBundledFonts(await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; }));
+    const system = hasFeature("desktopApps") ? await invoke("font_list", { monospace }).catch((e) => { notice = String(e); return []; }) : [];
+    const fonts = withBundledFonts(system);
     palette = {
       initial: "",
       picker: {
@@ -1142,6 +1336,7 @@
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
+    commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => (webServeOpen = true));
     commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; setSpaceUi({ gitOpen: true }); });
     commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; setSpaceUi({ gitOpen: true }); });
     commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; setSpaceUi({ gitOpen: true }); });
@@ -1151,6 +1346,22 @@
       const sections = ui.nav.sections ?? {};
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
+    if (uploadUrl()) {
+      commands.register("terminal.attach.files", t("Terminal: adjuntar archivos o imágenes para el agente…"), () => {
+        const p = findPanel(tab.tree, tab.focus);
+        if (p?.kind === "terminal") requestAttach(p.id);
+        else notice = t("Enfoca una terminal para adjuntarle archivos");
+      });
+    }
+    commands.register("terminal.copy", t("Terminal: copiar la selección"), copyTerminalSelection);
+    if (!hasFeature("desktopNotifications")) {
+      commands.register("notifications.enable", t("Notificaciones: avisarme en este navegador cuando un agente espera"), async () => {
+        const result = await enableBrowserNotifications();
+        notice = result === "granted" ? t("Notificaciones activadas en este navegador") : result === "unsupported" ? t("Este navegador no permite notificaciones") : t("El navegador no dio permiso para notificaciones");
+      });
+    }
+    commands.register("terminal.attach", t("Terminal: abrir una sesión en curso…"), pickSession);
+    commands.register("agents.handoff", t("Agentes: continuar en otro Space…"), startHandoff);
     commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
       if (!waiting.length) return;
@@ -1289,7 +1500,7 @@
   async function loadKeys() {
     try {
       const text = await invoke("config_read", { name: "keys" });
-      const next = new Keymap(undefined, text ? parseKeysJson(JSON.parse(text)) : []);
+      const next = new Keymap(undefined, text ? parseKeysJson(JSON.parse(text)) : [], reservedChords());
       const conflicts = next.conflicts();
       keymap = next;
       notice = conflicts.length ? t("keys.json: conflicto en {keys}", { keys: conflicts.map((c) => c.key).join(", ") }) : "";
@@ -1357,12 +1568,24 @@
     }
     home = info.home ?? "/";
     testingBuild = info.is_release === false;
-    let initial = saved ? W.deserialize(saved, home) : W.emptyWorkspace(home);
+    // A client with no workspace of its own (the first browser on this machine) starts from the
+    // Spaces the machine keeps rather than a new "main" the other clients would then import.
+    const adopted = saved ? null : adoptedWorkspace(await invoke("space_state_list", { host: null }).catch(() => []), home);
+    let initial = saved ? W.deserialize(saved, home) : (adopted?.ws ?? W.emptyWorkspace(home));
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
     setWs(initial);
-    invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
+    try {
+      const parsed = JSON.parse((await invoke("state_load", { name: "space-sync" }).catch(() => null)) ?? "{}");
+      if (parsed?.synced && typeof parsed.synced === "object") spaceSync = parsed.synced;
+      if (parsed?.pendingDeletes && typeof parsed.pendingDeletes === "object") pendingDeletes = parsed.pendingDeletes;
+    } catch {
+      // Without the last agreed copies the first sync merges with no base: nothing is lost.
+    }
+    for (const { stored } of adopted?.found ?? []) setSynced(stored.id, stored);
+    queueSpaceSync(() => syncHost(null));
+    if (hasFeature("notes")) invoke("note_gc", { live: initial.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree))).filter((p) => p.kind === "note").map((p) => p.id) }).catch(() => {});
     const savedUi = await invoke("state_load", { name: "ui" }).catch(() => null);
     try {
       if (savedUi) {
@@ -1386,6 +1609,7 @@
     invoke("state_load", { name: "pets" }).then((text) => (pets = parsePets(text))).catch(() => {});
     setTimeout(() => checkUpdates(), UPDATE_FIRST_CHECK_MS);
     setInterval(() => checkUpdates(), UPDATE_EVERY_MS);
+    if (hasFeature("desktopApps")) invoke("web_serve_status").then((r) => (webServing = !!r)).catch(() => {});
     const agentEvents = new Channel();
     agentEvents.onmessage = onAgentEvent;
     invoke("agents_listen", { events: agentEvents });
@@ -1407,10 +1631,11 @@
     const stopSshStatus = onSshStatus((host, status) => {
       sshStatuses = { ...sshStatuses, [host]: status };
       if (status === "connected" && latestWs && W.activeSpace(latestWs)?.host === host) refreshGit(0);
+      if (status === "connected") queueSpaceSync(() => syncHost(host));
     });
     stopSshEvents = () => { stopAskpass(); stopSshStatus(); };
     // Auto-connect any saved SSH spaces in the background so their terminals and explorers attach.
-    const savedHosts = [...new Set(initial.spaces.map((s) => s.host).filter(Boolean))];
+    const savedHosts = hasFeature("ssh") ? [...new Set(initial.spaces.map((s) => s.host).filter(Boolean))] : [];
     for (const h of savedHosts) {
       sshStatuses = { ...sshStatuses, [h]: "connecting" };
       invoke("ssh_connect", { host: h, forceRestartDaemon: false })
@@ -1424,7 +1649,12 @@
     }
     const stopGit = await listen("git-changed", () => refreshGit());
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
-    const onWindowFocus = () => refreshGit(0);
+    const onWindowFocus = () => {
+      refreshGit(0);
+      if (hasFeature("desktopApps")) invoke("web_serve_status").then((r) => (webServing = !!r)).catch(() => {});
+      pullHostedSpaces();
+      countDetached();
+    };
     window.addEventListener("focus", onWindowFocus);
     stopGitWatch = () => { stopGit(); stopPetControl(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
@@ -1449,6 +1679,7 @@
     preview={p.kind === "editor" && viewerFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
+    attach={p.kind === "terminal" && uploadUrl() ? () => requestAttach(p.id) : null}
     zoomed={tab.zoom && tab.focus === p.id}
     floating={!!tab.floats?.[p.id]}
     onFloat={() => toggleFloat(p)}
@@ -1494,7 +1725,7 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={ui.nav.open} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
@@ -1506,6 +1737,10 @@
     <div class="column">
     <TabBar
       bind:this={tabBar}
+      onOpenSessions={detachedCount ? pickSession : null}
+      onWebServe={hasFeature("desktopApps") ? () => (webServeOpen = true) : null}
+      {webServing}
+      detachedCount={detachedCount}
       tabs={space.tabs}
       activeTab={tab.id}
       testing={testingBuild}
@@ -1594,6 +1829,8 @@
                 cwd={p.state.cwd ?? space.cwd}
                 run={p.state.run ?? null}
                 keepOpen={p.state.keepOpen ?? true}
+                attach={attachRequest.panelId === p.id ? attachRequest.n : 0}
+                draft={p.state.draft ?? null}
                 closeOnExit={!p.state.run && !p.state.ran}
                 focused={p.id === tab.focus}
                 {focusTick}
@@ -1604,7 +1841,7 @@
                 onExitPassthrough={() => (passthrough = false)}
                 agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, ran: p.state.ran || !!p.state.run })}
+                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, draft: undefined, ran: p.state.ran || !!p.state.run })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
                 onClosed={() => closePanel(p.id)}
                 onOpenFile={(path) => openFile(path)}
@@ -1792,7 +2029,7 @@
             onCommand={runCommand}
             onSwitch={switchTo}
             onRun={runInTerminal}
-            onOpenLink={(url) => (webLauncher = { url })}
+            onOpenLink={(url) => (hasFeature("desktopApps") ? (webLauncher = { url }) : openUrl(url).catch((e) => (notice = String(e))))}
             onClose={() => { palette = null; focusTick++; }}
           />
         {/key}
@@ -1809,6 +2046,21 @@
       {/if}
       {#if webLauncher}
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
+      {/if}
+      {#if webServeOpen}
+        <WebServeModal onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
+      {/if}
+      {#if handoff}
+        <HandoffModal
+          from={handoff}
+          spaces={ws.spaces.filter((s) => !s.archived)}
+          onDone={(target, line) => {
+            handoff = null;
+            setWs(W.addTerminalTab(latestWs ?? ws, target.id, { cwd: target.cwd, draft: line }));
+            focusTick++;
+          }}
+          onClose={() => { handoff = null; focusTick++; }}
+        />
       {/if}
       {#if sshConnectOpen}
         <SshConnectModal
