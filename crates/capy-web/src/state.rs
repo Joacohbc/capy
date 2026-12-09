@@ -2,7 +2,7 @@
 //! connected browsers, which receive the app events (`fs-changed`, `git-changed`, …).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -40,6 +40,10 @@ pub struct WebState {
     /// files are fetched by `<script>`/`<img>`, which cannot carry the token, and a cookie would
     /// leak to every 127.0.0.1 port. Random per run.
     asset_key: String,
+    /// This browser state's own folder (`state_dir/web`), wiped on shutdown.
+    web_dir: PathBuf,
+    /// Folders this run uploaded for agents, deleted on shutdown.
+    uploads: Mutex<Vec<PathBuf>>,
     _config_watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -90,7 +94,7 @@ impl WebState {
             config: Arc::new(config),
             home,
         };
-        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), _config_watcher: config_watcher })
+        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), web_dir: state_dir, uploads: Mutex::default(), _config_watcher: config_watcher })
     }
 
     /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
@@ -126,7 +130,40 @@ impl WebState {
     /// A file a browser hands to an agent (`POST /capy-upload/<key>?name=…`), if `key` is this
     /// run's: written under /tmp/capy-prompts and answered with its path.
     pub fn upload(&self, key: &str, name: &str, bytes: Vec<u8>) -> Option<Result<String, String>> {
-        crate::auth::ct_eq(key, &self.asset_key).then(|| capy_host::upload::stage_upload(&self.host, None, name, bytes))
+        if !crate::auth::ct_eq(key, &self.asset_key) {
+            return None;
+        }
+        let result = capy_host::upload::stage_upload(&self.host, None, name, bytes);
+        if let Ok(path) = &result {
+            // `<root>/upload-<time>/assets/<name>`: the folder is the export.
+            if let Some(dir) = Path::new(path).parent().and_then(|p| p.parent()) {
+                lock(&self.uploads).push(dir.to_path_buf());
+            }
+        }
+        Some(result)
+    }
+
+    /// What capy-web leaves behind, removed when it stops: this run's uploads and the browser's
+    /// own state (`state_dir/web`: layout, view, plugin copies). Backups of unsaved browser
+    /// buffers are kept, so stopping never loses work; the Spaces and terminals are the
+    /// machine's and stay. Returns how many backups were kept.
+    pub fn cleanup(&self) -> usize {
+        for dir in lock(&self.uploads).drain(..) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        let backups = self.web_dir.join("backups");
+        let kept = std::fs::read_dir(&backups).map(|d| d.flatten().count()).unwrap_or(0);
+        for entry in std::fs::read_dir(&self.web_dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path == backups && kept > 0 {
+                continue;
+            }
+            let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        }
+        if kept == 0 {
+            let _ = std::fs::remove_dir(&self.web_dir);
+        }
+        kept
     }
 
     /// What this server offers, so the UI hides the rest (SSH, notes, updates, window controls).
@@ -153,5 +190,40 @@ fn broadcast(clients: &Clients, event: &str, payload: Value) {
     let msg = json!({ "type": "event", "event": event, "payload": payload }).to_string();
     for tx in lock(clients).values() {
         let _ = tx.send(WsOut::Text(msg.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("capy-web-state-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn stopping_removes_uploads_and_browser_state_but_keeps_unsaved_work() {
+        let root = tmp("cleanup");
+        let state = WebState::new(root.join("none.sock"), root.join("config"), root.join("state"));
+        let web = root.join("state/web");
+        std::fs::write(web.join("workspace.json"), "{}").unwrap();
+        let path = state.upload(&state.asset_key.clone(), "a.png", b"x".to_vec()).unwrap().unwrap();
+        let upload_dir = Path::new(&path).parent().unwrap().parent().unwrap().to_path_buf();
+        assert!(upload_dir.is_dir());
+
+        assert_eq!(state.cleanup(), 0);
+        assert!(!upload_dir.exists(), "this run's uploads are gone");
+        assert!(!web.exists(), "and the browser's own state");
+
+        std::fs::create_dir_all(web.join("backups")).unwrap();
+        std::fs::write(web.join("backups/p1.json"), "{}").unwrap();
+        std::fs::write(web.join("workspace.json"), "{}").unwrap();
+        assert_eq!(state.cleanup(), 1);
+        assert!(web.join("backups/p1.json").is_file(), "unsaved buffers are never dropped");
+        assert!(!web.join("workspace.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

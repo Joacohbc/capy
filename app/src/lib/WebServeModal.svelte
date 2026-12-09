@@ -7,7 +7,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { onClose = () => {} } = $props();
+  let { onClose = () => {}, onChange = () => {} } = $props();
 
   let info = $state(null);
   let phase = $state("starting"); // starting | running | stopped | error
@@ -21,6 +21,7 @@
     try {
       info = await invoke("web_serve_start", {});
       phase = "running";
+      onChange(true);
     } catch (e) {
       error = String(e);
       phase = "error";
@@ -31,6 +32,7 @@
     await invoke("web_serve_stop").catch(() => {});
     info = null;
     phase = "stopped";
+    onChange(false);
   }
 
   async function copy() {
@@ -77,7 +79,7 @@
         <button class="primary" onclick={() => openUrl(info.url)}>{t("Abrir")}</button>
       </div>
     {:else if phase === "stopped"}
-      <p class="hint">{t("capy-web está detenido.")}</p>
+      <p class="hint">{t("capy-web está detenido. Se borraron las subidas de esta sesión y el estado propio del navegador; los Spaces y las terminales siguen igual.")}</p>
       <div class="actions"><button class="primary" onclick={start}>{t("Iniciar")}</button></div>
     {:else}
       <p class="error">{error}</p>

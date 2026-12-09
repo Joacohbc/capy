@@ -9,7 +9,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {} } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
 
   let menu = $state(null);
   let renaming = $state(null);
@@ -182,6 +182,11 @@
     {#if dropMark}<span class="tab-drop" style="left:{dropMark.x}px"></span>{/if}
   </nav>
   <span class="fill" data-tauri-drag-region></span>
+  {#if onWebServe}
+    <button class="tool" class:on={webServing} title={webServing ? t("capy-web activo: ver la URL o detenerlo") : t("Abrir esta máquina en un navegador (capy-web)")} aria-label="capy-web" onclick={onWebServe}>
+      <Icon name="globe" size={14} />{#if webServing}<span class="live"></span>{/if}
+    </button>
+  {/if}
   {#if !editorMode}
     <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} onclick={onToggleFiles}>
       <Icon name="files" size={14} /> {t("Archivos")}
@@ -219,6 +224,7 @@
 {/if}
 
 <style>
+  .live { width: 6px; height: 6px; border-radius: 50%; background: var(--success); margin-left: 4px; }
   .bar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 0 0 var(--gap); background: var(--bg-app); flex-shrink: 0; }
   /* Without window controls (capy-web) the last button would touch the edge. */
   .bar.bare { padding-right: var(--gap); }

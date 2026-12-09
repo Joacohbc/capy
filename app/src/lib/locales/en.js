@@ -2,6 +2,9 @@
 export default {
   "Vista previa": "Preview",
   "Error desconocido": "Unknown error",
+  "capy-web está detenido. Se borraron las subidas de esta sesión y el estado propio del navegador; los Spaces y las terminales siguen igual.": "capy-web is stopped. This session's uploads and the browser's own state were deleted; Spaces and terminals are unchanged.",
+  "capy-web activo: ver la URL o detenerlo": "capy-web running: see the URL or stop it",
+  "Abrir esta máquina en un navegador (capy-web)": "Open this machine in a browser (capy-web)",
   "Subiendo {n} archivo(s)…": "Uploading {n} file(s)…",
   "Adjuntar archivos o imágenes para el agente": "Attach files or images for the agent",
   "Terminal: adjuntar archivos o imágenes para el agente…": "Terminal: attach files or images for the agent…",

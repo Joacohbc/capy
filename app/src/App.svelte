@@ -78,6 +78,8 @@
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
+  // Whether this desktop's capy-web is running (lights the globe in the tab bar).
+  let webServing = $state(false);
   // capy-web: the terminal that should open its file picker, and a counter so asking twice works.
   let attachRequest = $state({ panelId: null, n: 0 });
   const requestAttach = (panelId) => (attachRequest = { panelId, n: attachRequest.n + 1 });
@@ -1607,6 +1609,7 @@
     invoke("state_load", { name: "pets" }).then((text) => (pets = parsePets(text))).catch(() => {});
     setTimeout(() => checkUpdates(), UPDATE_FIRST_CHECK_MS);
     setInterval(() => checkUpdates(), UPDATE_EVERY_MS);
+    if (hasFeature("desktopApps")) invoke("web_serve_status").then((r) => (webServing = !!r)).catch(() => {});
     const agentEvents = new Channel();
     agentEvents.onmessage = onAgentEvent;
     invoke("agents_listen", { events: agentEvents });
@@ -1734,6 +1737,8 @@
     <TabBar
       bind:this={tabBar}
       onOpenSessions={detachedCount ? pickSession : null}
+      onWebServe={hasFeature("desktopApps") ? () => (webServeOpen = true) : null}
+      {webServing}
       detachedCount={detachedCount}
       tabs={space.tabs}
       activeTab={tab.id}
@@ -2042,7 +2047,7 @@
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
       {/if}
       {#if webServeOpen}
-        <WebServeModal onClose={() => { webServeOpen = false; focusTick++; }} />
+        <WebServeModal onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
       {/if}
       {#if handoff}
         <HandoffModal

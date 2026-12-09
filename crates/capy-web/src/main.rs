@@ -95,7 +95,11 @@ fn main() {
         }
         None => generate_token(),
     };
+    // SIGINT/SIGTERM (Ctrl+C, the desktop's "Detener", capy exiting) are taken by one thread
+    // that cleans up first; blocked here, before any thread starts, so every thread inherits it.
+    let signals = block_stop_signals();
     let state = WebState::new(socket, config_dir(), state_dir());
+    let cleanup_state = state.clone();
     let bind_addr = format!("{bind}:{port}");
 
     let running = server::start(&bind_addr, ServerConfig { token: token.clone(), dist_dir: dist_dir.clone(), state })
@@ -113,9 +117,31 @@ fn main() {
     // In the fragment: the browser keeps it for this origin and never sends it in a request.
     println!("  http://{}/#token={}", running.addr, token);
 
-    loop {
-        std::thread::park();
+    wait_for_stop(&signals);
+    let kept = cleanup_state.cleanup();
+    if kept > 0 {
+        eprintln!("capy-web: se conservan {kept} copias de archivos sin guardar del navegador");
     }
+    std::process::exit(0);
+}
+
+fn block_stop_signals() -> libc::sigset_t {
+    // SAFETY: plain signal-mask calls on a zeroed set, while the process is single-threaded.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGINT);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::sigaddset(&mut set, libc::SIGHUP);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    }
+}
+
+fn wait_for_stop(set: &libc::sigset_t) {
+    let mut sig = 0;
+    // SAFETY: waits on the signals blocked above.
+    unsafe { libc::sigwait(set, &mut sig) };
 }
 
 fn die(msg: &str) -> ! {
