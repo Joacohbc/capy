@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detachedAgents, detachedSessions, sessionName } from "@/terminal/sessions.js";
+import { closeAllSummary, detachedAgents, detachedSessions, sessionName, stillDetached } from "@/terminal/sessions.js";
 
 const term = (id, sessionId) => ({ type: "panel", id, kind: "terminal", state: { cwd: "/w", sessionId } });
 const ws = {
@@ -18,6 +18,29 @@ describe("detachedSessions", () => {
 
   it("matches panels per host: the same id on another machine is another session", () => {
     expect(detachedSessions([s(1), s(2)], ws, "pi").map((x) => x.id)).toEqual([2]);
+  });
+});
+
+describe("closeAllSummary", () => {
+  it("counts terminals and the agents among them", () => {
+    expect(closeAllSummary([])).toEqual({ count: 0, agents: 0 });
+    expect(closeAllSummary([s(1), s(2)])).toEqual({ count: 2, agents: 0 });
+    expect(closeAllSummary([s(1, { agent: "claude" }), s(2), s(3, { agent: "codex" })])).toEqual({ count: 3, agents: 2 });
+  });
+});
+
+describe("stillDetached", () => {
+  it("closes only confirmed sessions that are still detached", () => {
+    const now = [s(2), s(3), s(5, { alive: false }), s(6)];
+    expect(stillDetached([2, 5, 6], now, ws, null).map((x) => x.id)).toEqual([6, 2]);
+  });
+
+  it("spares a confirmed session that got a panel meanwhile", () => {
+    expect(stillDetached([1, 2], [s(1), s(2)], ws, null).map((x) => x.id)).toEqual([2]);
+  });
+
+  it("never closes a session detached after the dialog opened", () => {
+    expect(stillDetached([], [s(2), s(3)], ws, null)).toEqual([]);
   });
 });
 

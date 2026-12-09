@@ -54,7 +54,7 @@
   import WebServeModal from "@/lib/WebServeModal.svelte";
   import { writeText } from "@/lib/clipboard.js";
   import { enableBrowserNotifications, notifyBrowser } from "@/lib/notify.js";
-  import { detachedAgents, detachedSessions, sessionName } from "@/terminal/sessions.js";
+  import { closeAllSummary, detachedAgents, detachedSessions, sessionName, stillDetached } from "@/terminal/sessions.js";
   import FolderPicker from "@/explorer/FolderPicker.svelte";
   import { spaceNameFor } from "@/explorer/tree.js";
   import AskpassModal from "@/remote/AskpassModal.svelte";
@@ -618,8 +618,41 @@
         placeholder: t("Elige la terminal en curso que quieres abrir"),
         items: list.map((s) => ({ key: String(s.id), label: sessionName(s), detail: s.cwd ?? "", iconUrl: s.agent ? agentIcon(s.agent) : "/icons/console.svg" })),
         onPick: (item) => openSession(spaceId, Number(item.key), list.find((s) => String(s.id) === item.key)?.cwd ?? null),
+        action: { label: t("Cerrar todas ({n})", { n: list.length }), danger: true, run: () => closeDetachedSessions(host) },
       },
     };
+  }
+
+  /** Ends every running terminal of `host` without a panel here, after a red confirmation. */
+  async function closeDetachedSessions(host = space.host ?? null) {
+    if (!hostReady(host)) return (notice = t("Desconectado de {host}", { host }));
+    let sessions;
+    try {
+      sessions = await invoke("term_list", { host });
+    } catch (e) {
+      return (notice = String(e));
+    }
+    const list = detachedSessions(sessions, latestWs ?? ws, host);
+    const { count, agents } = closeAllSummary(list);
+    if (!count) return (notice = t("No hay terminales en curso fuera de tu layout"));
+    askConfirm({
+      message: tn(count, "¿Cerrar 1 terminal en curso?", "¿Cerrar {n} terminales en curso?"),
+      detail: [
+        tn(count, "Se cierra 1 terminal y los procesos que corren en ella.", "Se cierran {n} terminales y los procesos que corren en ellas."),
+        agents ? tn(agents, "Incluye 1 agente.", "Incluye {n} agentes.") : "",
+        t("También las que estén abiertas en otra ventana o en el navegador."),
+      ].filter(Boolean).join(" "),
+      action: t("Cerrar terminales"),
+      run: async () => {
+        const now = await invoke("term_list", { host }).catch(() => []);
+        const targets = stillDetached(list.map((s) => s.id), now, latestWs ?? ws, host);
+        const results = await Promise.allSettled(targets.map((s) => invoke("term_kill", { host, id: s.id })));
+        const failed = results.filter((r) => r.status === "rejected");
+        const closed = tn(results.length - failed.length, "1 terminal cerrada", "{n} terminales cerradas");
+        notice = failed.length ? `${closed} · ${tn(failed.length, "1 no se pudo cerrar", "{n} no se pudieron cerrar")}: ${failed[0].reason}` : closed;
+        countDetached();
+      },
+    });
   }
 
   function selectAgent(entry) {
@@ -1361,6 +1394,7 @@
       });
     }
     commands.register("terminal.attach", t("Terminal: abrir una sesión en curso…"), pickSession);
+    commands.register("terminal.closeDetached", t("Terminal: cerrar las sesiones en curso sin panel…"), () => closeDetachedSessions());
     commands.register("agents.handoff", t("Agentes: continuar en otro Space…"), startHandoff);
     commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");

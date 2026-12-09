@@ -133,6 +133,7 @@
     <div class="head">
       <span class="mode">{MODES[parsed.mode]}</span>
       <input bind:this={input} bind:value={text} onkeydown={onKeyDown} spellcheck="false" placeholder={picker?.placeholder ?? (filesOnly ? t("Buscar archivo por nombre, o pegar una ruta") : t("Comando · @ cambiar · > ejecutar · / ruta"))} />
+      {#if picker?.action}<button class="action" class:danger={picker.action.danger} onclick={() => { const run = picker.action.run; onClose(); run(); }}>{picker.action.label}</button>{/if}
     </div>
     {#if parsed.mode === "switch"}
       <div class="chips">
@@ -165,6 +166,11 @@
   .mode { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-chip); background: var(--bg-selected); color: var(--fg-muted); white-space: nowrap; }
   input { flex: 1; min-width: 0; height: 30px; background: none; border: 0; padding: 0 4px; color: var(--fg); font: inherit; font-size: 14px; outline: none; }
   input::placeholder { color: var(--fg-faint); }
+  .action { flex-shrink: 0; height: 24px; padding: 0 10px; background: none; border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; transition: background var(--ease), color var(--ease); }
+  .action:hover { background: var(--bg-selected); color: var(--fg); }
+  .action:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
+  .action.danger { color: var(--danger); border-color: var(--danger); }
+  .action.danger:hover { background: color-mix(in srgb, var(--danger) 85%, black); border-color: transparent; color: #fff; }
   .chips { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
   .chip { background: none; border: 1px solid var(--line); border-radius: 10px; font: inherit; padding: 0 8px; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
   .chip.on { background: var(--bg-selected); border-color: var(--line-focus); color: var(--fg); }

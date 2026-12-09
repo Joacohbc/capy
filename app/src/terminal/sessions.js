@@ -27,6 +27,21 @@ export function detachedSessions(sessions, ws, host = null) {
     .sort((a, b) => Number(!!b.agent) - Number(!!a.agent) || (b.started_unix ?? 0) - (a.started_unix ?? 0));
 }
 
+/** How many sessions a "close all" would end, and how many of them run an agent. */
+export function closeAllSummary(sessions) {
+  return { count: sessions.length, agents: sessions.filter((s) => s.agent).length };
+}
+
+/**
+ * Of the sessions the user confirmed closing (`confirmedIds`), those still running without a
+ * panel here: one opened in a panel meanwhile survives, and one detached after the dialog
+ * opened was never shown, so it is not closed either.
+ */
+export function stillDetached(confirmedIds, sessions, ws, host = null) {
+  const confirmed = new Set(confirmedIds);
+  return detachedSessions(sessions, ws, host).filter((s) => confirmed.has(s.id));
+}
+
 /** What a session runs, for a list: its agent, else its title or program. */
 export function sessionName(s) {
   const program = s.argv?.[0]?.split("/").pop();
