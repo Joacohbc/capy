@@ -93,7 +93,10 @@ const USAGE: &str = "usage: capy [--focus] | capy pet <command>
   --focus, --resume raise the capy window that is already open; open one if there is none
   pet <command>     talk to the pets of the open window (capy pet --help)
   --version         print the version
-  --help            show this help";
+  --help            show this help
+
+To use this machine from a browser, run capy-web (capy-web --help) or press the globe in the
+tab bar.";
 
 fn main() {
     if std::env::var_os("CAPY_ASKPASS").is_some() {

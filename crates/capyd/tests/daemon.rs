@@ -690,3 +690,19 @@ fn an_attach_without_a_size_does_not_freeze_resizes() {
     a.send(ClientMsg::Resize { id, cols: 90, rows: 30 });
     wait_size(&mut a, id, (90, 30));
 }
+
+#[test]
+fn asking_for_help_never_starts_a_daemon() {
+    let dir = std::env::temp_dir().join(format!("capyd-help-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("capyd.sock");
+    for flag in ["--help", "-h", "--version"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_capyd")).args(["--socket", socket.to_str().unwrap(), flag]).output().unwrap();
+        assert!(out.status.success(), "{flag}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(if flag == "--version" { text.starts_with("capyd ") } else { text.contains("usage: capyd") }, "{flag}: {text}");
+        assert!(!socket.exists(), "{flag} must not take the socket");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

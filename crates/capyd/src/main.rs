@@ -50,6 +50,25 @@ struct Args {
     stdio: bool,
 }
 
+const USAGE: &str = "capyd: the capy daemon. It owns every terminal (PTY) so they survive the UI
+closing, crashing or updating. capy and capy-web start it when needed; you rarely run it by hand.
+
+usage: capyd [options]
+
+  --socket <path>          Unix socket to serve (default: $XDG_RUNTIME_DIR/capy/capyd.sock)
+  --state-dir <path>       where saved sessions and scrollback go
+                           (default: $XDG_STATE_HOME/capy/terminals)
+  --scrollback <lines>     lines kept per terminal (default: 10000)
+  --idle-exit-secs <s>     exit after this long with no terminals and no clients (default: 60)
+  --stdio                  bridge stdin/stdout to the socket, starting the daemon if needed (SSH)
+  --workspace-stdio        run the file/git/search worker on stdin/stdout (SSH)
+  --protocol-version       print the terminal protocol version and exit
+  --workspace-rpc-version  print the workspace worker version and exit
+  --version                print the version and exit
+  --help, -h               show this help and exit
+
+Stopping capyd closes every terminal and agent it runs.";
+
 fn parse_args() -> Args {
     let mut args = Args {
         socket: capy_proto::default_socket_path(),
@@ -58,6 +77,15 @@ fn parse_args() -> Args {
         idle_exit: Duration::from_secs(DEFAULT_IDLE_EXIT_SECS),
         stdio: false,
     };
+    // Before anything that could start a daemon: asking for help must never take the socket.
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        std::process::exit(0);
+    }
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("capyd {}", env!("CARGO_PKG_VERSION"));
+        std::process::exit(0);
+    }
     if std::env::args().any(|a| a == "--protocol-version") {
         // The updater and SSH probe ask capyd which protocol it speaks before connecting.
         println!("{}", capy_proto::PROTOCOL_VERSION);

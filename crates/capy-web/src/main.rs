@@ -9,15 +9,44 @@ use capy_web::auth::{generate_token, validate_token};
 use capy_web::state::WebState;
 use capy_web::server::{self, ServerConfig};
 
-const USAGE: &str = "usage: capy-web [--bind <addr>] [--port <port>] [--token <token>] [--dist <dir>] [--socket <path>]
+const USAGE: &str = "capy-web: serves this machine's capy (terminals, agents, Spaces, editor, git) to a browser.
 
-  --bind <addr>    address to bind (default: 127.0.0.1)
+usage: capy-web [options]
+
+It never starts by itself and keeps nothing running when it stops. Start it from here or from
+the capy desktop app (the globe in the tab bar, or the palette: \"capy-web: abrir esta máquina
+en un navegador…\"). It talks to the capyd of this machine and starts one if none is running.
+
+options:
   --port <port>    TCP port to listen on (default: 7474)
-  --token <token>  session token (default: random 256-bit hex, or CAPY_WEB_TOKEN)
-  --dist <dir>     path to built frontend assets (default: ./app/dist or sibling dist/)
-  --socket <path>  capyd Unix socket path (default: $XDG_RUNTIME_DIR/capy/capyd.sock)
+  --bind <addr>    address to listen on (default: 127.0.0.1). Anything else is plain HTTP on the
+                   network: use 127.0.0.1 plus an SSH tunnel, or a TLS proxy
+  --token <token>  session token (default: a random 256-bit one each start). Visible in the
+                   process list: prefer CAPY_WEB_TOKEN
+  --dist <dir>     folder with the built UI (default: ./app/dist, <bin>/dist, <bin>/../share/capy/dist
+                   or $XDG_DATA_HOME/capy/dist)
+  --socket <path>  capyd socket (default: $XDG_RUNTIME_DIR/capy/capyd.sock)
   --version        print the version
-  --help           show this help";
+  --help, -h       show this help
+
+environment:
+  CAPY_WEB_TOKEN   token to use instead of a random one (at least 16 characters, [A-Za-z0-9_-])
+  CAPY_WEB_DIST    same as --dist
+
+open it:
+  It prints a URL with the token after '#'. Open it in a browser; whoever has that URL controls
+  your terminals, so do not share it. From another computer, forward the port first:
+    ssh -L 7474:127.0.0.1:7474 <this machine>     then open the printed URL there
+
+stop it:
+  Ctrl+C (or SIGTERM). On the way out it deletes the files uploaded in that session and the
+  browser's own state (~/.local/state/capy/web), keeping backups of unsaved files. Spaces and
+  terminals belong to the machine and are not touched. The token dies with the process.
+
+examples:
+  capy-web                          listen on 127.0.0.1:7474 with a random token
+  capy-web --port 8080              another port
+  CAPY_WEB_TOKEN=... capy-web       a fixed token (so an open tab survives restarts)";
 
 fn find_dist_dir() -> PathBuf {
     if let Ok(env_dir) = std::env::var("CAPY_WEB_DIST") {

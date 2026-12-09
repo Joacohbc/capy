@@ -89,7 +89,7 @@ Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en
 
 - **Desde la app de escritorio:** el botón del globo en la barra superior (encendido mientras corre) o la paleta -> **capy-web: abrir esta máquina en un navegador…**. Lo inicia (puerto `7474`), muestra la URL con el token para copiarla o abrirla, y **Detener** lo apaga. También se apaga al cerrar capy.
 - **Al apagarse** (Detener, `Ctrl+C` o al cerrar capy) borra lo que dejó: los archivos subidos en esa sesión y el estado propio del navegador (`~/.local/state/capy/web/`). Las copias de archivos sin guardar del navegador se conservan, y los Spaces y las terminales no se tocan. El token muere con el proceso.
-- **Desde la consola:** el instalador deja `capy-web` junto a `capy` en `~/.local/bin`; ejecuta `capy-web` (y `Ctrl+C` para detenerlo).
+- **Desde la consola:** el instalador deja `capy-web` junto a `capy` en `~/.local/bin`; ejecuta `capy-web` (y `Ctrl+C` para detenerlo). `capy-web --help` explica las opciones, variables de entorno, cómo abrirlo desde otro equipo y qué borra al apagarse.
 - **En una máquina sin la app (una Raspberry Pi):**
 
 1. Descomprime `capy-web-<versión>-linux-<arch>.tar.gz` (trae `capy-web`, `capyd` y la interfaz en `dist/`) y ejecuta:
