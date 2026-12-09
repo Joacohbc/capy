@@ -165,9 +165,9 @@ workspace_ops! {
     SpaceStateSave => fn space_state_save(id: String, base_rev: u64, json: String) -> SaveOutcome;
     SpaceStateDelete => fn space_state_delete(id: String) -> ();
 
-    // Handoff: what an agent's work in `cwd` would leave behind on this machine (D44)
-    /// Branch, uncommitted files and commits on no remote; with `patch`, `git diff HEAD` too.
-    HandoffSummary => fn handoff_summary(cwd: String, patch: bool) -> HandoffSummary;
+    // Handoff: what an agent's work in `cwd` leaves on this machine before it resumes in another Space (D44)
+    /// Branch, uncommitted files and commits on no remote.
+    HandoffSummary => fn handoff_summary(cwd: String) -> HandoffSummary;
 
     // Sidebar plugins
     SysSnapshot => fn sys_snapshot() -> Snapshot;

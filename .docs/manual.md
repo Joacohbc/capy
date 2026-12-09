@@ -341,10 +341,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - La lista incluye los agentes de terminales que no tienen panel en esta ventana (abiertas en otro cliente, o cuyo panel se cerró sin matar la terminal), marcados «sin panel»; clic las abre en una pestaña nueva, adjuntas a la misma sesión.
 - `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
 - Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
-- **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, y deja elegir el Space destino.
-  - Mismo equipo: abre una terminal en el destino con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter.
-  - Un agente que no sabe reanudar (por ejemplo `gemini`) recibe un paquete de contexto aunque el destino esté en el mismo equipo.
-  - Otro equipo (un Space SSH): la conversación no viaja. Escribe un paquete de contexto en `/tmp/capy-prompts` del destino (rama, cambios, commits, tu nota y, si lo pides, un patch) y deja escrito `claude 'Lee … y continúa…'` en una terminal nueva. Los commits sin pushear hay que pushearlos en el origen.
+- **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, deja elegir otro Space **de la misma máquina** y abre ahí una terminal, en la misma carpeta, con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter. Solo para agentes que saben reanudar (`claude`, `codex`, `agy`, `opencode`, `aider`); el trabajo no pasa a otra máquina, porque los agentes guardan su historial en la máquina donde corren.
 - `~/.config/capy/agents.json` agrega o cambia agentes:
 
 ```json

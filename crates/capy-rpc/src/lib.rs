@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 ///     `GhPrFetch` (PR commits fetched with git), `GhPrInfo`, `CompareSummary.log` and extended `PullRequest` metadata.
 /// v7: `LOCAL_REF` (`:local:`) support in `GitCompareFiles`, `GitCompareDiff` and `GitCompareDiffBatch`.
 /// v8: `SpaceStateList`, `SpaceStateLoad`, `SpaceStateSave`, `SpaceStateDelete` (layout of a Space kept on its host, D41).
-/// v9: `HandoffSummary` (handing an agent's work to another Space, D44).
+/// v9: `HandoffSummary` (summary of an agent's repository before it resumes in another Space, D44).
 pub const WORKSPACE_RPC_VERSION: u32 = 9;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
