@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeCount, checkSummary, createGitModel, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, syncCompareRoot, treeWidth, isLocalRef, isPinnedCompare, LOCAL_REF, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoLabel, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
+import { changeCount, checkSummary, createGitModel, fileDiffState, compareLabel, dateTime, dateTimeAgo, compareOverview, prCompareModel, ensurePrCommits, overviewLine, overviewMarks, splitRatio, syncCompareRoot, treeWidth, isLocalRef, isPinnedCompare, LOCAL_REF, orderCompareCommits, compareTotals, defaultCompareBase, fileDecorations, groupReposWithWorktrees, hunkAt, pickActiveRepo, repoForDir, repoLabel, shownRepo, sameDiffPanel, sections, shortRef, splitPath, statusForFile, totalChangeCount } from "@/git/model.js";
 
 const e = (path, x, y, extra = {}) => ({ path, orig: null, x, y, conflict: false, untracked: false, ...extra });
 
@@ -329,5 +329,29 @@ describe("createGitModel & syncCompareRoot", () => {
     a.compare.threeDot = false;
     expect(syncCompareRoot(a.compare, "/repo/b")).toBe(true);
     expect(a.compare).toEqual({ root: "/repo/b", base: "", head: "", threeDot: true, pr: null });
+  });
+});
+
+describe("Changes following the focused terminal", () => {
+  const outer = { root: "/ws" };
+  const inner = { root: "/ws/services/api" };
+  const other = { root: "/tmp/scratch" };
+  const all = [outer, inner, other];
+
+  it("finds the deepest repository holding a folder, the root itself included", () => {
+    expect(repoForDir(all, "/ws/services/api/src")).toBe(inner);
+    expect(repoForDir(all, "/ws/services/api")).toBe(inner);
+    expect(repoForDir(all, "/ws/services/api/")).toBe(inner);
+    expect(repoForDir(all, "/ws/services")).toBe(outer);
+    expect(repoForDir(all, "/home/u")).toBeNull();
+    expect(repoForDir(all, null)).toBeNull();
+  });
+
+  it("shows the terminal's repository, else the Space's choice with a hint", () => {
+    expect(shownRepo(all, { follow: "space", terminalDir: "/tmp/scratch", preferredRoot: "/ws" })).toEqual({ status: outer, following: false, outside: false });
+    expect(shownRepo(all, { follow: "terminal", terminalDir: "/tmp/scratch/x", preferredRoot: "/ws" })).toEqual({ status: other, following: true, outside: false });
+    expect(shownRepo(all, { follow: "terminal", terminalDir: "/home/u", preferredRoot: "/ws/services/api" })).toEqual({ status: inner, following: false, outside: true });
+    expect(shownRepo(all, { follow: "terminal", terminalDir: null, preferredRoot: "/ws" })).toEqual({ status: outer, following: false, outside: false });
+    expect(shownRepo([], { follow: "terminal", terminalDir: "/ws" }).status).toBeNull();
   });
 });

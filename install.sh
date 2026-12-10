@@ -33,6 +33,7 @@ fc-list|fontconfig|font list in Settings"
 # program|what uses it. Every exec:<program> permission of a built-in plugin is listed here
 # (app/src/plugins/plugins.test.js checks it).
 OPTIONAL="docker|Docker plugin
+df|disk meter of the System plugin
 node|AI Usage plugin
 gh|checking out pull requests
 code|Open in VS Code"

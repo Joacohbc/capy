@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, flatten, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
+import { collapse, expand, explorerRoot, flatten, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });
@@ -120,5 +120,13 @@ describe("compact folders", () => {
       { path: "/r/src/app.js", name: "app.js", baseName: "app.js", dir: "src", relative: "src/app.js", is_dir: false },
       { path: "/r/README.md", name: "README.md", baseName: "README.md", dir: "", relative: "README.md", is_dir: false },
     ]);
+  });
+});
+
+describe("explorerRoot", () => {
+  it("roots Files at the focused terminal's folder only while following it", () => {
+    expect(explorerRoot({ follow: "terminal", terminalDir: "/opt/x", spaceCwd: "/ws" })).toBe("/opt/x");
+    expect(explorerRoot({ follow: "terminal", terminalDir: null, spaceCwd: "/ws" })).toBe("/ws");
+    expect(explorerRoot({ follow: "space", terminalDir: "/opt/x", spaceCwd: "/ws" })).toBe("/ws");
   });
 });

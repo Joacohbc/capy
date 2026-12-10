@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, toSpecs, normalizeState, parseAgents, shouldNotify } from "@/agents/agents.js";
+import { MAX_USED_AGENTS, launchCommand, launchMenu, launchProgram, launchPrograms, recordAgentUse } from "@/agents/launch.js";
 
 describe("agents config", () => {
   it("extends, overrides and disables defaults", () => {
@@ -43,5 +44,49 @@ describe("notifications", () => {
     expect(agentIconUrl(agents, "evil")).toBe("/icons/robot.svg");
     expect(agentIconUrl(agents, "unknown")).toBe("/icons/robot.svg");
     expect(Object.keys(toSpecs(agents)[0])).toEqual(["name", "matches", "prompts"]);
+  });
+});
+
+describe("new-tab launch menu", () => {
+  const agents = parseAgents({ agents: [{ name: "aider", launch: false }, { name: "goose", command: "goose session" }] });
+
+  it("reads command and launch from agents.json without touching detection", () => {
+    expect(launchCommand(agents.find((a) => a.name === "goose"))).toBe("goose session");
+    expect(launchCommand(agents.find((a) => a.name === "cursor"))).toBe("cursor-agent");
+    expect(launchCommand({ name: "x" })).toBe("x");
+    expect(toSpecs(agents).every((s) => !("command" in s) && !("launch" in s))).toBe(true);
+  });
+
+  it("offers agents used on the machine first, the rest after, never launch:false", () => {
+    const { used, more } = launchMenu(agents, ["codex", "aider", "missing", "claude", "codex"]);
+    expect(used.map((a) => a.name)).toEqual(["codex", "claude"]);
+    expect(more.map((a) => a.name)).not.toContain("aider");
+    expect(more.map((a) => a.name)).not.toContain("claude");
+    expect(more[0].name).toBe("agy");
+    expect(launchMenu(agents).used).toEqual([]);
+    expect(launchMenu(agents, "corrupt").used).toEqual([]);
+  });
+
+  it("offers only agents whose program is installed on the machine", () => {
+    expect(launchProgram(agents.find((a) => a.name === "goose"))).toBe("goose");
+    expect(launchPrograms(agents)).toContain("cursor-agent");
+    expect(launchPrograms(agents)).not.toContain("aider");
+    const { used, more } = launchMenu(agents, ["cursor", "claude"], ["claude", "codex", "goose"]);
+    expect(used.map((a) => a.name)).toEqual(["claude"]);
+    expect(more.map((a) => a.name)).toEqual(["codex", "goose"]);
+    expect(launchMenu(agents, [], []).more).toEqual([]);
+    expect(launchMenu(agents, [], null).more.length).toBeGreaterThan(3);
+  });
+
+  it("records use per machine, most recent first, capped, without rewriting when unchanged", () => {
+    let usedBy = recordAgentUse({}, null, "claude");
+    usedBy = recordAgentUse(usedBy, null, "codex");
+    usedBy = recordAgentUse(usedBy, "server", "agy");
+    expect(usedBy).toEqual({ "": ["codex", "claude"], server: ["agy"] });
+    expect(recordAgentUse(usedBy, null, "codex")).toBe(usedBy);
+    expect(recordAgentUse(usedBy, null, "claude")[""]).toEqual(["claude", "codex"]);
+    const many = Array.from({ length: MAX_USED_AGENTS + 3 }, (_, i) => `a${i}`).reduce((acc, n) => recordAgentUse(acc, null, n), {});
+    expect(many[""]).toHaveLength(MAX_USED_AGENTS);
+    expect(recordAgentUse(undefined, null, "")).toEqual({});
   });
 });

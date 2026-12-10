@@ -1,7 +1,7 @@
 <script>
   import { openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { Channel, invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
@@ -41,13 +41,14 @@
   import Confirm from "@/lib/Confirm.svelte";
   import WebLauncher from "@/lib/WebLauncher.svelte";
   import { fileSource } from "@/palette/files.js";
-  import { relativeTo } from "@/explorer/tree.js";
+  import { explorerRoot, relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
-  import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
+  import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
+  import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
@@ -134,13 +135,16 @@
   const loadDiff = () => (diffModule ??= import("@/git/DiffPanel.svelte"));
   let multiDiffModule = null;
   const loadMultiDiff = () => (multiDiffModule ??= import("@/git/MultiDiffPanel.svelte"));
-  const VIEWER_KINDS = ["markdown", "image", "csv", "pdf"];
+  const FOLLOW_TERMINAL_POLL_MS = 2000;
+  const VIEWER_KINDS = ["markdown", "image", "csv", "pdf", "html", "json"];
   const viewerModules = {};
   const loadViewer = (kind) => (viewerModules[kind] ??= {
     markdown: () => import("@/viewers/MarkdownViewer.svelte"),
     image: () => import("@/viewers/ImageViewer.svelte"),
     csv: () => import("@/viewers/CsvViewer.svelte"),
     pdf: () => import("@/viewers/PdfViewer.svelte"),
+    html: () => import("@/viewers/HtmlViewer.svelte"),
+    json: () => import("@/viewers/JsonViewer.svelte"),
   }[kind]());
   let noteModule = null;
   const loadNote = () => (noteModule ??= import("@/notes/NotePanel.svelte"));
@@ -387,7 +391,8 @@
       if (!dir) return;
       const host = sp.host ?? null;
       const seq = ++gitSeq;
-      const targets = [dir, ...(sp.gitRepos ?? [])];
+      const followed = W.spaceUi(sp, ui).gitFollow === "terminal" ? followDirs[sp.id] : null;
+      const targets = [dir, ...(sp.gitRepos ?? []), ...(followed ? [followed] : [])];
       const results = await Promise.all(targets.map((d) => invoke("git_status", { dir: d, host }).catch(() => null)));
       if (seq !== gitSeq) return;
       const seen = new Set();
@@ -543,6 +548,7 @@
     const next = normalizeState(event.state);
     const prev = agentStates[key]?.state ?? "idle";
     if (!agentStates[key]) countDetached();
+    if (event.agent && agentStates[key]?.agent !== event.agent) noteAgentUse(host, event.agent);
     agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
     const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
@@ -557,12 +563,42 @@
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
+  /** Agent programs found on each machine (key: `machineKey`), looked up once per machine and agent list. */
+  let installedPrograms = $state({});
+  const launchOptions = $derived(launchMenu(agentConfig, ui.agentsUsed?.[machineKey(space?.host ?? null)] ?? [], installedPrograms[machineKey(space?.host ?? null)] ?? null));
+
+  async function lookUpAgentPrograms(host) {
+    const key = machineKey(host);
+    const names = launchPrograms(agentConfig);
+    // On failure (an older server worker) the menu keeps offering every agent.
+    const found = await invoke("programs_installed", { host, names }).catch(() => null);
+    if (found) installedPrograms = { ...installedPrograms, [key]: found };
+  }
+
+  $effect(() => {
+    void agentConfig;
+    const host = space?.host ?? null;
+    if (!(machineKey(host) in untrack(() => installedPrograms))) lookUpAgentPrograms(host);
+  });
+
+  /** Remembers which agents run on each machine, so the new-tab menu offers those first. */
+  function noteAgentUse(host, name) {
+    const next = recordAgentUse(ui.agentsUsed, host, name);
+    if (next !== ui.agentsUsed) saveUi({ ...ui, agentsUsed: next });
+  }
+
+  /** A new tab whose shell types the agent's command: it inherits the login shell's PATH and stays a shell after. */
+  function launchAgent(agent) {
+    noteAgentUse(space.host ?? null, agent.name);
+    runInTerminal({ kind: "agent", command: launchCommand(agent), name: agent.name, place: "tab", keepOpen: true });
+  }
   const agentIcon = (name) => agentIconUrl(agentConfig, name);
 
   async function loadAgents() {
     try {
       const text = await invoke("config_read", { name: "agents" });
       agentConfig = text ? parseAgents(JSON.parse(text)) : DEFAULT_AGENTS;
+      installedPrograms = {};
       if (text) await invoke("agents_set", { agents: toSpecs(agentConfig) });
     } catch (e) {
       notice = t("agents.json inválido: {error}", { error: e });
@@ -738,7 +774,8 @@
   function reopenAs(panelId, kind) {
     const p = findPanel(tab.tree, panelId);
     if (!p) return;
-    const next = makePanel(kind, { path: p.state.path });
+    // Leaving a viewer for the text on purpose: the editor must not send a large JSON straight back.
+    const next = makePanel(kind, kind === "editor" && p.kind !== "editor" ? { path: p.state.path, asText: true } : { path: p.state.path });
     if (p.kind === "editor") stateCache.drop(p.id);
     setTab((t) => ({ ...t, tree: replacePanel(t.tree, panelId, next), focus: next.id }));
   }
@@ -765,7 +802,7 @@
   async function previewInPlace(p) {
     if (dirtyPanels[p.id]) await editorRefs[p.id]?.saveNow();
     if (dirtyPanels[p.id]) return;
-    reopenAs(p.id, viewerFor(p.state.path));
+    reopenAs(p.id, previewFor(p.state.path));
   }
 
   const hasRaw = (p) => VIEWER_KINDS.includes(p.kind) && p.kind !== "pdf" && (p.kind !== "image" || extensionOf(p.state.path) === "svg");
@@ -908,7 +945,45 @@
     commands.run(id);
   }
 
-  const gitStatus = $derived(pickActiveRepo(gitStatuses, space?.activeGitRepo ?? null));
+  /** Folder of the last focused terminal of each Space, for Changes in "follow the terminal" mode. Not persisted. */
+  let followDirs = $state({});
+  const shownGit = $derived(shownRepo(gitStatuses, { follow: spUi.gitFollow, terminalDir: space ? (followDirs[space.id] ?? null) : null, preferredRoot: space?.activeGitRepo ?? null }));
+  const gitStatus = $derived(shownGit.status);
+
+  /** Reads the focused terminal's live folder (it follows `cd`); a change refreshes Changes and re-roots Files. Editors keep the last one. */
+  async function trackTerminalDir() {
+    if (spUi.gitFollow !== "terminal" || !space || !tab) return;
+    const p = findPanel(tab.tree, tab.focus);
+    if (p?.kind !== "terminal" || p.state.sessionId == null) return;
+    const spaceId = space.id;
+    const dir = await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
+    if (!dir || followDirs[spaceId] === dir) return;
+    followDirs = { ...followDirs, [spaceId]: dir };
+    refreshGit(0);
+  }
+
+  const filesRoot = $derived(space ? explorerRoot({ follow: spUi.gitFollow, terminalDir: followDirs[space.id] ?? null, spaceCwd: space.cwd }) : null);
+  const filesFollowing = $derived(!!space && filesRoot !== space.cwd);
+
+  /** One toggle for Changes and Files: both follow the focused terminal, or both show the Space. */
+  function toggleFollowTerminal() {
+    const on = spUi.gitFollow !== "terminal";
+    setSpaceUi({ gitFollow: on ? "terminal" : "space" });
+    refreshGit(0);
+    if (on) trackTerminalDir();
+  }
+
+  $effect(() => {
+    void tab?.focus;
+    if (spUi.gitFollow === "terminal") trackTerminalDir();
+  });
+
+  // A `cd` changes no file, so nothing else would notice it: poll while Changes or Files is open and following.
+  $effect(() => {
+    if (!((spUi.gitOpen || spUi.filesOpen) && spUi.gitFollow === "terminal")) return;
+    const timer = setInterval(() => { if (!document.hidden) trackTerminalDir(); }, FOLLOW_TERMINAL_POLL_MS);
+    return () => clearInterval(timer);
+  });
   const gitColors = $derived(fileDecorations(gitStatuses));
   let loadedPlugins = $state.raw([]);
   /** Pet kinds from plugins (kind → spec) and the user's pets (.docs/domain-model.md §6). */
@@ -1189,7 +1264,7 @@
   }
 
   function runInTerminal(entry) {
-    if (entry.kind !== "alias") savePaletteState({ ...paletteState, recentRuns: touch(paletteState.recentRuns, entry.command, MAX_RECENT_RUNS) });
+    if (entry.kind !== "alias" && entry.kind !== "agent") savePaletteState({ ...paletteState, recentRuns: touch(paletteState.recentRuns, entry.command, MAX_RECENT_RUNS) });
     const p = W.terminalPanel(entry.cwd ?? space.cwd);
     p.state.run = entry.command;
     p.state.keepOpen = entry.keepOpen;
@@ -1710,7 +1785,7 @@
 
 {#snippet paneControls(p)}
   <PanelControls
-    preview={p.kind === "editor" && viewerFor(p.state.path) ? () => previewInPlace(p) : null}
+    preview={p.kind === "editor" && previewFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
     attach={p.kind === "terminal" && uploadUrl() ? () => requestAttach(p.id) : null}
@@ -1789,11 +1864,15 @@
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
+      {launchOptions}
+      agentIcon={agentIcon}
+      onLaunchAgent={launchAgent}
       onMoveTab={(id, index) => setWs(W.moveTab(latestWs, id, index))}
       onRenameTab={(id, title) => setWs(W.renameTab(latestWs, id, title))}
       onRenameDone={() => focusTick++}
       gitCount={totalChangeCount(gitStatuses)}
       gitBranch={gitStatus?.branch ?? null}
+      hasRepo={!!gitStatus}
       gitOpen={spUi.gitOpen}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
       showLogo={!ui.nav.open}
@@ -1804,13 +1883,19 @@
     />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={spUi.leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={spUi.leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={filesFollowing && spUi.leftView !== "search" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
           <button title={spUi.leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={spUi.leftView === "search"} onclick={() => (spUi.leftView === "search" ? setSpaceUi({ leftView: "explorer" }) : commands.run("search.open"))}><Icon name="search" /></button>
           {#if spUi.leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
             <button title={t("Colapsar todo")} onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
+            <button
+              class:on={spUi.gitFollow === "terminal"}
+              aria-pressed={spUi.gitFollow === "terminal"}
+              title={spUi.gitFollow === "terminal" ? t("Siguiendo a la terminal con foco (también en Cambios): clic para dejar de seguirla") : t("Seguir a la terminal con foco: muestra su carpeta aquí y su repositorio en Cambios")}
+              onclick={toggleFollowTerminal}
+            ><Icon name="terminal" /></button>
           {/if}
           {#if spUi.mode !== "editor"}
             <span class="sep"></span>
@@ -1820,18 +1905,19 @@
         {#if spUi.leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
-        {#key space.id}
+        {#key `${space.id}\n${filesRoot}`}
+          <!-- Following the terminal, Files is rooted at its folder; the Space's own open folders stay untouched. -->
           <Explorer
             bind:this={explorer}
-            root={space.cwd}
+            root={filesRoot}
             remoteHost={space.host ?? null}
-            initialExpanded={space.explorer ?? []}
+            initialExpanded={filesFollowing ? [] : (space.explorer ?? [])}
             showHidden={settings["explorer.showHidden"]}
             exclude={settings["explorer.exclude"]}
             compact={settings["explorer.compactFolders"]}
             decorations={(path) => gitColors.get(path)}
             {iconsReady}
-            onExpandedChange={(paths) => setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
+            onExpandedChange={(paths) => !filesFollowing && setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
             onOpen={(path) => openFile(path)}
             onOpenTerminal={openTerminalAt}
             onNotice={(text) => (notice = text)}
@@ -1913,7 +1999,8 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
                 onCompare={compareEditor}
-                onPreview={viewerFor(p.state.path) ? () => openFile(p.state.path, null, { split: true }) : null}
+                onPreview={previewFor(p.state.path) ? () => openFile(p.state.path, null, { split: true, as: previewFor(p.state.path) }) : null}
+                onPreferViewer={previewFor(p.state.path) === "json" && !p.state.asText ? () => reopenAs(p.id, "json") : null}
                 wrap={p.state.wrap ?? null}
                 zoom={p.state.zoom ?? 1}
                 onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
@@ -2129,6 +2216,12 @@
     {#if spUi.gitOpen && gitModel}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
         {#snippet actions()}
+          <button
+            class:on={spUi.gitFollow === "terminal"}
+            aria-pressed={spUi.gitFollow === "terminal"}
+            title={spUi.gitFollow === "terminal" ? t("Mostrando el repositorio de la terminal con foco: clic para volver al del espacio") : t("Mostrar el repositorio de la terminal con foco")}
+            onclick={toggleFollowTerminal}
+          ><Icon name="terminal" /></button>
           <button title={t("Cerrar (Ctrl+Shift+G)")} onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
         {/snippet}
         {#key space.id}
@@ -2137,6 +2230,7 @@
           statuses={gitStatuses}
           addedRepos={space.gitRepos ?? []}
           spaceCwd={space.cwd}
+          followHint={shownGit.outside && shownGit.status ? t("La terminal con foco no está en un repositorio: se muestra el del espacio.") : null}
           scanDepth={settings["git.scanDepth"]}
           scanning={gitScanning}
           remoteHost={space.host ?? null}

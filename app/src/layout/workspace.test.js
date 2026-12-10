@@ -396,7 +396,7 @@ describe("per-space UI state", () => {
     expect(spaceUi(second)).toEqual(DEFAULT_SPACE_UI);
 
     ws = updateSpaceUi(ws, first.id, { mode: "editor", filesOpen: false, gitOpen: true, leftView: "search" });
-    expect(spaceUi(ws.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true });
+    expect(spaceUi(ws.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true, gitFollow: "space" });
     expect(spaceUi(ws.spaces[1])).toEqual(DEFAULT_SPACE_UI);
 
     // No-op update returns the same workspace reference; invalid patch fields are ignored.
@@ -407,10 +407,11 @@ describe("per-space UI state", () => {
       filesOpen: false,
       leftView: "search",
       gitOpen: false,
+      gitFollow: "space",
     });
 
     const restored = deserialize(serialize(ws), "/home/u");
-    expect(spaceUi(restored.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true });
+    expect(spaceUi(restored.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true, gitFollow: "space" });
     expect(spaceUi(restored.spaces[1])).toEqual(DEFAULT_SPACE_UI);
   });
 
@@ -424,11 +425,22 @@ describe("per-space UI state", () => {
       filesOpen: false,
       leftView: "search",
       gitOpen: true,
+      gitFollow: "space",
     });
 
-    raw.spaces[0].ui = { mode: "bogus", filesOpen: "yes", leftView: "agents", gitOpen: true };
+    raw.spaces[0].ui = { mode: "bogus", filesOpen: "yes", leftView: "agents", gitOpen: true, gitFollow: "elsewhere" };
     const sanitized = deserialize(JSON.stringify(raw), "/home/u");
     expect(sanitized.spaces[0].ui).toEqual({ gitOpen: true });
+  });
+
+  it("keeps whether Changes follows the focused terminal per space, through a save", () => {
+    let ws = addSpace(base(), "other", "/other");
+    const [first] = ws.spaces;
+    ws = updateSpaceUi(ws, first.id, { gitFollow: "terminal" });
+    expect(spaceUi(ws.spaces[0]).gitFollow).toBe("terminal");
+    expect(spaceUi(ws.spaces[1]).gitFollow).toBe("space");
+    expect(updateSpaceUi(ws, first.id, { gitFollow: "terminal" })).toBe(ws);
+    expect(spaceUi(deserialize(serialize(ws), "/home/u").spaces[0]).gitFollow).toBe("terminal");
   });
 });
 

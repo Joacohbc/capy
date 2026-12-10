@@ -126,6 +126,21 @@ export function statusForFile(statuses, filePath) {
   return best;
 }
 
+/** The deepest repository that contains folder `dir` (the folder itself may be the root), or null. */
+export const repoForDir = (statuses, dir) => (dir ? statusForFile(statuses, `${trimSlash(dir)}/`) : null);
+
+/**
+ * The repository Changes shows. Following the terminal, it is the one of the last focused terminal's folder; when
+ * that folder is outside every repository (or no terminal was focused yet) it falls back to the Space's choice,
+ * and `outside` says so for the header.
+ */
+export function shownRepo(statuses, { follow = "space", terminalDir = null, preferredRoot = null } = {}) {
+  const fallback = pickActiveRepo(statuses, preferredRoot);
+  if (follow !== "terminal") return { status: fallback, following: false, outside: false };
+  const hit = repoForDir(statuses, terminalDir);
+  return { status: hit ?? fallback, following: !!hit, outside: !!terminalDir && !hit };
+}
+
 export function splitPath(path) {
   const i = path.lastIndexOf("/");
   return i < 0 ? { name: path, dir: "" } : { name: path.slice(i + 1), dir: path.slice(0, i) };

@@ -26,6 +26,15 @@ export function viewerFor(path) {
   return null;
 }
 
+/** Files that open in the editor but have a viewer next to it ("Vista previa"): HTML and JSON are edited too often to leave the editor. */
+const PREVIEW_ONLY = { html: ["html", "htm", "xhtml"], json: ["json", "geojson", "webmanifest"] };
+
+/** The viewer "Vista previa" opens for a path: its default viewer, or a preview-only one. */
+export function previewFor(path) {
+  const ext = extensionOf(path);
+  return viewerFor(path) ?? Object.entries(PREVIEW_ONLY).find(([, list]) => list.includes(ext))?.[0] ?? null;
+}
+
 /** Viewers able to show a file the editor refused as binary. */
 export const binaryViewer = (path) => (["image", "pdf"].includes(viewerFor(path)) ? viewerFor(path) : null);
 

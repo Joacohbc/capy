@@ -15,6 +15,7 @@
   import { compartments, fileName, parkState, stateCache } from "@/editor/session.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import { t } from "@/lib/i18n.js";
+  import { prefersJsonViewer } from "@/viewers/json.js";
 
   const BACKUP_DEBOUNCE_MS = 1000;
   const VIEW_STATE_DEBOUNCE_MS = 2000;
@@ -38,6 +39,7 @@
     onOpenInTerminal = () => {},
     onCompare = null,
     onPreview = null,
+    onPreferViewer = null,
     wrap = null,
     zoom = 1,
     onOpenViewer = null,
@@ -243,6 +245,10 @@
       return;
     }
     const disk = file.ok;
+    if (onPreferViewer && !goto && disk && !backup && prefersJsonViewer(path, disk.text, disk.size)) {
+      onPreferViewer();
+      return;
+    }
     meta = disk ? { readOnly: disk.read_only, highlight: disk.highlight, lossy: disk.lossy, size: disk.size } : { readOnly: false, highlight: true, lossy: false, size: 0 };
     version = backup?.version ?? disk?.version ?? null;
     const text = backup && backup.path === path ? backup.text : disk.text;

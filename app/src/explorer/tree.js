@@ -61,6 +61,12 @@ export function relativeTo(root, path) {
   return path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
 }
 
+/**
+ * Root of Files: the Space's folder, or, while following the terminal, the focused terminal's current folder
+ * (none read yet: the Space's).
+ */
+export const explorerRoot = ({ follow = "space", terminalDir = null, spaceCwd }) => (follow === "terminal" && terminalDir ? terminalDir : spaceCwd);
+
 /** Collapsing a folder also collapses (and forgets) everything below it. */
 export function collapse(expanded, path) {
   return new Set([...expanded].filter((p) => p !== path && !p.startsWith(path + "/")));

@@ -9,9 +9,38 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
 
   let menu = $state(null);
+  /** The "+" menu: a plain terminal, the agents used on this machine and, unfolded on demand, the rest. */
+  let newMenu = $state(null);
+
+  function openNewMenu(e) {
+    if (!launchOptions || (!launchOptions.used.length && !launchOptions.more.length)) return onNewTab();
+    e.stopPropagation();
+    if (newMenu) { newMenu = null; return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    newMenu = { x: r.left, y: r.bottom + 4, more: !launchOptions.used.length };
+  }
+
+  /** Keyboard: the menu takes focus on open, arrows move between items. */
+  function focusFirst(node) {
+    node.querySelector("button")?.focus();
+  }
+
+  function menuKeys(e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...e.currentTarget.querySelectorAll("button")];
+    const at = items.indexOf(document.activeElement);
+    items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  }
+
+  function launch(agent) {
+    newMenu = null;
+    if (agent) onLaunchAgent(agent);
+    else onNewTab();
+  }
   let renaming = $state(null);
   let nav;
   let dragTab = $state(null);
@@ -122,7 +151,7 @@
   }
 </script>
 
-<svelte:window onclick={() => (menu = null)} onkeydown={(e) => { if (e.key === "Escape" && menu) menu = null; }} />
+<svelte:window onclick={() => { menu = null; newMenu = null; }} onkeydown={(e) => { if (e.key === "Escape" && (menu || newMenu)) { menu = null; newMenu = null; } }} />
 
 <header class="bar" class:bare={!hasFeature("window")} data-tauri-drag-region>
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
@@ -177,7 +206,7 @@
         <button class="close" aria-label={t("Cerrar pestaña")} onmousedown={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onclick={() => onCloseTab(tab.id)}><Icon name="close" size={12} /></button>
       </div>
     {/each}
-    <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} onclick={onNewTab}><Icon name="plus" size={16} /></button>
+    <button class="new" data-drop-newtab="" aria-label={t("Nueva pestaña")} title={launchOptions ? t("Nueva pestaña: terminal o agente") : null} aria-haspopup={launchOptions ? "menu" : null} aria-expanded={launchOptions ? !!newMenu : null} onclick={openNewMenu}><Icon name="plus" size={16} /></button>
     {#if onOpenSessions}<button class="new" title={tn(detachedCount, "1 terminal en curso sin panel aquí: abrirla", "{n} terminales en curso sin panel aquí: abrir una")} aria-label={t("Abrir una terminal en curso (abierta en otra ventana o navegador)")} onclick={onOpenSessions}><Icon name="terminal" size={14} /></button>{/if}
     {#if dropMark}<span class="tab-drop" style="left:{dropMark.x}px"></span>{/if}
   </nav>
@@ -192,10 +221,15 @@
       <Icon name="files" size={14} /> {t("Archivos")}
     </button>
   {/if}
-  {#if gitBranch !== null || gitCount}
+  {#if hasRepo || gitCount}
     <button class="git" class:on={gitOpen} title={t("Cambios de git (Ctrl+Shift+G)")} onclick={onToggleGit}>
       <Icon name="branch" size={14} /><span>{gitBranch ?? "HEAD"}</span>
       {#if gitCount}<span class="badge">{gitCount > 999 ? "999+" : gitCount}</span>{/if}
+    </button>
+  {:else}
+    <!-- Always in its place: without a repository it says so instead of disappearing. -->
+    <button class="git no-repo" class:on={gitOpen} title={t("La carpeta actual no es un repositorio git (Ctrl+Shift+G)")} onclick={onToggleGit}>
+      <Icon name="branch" size={14} /><span>{t("Sin repositorio")}</span>
     </button>
   {/if}
   <WindowControls />
@@ -210,6 +244,30 @@
       <img class="kind" src={iconOf(dragGhost.tab)} alt="" width="14" height="14" />
     {/if}
     <span class="ghost-label">{labelFor(dragGhost.tab)}</span>
+  </div>
+{/if}
+
+{#snippet agentItem(agent)}
+  <button role="menuitem" class="launch" onclick={() => launch(agent)}>
+    {#if agentIcon(agent.name)}<img src={agentIcon(agent.name)} alt="" width="14" height="14" />{/if}
+    <span>{agent.name}</span>
+  </button>
+{/snippet}
+
+{#if newMenu}
+  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+  <div class="menu" use:fitMenu={newMenu} use:focusFirst role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={menuKeys}>
+    <button role="menuitem" class="launch" onclick={() => launch(null)}><Icon name="terminal" size={14} /><span>{t("Terminal")}</span></button>
+    {#if launchOptions.used.length}<div class="sep"></div>{/if}
+    {#each launchOptions.used as agent (agent.name)}{@render agentItem(agent)}{/each}
+    {#if launchOptions.more.length}
+      <div class="sep"></div>
+      {#if newMenu.more}
+        {#each launchOptions.more as agent (agent.name)}{@render agentItem(agent)}{/each}
+      {:else}
+        <button role="menuitem" class="launch muted" onclick={() => (newMenu = { ...newMenu, more: true })}><span>{t("Más agentes…")}</span></button>
+      {/if}
+    {/if}
   </div>
 {/if}
 
@@ -233,6 +291,7 @@
   .tool, .git { display: flex; align-items: center; gap: 6px; height: 28px; background: none; border: 0; padding: 0 10px; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; transition: background var(--ease), color var(--ease); }
   .tool:hover, .git:hover { color: var(--fg); background: var(--bg-hover); }
   .tool.on, .git.on { color: var(--fg); background: var(--bg-selected); }
+  .git.no-repo span { color: var(--fg-faint); font-style: italic; }
   .tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow: hidden; border-radius: var(--radius-ctl); transition: background var(--ease); }
   .tabs.dropping { background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
   .tab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; max-width: 220px; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-ctl); color: var(--fg-muted); font-size: 12px; cursor: default; user-select: none; transition: background var(--ease), color var(--ease), opacity var(--ease), transform var(--ease), border-color var(--ease); }
@@ -264,5 +323,8 @@
   .menu { position: fixed; z-index: 60; min-width: 170px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 4px; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); }
   .menu button { background: none; border: 0; font: inherit; cursor: pointer; text-align: left; height: var(--row-h); padding: 0 10px; border-radius: var(--radius-chip); color: var(--fg); transition: background var(--ease), color var(--ease); }
   .menu button:hover { background: var(--bg-hover); }
+  .menu button.launch { display: flex; align-items: center; gap: 8px; }
+  .menu button.muted { color: var(--fg-muted); }
+  .menu .sep { height: 1px; margin: 4px 6px; background: var(--line); }
   .menu button.danger:hover { color: var(--danger); }
 </style>

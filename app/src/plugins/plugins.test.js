@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
 import { setLang } from "@/lib/i18n.js";
 import { createPollRouter, MIN_WATCH_MS, needsModule, nonOverlapping, pluginMountKey, pollSlot, watchSpec, pluginPets, pluginSource, pluginStructures, pluginTargetHost, pluginTilesets, shellQuote } from "@/plugins/host.js";
+import { DF_ARGV, MAX_DISKS, diskLabel, fullest, parseDf, pickDisks } from "@plugins/system-monitor/disks.js";
 import { PS_FIELDS, PS_FORMAT, groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
 
 describe("plugin kit", () => {
@@ -120,6 +121,52 @@ describe("docker parsing", () => {
     expect(perMachine[0].cpu).toBe(12.5 / 4);
     expect(parsePorts("0.0.0.0:18080->8080/tcp, [::]:18080->8080/tcp, 5432/tcp")).toEqual(["18080→8080"]);
     expect(parseLabels("a=1,b=x=y")).toEqual({ a: "1", b: "x=y" });
+  });
+});
+
+describe("system disks", () => {
+  const DF = [
+    "Filesystem     Type         1B-blocks         Used        Avail Mounted on",
+    "efivarfs       efivarfs        262144       183044        73980 /sys/firmware/efi/efivars",
+    "/dev/nvme0n1p5 ext4      242433744896 189908185088  40136060928 /",
+    "/dev/nvme0n1p1 vfat         268435456    139059200    129376256 /boot/efi",
+    "/dev/sda1      exfat    1000196800512 658098880512 342097920000 /media/user/My Disk",
+    "/dev/nvme0n1p6 btrfs     100000000000  90000000000  10000000000 /home",
+    "/dev/nvme0n1p6 btrfs     100000000000  90000000000  10000000000 /home/user/.snapshots",
+    "/dev/loop3     squashfs      58720256     58720256            0 /snap/core/1",
+    "/dev/vda1      ext4      100000000000  95000000000   5000000000 /etc/hosts",
+    "garbage line",
+  ].join("\n");
+
+  it("asks df for bytes of local filesystems only", () => {
+    expect(DF_ARGV.slice(0, 3)).toEqual(["df", "-B1", "-l"]);
+    expect(DF_ARGV).toContain("--output=source,fstype,size,used,avail,target");
+  });
+
+  it("parses df rows, keeping mount points with spaces and computing use like df", () => {
+    const rows = parseDf(DF);
+    expect(rows).toHaveLength(8);
+    const media = rows.find((r) => r.source === "/dev/sda1");
+    expect(media.target).toBe("/media/user/My Disk");
+    expect(media.share).toBeCloseTo(658098880512 / (658098880512 + 342097920000));
+    expect(parseDf("")).toEqual([]);
+    expect(parseDf(null)).toEqual([]);
+  });
+
+  it("keeps one meter per real device, root first, then the fullest", () => {
+    const disks = pickDisks(parseDf(DF));
+    expect(disks.map((d) => d.target)).toEqual(["/", "/home", "/media/user/My Disk"]);
+    expect(fullest(disks).target).toBe("/home");
+    expect(fullest([])).toBeNull();
+    const many = Array.from({ length: 9 }, (_, i) => ({ source: `/dev/x${i}`, fstype: "ext4", size: 10, used: i, avail: 10 - i, target: `/mnt/${i}`, share: i / 10 }));
+    expect(pickDisks(many)).toHaveLength(MAX_DISKS);
+    expect(pickDisks(many)[0].target).toBe("/mnt/8");
+  });
+
+  it("labels mount points briefly", () => {
+    expect(diskLabel("/")).toBe("/");
+    expect(diskLabel("/home")).toBe("home");
+    expect(diskLabel("/media/user/My Disk")).toBe("My Disk");
   });
 });
 

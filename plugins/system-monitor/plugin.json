@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "order": 10,
-  "permissions": ["system"],
+  "permissions": ["system", "exec:df"],
   "contributes": {
     "sidebar": [
       {
