@@ -47,7 +47,7 @@
   import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
-  import { binaryViewer, extensionOf, viewerFor } from "@/viewers/kinds.js";
+  import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
@@ -134,13 +134,15 @@
   const loadDiff = () => (diffModule ??= import("@/git/DiffPanel.svelte"));
   let multiDiffModule = null;
   const loadMultiDiff = () => (multiDiffModule ??= import("@/git/MultiDiffPanel.svelte"));
-  const VIEWER_KINDS = ["markdown", "image", "csv", "pdf"];
+  const VIEWER_KINDS = ["markdown", "image", "csv", "pdf", "html", "json"];
   const viewerModules = {};
   const loadViewer = (kind) => (viewerModules[kind] ??= {
     markdown: () => import("@/viewers/MarkdownViewer.svelte"),
     image: () => import("@/viewers/ImageViewer.svelte"),
     csv: () => import("@/viewers/CsvViewer.svelte"),
     pdf: () => import("@/viewers/PdfViewer.svelte"),
+    html: () => import("@/viewers/HtmlViewer.svelte"),
+    json: () => import("@/viewers/JsonViewer.svelte"),
   }[kind]());
   let noteModule = null;
   const loadNote = () => (noteModule ??= import("@/notes/NotePanel.svelte"));
@@ -738,7 +740,8 @@
   function reopenAs(panelId, kind) {
     const p = findPanel(tab.tree, panelId);
     if (!p) return;
-    const next = makePanel(kind, { path: p.state.path });
+    // Leaving a viewer for the text on purpose: the editor must not send a large JSON straight back.
+    const next = makePanel(kind, kind === "editor" && p.kind !== "editor" ? { path: p.state.path, asText: true } : { path: p.state.path });
     if (p.kind === "editor") stateCache.drop(p.id);
     setTab((t) => ({ ...t, tree: replacePanel(t.tree, panelId, next), focus: next.id }));
   }
@@ -765,7 +768,7 @@
   async function previewInPlace(p) {
     if (dirtyPanels[p.id]) await editorRefs[p.id]?.saveNow();
     if (dirtyPanels[p.id]) return;
-    reopenAs(p.id, viewerFor(p.state.path));
+    reopenAs(p.id, previewFor(p.state.path));
   }
 
   const hasRaw = (p) => VIEWER_KINDS.includes(p.kind) && p.kind !== "pdf" && (p.kind !== "image" || extensionOf(p.state.path) === "svg");
@@ -1710,7 +1713,7 @@
 
 {#snippet paneControls(p)}
   <PanelControls
-    preview={p.kind === "editor" && viewerFor(p.state.path) ? () => previewInPlace(p) : null}
+    preview={p.kind === "editor" && previewFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
     attach={p.kind === "terminal" && uploadUrl() ? () => requestAttach(p.id) : null}
@@ -1913,7 +1916,8 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
                 onCompare={compareEditor}
-                onPreview={viewerFor(p.state.path) ? () => openFile(p.state.path, null, { split: true }) : null}
+                onPreview={previewFor(p.state.path) ? () => openFile(p.state.path, null, { split: true, as: previewFor(p.state.path) }) : null}
+                onPreferViewer={previewFor(p.state.path) === "json" && !p.state.asText ? () => reopenAs(p.id, "json") : null}
                 wrap={p.state.wrap ?? null}
                 zoom={p.state.zoom ?? 1}
                 onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
