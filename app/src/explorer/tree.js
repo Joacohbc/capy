@@ -61,6 +61,20 @@ export function relativeTo(root, path) {
   return path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
 }
 
+/**
+ * Folders to open, top down, so that `path` shows in a tree rooted at `root`: from the first level below the
+ * root to `path` itself. Empty for the root, null when `path` is outside it.
+ */
+export function foldersTo(root, path) {
+  const base = root.length > 1 ? root.replace(/\/+$/, "") : root;
+  const target = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  if (target === base) return [];
+  const prefix = base === "/" ? "/" : `${base}/`;
+  if (!target.startsWith(prefix)) return null;
+  const parts = target.slice(prefix.length).split("/").filter(Boolean);
+  return parts.map((_, i) => prefix + parts.slice(0, i + 1).join("/"));
+}
+
 /** Collapsing a folder also collapses (and forgets) everything below it. */
 export function collapse(expanded, path) {
   return new Set([...expanded].filter((p) => p !== path && !p.startsWith(path + "/")));

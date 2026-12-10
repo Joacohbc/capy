@@ -6,7 +6,7 @@
   import { onSshConnected } from "@/remote/status.js";
   import { writeText } from "@/lib/clipboard.js";
   import { iconUrl } from "@/icons/icons.js";
-  import { collapse, expand, flatten, formatSearchHits, MAX_COMPACT, parentOf, prune, relativeTo, singleChildDir } from "@/explorer/tree.js";
+  import { collapse, expand, flatten, foldersTo, formatSearchHits, MAX_COMPACT, parentOf, prune, relativeTo, singleChildDir } from "@/explorer/tree.js";
   import Confirm from "@/lib/Confirm.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { excludeMatcher } from "@/lib/settings.js";
@@ -304,6 +304,23 @@
 
   export function reveal(path) {
     selected = path;
+  }
+
+  /** Opens the folders down to `dir`, selects it and scrolls it into view; outside the root it does nothing. */
+  export async function revealDir(dir) {
+    const chain = foldersTo(root, dir);
+    if (!chain) return;
+    for (const path of chain) {
+      if (expanded.has(path) && listings.has(path)) continue;
+      expanded = expand(expanded, path);
+      await load(path);
+    }
+    syncWatch();
+    selected = dir;
+    const index = rows.findIndex((r) => r.path === dir);
+    if (host && index >= 0 && (index * ROW_HEIGHT < host.scrollTop || (index + 1) * ROW_HEIGHT > host.scrollTop + viewHeight)) {
+      host.scrollTop = Math.max(0, index * ROW_HEIGHT - viewHeight / 3);
+    }
   }
 
   /** Starts naming a new note in the space's root folder (palette «Nueva nota»). */

@@ -950,16 +950,29 @@
   const shownGit = $derived(shownRepo(gitStatuses, { follow: spUi.gitFollow, terminalDir: space ? (followDirs[space.id] ?? null) : null, preferredRoot: space?.activeGitRepo ?? null }));
   const gitStatus = $derived(shownGit.status);
 
-  /** Reads the focused terminal's live folder (it follows `cd`); a change refreshes Changes. Editors keep the last one. */
-  async function trackTerminalDir() {
+  /**
+   * Reads the focused terminal's live folder (it follows `cd`). A change refreshes Changes and reveals the folder
+   * in Files (whose root stays the Space's); `force` reveals it even when unchanged. Editors keep the last one.
+   */
+  async function trackTerminalDir(force = false) {
     if (spUi.gitFollow !== "terminal" || !space || !tab) return;
     const p = findPanel(tab.tree, tab.focus);
     if (p?.kind !== "terminal" || p.state.sessionId == null) return;
     const spaceId = space.id;
     const dir = await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
-    if (!dir || followDirs[spaceId] === dir) return;
+    if (!dir || (followDirs[spaceId] === dir && !force)) return;
+    const changed = followDirs[spaceId] !== dir;
     followDirs = { ...followDirs, [spaceId]: dir };
+    if (changed) refreshGit(0);
+    if (space?.id === spaceId && spUi.filesOpen && spUi.leftView === "explorer") explorer?.revealDir(dir);
+  }
+
+  /** One toggle for Changes and Files: both follow the focused terminal, or both show the Space. */
+  function toggleFollowTerminal() {
+    const on = spUi.gitFollow !== "terminal";
+    setSpaceUi({ gitFollow: on ? "terminal" : "space" });
     refreshGit(0);
+    if (on) trackTerminalDir(true);
   }
 
   $effect(() => {
@@ -967,9 +980,9 @@
     if (spUi.gitFollow === "terminal") trackTerminalDir();
   });
 
-  // A `cd` changes no file, so nothing else would notice it: poll while Changes is open and following.
+  // A `cd` changes no file, so nothing else would notice it: poll while Changes or Files is open and following.
   $effect(() => {
-    if (!(spUi.gitOpen && spUi.gitFollow === "terminal")) return;
+    if (!((spUi.gitOpen || spUi.filesOpen) && spUi.gitFollow === "terminal")) return;
     const timer = setInterval(() => { if (!document.hidden) trackTerminalDir(); }, FOLLOW_TERMINAL_POLL_MS);
     return () => clearInterval(timer);
   });
@@ -1879,6 +1892,12 @@
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
             <button title={t("Colapsar todo")} onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
+            <button
+              class:on={spUi.gitFollow === "terminal"}
+              aria-pressed={spUi.gitFollow === "terminal"}
+              title={spUi.gitFollow === "terminal" ? t("Siguiendo a la terminal con foco (también en Cambios): clic para dejar de seguirla") : t("Seguir a la terminal con foco: muestra su carpeta aquí y su repositorio en Cambios")}
+              onclick={toggleFollowTerminal}
+            ><Icon name="terminal" /></button>
           {/if}
           {#if spUi.mode !== "editor"}
             <span class="sep"></span>
@@ -2202,7 +2221,7 @@
             class:on={spUi.gitFollow === "terminal"}
             aria-pressed={spUi.gitFollow === "terminal"}
             title={spUi.gitFollow === "terminal" ? t("Mostrando el repositorio de la terminal con foco: clic para volver al del espacio") : t("Mostrar el repositorio de la terminal con foco")}
-            onclick={() => { setSpaceUi({ gitFollow: spUi.gitFollow === "terminal" ? "space" : "terminal" }); refreshGit(0); }}
+            onclick={toggleFollowTerminal}
           ><Icon name="terminal" /></button>
           <button title={t("Cerrar (Ctrl+Shift+G)")} onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
         {/snippet}

@@ -830,4 +830,6 @@ export default {
   "La terminal con foco no está en un repositorio: se muestra el del espacio.": "The focused terminal is not in a repository: showing the space's.",
   "La carpeta actual no es un repositorio git (Ctrl+Shift+G)": "The current folder is not a git repository (Ctrl+Shift+G)",
   "Sin repositorio": "No repository",
+  "Siguiendo a la terminal con foco (también en Cambios): clic para dejar de seguirla": "Following the focused terminal (also in Changes): click to stop",
+  "Seguir a la terminal con foco: muestra su carpeta aquí y su repositorio en Cambios": "Follow the focused terminal: shows its folder here and its repository in Changes",
 };
