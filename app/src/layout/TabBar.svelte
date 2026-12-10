@@ -9,7 +9,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
 
   let menu = $state(null);
   /** The "+" menu: a plain terminal, the agents used on this machine and, unfolded on demand, the rest. */
@@ -221,10 +221,15 @@
       <Icon name="files" size={14} /> {t("Archivos")}
     </button>
   {/if}
-  {#if gitBranch !== null || gitCount}
+  {#if hasRepo || gitCount}
     <button class="git" class:on={gitOpen} title={t("Cambios de git (Ctrl+Shift+G)")} onclick={onToggleGit}>
       <Icon name="branch" size={14} /><span>{gitBranch ?? "HEAD"}</span>
       {#if gitCount}<span class="badge">{gitCount > 999 ? "999+" : gitCount}</span>{/if}
+    </button>
+  {:else}
+    <!-- Always in its place: without a repository it says so instead of disappearing. -->
+    <button class="git no-repo" class:on={gitOpen} title={t("La carpeta actual no es un repositorio git (Ctrl+Shift+G)")} onclick={onToggleGit}>
+      <Icon name="branch" size={14} /><span>{t("Sin repositorio")}</span>
     </button>
   {/if}
   <WindowControls />
@@ -286,6 +291,7 @@
   .tool, .git { display: flex; align-items: center; gap: 6px; height: 28px; background: none; border: 0; padding: 0 10px; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; transition: background var(--ease), color var(--ease); }
   .tool:hover, .git:hover { color: var(--fg); background: var(--bg-hover); }
   .tool.on, .git.on { color: var(--fg); background: var(--bg-selected); }
+  .git.no-repo span { color: var(--fg-faint); font-style: italic; }
   .tabs { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow: hidden; border-radius: var(--radius-ctl); transition: background var(--ease); }
   .tabs.dropping { background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
   .tab { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; max-width: 220px; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-ctl); color: var(--fg-muted); font-size: 12px; cursor: default; user-select: none; transition: background var(--ease), color var(--ease), opacity var(--ease), transform var(--ease), border-color var(--ease); }

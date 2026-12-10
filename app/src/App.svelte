@@ -1861,6 +1861,7 @@
       onRenameDone={() => focusTick++}
       gitCount={totalChangeCount(gitStatuses)}
       gitBranch={gitStatus?.branch ?? null}
+      hasRepo={!!gitStatus}
       gitOpen={spUi.gitOpen}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
       showLogo={!ui.nav.open}

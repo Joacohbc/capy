@@ -828,4 +828,6 @@ export default {
   "Mostrando el repositorio de la terminal con foco: clic para volver al del espacio": "Showing the focused terminal's repository: click to go back to the space's",
   "Mostrar el repositorio de la terminal con foco": "Show the focused terminal's repository",
   "La terminal con foco no está en un repositorio: se muestra el del espacio.": "The focused terminal is not in a repository: showing the space's.",
+  "La carpeta actual no es un repositorio git (Ctrl+Shift+G)": "The current folder is not a git repository (Ctrl+Shift+G)",
+  "Sin repositorio": "No repository",
 };
