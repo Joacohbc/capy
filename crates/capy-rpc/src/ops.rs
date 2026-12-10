@@ -174,4 +174,8 @@ workspace_ops! {
     SysPorts => fn sys_ports() -> Vec<Port>;
     /// Runs `argv` without a shell (see `capy_core::exec`).
     Exec => fn exec(argv: Vec<String>, cwd: Option<String>) -> ExecResult;
+
+    // New-tab menu: which agent programs exist on this machine
+    /// The bare program names found on PATH or in user-level install folders (`capy_core::exec::installed`).
+    ProgramsInstalled => fn programs_installed(names: Vec<String>) -> Vec<String>;
 }

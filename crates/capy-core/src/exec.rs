@@ -47,6 +47,16 @@ pub fn resolve_program(name: &str) -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
+/// Most program names one `installed` call checks.
+pub const MAX_PROGRAM_QUERIES: usize = 64;
+
+/// Which of `names` [`resolve_program`] finds, in input order. Only bare names (letters, digits, `.`, `_`,
+/// `-`): a path or anything else is never looked up, so the caller cannot probe arbitrary files.
+pub fn installed(names: &[String]) -> Vec<String> {
+    let bare = |n: &str| !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) && !n.starts_with('.');
+    names.iter().take(MAX_PROGRAM_QUERIES).filter(|n| bare(n) && resolve_program(n).is_some()).cloned().collect()
+}
+
 /// Command that dies with the thread waiting on it (`PR_SET_PDEATHSIG`). Without this a worker
 /// that exits (window closed, link dropped, reconnect) orphans in-flight commands to PID 1, and
 /// slow ones such as `docker ps` pile up on the server poll after poll.
@@ -114,6 +124,14 @@ pub fn run(argv: &[String], cwd: Option<&str>, timeout: Duration) -> Result<Exec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_finds_bare_names_only() {
+        let names: Vec<String> = ["sh", "no-such-program-capy-test", "/bin/sh", "../sh", ".hidden", ""].iter().map(|s| s.to_string()).collect();
+        assert_eq!(installed(&names), vec!["sh".to_string()]);
+        let many: Vec<String> = std::iter::repeat("sh".to_string()).take(MAX_PROGRAM_QUERIES + 10).collect();
+        assert_eq!(installed(&many).len(), MAX_PROGRAM_QUERIES);
+    }
 
     #[test]
     fn runs_argv_without_a_shell_and_caps_time() {

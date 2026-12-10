@@ -142,6 +142,7 @@ macro_rules! host_commands {
             ordered fn plugin_watch(id: String, key: String, spec: $crate::re::WatchSpec, host: Option<String>) -> (), String;
             ordered fn plugin_unwatch(id: String, key: String, host: Option<String>) -> (), String;
             json fn handoff_summary(host: Option<String>, cwd: String) -> $crate::re::HandoffSummary, String;
+            json fn programs_installed(host: Option<String>, names: Vec<String>) -> Vec<String>, String;
         }
     };
 }

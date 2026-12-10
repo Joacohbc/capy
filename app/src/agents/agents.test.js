@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, toSpecs, normalizeState, parseAgents, shouldNotify } from "@/agents/agents.js";
-import { MAX_USED_AGENTS, launchCommand, launchMenu, recordAgentUse } from "@/agents/launch.js";
+import { MAX_USED_AGENTS, launchCommand, launchMenu, launchProgram, launchPrograms, recordAgentUse } from "@/agents/launch.js";
 
 describe("agents config", () => {
   it("extends, overrides and disables defaults", () => {
@@ -65,6 +65,17 @@ describe("new-tab launch menu", () => {
     expect(more[0].name).toBe("agy");
     expect(launchMenu(agents).used).toEqual([]);
     expect(launchMenu(agents, "corrupt").used).toEqual([]);
+  });
+
+  it("offers only agents whose program is installed on the machine", () => {
+    expect(launchProgram(agents.find((a) => a.name === "goose"))).toBe("goose");
+    expect(launchPrograms(agents)).toContain("cursor-agent");
+    expect(launchPrograms(agents)).not.toContain("aider");
+    const { used, more } = launchMenu(agents, ["cursor", "claude"], ["claude", "codex", "goose"]);
+    expect(used.map((a) => a.name)).toEqual(["claude"]);
+    expect(more.map((a) => a.name)).toEqual(["codex", "goose"]);
+    expect(launchMenu(agents, [], []).more).toEqual([]);
+    expect(launchMenu(agents, [], null).more.length).toBeGreaterThan(3);
   });
 
   it("records use per machine, most recent first, capped, without rewriting when unchanged", () => {

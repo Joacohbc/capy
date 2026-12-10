@@ -309,6 +309,7 @@ mod tests {
             call(5, Call::GitLog { root: s(&dir), branch: "nope-branch".into(), query: String::new(), skip: 0 }),
             call(6, Call::GitDiscover { dir: s(&parent), max_depth: 3 }),
             call(7, Call::GitWorktrees { root: s(&dir) }),
+            call(8, Call::ProgramsInstalled { names: vec!["sh".into(), "no-such-program-capy-test".into()] }),
         ]);
         assert!(matches!(reply(&res, 1), Reply::GitStatus(Some(st)) if st.entries.len() == 1));
         assert!(matches!(reply(&res, 2), Reply::SysSnapshot(snap) if snap.cores >= 1));
@@ -317,6 +318,7 @@ mod tests {
         assert!(res.iter().any(|r| matches!(r, RpcResponse::Error { req: Some(5), .. })), "errors keep their request id");
         assert!(matches!(reply(&res, 6), Reply::GitDiscover(repos) if repos == &vec![s(&sub)]));
         assert!(matches!(reply(&res, 7), Reply::GitWorktrees(wts) if wts.len() == 1 && wts[0].main));
+        assert!(matches!(reply(&res, 8), Reply::ProgramsInstalled(found) if found == &vec!["sh".to_string()]));
 
         // Commit two versions and exercise GitRefs / GitCompareFiles / GitCompareDiff / GhPrFetch (commits already local).
         assert!(Command::new("git").args(["config", "user.name", "test"]).current_dir(&dir).status().unwrap().success());

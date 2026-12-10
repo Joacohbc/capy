@@ -1,7 +1,7 @@
 <script>
   import { openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { Channel, invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
@@ -48,7 +48,7 @@
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
-  import { launchCommand, launchMenu, machineKey, recordAgentUse } from "@/agents/launch.js";
+  import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
@@ -563,7 +563,23 @@
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
-  const launchOptions = $derived(launchMenu(agentConfig, ui.agentsUsed?.[machineKey(space?.host ?? null)] ?? []));
+  /** Agent programs found on each machine (key: `machineKey`), looked up once per machine and agent list. */
+  let installedPrograms = $state({});
+  const launchOptions = $derived(launchMenu(agentConfig, ui.agentsUsed?.[machineKey(space?.host ?? null)] ?? [], installedPrograms[machineKey(space?.host ?? null)] ?? null));
+
+  async function lookUpAgentPrograms(host) {
+    const key = machineKey(host);
+    const names = launchPrograms(agentConfig);
+    // On failure (an older server worker) the menu keeps offering every agent.
+    const found = await invoke("programs_installed", { host, names }).catch(() => null);
+    if (found) installedPrograms = { ...installedPrograms, [key]: found };
+  }
+
+  $effect(() => {
+    void agentConfig;
+    const host = space?.host ?? null;
+    if (!(machineKey(host) in untrack(() => installedPrograms))) lookUpAgentPrograms(host);
+  });
 
   /** Remembers which agents run on each machine, so the new-tab menu offers those first. */
   function noteAgentUse(host, name) {
@@ -582,6 +598,7 @@
     try {
       const text = await invoke("config_read", { name: "agents" });
       agentConfig = text ? parseAgents(JSON.parse(text)) : DEFAULT_AGENTS;
+      installedPrograms = {};
       if (text) await invoke("agents_set", { agents: toSpecs(agentConfig) });
     } catch (e) {
       notice = t("agents.json inválido: {error}", { error: e });

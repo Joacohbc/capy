@@ -347,6 +347,10 @@ impl Workspace for LocalWorkspace {
     fn exec(&self, argv: Vec<String>, cwd: Option<String>) -> Result<ExecResult, String> {
         exec::run(&argv, cwd.as_deref(), self.exec_timeout)
     }
+
+    fn programs_installed(&self, names: Vec<String>) -> Result<Vec<String>, String> {
+        Ok(exec::installed(&names))
+    }
 }
 
 #[cfg(test)]

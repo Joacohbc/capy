@@ -9,3 +9,8 @@ use crate::state::HostState;
 pub fn handoff_summary(st: &HostState, host: Option<String>, cwd: String) -> Result<Summary, String> {
     st.workspaces.run(host, move |w| w.handoff_summary(cwd))
 }
+
+/// Which agent programs exist on `host`, so the new-tab menu only offers those.
+pub fn programs_installed(st: &HostState, host: Option<String>, names: Vec<String>) -> Result<Vec<String>, String> {
+    st.workspaces.run(host, move |w| w.programs_installed(names))
+}
