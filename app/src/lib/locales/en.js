@@ -822,4 +822,7 @@ export default {
   "Plegar todo": "Collapse all",
   "Copiar formateado": "Copy formatted",
   "JSON inválido en la línea {line}, columna {col}: {message}": "Invalid JSON at line {line}, column {col}: {message}",
+  "Mostrando el repositorio de la terminal con foco: clic para volver al del espacio": "Showing the focused terminal's repository: click to go back to the space's",
+  "Mostrar el repositorio de la terminal con foco": "Show the focused terminal's repository",
+  "La terminal con foco no está en un repositorio: se muestra el del espacio.": "The focused terminal is not in a repository: showing the space's.",
 };

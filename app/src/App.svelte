@@ -44,7 +44,7 @@
   import { relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, pickActiveRepo, sameDiffPanel, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
@@ -134,6 +134,7 @@
   const loadDiff = () => (diffModule ??= import("@/git/DiffPanel.svelte"));
   let multiDiffModule = null;
   const loadMultiDiff = () => (multiDiffModule ??= import("@/git/MultiDiffPanel.svelte"));
+  const FOLLOW_TERMINAL_POLL_MS = 2000;
   const VIEWER_KINDS = ["markdown", "image", "csv", "pdf", "html", "json"];
   const viewerModules = {};
   const loadViewer = (kind) => (viewerModules[kind] ??= {
@@ -389,7 +390,8 @@
       if (!dir) return;
       const host = sp.host ?? null;
       const seq = ++gitSeq;
-      const targets = [dir, ...(sp.gitRepos ?? [])];
+      const followed = W.spaceUi(sp, ui).gitFollow === "terminal" ? followDirs[sp.id] : null;
+      const targets = [dir, ...(sp.gitRepos ?? []), ...(followed ? [followed] : [])];
       const results = await Promise.all(targets.map((d) => invoke("git_status", { dir: d, host }).catch(() => null)));
       if (seq !== gitSeq) return;
       const seen = new Set();
@@ -911,7 +913,34 @@
     commands.run(id);
   }
 
-  const gitStatus = $derived(pickActiveRepo(gitStatuses, space?.activeGitRepo ?? null));
+  /** Folder of the last focused terminal of each Space, for Changes in "follow the terminal" mode. Not persisted. */
+  let followDirs = $state({});
+  const shownGit = $derived(shownRepo(gitStatuses, { follow: spUi.gitFollow, terminalDir: space ? (followDirs[space.id] ?? null) : null, preferredRoot: space?.activeGitRepo ?? null }));
+  const gitStatus = $derived(shownGit.status);
+
+  /** Reads the focused terminal's live folder (it follows `cd`); a change refreshes Changes. Editors keep the last one. */
+  async function trackTerminalDir() {
+    if (spUi.gitFollow !== "terminal" || !space || !tab) return;
+    const p = findPanel(tab.tree, tab.focus);
+    if (p?.kind !== "terminal" || p.state.sessionId == null) return;
+    const spaceId = space.id;
+    const dir = await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
+    if (!dir || followDirs[spaceId] === dir) return;
+    followDirs = { ...followDirs, [spaceId]: dir };
+    refreshGit(0);
+  }
+
+  $effect(() => {
+    void tab?.focus;
+    if (spUi.gitFollow === "terminal") trackTerminalDir();
+  });
+
+  // A `cd` changes no file, so nothing else would notice it: poll while Changes is open and following.
+  $effect(() => {
+    if (!(spUi.gitOpen && spUi.gitFollow === "terminal")) return;
+    const timer = setInterval(() => { if (!document.hidden) trackTerminalDir(); }, FOLLOW_TERMINAL_POLL_MS);
+    return () => clearInterval(timer);
+  });
   const gitColors = $derived(fileDecorations(gitStatuses));
   let loadedPlugins = $state.raw([]);
   /** Pet kinds from plugins (kind → spec) and the user's pets (.docs/domain-model.md §6). */
@@ -2133,6 +2162,12 @@
     {#if spUi.gitOpen && gitModel}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
         {#snippet actions()}
+          <button
+            class:on={spUi.gitFollow === "terminal"}
+            aria-pressed={spUi.gitFollow === "terminal"}
+            title={spUi.gitFollow === "terminal" ? t("Mostrando el repositorio de la terminal con foco: clic para volver al del espacio") : t("Mostrar el repositorio de la terminal con foco")}
+            onclick={() => { setSpaceUi({ gitFollow: spUi.gitFollow === "terminal" ? "space" : "terminal" }); refreshGit(0); }}
+          ><Icon name="terminal" /></button>
           <button title={t("Cerrar (Ctrl+Shift+G)")} onclick={() => commands.run("sidebar.right.toggle")}><Icon name="close" /></button>
         {/snippet}
         {#key space.id}
@@ -2141,6 +2176,7 @@
           statuses={gitStatuses}
           addedRepos={space.gitRepos ?? []}
           spaceCwd={space.cwd}
+          followHint={shownGit.outside && shownGit.status ? t("La terminal con foco no está en un repositorio: se muestra el del espacio.") : null}
           scanDepth={settings["git.scanDepth"]}
           scanning={gitScanning}
           remoteHost={space.host ?? null}

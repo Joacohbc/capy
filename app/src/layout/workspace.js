@@ -12,7 +12,10 @@ export const DEFAULT_SPACE_UI = Object.freeze({
   filesOpen: true,
   leftView: "explorer",
   gitOpen: false,
+  gitFollow: "space",
 });
+/** Which repository Changes shows: the Space's (chosen in its repo menu) or the one of the focused terminal's folder. */
+export const GIT_FOLLOW = ["space", "terminal"];
 
 function cleanSpaceUi(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -21,6 +24,7 @@ function cleanSpaceUi(raw) {
   if (typeof raw.filesOpen === "boolean") out.filesOpen = raw.filesOpen;
   if (raw.leftView === "explorer" || raw.leftView === "search") out.leftView = raw.leftView;
   if (typeof raw.gitOpen === "boolean") out.gitOpen = raw.gitOpen;
+  if (GIT_FOLLOW.includes(raw.gitFollow)) out.gitFollow = raw.gitFollow;
   return Object.keys(out).length ? out : null;
 }
 
@@ -41,6 +45,7 @@ export function spaceUi(space, fallback = null) {
     gitOpen: typeof space?.ui?.gitOpen === "boolean"
       ? space.ui.gitOpen
       : (typeof fb.right?.open === "boolean" ? fb.right.open : DEFAULT_SPACE_UI.gitOpen),
+    gitFollow: GIT_FOLLOW.includes(space?.ui?.gitFollow) ? space.ui.gitFollow : DEFAULT_SPACE_UI.gitFollow,
   };
 }
 
@@ -51,9 +56,7 @@ export function updateSpaceUi(ws, spaceId, patch, fallback = null) {
   if (!space || !valid) return ws;
   const next = { ...spaceUi(space, fallback), ...valid };
   const prev = space.ui;
-  if (prev && prev.mode === next.mode && prev.filesOpen === next.filesOpen && prev.leftView === next.leftView && prev.gitOpen === next.gitOpen) {
-    return ws;
-  }
+  if (prev && Object.keys(DEFAULT_SPACE_UI).every((k) => prev[k] === next[k])) return ws;
   return mapSpace(ws, spaceId, (s) => ({ ...s, ui: next }));
 }
 

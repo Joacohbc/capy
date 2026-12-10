@@ -34,6 +34,7 @@
     onRefresh,
     onNotice,
     onConfirm,
+    followHint = null,
   } = $props();
 
   let gh = $state(true);
@@ -100,6 +101,7 @@
 </script>
 
 <div class="panel">
+  {#if followHint}<p class="follow-hint">{followHint}</p>{/if}
   {#if showRepoBar && status}
     <div class="repo-bar">
       <button class="repo-trigger" title={status.root} onclick={() => (repoMenuOpen = !repoMenuOpen)}>
@@ -191,6 +193,7 @@
 
 <style>
   .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .follow-hint { margin: 0 10px 6px; font-size: 11px; color: var(--fg-muted); }
   .repo-bar { position: relative; display: flex; align-items: center; gap: 4px; margin: 0 10px 6px; }
   .repo-trigger { flex: 1; min-width: 0; height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg); cursor: pointer; font: inherit; font-size: 12px; transition: background var(--ease), border-color var(--ease); }
   .repo-trigger:hover { background: var(--bg-hover); border-color: var(--line-focus); }
