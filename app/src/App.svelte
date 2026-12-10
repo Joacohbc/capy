@@ -41,7 +41,7 @@
   import Confirm from "@/lib/Confirm.svelte";
   import WebLauncher from "@/lib/WebLauncher.svelte";
   import { fileSource } from "@/palette/files.js";
-  import { relativeTo } from "@/explorer/tree.js";
+  import { explorerRoot, relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
   import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
@@ -950,29 +950,27 @@
   const shownGit = $derived(shownRepo(gitStatuses, { follow: spUi.gitFollow, terminalDir: space ? (followDirs[space.id] ?? null) : null, preferredRoot: space?.activeGitRepo ?? null }));
   const gitStatus = $derived(shownGit.status);
 
-  /**
-   * Reads the focused terminal's live folder (it follows `cd`). A change refreshes Changes and reveals the folder
-   * in Files (whose root stays the Space's); `force` reveals it even when unchanged. Editors keep the last one.
-   */
-  async function trackTerminalDir(force = false) {
+  /** Reads the focused terminal's live folder (it follows `cd`); a change refreshes Changes and re-roots Files. Editors keep the last one. */
+  async function trackTerminalDir() {
     if (spUi.gitFollow !== "terminal" || !space || !tab) return;
     const p = findPanel(tab.tree, tab.focus);
     if (p?.kind !== "terminal" || p.state.sessionId == null) return;
     const spaceId = space.id;
     const dir = await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
-    if (!dir || (followDirs[spaceId] === dir && !force)) return;
-    const changed = followDirs[spaceId] !== dir;
+    if (!dir || followDirs[spaceId] === dir) return;
     followDirs = { ...followDirs, [spaceId]: dir };
-    if (changed) refreshGit(0);
-    if (space?.id === spaceId && spUi.filesOpen && spUi.leftView === "explorer") explorer?.revealDir(dir);
+    refreshGit(0);
   }
+
+  const filesRoot = $derived(space ? explorerRoot({ follow: spUi.gitFollow, terminalDir: followDirs[space.id] ?? null, spaceCwd: space.cwd }) : null);
+  const filesFollowing = $derived(!!space && filesRoot !== space.cwd);
 
   /** One toggle for Changes and Files: both follow the focused terminal, or both show the Space. */
   function toggleFollowTerminal() {
     const on = spUi.gitFollow !== "terminal";
     setSpaceUi({ gitFollow: on ? "terminal" : "space" });
     refreshGit(0);
-    if (on) trackTerminalDir(true);
+    if (on) trackTerminalDir();
   }
 
   $effect(() => {
@@ -1885,7 +1883,7 @@
     />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={spUi.leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={spUi.leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={filesFollowing && spUi.leftView !== "search" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
           <button title={spUi.leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={spUi.leftView === "search"} onclick={() => (spUi.leftView === "search" ? setSpaceUi({ leftView: "explorer" }) : commands.run("search.open"))}><Icon name="search" /></button>
           {#if spUi.leftView === "explorer"}
@@ -1907,18 +1905,19 @@
         {#if spUi.leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
-        {#key space.id}
+        {#key `${space.id}\n${filesRoot}`}
+          <!-- Following the terminal, Files is rooted at its folder; the Space's own open folders stay untouched. -->
           <Explorer
             bind:this={explorer}
-            root={space.cwd}
+            root={filesRoot}
             remoteHost={space.host ?? null}
-            initialExpanded={space.explorer ?? []}
+            initialExpanded={filesFollowing ? [] : (space.explorer ?? [])}
             showHidden={settings["explorer.showHidden"]}
             exclude={settings["explorer.exclude"]}
             compact={settings["explorer.compactFolders"]}
             decorations={(path) => gitColors.get(path)}
             {iconsReady}
-            onExpandedChange={(paths) => setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
+            onExpandedChange={(paths) => !filesFollowing && setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
             onOpen={(path) => openFile(path)}
             onOpenTerminal={openTerminalAt}
             onNotice={(text) => (notice = text)}

@@ -62,18 +62,10 @@ export function relativeTo(root, path) {
 }
 
 /**
- * Folders to open, top down, so that `path` shows in a tree rooted at `root`: from the first level below the
- * root to `path` itself. Empty for the root, null when `path` is outside it.
+ * Root of Files: the Space's folder, or, while following the terminal, the focused terminal's current folder
+ * (none read yet: the Space's).
  */
-export function foldersTo(root, path) {
-  const base = root.length > 1 ? root.replace(/\/+$/, "") : root;
-  const target = path.length > 1 ? path.replace(/\/+$/, "") : path;
-  if (target === base) return [];
-  const prefix = base === "/" ? "/" : `${base}/`;
-  if (!target.startsWith(prefix)) return null;
-  const parts = target.slice(prefix.length).split("/").filter(Boolean);
-  return parts.map((_, i) => prefix + parts.slice(0, i + 1).join("/"));
-}
+export const explorerRoot = ({ follow = "space", terminalDir = null, spaceCwd }) => (follow === "terminal" && terminalDir ? terminalDir : spaceCwd);
 
 /** Collapsing a folder also collapses (and forgets) everything below it. */
 export function collapse(expanded, path) {

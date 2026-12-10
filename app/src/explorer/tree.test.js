@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, flatten, foldersTo, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
+import { collapse, expand, explorerRoot, flatten, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });
@@ -123,13 +123,10 @@ describe("compact folders", () => {
   });
 });
 
-describe("foldersTo", () => {
-  it("lists the folders to open, top down, only inside the root", () => {
-    expect(foldersTo("/ws", "/ws/a/b")).toEqual(["/ws/a", "/ws/a/b"]);
-    expect(foldersTo("/ws/", "/ws/a/")).toEqual(["/ws/a"]);
-    expect(foldersTo("/ws", "/ws")).toEqual([]);
-    expect(foldersTo("/ws", "/wsx/a")).toBeNull();
-    expect(foldersTo("/ws", "/tmp")).toBeNull();
-    expect(foldersTo("/", "/etc/x")).toEqual(["/etc", "/etc/x"]);
+describe("explorerRoot", () => {
+  it("roots Files at the focused terminal's folder only while following it", () => {
+    expect(explorerRoot({ follow: "terminal", terminalDir: "/opt/x", spaceCwd: "/ws" })).toBe("/opt/x");
+    expect(explorerRoot({ follow: "terminal", terminalDir: null, spaceCwd: "/ws" })).toBe("/ws");
+    expect(explorerRoot({ follow: "space", terminalDir: "/opt/x", spaceCwd: "/ws" })).toBe("/ws");
   });
 });
