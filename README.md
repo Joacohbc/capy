@@ -32,8 +32,8 @@ Use it to:
 - **Track agent state automatically**: see which agents are working, waiting for input, or finished, with desktop notifications and one shortcut (`Ctrl+Shift+W`) to jump to the next waiting agent.
 - **Organize local and SSH projects**: group folders (local or remote over SSH) into **Spaces** with tabs, split trees, floating panes, and drag-and-drop layouts.
 - **Edit, search, and review Git inline**: CodeMirror 6 editor with fuzzy open (`Ctrl+P`), ripgrep search (`Ctrl+Shift+F`), VS Code themes, git gutter, multi-repo and worktree support, hunk-level staging/diffs, commit history, stash, and GitHub PR checkout (`gh`).
-- **Preview files and take rich notes**: built-in viewers for Markdown (local GFM with Mermaid, plus opt-in GitHub API preview with official GitHub styling), images/SVG, CSV/TSV, and PDF, plus single-file `.capynote` notes with media, embedded git history, and prompt export.
-- **Extend the sidebar**: built-in plugins for System (CPU/RAM/PSS), Ports, Docker, AI Usage, and optional desktop Pets, plus custom ES module plugins.
+- **Preview files and take rich notes**: built-in viewers for Markdown (local GFM with Mermaid, plus opt-in GitHub API preview with official GitHub styling), images/SVG, CSV/TSV, PDF, sandboxed HTML (no scripts or network), and a foldable JSON tree, plus single-file `.capynote` notes with media, embedded git history, and prompt export.
+- **Extend the sidebar**: built-in plugins for System (CPU/RAM/PSS/disks), Ports, Docker, AI Usage, and optional desktop Pets, plus custom ES module plugins.
 
 ---
 
@@ -53,7 +53,7 @@ The installer downloads the latest release, verifies `sha256`, installs `capy` a
 <summary><b>Dependencies and uninstall (local and SSH)</b></summary>
 
 - **Recommended:** `git` (Git client and note history), `curl` (auto-updates), `xdg-open` (links/files), `fc-list` (font picker).
-- **Optional:** `docker` (Docker plugin), `node` (AI Usage plugin), `gh` (PRs tab), `code` ("Open in VS Code").
+- **Optional:** `docker` (Docker plugin), `df` (System plugin disk meters), `node` (AI Usage plugin), `gh` (PRs tab), `code` ("Open in VS Code").
 
 ```bash
 # Uninstall binaries and menu entry (keeps config and state)
@@ -81,7 +81,7 @@ capy --version
 ```
 
 1. **Create a Space**: click `+` in the left sidebar to open a local folder, or the server icon to connect over SSH.
-2. **Split terminals and run agents**: press `Alt+N` (or ``Ctrl+` ``) to open a terminal; `capyd` detects running agents automatically and highlights them in the sidebar and tab bar.
+2. **Split terminals and run agents**: press `Alt+N` (or ``Ctrl+` ``) to open a terminal, or pick an agent from the tab bar's `+` menu (agents used on this machine come first); `capyd` detects running agents automatically and highlights them in the sidebar and tab bar.
 3. **Open files, search, and commit**: use `Ctrl+P` for fuzzy file open, `Ctrl+Shift+F` for ripgrep search, and `Ctrl+Shift+G` for the Git panel.
 4. **Use the Command Palette**: press `Ctrl+Shift+P` for commands, `@` (`Ctrl+Shift+O`) to switch spaces/tabs, and `>` (`Ctrl+Shift+R`) to run aliases or shell commands in a new terminal.
 
@@ -115,7 +115,7 @@ All config files live in `~/.config/capy/` and reload automatically on save:
 - **`settings.json`** (supports comments): theme (loads your installed VS Code themes), `ui.language` (`"es"`, `"en"`, or `null` for system locale), app icon, bundled Monaspace / FiraCode fonts, terminal/editor options, and pets.
 - **`keys.json`**: override or disable (`"-"`) any shortcut.
 - **`aliases.json`**: reusable commands launched from the palette (`>`).
-- **`agents.json`**: add custom agent detectors or disable built-in ones.
+- **`agents.json`**: add custom agent detectors, set the command the `+` menu runs, or hide or disable built-in ones.
 - **`plugins/<id>/`**: custom ES module plugins (`plugin.json` + `index.js`) or custom pets (see [`skills/pet-creator`](skills/pet-creator/SKILL.md)).
 
 ---

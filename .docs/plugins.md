@@ -141,7 +141,7 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 
 | Plugin | Permisos | Fuente de datos |
 | --- | --- | --- |
-| `system-monitor` | `system` | `capy.watch` de `/proc` vía `capy-core::sysinfo` cada 2 s (PSS por app agrupada por proceso padre). |
+| `system-monitor` | `system`, `exec:df` | `capy.watch` de `/proc` vía `capy-core::sysinfo` cada 2 s (PSS por app agrupada por proceso padre) y `capy.watch` de `df -B1 -l --output=…` cada 30 s (`DF_ARGV`, con `-x` para los tipos virtuales). `plugins/system-monitor/disks.js` (puro, con tests) elige un disco por dispositivo, hasta `MAX_DISKS` (4): `/`, `/home` y luego los más llenos, sin `tmpfs`, `squashfs`, `overlay`, `efivarfs` ni montajes en `/boot`, `/snap`, `/run`…; la ocupación es usado / (usado + libre), como el `Use%` de `df`. Se lee `stdout` aunque `df` salga con código 1 (un montaje ilegible); sin `df` de GNU no hay medidores. |
 | `ports-monitor` | `system` | `capy.watch` de los sockets en escucha de `/proc/net` con su programa dueño; solo llega cuando la lista cambia. |
 | `docker-monitor` | `exec:docker`, `terminal` | `capy.watch` de `docker ps` (solo los campos parseados) que despierta con `docker events` de ciclo de vida o cada 60 s, y de `docker stats` cada 10 s; si `stats` falla conserva la última muestra; logs y shell en una terminal. |
 | `ai-usage` | `exec:node`, `runsOn: local` | `claude -p /usage` y `agy -p /usage` (sin gastar tokens) más logs locales, cada 5 min. |

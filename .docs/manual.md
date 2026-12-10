@@ -18,7 +18,7 @@ El script revisa las dependencias y nunca usa `sudo`; si falta algo, muestra el 
 | --- | --- | --- |
 | Necesarias | `libwebkit2gtk-4.1` y las librerías que trae (GTK 3, libsoup 3); `tar`, `sha256sum` y `curl` (o `gh`) | No instala nada. `CAPY_SKIP_DEPS=1` instala igual |
 | Recomendadas | `git` (cliente git, historial de notas), `curl` (actualizaciones), `xdg-open` (enlaces y archivos), `fc-list` (fuentes en Ajustes) | Avisa |
-| Opcionales | `docker` (plugin Docker), `node` (plugin AI Usage), `gh` (checkout de PRs), `code` («Abrir en VS Code») | Avisa |
+| Opcionales | `docker` (plugin Docker), `df` (discos del plugin System), `node` (plugin AI Usage), `gh` (checkout de PRs), `code` («Abrir en VS Code») | Avisa |
 
 ### Desinstalar
 
@@ -145,6 +145,8 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 | `Ctrl+Shift+M` | Alternar modo Editor (explorador fijo) / Normal (explorador ocultable) |
 | `Ctrl+Alt+Shift+K` | Passthrough: todas las teclas van a la terminal |
 
+**Nueva pestaña con un agente:** el botón «+» de la barra de pestañas abre un menú: **Terminal** (una shell, como `Ctrl+T`), los agentes que ya se usaron en esta máquina (el más reciente primero) y **Más agentes…**, que despliega el resto de los configurados. Si todavía no se usó ninguno, el menú muestra todos directamente. Elegir un agente abre una pestaña nueva en la carpeta del espacio y escribe su comando en tu shell de login, igual que **Retomar**: usa el PATH de tu perfil de shell y al salir del agente queda la shell. La lista de usados es por máquina (este equipo o cada servidor SSH, hasta 12 agentes) y se actualiza al lanzar un agente desde el menú o cuando capy detecta uno en una terminal. `Ctrl+T` y **Pestaña: nueva** siguen abriendo una terminal sin menú. El comando y la visibilidad de cada agente se configuran en [`agents.json`](#agentes).
+
 **Panel flotante:** el botón «Dejar flotante» del header saca el panel del layout y lo pone encima, como una ventana: se mueve arrastrando el header y se redimensiona desde la esquina inferior derecha. El mismo botón lo devuelve a su lugar. La posición se guarda con la pestaña. Si se cierran todos los paneles fijos, los flotantes vuelven al layout.
 
 **Mover paneles arrastrando el header:** soltarlo sobre otro panel lo pone a ese lado (izquierda, derecha, arriba o abajo, según el borde más cercano), y en el centro los intercambia. Soltarlo sobre una pestaña lo lleva a esa pestaña, sobre «+» abre una pestaña nueva con él, y sobre un espacio de la barra lateral lo lleva a la pestaña activa de ese espacio. Mientras se arrastra se resalta el destino. Las terminales conservan su sesión. Una pestaña que queda vacía se cierra, y un espacio sin pestañas recibe una terminal nueva.
@@ -213,7 +215,7 @@ Clic abre archivos y diffs en la pestaña actual; `Ctrl+clic` (o `Ctrl+Enter` en
 
 Debajo de los espacios y los agentes, la barra lateral muestra los plugins incluidos (el plugin `pets` no tiene sección: aporta las [mascotas](#mascotas)). Cada sección se pliega (plegada muestra un resumen de una línea), se le cambia la altura arrastrando su borde inferior y deja de trabajar cuando la barra está oculta. Arrastrando el borde de la barra hacia la izquierda (o con el botón de la cabecera) queda compacta: solo íconos de espacios y un resumen de cada sección.
 
-- **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema y su memoria real (PSS: la compartida se reparte entre procesos, así que las filas suman lo que de verdad se usa), agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera.
+- **System**: CPU, RAM, swap y las aplicaciones que más consumen, con su ícono del sistema y su memoria real (PSS: la compartida se reparte entre procesos, así que las filas suman lo que de verdad se usa), agrupando cada proceso con la que lo lanzó (`RAM`/`CPU` cambian el orden). Los porcentajes son de la máquina entera. También muestra la ocupación de los discos locales (`df` cada 30 s): un medidor por dispositivo real, hasta 4, primero `/`, después `/home` y luego los más llenos; omite los sistemas de archivos virtuales o de solo lectura (`tmpfs`, `squashfs`, `overlay`, `efivarfs`…) y `/boot`, `/snap` y similares. Plegada muestra «Disco» con el más lleno y en la barra compacta una fila `D`. En un espacio SSH mide los discos del servidor. Necesita el `df` de GNU coreutils; sin él no aparecen los discos.
 - **Ports**: puertos en escucha con el programa dueño y su ícono, filtrables por `HTTP`, `DB`, `TCP` y `UDP`; los HTTP se abren en el navegador con un clic. `Sys` muestra los de procesos del sistema.
 - **Docker**: contenedores agrupados por proyecto de compose con CPU (de la máquina entera) y memoria. Clic en un contenedor abre su ficha: puertos, memoria contra su límite, historial de CPU y acciones `Logs`, `Shell`, `Restart`, `Stop`/`Start` y `Remove` (estas dos piden confirmación). Requiere `docker`.
 - **AI Usage**: cuota de Claude Code (`claude -p /usage`) y Antigravity (`agy -p /usage`), sin gastar tokens, cada 5 minutos. Requiere Node.js.
@@ -323,6 +325,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 - `Ctrl+Shift+G` (o el botón de rama arriba a la derecha, con la cantidad de cambios) abre el panel de git a la derecha. Usa tu `git` (config, hooks y credenciales incluidos) y se actualiza solo cuando cambian archivos del repo. El estado de los botones **Archivos**, **Editor** y **Cambios** se recuerda por espacio.
 - **Sub-repositorios y worktrees:** si la carpeta del espacio no es un repo git (o tiene repos más abajo), desde **Cambios** puedes buscar repositorios en subcarpetas (profundidad configurable, 3 por defecto, ajuste `"git.scanDepth"`) y agregarlos al espacio. El selector arriba del panel Git cambia entre los repositorios del espacio, permite quitar los agregados y agrupa los **worktrees** vinculados debajo de su repositorio padre (los ya agregados y los disponibles para agregar con un clic); el explorador y el margen del editor reflejan todos los repositorios agregados.
+- **Seguir a la terminal:** el botón con ícono de terminal en la cabecera de **Cambios** alterna entre el repositorio del espacio y el de la última terminal enfocada. En ese modo, Cambios muestra el repositorio de la carpeta actual de esa terminal y lo sigue cuando haces `cd` (lo revisa cada 2 s mientras Cambios está abierto y la ventana visible); al enfocar un editor se mantiene el de la última terminal. Si la terminal está fuera de todo repositorio, muestra el del espacio con un aviso. El repositorio seguido no se agrega a los del espacio, y el modo se recuerda por espacio en cada equipo.
 - Secciones **Merge**, **Staged** y **Cambios** con los colores de VS Code. Por archivo: abrir, stage (`+`), unstage (`−`) y descartar; los archivos sin versionar van a la papelera.
 - Clic en un archivo abre el diff (lado a lado o en línea). Con `↑`/`↓` navegas los bloques y puedes hacer stage, unstage o revertir un bloque. A la derecha, el mapa de cambios marca en rojo las líneas quitadas y en verde las agregadas a escala de todo el archivo, con una banda que muestra la parte visible; clic en el mapa salta a esa altura. Lado a lado, el divisor del medio se arrastra para dar más ancho a uno de los dos lados (doble clic lo vuelve a centrar).
 - Commit con botón dividido: **Commit** (si no hay nada en stage, incluye todo), solo staged, commit y push, y amend. `Ctrl+Enter` en el mensaje hace commit. Push y pull desde la barra de la rama.
@@ -336,7 +339,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 ## Agentes
 
-- `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode` y `aider` (también si corren con `node`).
+- `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode`, `copilot`, `cursor` (`cursor-agent`), `cline` y `aider` (también si corren con `node`).
 - Estados: **trabajando** (imprimió algo en los últimos 3 s), **esperando** (campana, notificación OSC 9/777, un prompt conocido como «Do you want to proceed?», o se quedó en silencio), **terminó** (el agente salió; vuelve a inactivo cuando escribes).
 - La lista incluye los agentes de terminales que no tienen panel en esta ventana (abiertas en otro cliente, o cuyo panel se cerró sin matar la terminal), marcados «sin panel»; clic las abre en una pestaña nueva, adjuntas a la misma sesión.
 - Para cerrar de una vez todas las terminales sin panel: el botón `>_` junto al `+` de las pestañas -> **Cerrar todas (N)**, o la paleta -> **Terminal: cerrar las sesiones en curso sin panel…** (sin atajo por defecto). Pide una confirmación en rojo que cuenta las terminales y los agentes que se cierran y avisa que también cuentan las abiertas en otra ventana o en el navegador. Solo cierra las que se mostraban y siguen sin panel al confirmar, y solo en la máquina del Space activo.
@@ -347,10 +350,13 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 ```json
 { "agents": [
-  { "name": "goose", "matches": ["goose"], "prompts": ["Approve?"] },
+  { "name": "goose", "matches": ["goose"], "prompts": ["Approve?"], "command": "goose session" },
+  { "name": "gemini", "launch": false },
   { "name": "aider", "disabled": true }
 ] }
 ```
+
+  `command` es lo que escribe el menú «+» de las pestañas para iniciar el agente (por defecto, el primer nombre de `matches`); `"launch": false` lo saca de ese menú pero lo sigue detectando; `"disabled": true` lo quita del todo. Una entrada con el nombre de un agente incluido lo reemplaza: repite sus `prompts` si los quieres conservar.
 
 > Esta versión cambia el protocolo con `capyd` (v4). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
 
@@ -361,6 +367,9 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
   - **Imágenes y SVG**: modos «Ajustar» y 100%, con zoom por `Ctrl+rueda`. En los SVG, «Ver código».
   - **CSV/TSV**: tabla virtualizada que detecta el separador. Muestra hasta 5000 filas x 60 columnas. «Editar como texto» lo abre en el editor.
   - **PDF**: pdf.js se carga solo al abrir un PDF y dibuja una página a la vez. Se navega con los botones de página o `PageUp`/`PageDown`, con zoom y ajuste al ancho.
+- **HTML** (`.html`, `.htm`, `.xhtml`) y **JSON** (`.json`, `.geojson`, `.webmanifest`) se abren en el editor, porque se editan seguido; «Vista previa» abre su visor:
+  - **HTML**: muestra la página sin scripts ni red, aislada en un `iframe` sin permisos. Solo se ven el marcado, los estilos en línea y las imágenes o fuentes incrustadas (`data:`); las imágenes relativas y las hojas de estilo externas no cargan, y una página que se arma con JavaScript queda en blanco. Los enlaces y formularios no navegan. Hasta 2 MB. Ver [security.md §3](security.md#3-contenido-no-confiable).
+  - **JSON**: árbol plegable y virtualizado (hasta 5000 filas visibles), con «Expandir todo» (con tope), «Plegar todo» y «Copiar formateado». Si el JSON no es válido, indica la línea y la columna del error. Un `.json` de más de 200 KB o minificado en una sola línea larga (más de 500 caracteres) se abre directo en este visor, salvo que se abra en una posición concreta (desde la búsqueda, por ejemplo) o que se vuelva al texto con el botón «Raw» del visor.
 - En el editor, «Vista previa» (barra inferior) abre el visor al lado. Si el editor rechaza un binario, ofrece abrirlo en el visor o con la aplicación del sistema.
 - Los visores se recargan solos cuando el archivo cambia en disco.
 

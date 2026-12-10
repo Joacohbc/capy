@@ -32,8 +32,8 @@
 - **Seguir el estado de cada agente**: identifica cuándo un agente está trabajando, esperando respuesta o terminó, con notificaciones de escritorio y un atajo (`Ctrl+Shift+W`) para saltar al siguiente que espera.
 - **Organizar proyectos locales y por SSH**: agrupa carpetas (locales o remotas vía SSH) en **Espacios** con pestañas, divisiones en árbol, paneles flotantes y reordenamiento por arrastre.
 - **Editar, buscar y usar Git sin salir**: editor CodeMirror 6 con apertura rápida (`Ctrl+P`), búsqueda con ripgrep (`Ctrl+Shift+F`), temas de VS Code, git gutter, soporte multi-repo y worktrees, diffs por bloque, historial de commits, stash y checkout de PRs (`gh`).
-- **Previsualizar archivos y tomar notas**: visores integrados para Markdown (GFM local con Mermaid y vista previa opcional con la API y estilos oficiales de GitHub), imágenes/SVG, CSV/TSV y PDF, además de notas `.capynote` en un solo archivo con multimedia, historial git integrado y exportación de prompts.
-- **Extender la barra lateral**: plugins incluidos de System (CPU/RAM/PSS), Ports, Docker, AI Usage y Mascotas opcionales, más plugins propios en módulos ES.
+- **Previsualizar archivos y tomar notas**: visores integrados para Markdown (GFM local con Mermaid y vista previa opcional con la API y estilos oficiales de GitHub), imágenes/SVG, CSV/TSV, PDF, HTML aislado (sin scripts ni red) y árbol plegable de JSON, además de notas `.capynote` en un solo archivo con multimedia, historial git integrado y exportación de prompts.
+- **Extender la barra lateral**: plugins incluidos de System (CPU/RAM/PSS/discos), Ports, Docker, AI Usage y Mascotas opcionales, más plugins propios en módulos ES.
 
 ---
 
@@ -53,7 +53,7 @@ Descarga el último release, verifica el `sha256`, instala `capy` y `capyd` en `
 <summary><b>Dependencias y desinstalación (local y SSH)</b></summary>
 
 - **Recomendadas:** `git` (cliente Git e historial de notas), `curl` (auto-actualizaciones), `xdg-open` (enlaces y archivos), `fc-list` (selector de fuentes).
-- **Opcionales:** `docker` (plugin Docker), `node` (plugin AI Usage), `gh` (pestaña de PRs), `code` («Abrir en VS Code»).
+- **Opcionales:** `docker` (plugin Docker), `df` (discos del plugin System), `node` (plugin AI Usage), `gh` (pestaña de PRs), `code` («Abrir en VS Code»).
 
 ```bash
 # Desinstalar binarios y entrada de menú (conserva ajustes y estado)
@@ -81,7 +81,7 @@ capy --version
 ```
 
 1. **Crea un espacio**: haz clic en `+` en la barra lateral izquierda para abrir una carpeta local, o en el ícono de servidor para conectar por SSH.
-2. **Abre terminales y agentes**: pulsa `Alt+N` (o ``Ctrl+` ``) para crear una terminal; `capyd` detecta los agentes automáticamente y muestra su estado en la barra lateral y las pestañas.
+2. **Abre terminales y agentes**: pulsa `Alt+N` (o ``Ctrl+` ``) para crear una terminal, o elige un agente en el menú `+` de las pestañas (primero los usados en esta máquina); `capyd` detecta los agentes automáticamente y muestra su estado en la barra lateral y las pestañas.
 3. **Edita, busca y haz commit**: usa `Ctrl+P` para abrir archivos, `Ctrl+Shift+F` para buscar con ripgrep y `Ctrl+Shift+G` para abrir el panel de Git.
 4. **Usa la paleta de comandos**: pulsa `Ctrl+Shift+P` para comandos, `@` (`Ctrl+Shift+O`) para cambiar de espacio o pestaña, y `>` (`Ctrl+Shift+R`) para ejecutar alias o comandos en una terminal nueva.
 
@@ -115,7 +115,7 @@ Todos los archivos de configuración viven en `~/.config/capy/` y se recargan al
 - **`settings.json`** (acepta comentarios): tema (carga tus temas instalados de VS Code), `ui.language` (`"es"`, `"en"` o `null` según el sistema), ícono de la app, fuentes Monaspace / FiraCode incluidas, opciones de terminal/editor y mascotas.
 - **`keys.json`**: reemplaza o desactiva (`"-"`) cualquier atajo.
 - **`aliases.json`**: comandos reutilizables desde la paleta (`>`).
-- **`agents.json`**: agrega detectores de agentes propios o desactiva los incluidos.
+- **`agents.json`**: agrega detectores de agentes propios, define el comando que lanza el menú `+`, u oculta o desactiva los incluidos.
 - **`plugins/<id>/`**: plugins propios en módulos ES (`plugin.json` + `index.js`) o mascotas propias (ver [`skills/pet-creator`](skills/pet-creator/SKILL.md)).
 
 ---
