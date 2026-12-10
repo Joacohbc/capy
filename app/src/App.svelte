@@ -48,6 +48,7 @@
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
+  import { launchCommand, launchMenu, machineKey, recordAgentUse } from "@/agents/launch.js";
   import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
@@ -547,6 +548,7 @@
     const next = normalizeState(event.state);
     const prev = agentStates[key]?.state ?? "idle";
     if (!agentStates[key]) countDetached();
+    if (event.agent && agentStates[key]?.agent !== event.agent) noteAgentUse(host, event.agent);
     agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
     const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
@@ -561,6 +563,19 @@
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
+  const launchOptions = $derived(launchMenu(agentConfig, ui.agentsUsed?.[machineKey(space?.host ?? null)] ?? []));
+
+  /** Remembers which agents run on each machine, so the new-tab menu offers those first. */
+  function noteAgentUse(host, name) {
+    const next = recordAgentUse(ui.agentsUsed, host, name);
+    if (next !== ui.agentsUsed) saveUi({ ...ui, agentsUsed: next });
+  }
+
+  /** A new tab whose shell types the agent's command: it inherits the login shell's PATH and stays a shell after. */
+  function launchAgent(agent) {
+    noteAgentUse(space.host ?? null, agent.name);
+    runInTerminal({ kind: "agent", command: launchCommand(agent), name: agent.name, place: "tab", keepOpen: true });
+  }
   const agentIcon = (name) => agentIconUrl(agentConfig, name);
 
   async function loadAgents() {
@@ -1221,7 +1236,7 @@
   }
 
   function runInTerminal(entry) {
-    if (entry.kind !== "alias") savePaletteState({ ...paletteState, recentRuns: touch(paletteState.recentRuns, entry.command, MAX_RECENT_RUNS) });
+    if (entry.kind !== "alias" && entry.kind !== "agent") savePaletteState({ ...paletteState, recentRuns: touch(paletteState.recentRuns, entry.command, MAX_RECENT_RUNS) });
     const p = W.terminalPanel(entry.cwd ?? space.cwd);
     p.state.run = entry.command;
     p.state.keepOpen = entry.keepOpen;
@@ -1821,6 +1836,9 @@
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
+      {launchOptions}
+      agentIcon={agentIcon}
+      onLaunchAgent={launchAgent}
       onMoveTab={(id, index) => setWs(W.moveTab(latestWs, id, index))}
       onRenameTab={(id, title) => setWs(W.renameTab(latestWs, id, title))}
       onRenameDone={() => focusTick++}

@@ -29,8 +29,9 @@ export const NOTIFY_INTERVAL_MS = 30_000;
 const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : []);
 
 /**
- * `agents.json` extends the defaults: `{ "agents": [{ "name", "matches"?, "prompts"?, "icon"? }] }` (or the
- * bare array). An entry with a default's name replaces it; `"disabled": true` removes it.
+ * `agents.json` extends the defaults: `{ "agents": [{ "name", "matches"?, "prompts"?, "icon"?, "command"?, "launch"? }] }`
+ * (or the bare array). An entry with a default's name replaces it; `"disabled": true` removes it. `command` is
+ * what the new-tab menu types to start it and `"launch": false` keeps it out of that menu.
  */
 export function parseAgents(json) {
   const list = Array.isArray(json) ? json : Array.isArray(json?.agents) ? json.agents : [];
@@ -40,7 +41,10 @@ export function parseAgents(json) {
     if (entry.disabled) { byName.delete(entry.name); continue; }
     const matches = strings(entry.matches);
     const icon = typeof entry.icon === "string" && ICON_NAME.test(entry.icon) ? entry.icon : byName.get(entry.name)?.icon;
-    byName.set(entry.name, { name: entry.name, matches: matches.length ? matches : [entry.name], prompts: strings(entry.prompts), icon });
+    const base = byName.get(entry.name);
+    const command = typeof entry.command === "string" && entry.command.trim() ? entry.command.trim() : base?.command;
+    const launch = typeof entry.launch === "boolean" ? entry.launch : base?.launch;
+    byName.set(entry.name, { name: entry.name, matches: matches.length ? matches : [entry.name], prompts: strings(entry.prompts), icon, ...(command ? { command } : {}), ...(launch === false ? { launch } : {}) });
   }
   return [...byName.values()];
 }
