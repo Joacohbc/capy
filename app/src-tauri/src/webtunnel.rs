@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,8 @@ const PROBE_TRIES: u32 = 4;
 const MAX_LINE: usize = 4096;
 /// Output lines kept to explain a failure.
 const TAIL_LINES: usize = 8;
+/// How long stopping a tunnel waits for it to exit, so the next one can take the same port.
+const STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// What the dialog shows for a tunnel.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -48,6 +50,9 @@ pub enum TunnelStatus {
     NotRouted,
     /// Cloudflare: the hostname did not answer (DNS not propagated yet, no network).
     Unreachable,
+    /// Cloudflare: the hostname answers without Cloudflare Access. The tunnel was stopped; it
+    /// runs only if the user starts it again with `allowOpen`.
+    Unprotected,
 }
 
 /// A tunnel child: killed with `signal`, and with this process (`PR_SET_PDEATHSIG`).
@@ -64,31 +69,94 @@ impl Child {
             unsafe { libc::kill(self.pid, self.signal) };
         }
     }
+
+    /// Stops it and waits up to `wait` for it to exit.
+    fn stop_and_wait(&self, wait: Duration) {
+        self.stop();
+        let deadline = Instant::now() + wait;
+        while !self.exited.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// A tunnel nobody holds any more must not keep forwarding capy-web.
+impl Drop for Child {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 struct Running {
     child: Child,
     status: TunnelStatus,
+    /// The capy-web URL (with its per-run token) this tunnel serves.
+    web_url: String,
 }
 
 #[derive(Default)]
-pub struct WebTunnel(Mutex<Option<Running>>);
+struct Inner {
+    slot: Mutex<Option<Running>>,
+    /// Bumped by every stop: a start that began before it must not keep its tunnel.
+    generation: AtomicU64,
+}
 
-impl WebTunnel {
-    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn stop(&self) {
-        if let Some(running) = self.slot().take() {
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(running) = self.slot.get_mut().ok().and_then(Option::take) {
             running.child.stop();
         }
     }
 }
 
-impl Drop for WebTunnel {
-    fn drop(&mut self) {
+/// The tunnel in front of capy-web. Cloned into capy-web's waiter thread, which stops it when
+/// that capy-web exits.
+#[derive(Default, Clone)]
+pub struct WebTunnel(Arc<Inner>);
+
+impl WebTunnel {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
+        self.0.slot.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stops the tunnel, and any start still in flight, and waits for it to exit. Blocking.
+    pub fn stop(&self) {
+        self.0.generation.fetch_add(1, Ordering::SeqCst);
+        let running = self.slot().take();
+        if let Some(running) = running {
+            running.child.stop_and_wait(STOP_WAIT);
+        }
+    }
+
+    /// Stops the tunnel if it serves the capy-web at `web_url` (that capy-web has exited).
+    pub fn stop_for(&self, web_url: &str) {
+        let mut slot = self.slot();
+        if slot.as_ref().is_some_and(|r| r.web_url == web_url) {
+            self.0.generation.fetch_add(1, Ordering::SeqCst);
+            if let Some(running) = slot.take() {
+                running.child.stop();
+            }
+        }
+    }
+
+    /// Stops what runs and returns the generation a new start belongs to.
+    fn begin(&self) -> u64 {
         self.stop();
+        self.0.generation.load(Ordering::SeqCst)
+    }
+
+    /// Keeps a tunnel that came up, unless a stop happened since `begin` (then it is stopped).
+    fn keep(&self, generation: u64, running: Running) -> Result<(), String> {
+        let mut slot = self.slot();
+        if self.0.generation.load(Ordering::SeqCst) != generation {
+            drop(slot);
+            running.child.stop();
+            return Err("se canceló el túnel: capy-web se detuvo o se eligió otro acceso".into());
+        }
+        if let Some(old) = slot.replace(running) {
+            old.child.stop();
+        }
+        Ok(())
     }
 }
 
@@ -146,11 +214,10 @@ fn spawn(program: PathBuf, args: Vec<String>, signal: i32) -> Result<(Child, mps
                 })
                 .collect();
             drop(lines_tx);
-            for r in readers {
-                let _ = r.join();
-            }
+            // Exited means the process ended, not its pipes: a grandchild may keep them open.
             let _ = child.wait();
             done.store(true, Ordering::SeqCst);
+            drop(readers);
         })
         .map_err(|e| e.to_string())?;
     let pid = pid_rx.recv().map_err(|e| e.to_string())??;
@@ -184,7 +251,7 @@ fn wait_for<T>(rx: &mpsc::Receiver<String>, timeout: Duration, mut decide: impl 
     }
 }
 
-fn detect_tailscale() -> Option<tunnel::TailscaleInfo> {
+pub(crate) fn detect_tailscale() -> Option<tunnel::TailscaleInfo> {
     resolve_program("tailscale")?;
     let out = run(&["tailscale".into(), "status".into(), "--json".into()], None, DETECT_TIMEOUT).ok()?;
     Some(tunnel::parse_tailscale_status(&out.stdout))
@@ -232,16 +299,17 @@ fn start_tailscale(port: u16, token: &str) -> Result<(Child, TunnelStatus), Stri
     }
 }
 
-fn probe_access(host: &str) -> Result<AccessCheck, String> {
+/// Asks `host` for `path` until it answers through Cloudflare (Access login or capy-web).
+fn probe_path(host: &str, path: &str) -> Result<AccessCheck, String> {
     let mut argv = vec!["curl".to_string()];
-    argv.extend(tunnel::access_probe_args(host)?);
+    argv.extend(tunnel::access_probe_args(host, path)?);
     let mut last = AccessCheck::Unreachable;
     for attempt in 0..PROBE_TRIES {
         if attempt > 0 {
             std::thread::sleep(Duration::from_secs(2));
         }
         let out = run(&argv, None, Duration::from_secs(15))?;
-        last = tunnel::classify_access(&out.stdout);
+        last = tunnel::classify_access(&out.stdout, host);
         if matches!(last, AccessCheck::Protected | AccessCheck::Open) {
             break;
         }
@@ -249,22 +317,74 @@ fn probe_access(host: &str) -> Result<AccessCheck, String> {
     Ok(last)
 }
 
-fn start_cloudflare(port: u16, token: &str, name: &str, host: &str) -> Result<(Child, TunnelStatus), String> {
+/// Protected only if every capy-web path is behind Access; open if any one is reachable.
+fn probe_access(host: &str) -> Result<AccessCheck, String> {
+    let mut result = AccessCheck::Protected;
+    for path in tunnel::ACCESS_PROBE_PATHS {
+        match probe_path(host, path)? {
+            AccessCheck::Protected => {}
+            other => {
+                result = other;
+                if result == AccessCheck::Open {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// A private folder (0700) with the ingress file for `cloudflared`; removed once it has read it.
+fn write_ingress(host: &str, port: u16) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let mut nonce = [0u8; 8];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut nonce)).map_err(|e| e.to_string())?;
+    let dir = std::env::temp_dir().join(format!("capy-cloudflared-{}", nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("no se pudo preparar cloudflared: {e}"))?;
+    let path = dir.join("config.yml");
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut f| f.write_all(tunnel::cloudflared_config(host, port).map_err(std::io::Error::other)?.as_bytes()));
+    if let Err(e) = written {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(format!("no se pudo preparar cloudflared: {e}"));
+    }
+    Ok(path)
+}
+
+fn start_cloudflare(port: u16, token: &str, name: &str, host: &str, allow_open: bool) -> Result<(Child, TunnelStatus), String> {
     tunnel::validate_tunnel_name(name)?;
     tunnel::validate_hostname(host)?;
     let program = resolve_program("cloudflared").ok_or("cloudflared no está instalado")?;
-    let (child, rx) = spawn(program, tunnel::cloudflared_run_args(port, name)?, libc::SIGTERM)?;
+    let config = write_ingress(host, port)?;
+    let spawned = spawn(program, tunnel::cloudflared_run_args(&config.to_string_lossy(), name)?, libc::SIGTERM);
+    let (child, rx) = match spawned {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(config.parent().unwrap_or(&config));
+            return Err(e);
+        }
+    };
     let found = wait_for(&rx, CLOUDFLARED_TIMEOUT, |line| match tunnel::parse_cloudflared_line(line) {
         CloudflaredLine::Ready => Some(None),
         CloudflaredLine::NeedsLogin => Some(Some(TunnelStatus::NeedsLogin)),
         CloudflaredLine::NotFound => Some(Some(TunnelStatus::NotFound)),
         CloudflaredLine::Other => None,
     });
+    // Read at startup: it is not needed once cloudflared answered or gave up.
+    let _ = std::fs::remove_dir_all(config.parent().unwrap_or(&config));
     let status = match found {
         Ok(Some(problem)) => problem,
         Ok(None) => match probe_access(host) {
             Ok(AccessCheck::Protected) => TunnelStatus::Ready { kind: "cloudflare".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(true) },
-            Ok(AccessCheck::Open) => TunnelStatus::Ready { kind: "cloudflare".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(false) },
+            Ok(AccessCheck::Open) if allow_open => {
+                TunnelStatus::Ready { kind: "cloudflare".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(false) }
+            }
+            Ok(AccessCheck::Open) => TunnelStatus::Unprotected,
             Ok(AccessCheck::NotRouted) => TunnelStatus::NotRouted,
             Ok(AccessCheck::Unreachable) => TunnelStatus::Unreachable,
             Err(why) => {
@@ -281,48 +401,61 @@ fn start_cloudflare(port: u16, token: &str, name: &str, host: &str) -> Result<(C
 }
 
 /// Starts the tunnel `kind` (`tailscale` | `cloudflare`) in front of the running capy-web, which
-/// must listen on loopback. Replaces a running tunnel. Only a `ready` tunnel is kept running.
+/// must listen on loopback. Replaces a running tunnel. Only a `ready` tunnel is kept running; a
+/// Cloudflare hostname without Access is `ready` only with `allow_open` (the user's red confirm).
 #[tauri::command]
 pub async fn web_tunnel_start(
     kind: String,
     tunnel_name: Option<String>,
     hostname: Option<String>,
+    allow_open: Option<bool>,
     server: State<'_, WebServer>,
     state: State<'_, WebTunnel>,
 ) -> Result<TunnelStatus, String> {
-    let web = web_serve_status(server).ok_or("capy-web no está activo")?;
+    let web = web_serve_status(server.clone()).ok_or("capy-web no está activo")?;
     if web.host != "127.0.0.1" {
         return Err("el túnel necesita capy-web escuchando en 127.0.0.1".into());
     }
     let token = tunnel::token_of(&web.url).ok_or("capy-web no dio su token")?.to_owned();
-    state.stop();
-    let started = tauri::async_runtime::spawn_blocking(move || match kind.as_str() {
-        "tailscale" => start_tailscale(web.port, &token),
-        "cloudflare" => start_cloudflare(web.port, &token, tunnel_name.as_deref().unwrap_or_default(), hostname.as_deref().unwrap_or_default()),
-        other => Err(format!("tipo de túnel desconocido: {other}")),
+    let handle = state.inner().clone();
+    let port = web.port;
+    let started = tauri::async_runtime::spawn_blocking(move || {
+        let generation = handle.begin();
+        let started = match kind.as_str() {
+            "tailscale" => start_tailscale(port, &token),
+            "cloudflare" => start_cloudflare(port, &token, tunnel_name.as_deref().unwrap_or_default(), hostname.as_deref().unwrap_or_default(), allow_open == Some(true)),
+            other => Err(format!("tipo de túnel desconocido: {other}")),
+        };
+        started.map(|(child, status)| (generation, child, status))
     })
     .await
     .map_err(|e| e.to_string())??;
-    let (child, status) = started;
-    if matches!(status, TunnelStatus::Ready { .. }) {
-        *state.slot() = Some(Running { child, status: status.clone() });
-    } else {
+    let (generation, child, status) = started;
+    if !matches!(status, TunnelStatus::Ready { .. }) {
         child.stop();
+        return Ok(status);
     }
+    // The capy-web it was started for must still be the one running.
+    if web_serve_status(server).is_none_or(|now| now.url != web.url) {
+        child.stop();
+        return Err("capy-web se detuvo mientras se conectaba el túnel".into());
+    }
+    state.keep(generation, Running { child, status: status.clone(), web_url: web.url })?;
     Ok(status)
 }
 
 #[tauri::command]
-pub fn web_tunnel_stop(state: State<WebTunnel>) {
-    state.stop();
+pub async fn web_tunnel_stop(state: State<'_, WebTunnel>) -> Result<(), String> {
+    let handle = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || handle.stop()).await.map_err(|e| e.to_string())
 }
 
 /// The running tunnel, if it is still up and capy-web too (a tunnel to nothing is stopped).
 #[tauri::command]
 pub fn web_tunnel_status(server: State<WebServer>, state: State<WebTunnel>) -> Option<TunnelStatus> {
-    let web_up = web_serve_status(server).is_some();
+    let web_url = web_serve_status(server).map(|w| w.url);
     let mut slot = state.slot();
-    if slot.as_ref().is_some_and(|r| r.child.exited.load(Ordering::SeqCst) || !web_up) {
+    if slot.as_ref().is_some_and(|r| r.child.exited.load(Ordering::SeqCst) || web_url.as_deref() != Some(r.web_url.as_str())) {
         if let Some(r) = slot.take() {
             r.child.stop();
         }
@@ -372,11 +505,54 @@ mod tests {
         assert!(child.exited.load(Ordering::SeqCst));
     }
 
+    fn sleeper() -> Child {
+        spawn(PathBuf::from("/bin/sh"), vec!["-c".into(), "sleep 30".into()], libc::SIGTERM).unwrap().0
+    }
+
+    fn running(child: Child, web_url: &str) -> Running {
+        Running { child, status: TunnelStatus::NeedsLogin, web_url: web_url.into() }
+    }
+
+    #[test]
+    fn a_stop_during_a_start_drops_the_tunnel_it_brings_up() {
+        let tunnel = WebTunnel::default();
+        let generation = tunnel.begin();
+        tunnel.stop(); // "Detener" while connecting
+        let child = sleeper();
+        let exited = child.exited.clone();
+        assert!(tunnel.keep(generation, running(child, "u")).is_err());
+        assert!(tunnel.slot().is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !exited.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(exited.load(Ordering::SeqCst), "the late tunnel was stopped");
+    }
+
+    #[test]
+    fn keeping_a_tunnel_stops_the_one_it_replaces_and_its_capy_web_exit_stops_it() {
+        let tunnel = WebTunnel::default();
+        let first = sleeper();
+        let first_exited = first.exited.clone();
+        tunnel.keep(tunnel.0.generation.load(Ordering::SeqCst), running(first, "u1")).unwrap();
+        tunnel.keep(tunnel.0.generation.load(Ordering::SeqCst), running(sleeper(), "u2")).unwrap();
+        tunnel.stop_for("u1");
+        assert!(tunnel.slot().is_some(), "another capy-web's exit leaves it alone");
+        tunnel.stop_for("u2");
+        assert!(tunnel.slot().is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !first_exited.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(first_exited.load(Ordering::SeqCst));
+    }
+
     #[test]
     fn statuses_serialize_for_the_dialog() {
         let ready = TunnelStatus::Ready { kind: "cloudflare".into(), url: "https://capy.example.com/#token=x".into(), protected: Some(true) };
         assert_eq!(serde_json::to_value(&ready).unwrap(), serde_json::json!({ "state": "ready", "kind": "cloudflare", "url": "https://capy.example.com/#token=x", "protected": true }));
         assert_eq!(serde_json::to_value(TunnelStatus::NeedsOperator).unwrap(), serde_json::json!({ "state": "needsOperator" }));
+        assert_eq!(serde_json::to_value(TunnelStatus::Unprotected).unwrap(), serde_json::json!({ "state": "unprotected" }));
         assert_eq!(serde_json::to_value(TunnelStatus::NeedsEnable { url: "u".into() }).unwrap(), serde_json::json!({ "state": "needsEnable", "url": "u" }));
     }
 }

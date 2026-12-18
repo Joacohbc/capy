@@ -21,7 +21,7 @@
   let tunnel = $state(null);
   let tunnelBusy = $state(false);
   let tunnelError = $state("");
-  let reveal = $state(false);
+  let detecting = $state(true);
   let showQr = $state(false);
   let showGuide = $state(false);
   // Seeded once from settings; the inputs then own the value until "Conectar" saves it.
@@ -29,20 +29,21 @@
   let cfHost = $state(untrack(() => settings["web.cloudflare.hostname"] ?? ""));
 
   const options = $derived(accessOptions(detect));
+  const unavailable = $derived(options.filter((o) => !o.available && o.reason));
   const isTunnel = $derived(mode === "tailscale" || mode === "cloudflare");
   const tunnelReady = $derived(tunnel?.state === "ready" && tunnel.kind === mode);
   const unprotected = $derived(tunnelReady && tunnel.protected === false);
-  const url = $derived(!info ? null : !isTunnel ? info.url : tunnelReady && (!unprotected || reveal) ? tunnel.url : null);
+  const url = $derived(!info ? null : !isTunnel ? info.url : tunnelReady ? tunnel.url : null);
   const qr = $derived(showQr && url ? qrPath(url) : null);
   const problem = $derived(tunnel && tunnel.state !== "ready" ? tunnelMessage(tunnel, { tunnel: cfTunnel, hostname: cfHost }) : null);
   const cfConfigured = $derived(validTunnelName(cfTunnel) && validHostname(cfHost));
   const guide = $derived(cloudflareSetup(detect?.cloudflared, cfTunnel, cfHost));
 
-  async function start(bind = null) {
+  async function start({ tailscaleIp = false, fresh = false } = {}) {
     phase = "starting";
     error = "";
     try {
-      info = await invoke("web_serve_start", { bind });
+      info = await invoke("web_serve_start", { tailscaleIp, fresh });
       phase = "running";
       onChange(true);
     } catch (e) {
@@ -59,13 +60,13 @@
     onChange(false);
   }
 
-  async function connectTunnel() {
+  /** `allowOpen`: the user confirmed, in red, a Cloudflare hostname without Access. */
+  async function connectTunnel(allowOpen = false) {
     tunnelBusy = true;
     tunnelError = "";
     tunnel = null;
-    reveal = false;
     try {
-      tunnel = await invoke("web_tunnel_start", { kind: mode, tunnelName: cfTunnel || null, hostname: cfHost || null });
+      tunnel = await invoke("web_tunnel_start", { kind: mode, tunnelName: cfTunnel || null, hostname: cfHost || null, allowOpen });
     } catch (e) {
       tunnelError = String(e);
     } finally {
@@ -73,21 +74,22 @@
     }
   }
 
-  /** Puts capy-web and its tunnel in `next` mode. */
+  /**
+   * Puts capy-web and its tunnel in `next` mode. Leaving a remote mode restarts capy-web, so the
+   * token that was reachable from the tailnet or the internet (or shown as a QR) stops working.
+   */
   async function apply(next) {
+    const leavingRemote = mode !== "local" && mode !== next && info;
     mode = next;
     tunnel = null;
     tunnelError = "";
-    reveal = false;
-    if (next === "tailscale-ip") {
-      await invoke("web_tunnel_stop").catch(() => {});
-      return start(detect?.tailscale?.ipv4);
-    }
-    await start(null);
+    await invoke("web_tunnel_stop").catch(() => {});
+    if (next === "tailscale-ip") return start({ tailscaleIp: true, fresh: !!leavingRemote });
+    await start({ fresh: !!leavingRemote });
     if (phase !== "running") return;
     if (next === "local" || (next === "cloudflare" && !cfConfigured)) {
       showGuide = next === "cloudflare";
-      return invoke("web_tunnel_stop").catch(() => {});
+      return;
     }
     await connectTunnel();
   }
@@ -125,11 +127,20 @@
       tunnel = current;
       mode = current?.kind ?? (running.host !== "127.0.0.1" ? "tailscale-ip" : "local");
       detect = await detected;
+      detecting = false;
       return;
     }
-    if (saved === "local") start();
+    // Loopback right away; the tunnel (or the Tailscale IP) once detection says it is there.
+    if (saved !== "tailscale-ip") await start();
     detect = await detected;
-    if (saved !== "local" && phase !== "running") apply(effectiveMode(saved, options));
+    detecting = false;
+    const target = effectiveMode(saved, options);
+    if (target !== "local" && (phase === "running" || target === "tailscale-ip")) {
+      mode = "local";
+      apply(target);
+    } else if (phase !== "running" && phase !== "error") {
+      start();
+    }
   });
 
   function onKeyDown(e) {
@@ -152,6 +163,9 @@
         <button role="radio" aria-checked={mode === opt.id} class:on={mode === opt.id} disabled={!opt.available || tunnelBusy} title={opt.reason ?? ""} onclick={() => choose(opt.id)}>{opt.label}</button>
       {/each}
     </div>
+    {#if unavailable.length && !detecting}
+      <p class="hint faint">{unavailable.map((o) => `${o.label}: ${o.reason}`).join(" · ")}</p>
+    {/if}
 
     {#if phase === "starting"}
       <p class="hint">{t("Iniciando capy-web…")}</p>
@@ -167,13 +181,15 @@
       {:else if tunnelReady && !unprotected}
         <p class="hint ok">{t("Protegido con Cloudflare Access: antes de capy, Cloudflare pide iniciar sesión. Igual no compartas la URL: lleva el token.")}</p>
       {:else if unprotected}
-        <p class="error">{t("{host} responde sin Cloudflare Access: cualquiera en internet llega a capy-web y solo el token lo protege. Configura Access antes de usarlo.", { host: cfHost })}</p>
+        <p class="error">{t("Sin Cloudflare Access: cualquiera en internet llega a capy-web y solo el token lo protege. Detén el túnel en cuanto termines.")}</p>
       {/if}
+      {#if detecting && mode === "local"}<p class="hint">{t("Buscando Tailscale y cloudflared…")}</p>{/if}
 
       {#if mode === "cloudflare" && !tunnelBusy && !tunnelReady}
+        {#if !problem && !tunnelError}<p class="hint">{t("Conecta tu túnel con nombre de Cloudflare; capy muestra la URL solo si Cloudflare Access protege el dominio.")}</p>{/if}
         <div class="form">
           <label>{t("Túnel")}<input type="text" spellcheck="false" placeholder="capy" bind:value={cfTunnel} class:invalid={cfTunnel && !validTunnelName(cfTunnel)} /></label>
-          <label>{t("Dominio")}<input type="text" spellcheck="false" placeholder="capy.tudominio.com" bind:value={cfHost} class:invalid={cfHost && !validHostname(cfHost)} /></label>
+          <label>{t("Dominio")}<input type="text" spellcheck="false" placeholder="capy.example.com" bind:value={cfHost} class:invalid={cfHost && !validHostname(cfHost)} /></label>
           <button class="primary" disabled={!cfConfigured} onclick={connectCloudflare}>{t("Conectar")}</button>
         </div>
       {/if}
@@ -183,11 +199,17 @@
           <p class="error">{problem.text}</p>
           {#if problem.cmd}<div class="cmd"><code>{problem.cmd}</code><button class="ghost" onclick={() => copy(problem.cmd, "problem")}>{copied === "problem" ? t("Copiado") : t("Copiar")}</button></div>{/if}
           {#if problem.link}<button class="ghost" onclick={() => openLink(problem.link)}>{t("Abrir en el navegador")}</button>{/if}
+          <div class="row">
+            {#if mode === "tailscale" || cfConfigured}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
+            {#if tunnel?.state === "unprotected"}<button class="danger" onclick={() => connectTunnel(true)}>{t("Usar igual (solo el token)")}</button>{/if}
+          </div>
         </div>
       {/if}
-      {#if tunnelError}<p class="error">{tunnelError}</p>{/if}
-      {#if isTunnel && !tunnelBusy && (problem || tunnelError) && (mode === "tailscale" || cfConfigured)}
-        <div class="actions"><button class="ghost" onclick={connectTunnel}>{t("Reintentar")}</button></div>
+      {#if tunnelError}
+        <div class="problem">
+          <p class="error">{tunnelError}</p>
+          {#if mode === "tailscale" || cfConfigured}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
+        </div>
       {/if}
 
       {#if mode === "cloudflare"}
@@ -196,9 +218,11 @@
           <ol class="guide">
             {#each guide as step, i (i)}
               <li class:done={step.done}>
-                <span>{step.text}</span>
-                {#if step.cmd}<div class="cmd"><code>{step.cmd}</code><button class="ghost" onclick={() => copy(step.cmd, `step${i}`)}>{copied === `step${i}` ? t("Copiado") : t("Copiar")}</button></div>{/if}
-                {#if step.link}<button class="ghost" onclick={() => openLink(step.link)}>{t("Abrir Zero Trust")}</button>{/if}
+                <div class="step">
+                  <span>{step.text}</span>
+                  {#if step.cmd}<div class="cmd"><code>{step.cmd}</code><button class="ghost" onclick={() => copy(step.cmd, `step${i}`)}>{copied === `step${i}` ? t("Copiado") : t("Copiar")}</button></div>{/if}
+                  {#if step.link}<button class="ghost" onclick={() => openLink(step.link)}>{t("Abrir Zero Trust")}</button>{/if}
+                </div>
               </li>
             {/each}
           </ol>
@@ -217,15 +241,13 @@
       {#if error}<p class="error">{error}</p>{/if}
       <div class="actions">
         <button class="ghost danger-text" onclick={stop}>{t("Detener")}</button>
+        {#if isTunnel && (tunnelReady || tunnelBusy)}<button class="ghost" onclick={() => apply("local")}>{t("Cerrar el túnel")}</button>{/if}
         <span class="fill"></span>
-        {#if unprotected && !reveal}
-          <button class="danger" onclick={() => (reveal = true)}>{t("Usar igual (solo el token)")}</button>
-        {/if}
         {#if url}
           <button class="ghost" class:on={showQr} aria-pressed={showQr} onclick={() => (showQr = !showQr)}>{showQr ? t("Ocultar QR") : t("Mostrar QR")}</button>
           <button class="ghost" onclick={() => copy(url, "url")}>{copied === "url" ? t("Copiada") : t("Copiar URL")}</button>
         {/if}
-        <button class="primary" onclick={() => invoke("web_serve_open").catch((e) => (error = String(e)))}>{t("Abrir")}</button>
+        <button class="primary" title={isTunnel ? t("Abre capy-web en un navegador de esta máquina") : ""} onclick={() => invoke("web_serve_open").catch((e) => (error = String(e)))}>{t("Abrir")}</button>
       </div>
     {:else if phase === "stopped"}
       <p class="hint">{t("capy-web está detenido. Se borraron las subidas de esta sesión y el estado propio del navegador; los Spaces y las terminales siguen igual.")}</p>
@@ -245,30 +267,34 @@
   .icon-btn { background: none; border: 0; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: var(--radius-ctl); transition: background var(--ease), color var(--ease); }
   .icon-btn:hover { background: var(--bg-hover); color: var(--fg); }
   .modes { display: flex; gap: 2px; padding: 2px; background: var(--bg-app); border: 1px solid var(--line); border-radius: var(--radius-ctl); }
-  .modes button { flex: 1; border: 0; background: transparent; color: var(--fg-muted); padding: 5px 8px; }
+  .modes button { flex: 1; white-space: nowrap; border: 0; background: transparent; color: var(--fg-muted); padding: 5px 8px; }
   .modes button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
   .modes button.on { background: var(--bg-selected); color: var(--fg); font-weight: 600; }
   .modes button:disabled { color: var(--fg-faint); cursor: default; }
   .hint { margin: 0; font-size: 12px; color: var(--fg-muted); line-height: 1.4; }
   .hint.ok { color: var(--success); }
+  .hint.faint { color: var(--fg-faint); }
   code { font-family: var(--font-mono); font-size: 12px; color: var(--fg); background: var(--bg-app); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .error { margin: 0; font-size: 12px; color: var(--danger); word-break: break-word; line-height: 1.4; }
   .form { display: flex; gap: 8px; align-items: flex-end; }
   .form label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-muted); }
-  .form input { background: var(--bg-input); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 5px 8px; font: inherit; font-size: 12px; outline: none; }
+  .form input { background: var(--bg-app); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 5px 8px; font: inherit; font-size: 12px; outline: none; }
   .form input:focus { border-color: var(--accent); }
+  .form input::placeholder { color: var(--fg-faint); }
   .form input.invalid { border-color: var(--danger); }
   .problem { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   .cmd { display: flex; gap: 6px; align-items: center; width: 100%; }
   .cmd code { flex: 1; }
-  .link { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--accent-text); font-size: 12px; }
+  .problem .row { display: flex; gap: 8px; }
+  .link { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; }
   .link:hover { text-decoration: underline; }
   .guide { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--fg); }
-  .guide li { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-  .guide li.done > span { color: var(--fg-faint); text-decoration: line-through; }
+  .guide li::marker { color: var(--fg-muted); }
+  .step { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+  .guide li.done .step > span { color: var(--fg-faint); text-decoration: line-through; }
   .qr { align-self: center; width: 200px; height: 200px; border-radius: var(--radius-ctl); }
-  .qr-bg { fill: var(--fg); }
-  .qr-fg { fill: var(--accent-fg); }
+  .qr-bg { fill: var(--qr-bg); }
+  .qr-fg { fill: var(--qr-fg); }
   .actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
   .fill { flex: 1; }
   button { padding: 6px 12px; border-radius: var(--radius-ctl); font-size: 12px; cursor: pointer; border: 1px solid var(--line); transition: background var(--ease), color var(--ease); }

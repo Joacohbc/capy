@@ -35,6 +35,9 @@ describe("settings", () => {
     const bad = parseSettings('{"web.access": "funnel", "web.cloudflare.tunnel": "--url", "web.cloudflare.hostname": "https://x.com"}');
     expect([bad["web.access"], bad["web.cloudflare.tunnel"], bad["web.cloudflare.hostname"]]).toEqual([null, null, null]);
     expect(parseSettings('{"web.access": 3}')["web.access"]).toBe(null);
+    const field = (key) => settingsSchema().find((s) => s.key === key);
+    expect(field("web.cloudflare.hostname").validate("https://x.com")).toBe(false);
+    expect(field("web.cloudflare.tunnel").validate("capy")).toBe(true);
   });
 
   it("keeps pets off by default and accepts only booleans", () => {

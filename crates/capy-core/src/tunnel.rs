@@ -127,29 +127,48 @@ pub fn tailscale_serve_args(port: u16) -> Vec<String> {
     vec!["serve".into(), format!("--https={port}"), format!("http://127.0.0.1:{port}")]
 }
 
-/// `cloudflared` running the user's named tunnel towards this machine's capy-web.
-pub fn cloudflared_run_args(port: u16, tunnel: &str) -> Result<Vec<String>, String> {
+/// The ingress capy gives `cloudflared`: capy-web only on `host`, 404 on every other hostname
+/// routed to the same tunnel (older `route dns` records, a wildcard), which the Access check
+/// never sees. Also overrides any ingress in the user's `~/.cloudflared/config.yml`.
+pub fn cloudflared_config(host: &str, port: u16) -> Result<String, String> {
+    validate_hostname(host)?;
+    Ok(format!("ingress:\n  - hostname: {host}\n    service: http://127.0.0.1:{port}\n  - service: http_status:404\n"))
+}
+
+/// `cloudflared` running the user's named tunnel with the ingress file `config`. A short grace
+/// period, so stopping it cuts the browsers connected through it.
+pub fn cloudflared_run_args(config: &str, tunnel: &str) -> Result<Vec<String>, String> {
     validate_tunnel_name(tunnel)?;
     Ok(vec![
         "tunnel".into(),
         "--no-autoupdate".into(),
-        "--url".into(),
-        format!("http://127.0.0.1:{port}"),
+        "--grace-period".into(),
+        "1s".into(),
+        "--config".into(),
+        config.into(),
         "run".into(),
         tunnel.into(),
     ])
 }
 
-/// One request to the public hostname, without following redirects, printing the status and
-/// where it redirects.
-pub fn access_probe_args(host: &str) -> Result<Vec<String>, String> {
+/// Paths of capy-web the Access check asks for: the page and the WebSocket, so an Access app
+/// that covers only part of the site is caught.
+pub const ACCESS_PROBE_PATHS: [&str; 2] = ["/", "/ws"];
+
+/// One request to `https://<host><path>` without credentials or redirects, printing the status and
+/// where it redirects. `-q` first: the user's `~/.curlrc` (a `location`, a proxy) must not change
+/// what is probed.
+pub fn access_probe_args(host: &str, path: &str) -> Result<Vec<String>, String> {
     validate_hostname(host)?;
+    if !ACCESS_PROBE_PATHS.contains(&path) {
+        return Err(format!("ruta de comprobación desconocida: {path}"));
+    }
     Ok([
-        "-sS", "-o", "/dev/null", "--proto", "=https", "--max-time", "10", "-w", "%{http_code} %{redirect_url}",
+        "-q", "-sS", "--noproxy", "*", "-o", "/dev/null", "--proto", "=https", "--max-time", "10", "-w", "%{http_code} %{redirect_url}",
     ]
     .iter()
     .map(|s| s.to_string())
-    .chain(std::iter::once(format!("https://{host}/")))
+    .chain(std::iter::once(format!("https://{host}{path}")))
     .collect())
 }
 
@@ -222,13 +241,26 @@ pub enum AccessCheck {
     Unreachable,
 }
 
-/// Classifies `curl -w "%{http_code} %{redirect_url}"`.
-pub fn classify_access(output: &str) -> AccessCheck {
+/// A redirect to Cloudflare Access's login for `host`: on the team domain
+/// (`<team>.cloudflareaccess.com`) or on `host` itself, path `/cdn-cgi/access/login`.
+fn is_access_login(location: &str, host: &str) -> bool {
+    let Some(rest) = location.strip_prefix("https://") else { return false };
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let login_host = authority.to_ascii_lowercase();
+    let on_team = login_host.ends_with(".cloudflareaccess.com") && !login_host.contains(['@', ':']);
+    let on_host = login_host == host;
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    (on_team && (path == format!("/cdn-cgi/access/login/{host}") || path.starts_with(&format!("/cdn-cgi/access/login/{host}/"))))
+        || (on_host && (path == "/cdn-cgi/access/login" || path.starts_with("/cdn-cgi/access/login/")))
+}
+
+/// Classifies `curl -w "%{http_code} %{redirect_url}"` for a request to `host`.
+pub fn classify_access(output: &str, host: &str) -> AccessCheck {
     let mut parts = output.trim().splitn(2, ' ');
     let code: u16 = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
     let location = parts.next().unwrap_or("").trim();
     match code {
-        301 | 302 | 303 | 307 | 308 if location.contains("/cdn-cgi/access/login") => AccessCheck::Protected,
+        301 | 302 | 303 | 307 | 308 if is_access_login(location, host) => AccessCheck::Protected,
         200..=299 => AccessCheck::Open,
         530 | 1033 => AccessCheck::NotRouted,
         _ => AccessCheck::Unreachable,
@@ -316,16 +348,19 @@ mod tests {
     fn tunnels_always_point_at_loopback_and_never_publish() {
         let serve = tailscale_serve_args(7474);
         assert_eq!(serve, vec!["serve", "--https=7474", "http://127.0.0.1:7474"]);
-        let cf = cloudflared_run_args(7474, "capy").unwrap();
-        assert_eq!(cf, vec!["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:7474", "run", "capy"]);
+        let cf = cloudflared_run_args("/run/capy/cf.yml", "capy").unwrap();
+        assert_eq!(cf, vec!["tunnel", "--no-autoupdate", "--grace-period", "1s", "--config", "/run/capy/cf.yml", "run", "capy"]);
         for argv in [&serve, &cf] {
-            assert!(!argv.iter().any(|a| a.contains("funnel") || a.contains("--bg") || a.contains("trycloudflare")));
+            assert!(!argv.iter().any(|a| a.contains("funnel") || a.contains("--bg") || a.contains("trycloudflare") || a == "--url"));
         }
-        assert!(cloudflared_run_args(7474, "--url").is_err());
-        let probe = access_probe_args("capy.example.com").unwrap();
-        assert_eq!(probe.last().unwrap(), "https://capy.example.com/");
-        assert!(probe.contains(&"=https".to_string()));
-        assert!(access_probe_args("evil.com -o /tmp/x").is_err());
+        assert!(cloudflared_run_args("/x", "--url").is_err());
+        let probe = access_probe_args("capy.example.com", "/ws").unwrap();
+        assert_eq!(probe[0], "-q", "curlrc is off only as the first argument");
+        assert_eq!(probe.last().unwrap(), "https://capy.example.com/ws");
+        assert!(probe.contains(&"=https".to_string()) && probe.contains(&"--noproxy".to_string()));
+        assert!(!probe.iter().any(|a| a == "-L" || a == "--location"));
+        assert!(access_probe_args("evil.com -o /tmp/x", "/").is_err());
+        assert!(access_probe_args("capy.example.com", "/x").is_err());
     }
 
     #[test]
@@ -353,13 +388,40 @@ mod tests {
     }
 
     #[test]
+    fn the_ingress_serves_capy_web_on_the_checked_hostname_only() {
+        assert_eq!(
+            cloudflared_config("capy.example.com", 7474).unwrap(),
+            "ingress:\n  - hostname: capy.example.com\n    service: http://127.0.0.1:7474\n  - service: http_status:404\n"
+        );
+        assert!(cloudflared_config("x.com\n  - service: http://127.0.0.1:22", 7474).is_err());
+    }
+
+    #[test]
     fn classifies_the_access_probe() {
-        assert_eq!(classify_access("302 https://team.cloudflareaccess.com/cdn-cgi/access/login/capy.example.com?kid=1"), AccessCheck::Protected);
-        assert_eq!(classify_access("302 https://elsewhere.example.com/"), AccessCheck::Unreachable);
-        assert_eq!(classify_access("200 "), AccessCheck::Open);
-        assert_eq!(classify_access("530 "), AccessCheck::NotRouted);
-        assert_eq!(classify_access("000 "), AccessCheck::Unreachable);
-        assert_eq!(classify_access(""), AccessCheck::Unreachable);
+        let host = "capy.example.com";
+        assert_eq!(classify_access("302 https://team.cloudflareaccess.com/cdn-cgi/access/login/capy.example.com?kid=1", host), AccessCheck::Protected);
+        assert_eq!(classify_access("302 https://capy.example.com/cdn-cgi/access/login?redirect_url=%2F", host), AccessCheck::Protected);
+        assert_eq!(classify_access("302 https://elsewhere.example.com/", host), AccessCheck::Unreachable);
+        assert_eq!(classify_access("200 ", host), AccessCheck::Open);
+        assert_eq!(classify_access("530 ", host), AccessCheck::NotRouted);
+        assert_eq!(classify_access("000 ", host), AccessCheck::Unreachable);
+        assert_eq!(classify_access("", host), AccessCheck::Unreachable);
+    }
+
+    #[test]
+    fn an_access_lookalike_is_not_protection() {
+        let host = "capy.example.com";
+        for fake in [
+            "302 https://x.example.com/?a=/cdn-cgi/access/login",
+            "302 https://evil.com/cdn-cgi/access/login/capy.example.com",
+            "302 https://team.cloudflareaccess.com.evil.com/cdn-cgi/access/login/capy.example.com",
+            "302 https://team.cloudflareaccess.com@evil.com/cdn-cgi/access/login/capy.example.com",
+            "302 https://team.cloudflareaccess.com/cdn-cgi/access/login/other.example.com",
+            "302 http://team.cloudflareaccess.com/cdn-cgi/access/login/capy.example.com",
+            "302 https://capy.example.com/elsewhere?/cdn-cgi/access/login",
+        ] {
+            assert_ne!(classify_access(fake, host), AccessCheck::Protected, "{fake}");
+        }
     }
 
     #[test]

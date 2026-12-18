@@ -46,6 +46,7 @@ Detrás de la fuente elegida siempre van las Nerd Font de respaldo (`NERD_FALLBA
 | `--row-h` | `28px` | Filas de listas |
 | `--ease` | `120ms ease-out` | Transiciones |
 | `--shadow-pop` | `0 8px 24px #0006` | Menús, paleta y tooltips |
+| `--qr-bg` / `--qr-fg` | `#ffffff` / `#000000` | Fondo y módulos de los códigos QR; iguales en todos los temas porque los lectores esperan oscuro sobre claro |
 
 Los nombres viejos (`--bg`, `--bg-panel`, `--border`…) son alias de estos tokens; el código nuevo usa los nombres de la tabla.
 

@@ -41,6 +41,9 @@
   --row-h: 28px;
   --ease: 120ms ease-out;
   --shadow-pop: 0 8px 24px #0006;
+  /* QR codes stay dark on light in every theme: phone scanners expect it (ISO 18004). */
+  --qr-bg: #ffffff;
+  --qr-fg: #000000;
 
   /* Legacy names still used by components; they alias the tokens above. */
   --bg: var(--bg-card);

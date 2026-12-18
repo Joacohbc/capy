@@ -99,18 +99,27 @@ pub fn bind_host(bind: Option<&str>) -> Result<String, String> {
     }
 }
 
-/// Starts `capy-web` on `port` (default 7474) and `bind` (default 127.0.0.1), or returns the
-/// running one. Running on another address, it is restarted there (and its tunnel stopped).
+/// Starts `capy-web` on `port` (default 7474), on 127.0.0.1 or, with `tailscale_ip`, on this
+/// machine's Tailscale IPv4 as `tailscale status` reports it (never an address from the UI); or
+/// returns the running one. Running on another address, it is restarted there (and its tunnel
+/// stopped). `fresh` restarts it anyway, for a new token.
 #[tauri::command]
 pub async fn web_serve_start(
     port: Option<u16>,
-    bind: Option<String>,
+    tailscale_ip: Option<bool>,
+    fresh: Option<bool>,
     server: State<'_, WebServer>,
     tunnel: State<'_, crate::webtunnel::WebTunnel>,
 ) -> Result<WebServe, String> {
+    let bind = if tailscale_ip == Some(true) {
+        let info = tauri::async_runtime::spawn_blocking(crate::webtunnel::detect_tailscale).await.map_err(|e| e.to_string())?;
+        Some(info.filter(|i| i.running).and_then(|i| i.ipv4).ok_or("Tailscale no está conectado o no tiene una IPv4")?)
+    } else {
+        None
+    };
     let host = bind_host(bind.as_deref())?;
     if let Some(info) = web_serve_status(server.clone()) {
-        if info.host == host {
+        if info.host == host && fresh != Some(true) {
             return Ok(info);
         }
         web_serve_stop(server.clone(), tunnel.clone()).await?;
@@ -139,6 +148,7 @@ pub async fn web_serve_start(
     let (spawned_tx, spawned_rx) = mpsc::channel();
     let (url_tx, url_rx) = mpsc::channel();
     let done = exited.clone();
+    let its_tunnel = tunnel.inner().clone();
     std::thread::Builder::new().name("capy-web".into()).spawn(move || {
         let mut child = match cmd.spawn() {
             Ok(child) => child,
@@ -154,12 +164,12 @@ pub async fn web_serve_start(
         // Keeps draining stdout after the URL so capy-web never blocks on a full pipe.
         let ready_tx = url_tx.clone();
         let reader = std::thread::spawn(move || {
-            let mut sent = false;
+            let mut sent = None;
             for line in stdout.into_iter().flat_map(|o| BufReader::new(o).lines().map_while(Result::ok)) {
-                if !sent {
+                if sent.is_none() {
                     if let Some(url) = ready_url(&line) {
-                        let _ = ready_tx.send(Ok(url));
-                        sent = true;
+                        let _ = ready_tx.send(Ok(url.clone()));
+                        sent = Some(url);
                     }
                 }
             }
@@ -171,9 +181,13 @@ pub async fn web_serve_start(
         }
         let _ = child.wait();
         done.store(true, Ordering::SeqCst);
-        if !reader.join().unwrap_or(true) {
-            let why = why.lines().last().unwrap_or("terminó sin decir por qué").trim().to_owned();
-            let _ = url_tx.send(Err(format!("capy-web no arrancó: {why}")));
+        match reader.join().ok().flatten() {
+            // A tunnel to this capy-web would forward a dead (or reused) port.
+            Some(url) => its_tunnel.stop_for(&url),
+            None => {
+                let why = why.lines().last().unwrap_or("terminó sin decir por qué").trim().to_owned();
+                let _ = url_tx.send(Err(format!("capy-web no arrancó: {why}")));
+            }
         }
     }).map_err(|e| e.to_string())?;
     let (pid, stdin) = spawned_rx.recv().map_err(|e| e.to_string())??;
@@ -193,7 +207,8 @@ pub async fn web_serve_start(
 
 #[tauri::command]
 pub async fn web_serve_stop(server: State<'_, WebServer>, tunnel: State<'_, crate::webtunnel::WebTunnel>) -> Result<(), String> {
-    tunnel.stop();
+    let handle = tunnel.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || handle.stop()).await.map_err(|e| e.to_string())?;
     let Some(running) = lock(&server).take() else { return Ok(()) };
     running.stop();
     // Until it has cleaned up and freed its port, so "Iniciar" right after works.

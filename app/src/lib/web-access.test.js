@@ -65,7 +65,7 @@ describe("cloudflare setup guide", () => {
   it("never puts an invalid name in a command", () => {
     const steps = cloudflareSetup({ loggedIn: false, tunnels: [] }, "-x; rm", "evil host");
     expect(steps[1].cmd).toBe("cloudflared tunnel create capy");
-    expect(steps[2].cmd).toBe("cloudflared tunnel route dns capy capy.tudominio.com");
+    expect(steps[2].cmd).toBe("cloudflared tunnel route dns capy capy.example.com");
     expect(steps[0].done).toBe(false);
   });
 });
@@ -79,6 +79,7 @@ describe("tunnel messages", () => {
     expect(tunnelMessage({ state: "notFound" }, ctx).cmd).toBe("cloudflared tunnel create capy");
     expect(tunnelMessage({ state: "notRouted" }, ctx).cmd).toBe("cloudflared tunnel route dns capy capy.example.com");
     expect(tunnelMessage({ state: "unreachable" }, ctx).text).toContain("capy.example.com");
+    expect(tunnelMessage({ state: "unprotected" }, ctx).text).toContain("capy.example.com");
     expect(tunnelMessage({ state: "ready", url: "x" }, ctx)).toBe(null);
   });
 

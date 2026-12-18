@@ -38,7 +38,7 @@ export function effectiveMode(saved, options) {
 }
 
 const DEFAULT_TUNNEL = "capy";
-const EXAMPLE_HOST = "capy.tudominio.com";
+const EXAMPLE_HOST = "capy.example.com";
 const ACCESS_DASHBOARD = "https://one.dash.cloudflare.com/";
 
 /** One-time setup of a named tunnel behind Cloudflare Access, as commands to copy. */
@@ -49,7 +49,7 @@ export function cloudflareSetup(info, tunnel, hostname) {
     { text: t("Inicia sesión en Cloudflare y elige tu dominio"), cmd: "cloudflared tunnel login", done: !!info?.loggedIn },
     { text: t("Crea el túnel"), cmd: `cloudflared tunnel create ${name}`, done: !!info?.tunnels?.includes(name) },
     { text: t("Apunta el dominio al túnel"), cmd: `cloudflared tunnel route dns ${name} ${host}`, done: false },
-    { text: t("En Zero Trust -> Access -> Applications, crea una aplicación self-hosted para {host} con una política que solo te deje entrar a ti", { host }), link: ACCESS_DASHBOARD, done: false },
+    { text: t("En Zero Trust → Access → Applications, crea una aplicación self-hosted para {host} con una política que solo te deje entrar a ti", { host }), link: ACCESS_DASHBOARD, done: false },
   ];
 }
 
@@ -70,6 +70,8 @@ export function tunnelMessage(status, { tunnel, hostname } = {}) {
       return { text: t("El túnel «{name}» no existe en tu cuenta. Créalo con:", { name }), cmd: `cloudflared tunnel create ${name}` };
     case "notRouted":
       return { text: t("{host} no apunta al túnel. Ejecuta:", { host }), cmd: `cloudflared tunnel route dns ${name} ${host}` };
+    case "unprotected":
+      return { text: t("{host} responde sin Cloudflare Access: el túnel se cerró. Crea la aplicación de Access (paso 4 de la configuración) y reintenta, o úsalo igual con solo el token.", { host }) };
     case "unreachable":
       return { text: t("{host} no respondió. Si acabas de crear el DNS, espera un minuto y reintenta.", { host }) };
     default:

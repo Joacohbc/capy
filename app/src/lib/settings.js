@@ -128,7 +128,7 @@ export function applySettings(settings, root = document.documentElement) {
 
 /**
  * Describes every setting for the visual settings panel; settings.json stays the source of truth.
- * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings), text (one string, placeholder),
+ * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings), text (one string, placeholder, optional validate(value) → bool),
  * choice (options: [{value, label}], "" = null).
  */
 /** Built on demand so the labels use the language chosen at startup. */
@@ -158,8 +158,8 @@ export const settingsSchema = () => [
   { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
   { section: "capy-web", key: "web.access", label: t("Acceso desde otro equipo"), type: "choice", options: [{ value: "", label: t("Local (túnel SSH)") }, { value: "tailscale", label: "Tailscale (HTTPS)" }, { value: "tailscale-ip", label: t("Tailscale (IP)") }, { value: "cloudflare", label: "Cloudflare Tunnel" }], description: t("Cómo se abre capy-web desde otro equipo. Se usa al iniciarlo desde el globo de la barra; también se cambia en ese diálogo.") },
-  { section: "capy-web", key: "web.cloudflare.tunnel", label: t("Túnel de Cloudflare"), type: "text", placeholder: "capy", description: t("Nombre del túnel creado con cloudflared tunnel create.") },
-  { section: "capy-web", key: "web.cloudflare.hostname", label: t("Dominio de Cloudflare"), type: "text", placeholder: "capy.tudominio.com", description: t("Dominio que apunta al túnel, protegido con Cloudflare Access.") },
+  { section: "capy-web", key: "web.cloudflare.tunnel", validate: validTunnelName, label: t("Túnel de Cloudflare"), type: "text", placeholder: "capy", description: t("Nombre del túnel creado con cloudflared tunnel create.") },
+  { section: "capy-web", key: "web.cloudflare.hostname", validate: validHostname, label: t("Dominio de Cloudflare"), type: "text", placeholder: "capy.example.com", description: t("Dominio que apunta al túnel, protegido con Cloudflare Access.") },
   { section: "Git", key: "git.scanDepth", label: t("Profundidad al buscar repositorios"), type: "number", min: 1, max: 8, step: 1, description: t("Niveles de subcarpetas que se recorren al buscar repositorios git desde el panel de Cambios.") },
 ];
 
