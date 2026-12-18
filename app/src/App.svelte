@@ -2169,7 +2169,7 @@
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
       {/if}
       {#if webServeOpen}
-        <WebServeModal onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
+        <WebServeModal {settings} onSetSetting={setSetting} onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
       {/if}
       {#if handoff}
         <HandoffModal

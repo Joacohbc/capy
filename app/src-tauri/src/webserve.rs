@@ -20,6 +20,8 @@ pub struct WebServe {
     /// What to open in the browser, token included (`http://127.0.0.1:<port>/#token=…`).
     pub url: String,
     pub port: u16,
+    /// Address it listens on: `127.0.0.1`, or this machine's Tailscale IP (D47).
+    pub host: String,
 }
 
 /// The running capy-web: its pid and whether it has exited (set by the thread that waits on it).
@@ -87,16 +89,36 @@ pub fn web_serve_status(server: State<WebServer>) -> Option<WebServe> {
     slot.as_ref().map(|r| r.info.clone())
 }
 
-/// Starts `capy-web` on `port` (default 7474), or returns the running one.
+/// Where capy-web may listen when the desktop starts it: loopback, or this machine's Tailscale
+/// IPv4 (plain HTTP, but WireGuard-encrypted and reachable only from the tailnet).
+pub fn bind_host(bind: Option<&str>) -> Result<String, String> {
+    match bind.map(str::trim).filter(|b| !b.is_empty()) {
+        None | Some("127.0.0.1") => Ok("127.0.0.1".into()),
+        Some(ip) if capy_core::tunnel::is_tailscale_ipv4(ip) => Ok(ip.to_owned()),
+        Some(other) => Err(format!("capy-web solo escucha en 127.0.0.1 o en la IP de Tailscale, no en «{other}»")),
+    }
+}
+
+/// Starts `capy-web` on `port` (default 7474) and `bind` (default 127.0.0.1), or returns the
+/// running one. Running on another address, it is restarted there (and its tunnel stopped).
 #[tauri::command]
-pub async fn web_serve_start(port: Option<u16>, server: State<'_, WebServer>) -> Result<WebServe, String> {
+pub async fn web_serve_start(
+    port: Option<u16>,
+    bind: Option<String>,
+    server: State<'_, WebServer>,
+    tunnel: State<'_, crate::webtunnel::WebTunnel>,
+) -> Result<WebServe, String> {
+    let host = bind_host(bind.as_deref())?;
     if let Some(info) = web_serve_status(server.clone()) {
-        return Ok(info);
+        if info.host == host {
+            return Ok(info);
+        }
+        web_serve_stop(server.clone(), tunnel.clone()).await?;
     }
     let port = port.unwrap_or(DEFAULT_PORT);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(binary(&exe));
-    cmd.arg("--port").arg(port.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.arg("--bind").arg(&host).arg("--port").arg(port.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Never the folder capy was started from: nothing there may stand in for the UI.
     cmd.current_dir(std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("/")));
     if let Some(dist) = dev_dist(&exe) {
@@ -160,17 +182,18 @@ pub async fn web_serve_start(port: Option<u16>, server: State<'_, WebServer>) ->
         Ok(Ok(Ok(url))) => url,
         Ok(Ok(Err(why))) => return Err(why),
         _ => {
-            Running { pid, exited, info: WebServe { url: String::new(), port }, stdin: None }.stop();
+            Running { pid, exited, info: WebServe { url: String::new(), port, host }, stdin: None }.stop();
             return Err("capy-web no respondió a tiempo".into());
         }
     };
-    let info = WebServe { url, port };
+    let info = WebServe { url, port, host };
     *lock(&server) = Some(Running { pid, exited, info: info.clone(), stdin });
     Ok(info)
 }
 
 #[tauri::command]
-pub async fn web_serve_stop(server: State<'_, WebServer>) -> Result<(), String> {
+pub async fn web_serve_stop(server: State<'_, WebServer>, tunnel: State<'_, crate::webtunnel::WebTunnel>) -> Result<(), String> {
+    tunnel.stop();
     let Some(running) = lock(&server).take() else { return Ok(()) };
     running.stop();
     // Until it has cleaned up and freed its port, so "Iniciar" right after works.
@@ -196,7 +219,7 @@ pub fn web_serve_open(server: State<WebServer>) -> Result<(), String> {
     let code = one_time_code()?;
     let stdin = running.stdin.as_mut().ok_or("capy-web no acepta códigos de un solo uso")?;
     writeln!(stdin, "otk {code}").and_then(|_| stdin.flush()).map_err(|e| format!("capy-web no respondió: {e}"))?;
-    crate::git::open_url(format!("http://127.0.0.1:{}/#otk={code}", running.info.port))
+    crate::git::open_url(format!("http://{}:{}/#otk={code}", running.info.host, running.info.port))
 }
 
 fn one_time_code() -> Result<String, String> {
@@ -214,6 +237,16 @@ mod tests {
         assert_eq!(ready_url("  http://127.0.0.1:7474/#token=abc").as_deref(), Some("http://127.0.0.1:7474/#token=abc"));
         assert_eq!(ready_url("capy-web escuchando en http://127.0.0.1:7474"), None);
         assert_eq!(ready_url("Abre esta URL (o reenvía el puerto por SSH: ssh -L 7474:127.0.0.1:7474 <host>):"), None);
+    }
+
+    #[test]
+    fn listens_on_loopback_or_the_tailscale_ip_only() {
+        assert_eq!(bind_host(None).unwrap(), "127.0.0.1");
+        assert_eq!(bind_host(Some(" ")).unwrap(), "127.0.0.1");
+        assert_eq!(bind_host(Some("100.101.102.103")).unwrap(), "100.101.102.103");
+        for bad in ["0.0.0.0", "192.168.1.10", "::", "capy.example.com", "100.128.0.1"] {
+            assert!(bind_host(Some(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

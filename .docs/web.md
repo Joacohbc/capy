@@ -53,13 +53,42 @@ Los enlaces externos se abren en una pestaña nueva (`app/src/lib/links.js`), co
 - **Subidas para agentes:** `POST /capy-upload/<clave>?name=…` con los bytes crudos (sin base64). Misma clave aleatoria por arranque que los plugins, solo en el `hello` autenticado; además exige `Origin` = `Host`, `Content-Length` hasta 20 MiB (`MAX_UPLOAD_BYTES`) y un plazo de 120 s. El nombre se reduce a un componente `[A-Za-z0-9._-]` y el archivo va a una carpeta nueva y privada de `/tmp/capy-prompts` (`capy_host::upload::stage_upload`).
 Resumen; el detalle está en `.docs/security.md` §8.
 
-- Escucha en `127.0.0.1` por defecto y avisa si se enlaza fuera de loopback: el cifrado lo pone el túnel (`ssh -L`) o un proxy TLS.
+- Escucha en `127.0.0.1` por defecto y avisa si se enlaza fuera de loopback: el cifrado lo pone el túnel (`ssh -L`, Tailscale o Cloudflare, §5) o un proxy TLS.
 - Token de 256 bits. `capy-web` imprime `http://…/#token=…`: el fragmento nunca viaja al servidor; la UI lo guarda en el `localStorage` de ese origen (que incluye el puerto) y lo quita de la barra de direcciones.
 - La página y sus archivos son públicos (el mismo bundle del release); los archivos de plugins, no: exigen la clave de `pluginBase`, aleatoria por arranque, que solo recibe un WebSocket autenticado. Los SVG de esa ruta van con `Content-Security-Policy: sandbox` y `_appicon` busca íconos por nombre, nunca por ruta. Lo que exige el token es el WebSocket: el upgrade de `/ws` exige que `Origin` coincida con `Host`, y el primer mensaje debe ser `{type:"auth", token}`; si no coincide responde `{type:"denied"}` y cierra, y la UI deja de reconectar y pide abrir la URL de nuevo.
 - Sin cookies: el navegador manda una cookie de `127.0.0.1` a cualquier puerto, así que cualquier servidor local que el usuario visitara podría reutilizarla.
 - Los archivos estáticos se resuelven dentro de `dist/` (sin `..`).
 
-## 5. Atajos del navegador
+## 5. Acceso remoto desde el escritorio
+
+El diálogo del globo (`WebServeModal`) tiene un selector de acceso (D47). Al abrirse detecta qué tiene la máquina (`web_access_detect`: `tailscale status --json` y `cloudflared tunnel list -o json`, 15 s como máximo) y desactiva, con el motivo en el tooltip, los modos que no puede usar (`accessOptions` en `app/src/lib/web-access.js`). El modo elegido se guarda en `web.access`; si al abrir ya no está disponible, se usa Local (`effectiveMode`). Nada arranca solo: el diálogo inicia `capy-web` (y su túnel) solo cuando el usuario lo abre o pulsa **Iniciar**.
+
+| Modo (`web.access`) | Qué corre | Desde dónde se abre |
+| --- | --- | --- |
+| Local (`null`) | `capy-web` en `127.0.0.1`, como antes | Esta máquina, u otra con `ssh -L` |
+| Tailscale (`"tailscale"`) | `tailscale serve --https=<puerto> http://127.0.0.1:<puerto>` en primer plano, como hijo | Cualquier equipo del tailnet, por HTTPS con el nombre MagicDNS |
+| Tailscale (IP) (`"tailscale-ip"`) | `capy-web` reiniciado con `--bind <IP 100.x>`, sin túnel | Equipos del tailnet, por HTTP cifrado por WireGuard |
+| Cloudflare (`"cloudflare"`) | `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<puerto> run <túnel>`, el túnel con nombre del usuario | Internet, detrás de Cloudflare Access |
+
+- **Tailscale (HTTPS):** el túnel está listo cuando `tailscale serve` imprime la URL `https://<nombre>.ts.net:<puerto>/`; capy le agrega el token de `capy-web`. Si el tailnet no tiene HTTPS/Serve habilitado, el diálogo muestra el enlace de `login.tailscale.com` que imprime Tailscale (`needsEnable`); si el usuario no es operador, el comando `sudo tailscale set --operator=$USER` para copiar (`needsOperator`). Se detiene con `SIGINT`, como `Ctrl+C`, para que `tailscale serve` borre su configuración al salir.
+- **Tailscale (IP):** no hay proceso extra, pero el navegador no trata `http://100.x…` como contexto seguro: no funcionan `Alt+V` (lectura del portapapeles) ni las notificaciones, y el diálogo lo avisa. `web_serve_start` solo acepta `bind` igual a `127.0.0.1` o a una IPv4 de Tailscale (`100.64.0.0/10`); cambiar de dirección reinicia `capy-web` y detiene su túnel.
+- **Cloudflare:** se escriben el nombre del túnel y el dominio (`web.cloudflare.tunnel`, `web.cloudflare.hostname`, validados igual en `settings.js` y en `capy_core::tunnel`) y se pulsa **Conectar**. Tras la línea «Registered tunnel connection», capy pide `https://<dominio>/` con `curl` sin seguir redirecciones (hasta 4 intentos, 2 s entre ellos, `--proto =https`) y clasifica la respuesta (`classify_access`):
+
+  | Respuesta | Estado | Qué muestra el diálogo |
+  | --- | --- | --- |
+  | Redirección a `/cdn-cgi/access/login` | Protegido por Cloudflare Access | La URL con el token |
+  | 2xx | Abierto: solo el token protege `capy-web` | Aviso rojo; la URL queda oculta hasta pulsar el botón rojo «Usar igual (solo el token)» |
+  | 530 | El dominio no llega al túnel (`notRouted`) | `cloudflared tunnel route dns <túnel> <dominio>` para copiar |
+  | Sin respuesta u otra | `unreachable` | Esperar a que se propague el DNS y reintentar |
+
+  `cloudflared` sin sesión (`needsLogin`) o un túnel inexistente (`notFound`) muestran el comando que falta. **Cómo configurar el túnel y Access** despliega una guía de 4 pasos con los comandos para copiar (`cloudflareSetup`): `cloudflared tunnel login`, `cloudflared tunnel create <túnel>`, `cloudflared tunnel route dns <túnel> <dominio>` y crear en Zero Trust una aplicación self-hosted de Access para el dominio; los dos primeros se tachan cuando `web_access_detect` los ve hechos. La comprobación verifica que haya un login de Access delante, no el contenido de su política.
+- **Ciclo de vida:** cada túnel es un hijo con `argv` (sin shell), `scrub_agent_markers`, carpeta `$HOME` y `PR_SET_PDEATHSIG`, así que muere con capy. Solo se conserva un túnel que quedó listo; el resto se detiene. **Detener** apaga `capy-web` y su túnel (`web_serve_stop` llama a `WebTunnel::stop`), y `web_tunnel_status` detiene un túnel cuyo `capy-web` ya no corre. Todo túnel apunta a `127.0.0.1`: nunca se usa `tailscale funnel` ni los túneles rápidos de Cloudflare (`trycloudflare`), y capy no guarda credenciales de Tailscale ni de Cloudflare.
+- **`Origin` = `Host` detrás del proxy:** `tailscale serve` y `cloudflared` conservan el `Host` del navegador, así que la comprobación del WebSocket (§4) sigue valiendo sin excepciones (tests en `crates/capy-web/src/auth.rs`).
+- **QR:** **Mostrar QR** dibuja la URL actual, con el token, como código QR para abrirla desde un teléfono (`qrPath` en `app/src/lib/qr.js`, un único `path` SVG con los colores del tema, generado con `qrcode-generator`).
+
+Comandos (solo escritorio, en `DESKTOP_ONLY`): `web_access_detect`, `web_tunnel_start` (`kind`: `tailscale` | `cloudflare`, exige `capy-web` en `127.0.0.1`), `web_tunnel_stop`, `web_tunnel_status`, y `web_serve_start` con `bind` opcional.
+
+## 6. Atajos del navegador
 
 El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`, `Ctrl+Shift+W`, `Ctrl+T`, `Ctrl+Shift+T`, `Ctrl+N`, `Ctrl+Shift+N`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+PgUp`/`PgDn` y `Ctrl+1…9` (`BROWSER_RESERVED` en `app/src/keymap/keymap.js`). En `capy-web` esos atajos no se asignan, así que la paleta no muestra un atajo que no funciona; sus acciones siguen en la paleta (`Ctrl+Shift+P`).
 
@@ -67,12 +96,15 @@ El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`
 - **Pegar:** `Ctrl+Shift+V` (o `Shift+Insert`) es el pegado propio del navegador: la terminal lee el evento `paste`, sin pedir permiso de portapapeles. `Alt+V` pega leyendo el portapapeles con la API del navegador (Chrome pide permiso la primera vez; Firefox muestra un botón «Pegar»). Una imagen pegada (con `Ctrl+Shift+V` o `Alt+V`), un archivo soltado sobre la terminal o adjuntado con el clip de la cabecera del panel (o «Terminal: adjuntar archivos o imágenes para el agente…») **se sube** a la máquina y su ruta se escribe en la terminal; los agentes como Claude Code la adjuntan. El agente no puede leer el portapapeles del navegador, así que este es el camino (`app/src/lib/upload.js`).
 - **Notificaciones:** paleta -> «Notificaciones: avisarme en este navegador cuando un agente espera» pide permiso; desde ahí un agente que espera o termina avisa con una notificación del navegador (`app/src/lib/notify.js`).
 
-## 6. Archivos
+## 7. Archivos
 
 | Qué | Dónde |
 | --- | --- |
 | Servidor HTTP/WS, colas, frames binarios | `crates/capy-web/src/server.rs` |
 | Token, `Origin`, archivos estáticos | `crates/capy-web/src/auth.rs` |
 | Estado compartido, un `HostState` por navegador, `hello` | `crates/capy-web/src/state.rs` |
+| Acceso remoto: parsers, argv y validación (Tailscale, Cloudflare) | `crates/capy-core/src/tunnel.rs` |
+| `capy-web` y su túnel lanzados desde el escritorio | `app/src-tauri/src/{webserve,webtunnel}.rs`, `app/src/lib/WebServeModal.svelte` |
+| Modos de acceso, guía y mensajes; QR | `app/src/lib/{web-access,qr}.js` |
 | Transporte del navegador | `app/src/lib/{ipc,web-transport,platform,links,clipboard,window}.js` |
-| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,platform}.test.js`, `app/src/commands/availability.test.js` |
+| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,platform,web-access,qr}.test.js`, `app/src/commands/availability.test.js` |

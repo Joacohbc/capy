@@ -28,6 +28,15 @@ describe("settings", () => {
     expect(parseSettings('{"git.scanDepth": "3"}')["git.scanDepth"]).toBe(3);
   });
 
+  it("reads capy-web remote access only from known modes and valid Cloudflare names", () => {
+    expect([DEFAULT_SETTINGS["web.access"], DEFAULT_SETTINGS["web.cloudflare.tunnel"], DEFAULT_SETTINGS["web.cloudflare.hostname"]]).toEqual([null, null, null]);
+    const ok = parseSettings('{"web.access": "cloudflare", "web.cloudflare.tunnel": "capy", "web.cloudflare.hostname": "capy.example.com"}');
+    expect([ok["web.access"], ok["web.cloudflare.tunnel"], ok["web.cloudflare.hostname"]]).toEqual(["cloudflare", "capy", "capy.example.com"]);
+    const bad = parseSettings('{"web.access": "funnel", "web.cloudflare.tunnel": "--url", "web.cloudflare.hostname": "https://x.com"}');
+    expect([bad["web.access"], bad["web.cloudflare.tunnel"], bad["web.cloudflare.hostname"]]).toEqual([null, null, null]);
+    expect(parseSettings('{"web.access": 3}')["web.access"]).toBe(null);
+  });
+
   it("keeps pets off by default and accepts only booleans", () => {
     expect(DEFAULT_SETTINGS["pets.enabled"]).toBe(false);
     expect(parseSettings('{"pets.enabled": "yes"}')["pets.enabled"]).toBe(false);

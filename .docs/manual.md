@@ -88,6 +88,13 @@ Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. 
 Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en una máquina Linux, sin instalar la app nativa. `capy-web` nunca corre solo: se enciende cuando lo pides.
 
 - **Desde la app de escritorio:** el botón del globo en la barra superior (encendido mientras corre) o la paleta -> **capy-web: abrir esta máquina en un navegador…**. Lo inicia (puerto `7474`), muestra la URL con el token para copiarla, **Abrir** la abre en el navegador con un código de un solo uso (el token no pasa por la línea de comandos), y **Detener** lo apaga. También se apaga al cerrar capy.
+- **Abrirlo desde otro equipo sin túnel SSH:** arriba del diálogo del globo eliges el acceso. Los modos que la máquina no puede usar aparecen desactivados y el tooltip dice por qué. La elección se recuerda (`"web.access"`, también en Ajustes -> capy-web).
+  - **Local (túnel SSH):** como siempre, solo en esta máquina o con `ssh -L`.
+  - **Tailscale:** URL `https://<máquina>.<tailnet>.ts.net:7474/` para cualquier equipo de tu tailnet (corre `tailscale serve` mientras `capy-web` está activo). Si falta habilitar HTTPS en el tailnet, el diálogo da el enlace; si falta permiso, el comando `sudo tailscale set --operator=$USER` para copiar.
+  - **Tailscale (IP):** `capy-web` escucha en la IP `100.x` de Tailscale. Funciona sin HTTPS, pero el navegador no lo considera seguro: no funcionan `Alt+V` ni las notificaciones. Mejor usa Tailscale (HTTPS).
+  - **Cloudflare:** usa tu propio túnel con nombre y tu dominio. Escribe el túnel y el dominio y pulsa **Conectar**; **Cómo configurar el túnel y Access** muestra los 4 pasos con los comandos para copiar (`cloudflared tunnel login`, `cloudflared tunnel create capy`, `cloudflared tunnel route dns capy capy.tudominio.com` y una aplicación de Cloudflare Access en Zero Trust que solo te deje entrar a ti). Al conectar, capy comprueba que el dominio pida el login de Access: si responde sin Access, muestra un aviso rojo y no enseña la URL hasta que pulses **Usar igual (solo el token)**.
+  - **Mostrar QR** dibuja la URL (con el token) como código QR para abrirla desde el teléfono. Lleva el token: no la muestres a nadie.
+  - **Detener** apaga `capy-web` y su túnel; los dos se apagan también al cerrar capy. capy nunca publica la URL con `tailscale funnel` ni con túneles rápidos de Cloudflare, y no guarda tus credenciales. Detalle en [web.md §5](web.md#5-acceso-remoto-desde-el-escritorio).
 - **Al apagarse** (Detener, `Ctrl+C` o al cerrar capy) borra lo que dejó: los archivos subidos en esa sesión y el estado propio del navegador (`~/.local/state/capy/web/`). Las copias de archivos sin guardar del navegador se conservan, y los Spaces y las terminales no se tocan. El token muere con el proceso.
 - **Desde la consola:** el instalador deja `capy-web` junto a `capy` en `~/.local/bin`; ejecuta `capy-web` (y `Ctrl+C` para detenerlo). `capy-web --help` explica las opciones, variables de entorno, cómo abrirlo desde otro equipo y qué borra al apagarse.
 - **En una máquina sin la app (una Raspberry Pi, un servidor):** `curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --web` instala solo `capy-web` (x86_64 o aarch64); después ejecuta `capy-web`. O a mano:
@@ -287,7 +294,10 @@ Acepta comentarios y se recarga al guardar:
   "explorer.exclude": ["node_modules", "*.pyc", "target"],
   "git.scanDepth": 3,               // niveles de subcarpetas al buscar repositorios desde Cambios (1–8)
   "pets.enabled": false,            // mascotas que pasean sobre los paneles
-  "pets.size": 1                    // tamaño de las mascotas y los tiles, 0.5-3x
+  "pets.size": 1,                   // tamaño de las mascotas y los tiles, 0.5-3x
+  "web.access": null,               // acceso a capy-web desde el globo: null (local), "tailscale", "tailscale-ip" o "cloudflare"
+  "web.cloudflare.tunnel": null,    // nombre del túnel de cloudflared tunnel create
+  "web.cloudflare.hostname": null   // dominio que apunta al túnel, protegido con Cloudflare Access
 }
 ```
 

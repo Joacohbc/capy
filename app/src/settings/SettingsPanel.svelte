@@ -107,6 +107,8 @@
                   /></div>
                 {:else if item.type === "choice"}
                   <div class="wide"><Combo id="set-{item.key}" wide value={settings[item.key] ?? ""} options={item.options} onChange={(v) => onSet(item.key, v || null)} /></div>
+                {:else if item.type === "text"}
+                  <input id="set-{item.key}" class="wide" type="text" spellcheck="false" placeholder={item.placeholder ?? ""} value={settings[item.key] ?? ""} onchange={(e) => onSet(item.key, e.currentTarget.value.trim() || null)} />
                 {:else if item.type === "list"}
                   <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder={t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}

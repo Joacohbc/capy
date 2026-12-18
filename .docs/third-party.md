@@ -58,6 +58,7 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | `github-markdown-css` | MIT | Hoja de estilos oficial de GitHub para la vista previa con la API de GitHub (cargada bajo demanda) |
 | `mermaid` | MIT | Diagramas Mermaid en el visor de Markdown (cargado bajo demanda) |
 | `pdfjs-dist` | Apache-2.0 | Visor de PDF (cargado bajo demanda) |
+| [`qrcode-generator`](https://github.com/kazuhikoarase/qrcode-generator) (Kazuhiko Arase) | MIT | Código QR de la URL de `capy-web` en el diálogo del globo (`app/src/lib/qr.js`). Se actualiza cambiando la versión en `app/package.json` (`pnpm install`) y corriendo `app/src/lib/qr.test.js` |
 | `alacritty_terminal` | Apache-2.0 | Emulación de terminal (D2) |
 | `portable-pty` | MIT | PTY en `capyd` |
 | `postcard`, `serde` | MIT / Apache-2.0 | Protocolo del daemon |
@@ -75,4 +76,4 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 
 ## 6. Herramientas externas que capy invoca
 
-No se incluyen; se usan si están instaladas: `git` (D11), `gh`, `docker`, `node` (plugin `ai-usage`), `claude` y `agy` (cuota de IA), `code` (abrir en VS Code), `curl` y `sha256sum` (actualizaciones), navegadores Chromium (lanzador web), GStreamer (reproducir medios en notas).
+No se incluyen; se usan si están instaladas: `git` (D11), `gh`, `docker`, `node` (plugin `ai-usage`), `claude` y `agy` (cuota de IA), `code` (abrir en VS Code), `curl` y `sha256sum` (actualizaciones), navegadores Chromium (lanzador web), GStreamer (reproducir medios en notas), `tailscale` y `cloudflared` (acceso remoto a `capy-web`, D47; capy no guarda sus credenciales).
