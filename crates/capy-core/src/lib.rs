@@ -20,3 +20,4 @@ pub mod ssh;
 pub mod state;
 pub mod sysinfo;
 pub mod theme;
+pub mod tunnel;

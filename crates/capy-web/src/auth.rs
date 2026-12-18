@@ -169,6 +169,17 @@ mod tests {
     }
 
     #[test]
+    fn origin_matches_behind_the_remote_access_proxies() {
+        // tailscale serve and cloudflared keep the browser's Host (D47).
+        assert!(origin_allowed(Some("https://pc.tail1234.ts.net:7474"), Some("pc.tail1234.ts.net:7474")));
+        assert!(origin_allowed(Some("https://capy.example.com"), Some("capy.example.com")));
+        assert!(origin_allowed(Some("http://100.101.102.103:7474"), Some("100.101.102.103:7474")));
+        assert!(!origin_allowed(Some("https://evil.example.com"), Some("capy.example.com")));
+        assert!(!origin_allowed(Some("https://capy.example.com.evil.com"), Some("capy.example.com")));
+        assert!(!origin_allowed(Some("https://capy.example.com:8443"), Some("capy.example.com")));
+    }
+
+    #[test]
     fn static_path_blocks_traversal() {
         let dir = std::env::temp_dir().join(format!("capy-web-static-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

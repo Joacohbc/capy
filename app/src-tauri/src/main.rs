@@ -13,6 +13,7 @@ mod terminal;
 mod update;
 mod web;
 mod webserve;
+mod webtunnel;
 mod workspace;
 
 use capy_core::config::{config_dir, ConfigStore};
@@ -201,6 +202,7 @@ fn main() {
             app.manage(workspaces);
             app.manage(remotes);
             app.manage(webserve::WebServer::default());
+            app.manage(webtunnel::WebTunnel::default());
             app.manage(daemons);
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
@@ -235,6 +237,10 @@ fn main() {
             webserve::web_serve_stop,
             webserve::web_serve_open,
             webserve::web_serve_status,
+            webtunnel::web_access_detect,
+            webtunnel::web_tunnel_start,
+            webtunnel::web_tunnel_stop,
+            webtunnel::web_tunnel_status,
             terminal::term_paste_image,
             terminal::notify_desktop,
             remote::ssh_config_hosts,

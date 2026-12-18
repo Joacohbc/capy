@@ -27,7 +27,8 @@
     "github-markdown-css": "^5.9.0",
     "marked": "15.0.12",
     "mermaid": "^12.4.0",
-    "pdfjs-dist": "4.10.38"
+    "pdfjs-dist": "4.10.38",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",
