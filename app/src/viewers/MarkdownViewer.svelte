@@ -4,6 +4,7 @@
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import { LOAD } from "@/lib/freshness.js";
   import Icon from "@/lib/Icon.svelte";
   import {
     clampDiagramZoom,
@@ -93,6 +94,7 @@
   let renderGen = 0;
   let loadGen = 0;
   let lastText = null;
+  let shell;
 
   function alertLabels() {
     return {
@@ -385,7 +387,7 @@
       let text = lastText;
       if (forceRead || text === null) {
         const file = await invoke("file_read", { path, host: remoteHost });
-        if (req !== loadGen) return;
+        if (req !== loadGen) return LOAD.superseded;
         text = file.text;
         lastText = text;
       }
@@ -397,7 +399,7 @@
             invoke("gh_render_markdown", { text, path, host: remoteHost }),
             ensureGithubCss(),
           ]);
-          if (req !== loadGen) return;
+          if (req !== loadGen) return LOAD.superseded;
           html = sanitizeGithubHtml(res.html);
           error = "";
         } finally {
@@ -409,22 +411,24 @@
         error = "";
       }
       await enhance();
-      return true;
+      return req === loadGen ? LOAD.ok : LOAD.superseded;
     } catch (e) {
-      if (req !== loadGen) return;
+      if (req !== loadGen) return LOAD.superseded;
       // A failed reload keeps what was shown; the shell's banner says it is outdated.
       if (keep && html) {
         loading = false;
-        return false;
+        return LOAD.failed;
       }
       loading = false;
       error = String(e?.message ?? e?.kind ?? e);
+      return LOAD.error;
     }
   }
 
   function toggleGithub() {
     mode = mode === "github" ? "local" : "github";
-    load({ forceRead: false });
+    // Through the shell's tracker, so a success clears a stale banner left by a failed render.
+    shell?.refresh({ keep: false });
   }
 
   $effect(() => {
@@ -638,7 +642,8 @@
   {relativePath}
   {remoteHost}
   {focused}
-  onLoad={() => load({ forceRead: true, keep: true })}
+  bind:this={shell}
+  onLoad={(options) => load({ forceRead: true, keep: true, ...options })}
   reloadDelay={mode === "github" ? GITHUB_DEBOUNCE_MS : 0}
   {zoom}
   {onZoom}
@@ -674,7 +679,7 @@
         disabled={loading}
         title={t("Actualizar vista previa de GitHub")}
         aria-label={t("Actualizar vista previa de GitHub")}
-        onclick={() => load({ forceRead: true })}
+        onclick={() => shell?.refresh({ keep: false })}
       >
         <Icon name="refresh" size={12} />
       </button>

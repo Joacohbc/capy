@@ -15,6 +15,7 @@
   let pages = $state(0);
   let zoom = $state(0);
   let error = $state("");
+  let destroyed = false;
 
   async function pdfjs() {
     const lib = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -28,6 +29,11 @@
       const lib = await pdfjs();
       const data = new Uint8Array(await invoke("file_bytes", { path, host: remoteHost }));
       const next = await lib.getDocument({ data, isEvalSupported: false }).promise;
+      // Unmounted while parsing: nothing will ever destroy this document but us.
+      if (destroyed) {
+        await next.destroy();
+        return false;
+      }
       const old = doc;
       doc = next;
       await old?.destroy();
@@ -86,6 +92,7 @@
   }
 
   onDestroy(() => {
+    destroyed = true;
     task?.cancel();
     doc?.destroy();
     doc = null;

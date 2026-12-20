@@ -21,6 +21,16 @@ export function externalChangeAction({ known, disk, dirty = false, dismissed = n
   return dismissed && disk.hash === dismissed ? "keep" : "conflict";
 }
 
+/**
+ * Which editor banner to show, so they never stack: "external" (the disk changed and there are
+ * unsaved changes), "stale" (a reload failed; the buffer is clean but outdated) or null. Edits made
+ * on top of a failed reload are unsaved changes over an outdated base, so they turn into "external".
+ */
+export function editorBanner({ externalChange, reloadFailed, dirty }) {
+  if (externalChange || (reloadFailed && dirty)) return "external";
+  return reloadFailed ? "stale" : null;
+}
+
 /** Returns a function that runs `fn` at most once per `ms`. */
 export function throttle(fn, ms = CHECK_THROTTLE_MS, now = () => Date.now()) {
   let last = -Infinity;
@@ -32,57 +42,71 @@ export function throttle(fn, ms = CHECK_THROTTLE_MS, now = () => Date.now()) {
   };
 }
 
+/** What a viewer's `load()` reports to `createFileTracker`. */
+export const LOAD = Object.freeze({ ok: true, failed: false, error: "error", superseded: "superseded" });
+
 /**
  * Viewer side: loads the file through `load()` and reloads it whenever the disk moves on.
- * `load()` returns `false` when it could not read or render the file; any other value counts as
- * done. `onStale(true)` means the view shows an older version than the disk (a reload after a
+ * `load(options)` returns what happened (any value not listed counts as `LOAD.ok`):
+ * - `LOAD.failed` (`false`): it could not read or render the file and still shows what it showed;
+ * - `LOAD.error`: it failed and replaced the view with its own error message;
+ * - `LOAD.superseded`: a newer load took over; the tracker ignores this result.
+ * `onStale(true)` means the view shows an older version than the disk (a reload after a
  * successful load failed), so the shell offers "Refrescar"; `onStale(false)` clears it.
+ * After a failure, checks retry only once the disk version moves on (a broken file is not
+ * re-read on every focus); `refresh()` always retries.
  * `delay()` postpones reloads triggered by watcher events (bursts while a file is written).
  * `invoke` and `listen` are the IPC functions, injected so tests can drive the tracker.
  */
 export function createFileTracker({ path, host = () => null, load, onStale = () => {}, delay = () => 0, invoke, listen }) {
   let known = null;
+  // Disk version of the last attempt that failed, so checks do not retry the same bytes.
+  let failed = null;
   let loaded = false;
   let running = null;
-  let queued = false;
+  let queued = null;
   let timer = null;
   let stopped = false;
   let unlisten = null;
 
   const version = () => invoke("file_version", { path: path(), host: host() }).catch(() => null);
 
-  async function run() {
+  async function run(options) {
     const disk = await version();
     if (stopped) return;
-    let ok;
+    let result;
     try {
-      ok = await load();
+      result = await load(options);
     } catch {
-      ok = false;
+      result = LOAD.failed;
     }
-    if (stopped) return;
-    if (ok === false) {
-      // A first load that fails shows the viewer's own error; "older version" needs one shown.
-      if (loaded) onStale(true);
+    if (stopped || result === LOAD.superseded) return;
+    if (result === LOAD.failed || result === LOAD.error) {
+      failed = disk;
+      // "Older version" needs one on screen: not after a first load or the viewer's own error.
+      onStale(result === LOAD.failed && loaded);
       return;
     }
     loaded = true;
     known = disk;
+    failed = null;
     onStale(false);
   }
 
-  /** Reloads now; a reload requested while one runs is folded into a single one after it. */
-  function refresh() {
+  /** Reloads now; a reload requested while one runs is folded into a single one after it (the
+   *  options of the latest request win). `options` are passed to `load`. */
+  function refresh(options = {}) {
     if (stopped) return Promise.resolve();
     if (running) {
-      queued = true;
+      queued = options;
       return running;
     }
-    running = run().finally(() => {
+    running = run(options).finally(() => {
       running = null;
       if (queued && !stopped) {
-        queued = false;
-        refresh();
+        const next = queued;
+        queued = null;
+        refresh(next);
       }
     });
     return running;
@@ -93,7 +117,7 @@ export function createFileTracker({ path, host = () => null, load, onStale = () 
     if (stopped) return;
     // The running load may have read the file before this change: read it again afterwards.
     if (running) {
-      queued = true;
+      queued ??= {};
       return;
     }
     const disk = await version();
@@ -101,6 +125,7 @@ export function createFileTracker({ path, host = () => null, load, onStale = () 
     // A watcher event for a vanished file reloads so the viewer shows it is gone; a check on
     // focus does not, since a null version may just be an unreachable host.
     if (!disk) return fromEvent && known ? refresh() : undefined;
+    if (failed && disk.hash === failed.hash) return;
     if (externalChangeAction({ known, disk }) === "reload") return refresh();
   }
 

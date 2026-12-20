@@ -16,7 +16,7 @@
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import { t } from "@/lib/i18n.js";
   import { prefersJsonViewer } from "@/viewers/json.js";
-  import { externalChangeAction, throttle } from "@/lib/freshness.js";
+  import { editorBanner, externalChangeAction, throttle } from "@/lib/freshness.js";
 
   const BACKUP_DEBOUNCE_MS = 1000;
   const VIEW_STATE_DEBOUNCE_MS = 2000;
@@ -57,6 +57,7 @@
   let language = $state("");
   let externalChange = $state(false);
   let reloadFailed = $state(false);
+  const banner = $derived(editorBanner({ externalChange, reloadFailed, dirty }));
   let conflict = $state(null);
   let iconSrc = $state(null);
   let version = null;
@@ -339,6 +340,7 @@
     if (action === "reload") reload(true);
     else if (action === "conflict") {
       diskHash = current.hash;
+      reloadFailed = false;
       externalChange = true;
     }
   }
@@ -352,6 +354,7 @@
   function keepMine() {
     dismissed = diskHash;
     externalChange = false;
+    reloadFailed = false;
   }
 
   /** Moves the cursor to a 1-based line and column and centers it. */
@@ -438,7 +441,7 @@
 <svelte:window onfocus={recheck} />
 
 <div class="editor" style={zoom === 1 ? undefined : `--editor-font-size: ${Math.round(settings["editor.fontSize"] * zoom * 10) / 10}px`}>
-  {#if externalChange}
+  {#if banner === "external"}
     <div class="banner">
       <span>{t("El archivo cambió en disco y tienes cambios sin guardar.")}</span>
       <button onclick={() => reload()}>{t("Recargar (pierde tus cambios)")}</button>
@@ -446,10 +449,11 @@
       <button onclick={keepMine}>{t("Mantener los míos")}</button>
     </div>
   {/if}
-  {#if reloadFailed}
+  {#if banner === "stale"}
     <div class="banner">
       <span>{t("El archivo cambió en disco: estás viendo una versión anterior.")}</span>
-      <button onclick={() => reload()}>{t("Refrescar")}</button>
+      <!-- auto: edits made since the banner appeared turn into the unsaved-changes banner. -->
+      <button onclick={() => reload(true)}>{t("Refrescar")}</button>
     </div>
   {/if}
   {#if conflict}

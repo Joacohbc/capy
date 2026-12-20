@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createFileTracker, externalChangeAction, throttle } from "@/lib/freshness.js";
+import { createFileTracker, editorBanner, externalChangeAction, LOAD, throttle } from "@/lib/freshness.js";
 import { StateCache } from "@/editor/states.js";
 
 const v = (hash) => ({ mtime: 1, hash });
@@ -36,6 +36,19 @@ describe("externalChangeAction", () => {
     const dirty = cache.take("p2");
     expect(externalChangeAction({ known: clean.version, disk, dirty: clean.dirty })).toBe("reload");
     expect(externalChangeAction({ known: dirty.version, disk, dirty: dirty.dirty })).toBe("conflict");
+  });
+});
+
+describe("editorBanner", () => {
+  it("never stacks banners", () => {
+    expect(editorBanner({ externalChange: false, reloadFailed: false, dirty: false })).toBe(null);
+    expect(editorBanner({ externalChange: false, reloadFailed: true, dirty: false })).toBe("stale");
+    expect(editorBanner({ externalChange: true, reloadFailed: true, dirty: true })).toBe("external");
+  });
+
+  // Review: "Refrescar" on a failed reload discarded edits made after the banner appeared.
+  it("turns edits on top of a failed reload into the unsaved-changes banner", () => {
+    expect(editorBanner({ externalChange: false, reloadFailed: true, dirty: true })).toBe("external");
   });
 });
 
@@ -132,17 +145,64 @@ describe("createFileTracker", () => {
   it("treats a thrown load as failed and a first failure as the viewer's own error", async () => {
     const { state, tracker } = harness({ load: async () => { throw new Error("x"); } });
     await tracker.refresh();
-    expect(state.stale).toEqual([]);
+    expect(state.stale).not.toContain(true);
   });
 
-  it("retries a failed first load once the file changes", async () => {
+  it("does not re-read a file that failed until its version changes", async () => {
     let ok = false;
     const { state, load, tracker } = harness({ load: async () => ok });
     await tracker.refresh();
     ok = true;
     await tracker.check();
+    expect(load).toHaveBeenCalledTimes(1);
+    state.disk = v("b");
+    await tracker.check();
     expect(load).toHaveBeenCalledTimes(2);
-    expect(state.stale).toEqual([false]);
+    expect(state.stale).toEqual([false, false]);
+  });
+
+  it("does not retry a failed reload on focus, but Refrescar always does", async () => {
+    let ok = true;
+    const { state, load, tracker } = harness({ load: async () => ok });
+    await tracker.refresh();
+    ok = false;
+    state.disk = v("b");
+    await tracker.check();
+    expect(load).toHaveBeenCalledTimes(2);
+    await tracker.check();
+    expect(load).toHaveBeenCalledTimes(2);
+    ok = true;
+    await tracker.refresh();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(state.stale).toEqual([false, true, false]);
+  });
+
+  it("ignores superseded loads and does not call the viewer's own error stale", async () => {
+    let result = LOAD.superseded;
+    const { state, load, tracker } = harness({ load: async () => result });
+    await tracker.refresh();
+    expect(state.stale).toEqual([]);
+    // Nothing was recorded as shown: the next check still loads.
+    result = LOAD.ok;
+    await tracker.check();
+    expect(load).toHaveBeenCalledTimes(2);
+    result = LOAD.error;
+    state.disk = v("b");
+    await tracker.check();
+    expect(state.stale).toEqual([false, false]);
+  });
+
+  it("passes refresh options to load and clears a stale banner on a manual success", async () => {
+    let ok = true;
+    const { state, load, tracker } = harness({ load: async () => ok });
+    await tracker.refresh();
+    ok = false;
+    state.disk = v("b");
+    await tracker.check();
+    ok = true;
+    await tracker.refresh({ keep: false });
+    expect(load).toHaveBeenLastCalledWith({ keep: false });
+    expect(state.stale.at(-1)).toBe(false);
   });
 
   it("folds a change seen during a reload into one more reload", async () => {

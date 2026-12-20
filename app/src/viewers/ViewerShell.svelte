@@ -25,6 +25,11 @@
     if (focused) untrack(recheck);
   });
 
+  /** Reloads through the tracker (so a success clears the banner); `options` go to `onLoad`. */
+  export function refresh(options) {
+    return tracker?.refresh(options);
+  }
+
   // Fold steps, applied one at a time until the header fits: action labels become icons, the
   // panel buttons go into "⋯", then secondary actions (class "minor") hide. Measured rather than
   // tied to a width, because labels change with the language and with counts like History · 48.
@@ -44,7 +49,7 @@
       tracker = createFileTracker({
         path: () => path,
         host: () => remoteHost,
-        load: () => onLoad(),
+        load: (options) => onLoad(options),
         onStale: (value) => (stale = value),
         delay: () => reloadDelay,
         invoke,
