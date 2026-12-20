@@ -21,4 +21,7 @@ capy-note = { path = "../../crates/capy-note" }
 capy-host = { path = "../../crates/capy-host" }
 notify = "9"
 notify-rust = "4"
+# Secret Service (GNOME Keyring / KWallet) for the Cloudflare tunnel config (D47); already in the
+# tree through tao, so it adds nothing.
+dbus = "0.9"
 x11rb = "0.13"

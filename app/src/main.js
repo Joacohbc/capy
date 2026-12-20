@@ -1,7 +1,7 @@
 import { mount } from "svelte";
-import { invoke, transportReady } from "@/lib/ipc.js";
+import { invoke, isWebMode, showNotice, transportReady } from "@/lib/ipc.js";
 import { parseSettings } from "@/lib/settings.js";
-import { resolveLang, setLang } from "@/lib/i18n.js";
+import { resolveLang, setLang, t } from "@/lib/i18n.js";
 import "@fontsource-variable/inter/wght.css";
 import "@/theme.css";
 import "@/plugins/kit.css";
@@ -30,4 +30,9 @@ async function start() {
   mount(App, { target: document.getElementById("app") });
 }
 
-start();
+// A page that cannot load the app (a chunk refused by a proxy in front, a server that went
+// away) says why instead of staying blank.
+start().catch((e) => {
+  report("start", e);
+  if (isWebMode()) showNotice(`${t("No se pudo cargar capy:")} ${e?.message ?? e}`, t("Recargar"), () => location.reload());
+});

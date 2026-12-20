@@ -62,12 +62,21 @@ export function defaultWsUrl(loc = globalThis.location) {
   return `${proto}//${loc?.host ?? "127.0.0.1:7474"}/ws`;
 }
 
+/** Failed first connections before the page reports capy-web unreachable. */
+export const UNREACHABLE_AFTER = 3;
+/**
+ * A connection without a hello by then is dropped and counts as failed: a proxy in front (a
+ * Cloudflare quick tunnel) can leave the WebSocket pending forever instead of refusing it.
+ */
+export const HELLO_TIMEOUT_MS = 10_000;
+
 export function createWebTransport({
   url = defaultWsUrl,
   createSocket = (u) => new WebSocket(u),
   onHello = () => {},
   token = () => null,
   onDenied = () => {},
+  onUnreachable = () => {},
 } = {}) {
   let ws = null;
   let nextReqId = 1;
@@ -84,6 +93,9 @@ export function createWebTransport({
   // Channel objects with what re-subscribes them after a reconnect: channel → [cmd, args].
   const subscriptions = new Map();
   let connectedOnce = false;
+  // Connections that closed before any hello: past UNREACHABLE_AFTER the page says so instead
+  // of staying blank (a proxy in front refusing the WebSocket, capy-web gone).
+  let closedBeforeHello = 0;
   const replay = new Map();
 
   function ensureConnected() {
@@ -92,6 +104,20 @@ export function createWebTransport({
     const socket = createSocket(typeof url === "function" ? url() : url);
     socket.binaryType = "arraybuffer";
     ws = socket;
+    let helloTimer = setTimeout(() => {
+      helloTimer = null;
+      if (ws !== socket) return;
+      try {
+        socket.close();
+      } catch {}
+      // Browsers report the close later (or never, for a socket still connecting through a
+      // stuck proxy): handle it now.
+      socket.onclose?.();
+    }, HELLO_TIMEOUT_MS);
+    const helloSeen = () => {
+      clearTimeout(helloTimer);
+      helloTimer = null;
+    };
 
     socket.onopen = () => {
       if (ws !== socket) return;
@@ -130,6 +156,8 @@ export function createWebTransport({
         return;
       }
       if (msg.type === "hello") {
+        helloSeen();
+        closedBeforeHello = 0;
         onHello(msg);
         if (connectedOnce) resubscribe();
         connectedOnce = true;
@@ -161,8 +189,10 @@ export function createWebTransport({
     };
 
     socket.onclose = () => {
+      helloSeen();
       if (ws !== socket) return;
       ws = null;
+      if (!connectedOnce && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
       queue.length = 0;
       channels.clear();
       for (const [channel, [cmd]] of subscriptions) if (announces(cmd)) channel.onmessage?.({ kind: "disconnected" });
@@ -281,5 +311,11 @@ export function createWebTransport({
     queue.length = 0;
   }
 
-  return { invoke, listen, dispose, connect: ensureConnected };
+  /** After a `denied`, tries again with what `token()` gives now (a token the user pasted). */
+  function retry() {
+    denied = false;
+    ensureConnected();
+  }
+
+  return { invoke, listen, dispose, connect: ensureConnected, retry };
 }

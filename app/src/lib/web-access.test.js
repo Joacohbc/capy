@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessOptions, cloudflareSetup, effectiveMode, tunnelMessage, validHostname, validTunnelName } from "@/lib/web-access.js";
+import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
 
 const TS = { running: true, dnsName: "pc.tail1234.ts.net", ipv4: "100.101.102.103", https: true };
 const CF = { loggedIn: true, tunnels: ["capy"] };
@@ -30,6 +30,23 @@ describe("web access options", () => {
     expect(byId(accessOptions({ tailscale: null, cloudflared: { loggedIn: false, tunnels: [] } })).cloudflare.available).toBe(true);
   });
 
+  it("links to the install page of what is missing, only once detection says so", () => {
+    const none = byId(accessOptions({ tailscale: null, cloudflared: null }));
+    expect([none.tailscale.install, none["tailscale-ip"].install, none.cloudflare.install]).toEqual([INSTALL_TAILSCALE, INSTALL_TAILSCALE, INSTALL_CLOUDFLARED]);
+    const detecting = byId(accessOptions(null));
+    expect(detecting.tailscale.install || detecting.cloudflare.install).toBeFalsy();
+    const installed = byId(accessOptions({ tailscale: { ...TS, running: false }, cloudflared: CF }));
+    expect(installed.tailscale.install || installed.cloudflare.install).toBeFalsy();
+    for (const url of [INSTALL_TAILSCALE, INSTALL_CLOUDFLARED]) expect(url).toMatch(/^https:\/\//);
+  });
+
+  it("uses a named tunnel with a Cloudflare login, else a protected quick tunnel", () => {
+    expect(cloudflareFlavor(CF)).toBe("named");
+    expect(cloudflareFlavor({ loggedIn: false, tunnels: [], quickProtect: true })).toBe("quick");
+    expect(cloudflareFlavor({ loggedIn: false, tunnels: [], quickProtect: false })).toBe("update");
+    expect(cloudflareFlavor(null)).toBe(null);
+  });
+
   it("falls back to local when the saved mode is not available", () => {
     const opts = accessOptions({ tailscale: null, cloudflared: CF });
     expect(effectiveMode("cloudflare", opts)).toBe("cloudflare");
@@ -50,23 +67,80 @@ describe("names typed for Cloudflare", () => {
   });
 });
 
+describe("emails a quick tunnel lets in", () => {
+  it("mirror capy_core::tunnel::parse_allowed_mail", () => {
+    expect(parseAllowedMail("Alice@Example.com, *@example.org")).toEqual(["alice@example.com", "*@example.org"]);
+    expect(parseAllowedMail("a@x.io b@y.io\n")).toEqual(["a@x.io", "b@y.io"]);
+    for (const bad of ["", " , ", "alice", "@example.com", "alice@", "alice@localhost", "-x@example.com", "a b@x", "*.x@example.com", "a@example.com,--url=http://x", "**@example.com", null]) {
+      expect(validAllowedMail(bad), String(bad)).toBe(false);
+    }
+    expect(publicMailWildcards("alice@gmail.com, *@Gmail.com, *@example.org")).toEqual(["*@gmail.com"]);
+    expect(publicMailWildcards("bad")).toEqual([]);
+    const many = Array.from({ length: MAX_ALLOWED_MAIL + 1 }, (_, i) => `u${i}@example.com`).join(",");
+    expect(parseAllowedMail(many)).toBe(null);
+  });
+});
+
 describe("cloudflare setup guide", () => {
-  it("uses the configured names and marks what is already done", () => {
-    const steps = cloudflareSetup(CF, "capy", "capy.example.com");
-    expect(steps.map((s) => s.cmd).filter(Boolean)).toEqual([
-      "cloudflared tunnel login",
-      "cloudflared tunnel create capy",
-      "cloudflared tunnel route dns capy capy.example.com",
-    ]);
-    expect(steps.map((s) => s.done)).toEqual([true, true, false, false]);
-    expect(steps[3].link).toMatch(/^https:\/\/one\.dash\.cloudflare\.com/);
+  it("asks only for the login in a terminal; capy does the tunnel and the DNS", () => {
+    const steps = cloudflareSetup(CF, "capy.example.com");
+    expect(steps.map((s) => s.cmd).filter(Boolean)).toEqual(["cloudflared tunnel login"]);
+    expect(steps.map((s) => s.done)).toEqual([true, false, false]);
+    expect(steps[2].link).toMatch(/^https:\/\/one\.dash\.cloudflare\.com/);
+    expect(steps[2].text).toContain("capy.example.com");
   });
 
-  it("never puts an invalid name in a command", () => {
-    const steps = cloudflareSetup({ loggedIn: false, tunnels: [] }, "-x; rm", "evil host");
-    expect(steps[1].cmd).toBe("cloudflared tunnel create capy");
-    expect(steps[2].cmd).toBe("cloudflared tunnel route dns capy capy.example.com");
+  it("never puts an invalid hostname in the text", () => {
+    const steps = cloudflareSetup({ loggedIn: false, tunnels: [] }, "evil host");
+    expect(steps[2].text).toContain("capy.example.com");
     expect(steps[0].done).toBe(false);
+  });
+});
+
+describe("quick tunnel request", () => {
+  it("restricts to the emails, or is public (token only) when there are none", () => {
+    expect(quickTunnelRequest(" alice@example.com ")).toEqual({ allowedMail: "alice@example.com", allowOpen: false });
+    expect(quickTunnelRequest("")).toEqual({ allowedMail: null, allowOpen: true });
+    expect(quickTunnelRequest("   ")).toEqual({ allowedMail: null, allowOpen: true });
+    expect(quickTunnelRequest(null)).toEqual({ allowedMail: null, allowOpen: true });
+    expect(quickTunnelRequest("alice")).toBe(null);
+  });
+});
+
+describe("quick tunnel limits", () => {
+  it("lists the session cap, the changing URL and the request cap", () => {
+    const limits = QUICK_TUNNEL_LIMITS();
+    expect(limits.length).toBeGreaterThanOrEqual(5);
+    expect(limits.some((l) => l.includes("4 horas"))).toBe(true);
+    expect(limits[0]).toContain("pocos segundos");
+    expect(limits.some((l) => l.includes("200"))).toBe(true);
+  });
+});
+
+describe("hostname under a zone", () => {
+  const zones = ["example.net", "dev.example.net", "example.org"];
+
+  it("splits a saved hostname into its label and the longest zone", () => {
+    expect(splitHostname("capy.example.net", zones)).toEqual({ sub: "capy", zone: "example.net" });
+    expect(splitHostname("a.dev.example.net", zones)).toEqual({ sub: "a", zone: "dev.example.net" });
+    expect(splitHostname("web.capy.example.org", zones)).toEqual({ sub: "web.capy", zone: "example.org" });
+  });
+
+  it("falls back to capy in the first zone when the hostname is under none", () => {
+    expect(splitHostname("capy.example.com", zones)).toEqual({ sub: "capy", zone: "example.net" });
+    expect(splitHostname(null, zones)).toEqual({ sub: "capy", zone: "example.net" });
+    expect(splitHostname("example.net", zones)).toEqual({ sub: "capy", zone: "example.net" });
+    expect(splitHostname("capy.x", [])).toEqual({ sub: "capy", zone: "" });
+  });
+
+  it("joins only valid labels under a zone", () => {
+    expect(joinHostname("capy", "example.net")).toBe("capy.example.net");
+    expect(joinHostname(" Web.Capy ", "example.org")).toBe("web.capy.example.org");
+    expect(joinHostname("", "example.net")).toBe(null);
+    expect(joinHostname("-x", "example.net")).toBe(null);
+    expect(joinHostname("a b", "example.net")).toBe(null);
+    expect(joinHostname("capy", "")).toBe(null);
+    expect([validSubdomain("capy"), validSubdomain("a-b"), validSubdomain("a."), validSubdomain("x".repeat(64))]).toEqual([true, true, false, false]);
   });
 });
 
@@ -81,6 +155,12 @@ describe("tunnel messages", () => {
     expect(tunnelMessage({ state: "unreachable" }, ctx).text).toContain("capy.example.com");
     expect(tunnelMessage({ state: "unprotected" }, ctx).text).toContain("capy.example.com");
     expect(tunnelMessage({ state: "ready", url: "x" }, ctx)).toBe(null);
+  });
+
+  it("explains a quick tunnel without a hostname of its own", () => {
+    expect(tunnelMessage({ state: "needsUpdate" }, {}).link).toBe(INSTALL_CLOUDFLARED);
+    expect(tunnelMessage({ state: "unprotected" }, { quick: true }).text).not.toContain("capy.example.com");
+    expect(tunnelMessage({ state: "unreachable" }, { quick: true }).text).not.toContain("capy.example.com");
   });
 
   it("only links to Tailscale's own site", () => {

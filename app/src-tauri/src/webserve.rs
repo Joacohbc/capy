@@ -14,6 +14,8 @@ use tauri::State;
 
 const DEFAULT_PORT: u16 = 7474;
 const READY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Ports tried from the default one up when it is taken.
+const PORT_TRIES: u16 = 10;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct WebServe {
@@ -22,6 +24,8 @@ pub struct WebServe {
     pub port: u16,
     /// Address it listens on: `127.0.0.1`, or this machine's Tailscale IP (D47).
     pub host: String,
+    /// The one origin capy-web serves: its own address until a tunnel pins the tunnel's.
+    pub origin: String,
 }
 
 /// The running capy-web: its pid and whether it has exited (set by the thread that waits on it).
@@ -124,10 +128,40 @@ pub async fn web_serve_start(
         }
         web_serve_stop(server.clone(), tunnel.clone()).await?;
     }
-    let port = port.unwrap_or(DEFAULT_PORT);
+    let first = port.unwrap_or(DEFAULT_PORT);
+    let its_tunnel = tunnel.inner().clone();
+    let running = tauri::async_runtime::spawn_blocking(move || {
+        // The default port may be taken (another capy's capy-web): the next free one will do.
+        let tries = if port.is_some() { 1 } else { PORT_TRIES };
+        let mut last = String::new();
+        for port in (first..=u16::MAX).take(tries as usize) {
+            match launch(&host, port, its_tunnel.clone()) {
+                Ok(running) => return Ok(running),
+                Err(why) if port_in_use(&why) => last = why,
+                Err(why) => return Err(why),
+            }
+        }
+        Err(last)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let info = running.info.clone();
+    *lock(&server) = Some(running);
+    Ok(info)
+}
+
+/// capy-web failed because its port is taken (EADDRINUSE).
+pub fn port_in_use(why: &str) -> bool {
+    why.contains("(os error 98)")
+}
+
+/// Spawns capy-web on `host:port` and waits for its URL. Blocking.
+fn launch(host: &str, port: u16, its_tunnel: crate::webtunnel::WebTunnel) -> Result<Running, String> {
+    let host = host.to_owned();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(binary(&exe));
-    cmd.arg("--bind").arg(&host).arg("--port").arg(port.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let origin = format!("http://{host}:{port}");
+    cmd.arg("--bind").arg(&host).arg("--port").arg(port.to_string()).arg("--origin").arg(&origin).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Never the folder capy was started from: nothing there may stand in for the UI.
     cmd.current_dir(std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("/")));
     if let Some(dist) = dev_dist(&exe) {
@@ -148,7 +182,6 @@ pub async fn web_serve_start(
     let (spawned_tx, spawned_rx) = mpsc::channel();
     let (url_tx, url_rx) = mpsc::channel();
     let done = exited.clone();
-    let its_tunnel = tunnel.inner().clone();
     std::thread::Builder::new().name("capy-web".into()).spawn(move || {
         let mut child = match cmd.spawn() {
             Ok(child) => child,
@@ -191,18 +224,15 @@ pub async fn web_serve_start(
         }
     }).map_err(|e| e.to_string())?;
     let (pid, stdin) = spawned_rx.recv().map_err(|e| e.to_string())??;
-    let waited = tauri::async_runtime::spawn_blocking(move || url_rx.recv_timeout(READY_TIMEOUT)).await;
-    let url = match waited {
-        Ok(Ok(Ok(url))) => url,
-        Ok(Ok(Err(why))) => return Err(why),
+    let url = match url_rx.recv_timeout(READY_TIMEOUT) {
+        Ok(Ok(url)) => url,
+        Ok(Err(why)) => return Err(why),
         _ => {
-            Running { pid, exited, info: WebServe { url: String::new(), port, host }, stdin: None }.stop();
+            Running { pid, exited, info: WebServe { url: String::new(), port, host, origin }, stdin: None }.stop();
             return Err("capy-web no respondió a tiempo".into());
         }
     };
-    let info = WebServe { url, port, host };
-    *lock(&server) = Some(Running { pid, exited, info: info.clone(), stdin });
-    Ok(info)
+    Ok(Running { pid, exited, info: WebServe { url, port, host, origin }, stdin })
 }
 
 #[tauri::command]
@@ -223,6 +253,19 @@ pub async fn web_serve_stop(server: State<'_, WebServer>, tunnel: State<'_, crat
     .map_err(|e| e.to_string())
 }
 
+/// Makes the capy-web at `web_url` serve only the origin of `url` (a tunnel that came up) and
+/// drop every connection from another one.
+pub fn pin_origin(server: &WebServer, web_url: &str, url: &str) -> Result<(), String> {
+    use std::io::Write;
+    let origin = capy_core::tunnel::origin_of(url).ok_or("URL del túnel no válida")?;
+    let mut slot = lock(server);
+    let running = slot.as_mut().filter(|r| !r.exited.load(Ordering::SeqCst) && r.info.url == web_url).ok_or("capy-web se detuvo")?;
+    let stdin = running.stdin.as_mut().ok_or("capy-web no acepta órdenes")?;
+    writeln!(stdin, "origin {origin}").and_then(|_| stdin.flush()).map_err(|e| format!("capy-web no respondió: {e}"))?;
+    running.info.origin = origin;
+    Ok(())
+}
+
 /// Opens the running capy-web in the browser with a one-time code instead of the token: the URL
 /// goes through xdg-open's command line, readable by every local user; the code works once,
 /// within a minute, and the page then receives the token over the WebSocket.
@@ -234,7 +277,8 @@ pub fn web_serve_open(server: State<WebServer>) -> Result<(), String> {
     let code = one_time_code()?;
     let stdin = running.stdin.as_mut().ok_or("capy-web no acepta códigos de un solo uso")?;
     writeln!(stdin, "otk {code}").and_then(|_| stdin.flush()).map_err(|e| format!("capy-web no respondió: {e}"))?;
-    crate::git::open_url(format!("http://{}:{}/#otk={code}", running.info.host, running.info.port))
+    // Through the chosen medium: it is the only origin capy-web serves.
+    crate::git::open_url(format!("{}/#otk={code}", running.info.origin))
 }
 
 fn one_time_code() -> Result<String, String> {
@@ -252,6 +296,13 @@ mod tests {
         assert_eq!(ready_url("  http://127.0.0.1:7474/#token=abc").as_deref(), Some("http://127.0.0.1:7474/#token=abc"));
         assert_eq!(ready_url("capy-web escuchando en http://127.0.0.1:7474"), None);
         assert_eq!(ready_url("Abre esta URL (o reenvía el puerto por SSH: ssh -L 7474:127.0.0.1:7474 <host>):"), None);
+    }
+
+    #[test]
+    fn a_taken_port_is_told_apart_from_other_failures() {
+        assert!(port_in_use("capy-web no arrancó: capy-web: no se pudo escuchar en 127.0.0.1:7474: Address already in use (os error 98)"));
+        assert!(!port_in_use("capy-web no arrancó: capy-web: no se pudo escuchar en 127.0.0.1:7474: Permission denied (os error 13)"));
+        assert!(!port_in_use("capy-web no respondió a tiempo"));
     }
 
     #[test]

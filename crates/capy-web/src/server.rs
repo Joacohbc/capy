@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
-use crate::auth::{content_type, ct_eq, origin_allowed, resolve_static_path};
+use crate::auth::{content_type, ct_eq, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
 
 use crate::state::{WebState, WsClientId, WsOut};
@@ -59,6 +59,9 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("Content-Security-Policy", "frame-ancestors 'none'"),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
+    // The desktop's tunnel check: a response with it reached capy-web with no login in front,
+    // whatever its status (a 421 from a pinned origin included).
+    ("X-Capy-Web", "1"),
 ];
 
 pub struct ServerConfig {
@@ -287,7 +290,7 @@ fn write_http_response(stream: &mut TcpStream, status: &str, extra_headers: &[(&
 /// deadline.
 fn handle_upload(stream: &mut TcpStream, req: &ParsedRequest, key: &str, cfg: &ServerConfig) -> io::Result<()> {
     let text = |stream: &mut TcpStream, status: &str, body: &str| write_http_response(stream, status, &[("Content-Type", "text/plain; charset=utf-8")], body.as_bytes());
-    if !origin_allowed(req.headers.get("origin").map(String::as_str), req.headers.get("host").map(String::as_str)) {
+    if !origin_pinned(req.headers.get("origin").map(String::as_str), req.headers.get("host").map(String::as_str), cfg.state.origin().as_deref()) {
         return text(stream, "403 Forbidden", "forbidden origin");
     }
     if !cfg.state.upload_key_ok(key) {
@@ -337,6 +340,12 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
     };
 
     let path_only = req.target.split('?').next().unwrap_or("/");
+    // Before the origin checks: a medium chosen after them is one this connection must not outlive.
+    let generation = cfg.state.origin_generation();
+    // Only the medium the user chose: through any other, not even the page.
+    if !host_pinned(req.headers.get("host").map(String::as_str), cfg.state.origin().as_deref()) {
+        return write_http_response(&mut stream, "421 Misdirected Request", &[("Content-Type", "text/plain")], b"misdirected request");
+    }
     if req.method == "POST" {
         if let Some(key) = path_only.strip_prefix("/capy-upload/") {
             return handle_upload(&mut stream, &req, key, &cfg);
@@ -357,10 +366,10 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
     if is_upgrade && path_only == "/ws" {
         let origin = req.headers.get("origin").map(String::as_str);
         let host = req.headers.get("host").map(String::as_str);
-        if !origin_allowed(origin, host) {
+        if !origin_pinned(origin, host, cfg.state.origin().as_deref()) {
             return write_http_response(&mut stream, "403 Forbidden", &[("Content-Type", "text/plain")], b"forbidden origin");
         }
-        return handle_websocket(stream, req.raw, cfg, pool, client_id);
+        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation);
     }
 
     if let Some(rest) = path_only.strip_prefix("/capy-plugin/") {
@@ -524,6 +533,7 @@ fn handle_websocket(
     cfg: Arc<ServerConfig>,
     pool: Arc<WorkerPool>,
     client_id: WsClientId,
+    generation: u64,
 ) -> io::Result<()> {
     let ws_fd = stream.as_raw_fd();
     let prefixed = PrefixedStream { prefix: Cursor::new(raw_header), inner: stream };
@@ -545,6 +555,11 @@ fn handle_websocket(
         let _ = ws.flush();
         return Ok(());
     };
+    if cfg.state.origin_generation() != generation {
+        let _ = ws.close(None);
+        let _ = ws.flush();
+        return Ok(());
+    }
     let _ = ws.get_mut().inner.set_read_timeout(None);
     let _ = ws.get_mut().inner.set_write_timeout(None);
     ws.get_mut().inner.set_nonblocking(true)?;
@@ -561,7 +576,7 @@ fn handle_websocket(
     let mut need_flush = false;
 
     while alive {
-        if backlog.load(Ordering::Relaxed) > MAX_BACKLOG {
+        if backlog.load(Ordering::Relaxed) > MAX_BACKLOG || cfg.state.origin_generation() != generation {
             break;
         }
         // 1. Drain outgoing messages; tungstenite buffers frames internally, so WouldBlock during

@@ -28,16 +28,14 @@ describe("settings", () => {
     expect(parseSettings('{"git.scanDepth": "3"}')["git.scanDepth"]).toBe(3);
   });
 
-  it("reads capy-web remote access only from known modes and valid Cloudflare names", () => {
-    expect([DEFAULT_SETTINGS["web.access"], DEFAULT_SETTINGS["web.cloudflare.tunnel"], DEFAULT_SETTINGS["web.cloudflare.hostname"]]).toEqual([null, null, null]);
-    const ok = parseSettings('{"web.access": "cloudflare", "web.cloudflare.tunnel": "capy", "web.cloudflare.hostname": "capy.example.com"}');
-    expect([ok["web.access"], ok["web.cloudflare.tunnel"], ok["web.cloudflare.hostname"]]).toEqual(["cloudflare", "capy", "capy.example.com"]);
-    const bad = parseSettings('{"web.access": "funnel", "web.cloudflare.tunnel": "--url", "web.cloudflare.hostname": "https://x.com"}');
-    expect([bad["web.access"], bad["web.cloudflare.tunnel"], bad["web.cloudflare.hostname"]]).toEqual([null, null, null]);
+  it("reads capy-web remote access only from known modes; Cloudflare's config is not a setting", () => {
+    expect(DEFAULT_SETTINGS["web.access"]).toBe(null);
+    expect(parseSettings('{"web.access": "cloudflare"}')["web.access"]).toBe("cloudflare");
+    expect(parseSettings('{"web.access": "funnel"}')["web.access"]).toBe(null);
     expect(parseSettings('{"web.access": 3}')["web.access"]).toBe(null);
-    const field = (key) => settingsSchema().find((s) => s.key === key);
-    expect(field("web.cloudflare.hostname").validate("https://x.com")).toBe(false);
-    expect(field("web.cloudflare.tunnel").validate("capy")).toBe(true);
+    // The tunnel, its hostname and the allowed emails live in the system keyring (D47).
+    expect(Object.keys(DEFAULT_SETTINGS).some((k) => k.startsWith("web.cloudflare."))).toBe(false);
+    expect(settingsSchema().some((s) => s.key.startsWith("web.cloudflare."))).toBe(false);
   });
 
   it("keeps pets off by default and accepts only booleans", () => {

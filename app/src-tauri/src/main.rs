@@ -13,6 +13,7 @@ mod terminal;
 mod update;
 mod web;
 mod webserve;
+mod secrets;
 mod webtunnel;
 mod workspace;
 
@@ -203,6 +204,7 @@ fn main() {
             app.manage(remotes);
             app.manage(webserve::WebServer::default());
             app.manage(webtunnel::WebTunnel::default());
+            std::thread::spawn(webtunnel::sweep_stale_configs);
             app.manage(daemons);
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
@@ -241,6 +243,9 @@ fn main() {
             webtunnel::web_tunnel_start,
             webtunnel::web_tunnel_stop,
             webtunnel::web_tunnel_status,
+            webtunnel::web_cloudflare_setup,
+            webtunnel::web_cloudflare_config_get,
+            webtunnel::web_cloudflare_config_set,
             terminal::term_paste_image,
             terminal::notify_desktop,
             remote::ssh_config_hosts,

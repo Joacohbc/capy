@@ -1,7 +1,6 @@
 // settings.json → validated settings and the CSS variables they control.
 
 import { t } from "@/lib/i18n.js";
-import { validHostname, validTunnelName } from "@/lib/web-access.js";
 
 // Powerline/devicon glyphs live in the Private Use Area; listing the common Nerd Font families
 // after the main font lets the browser fall back per glyph so prompts render their icons.
@@ -48,8 +47,6 @@ export const DEFAULT_SETTINGS = {
   "pets.enabled": false,
   "pets.size": 1,
   "web.access": null,
-  "web.cloudflare.tunnel": null,
-  "web.cloudflare.hostname": null,
 };
 
 const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8], "git.scanDepth": [1, 8], "pets.size": [0.5, 3] };
@@ -61,8 +58,6 @@ const DEFAULT_NAMES = { "ui.appIcon": "peek" };
 /** Strings that must be one of a list, or pass a check; anything else falls back to the default. */
 const STRING_CHECKS = {
   "web.access": (v) => ["tailscale", "tailscale-ip", "cloudflare"].includes(v),
-  "web.cloudflare.tunnel": validTunnelName,
-  "web.cloudflare.hostname": validHostname,
 };
 
 export function parseSettings(text) {
@@ -158,8 +153,6 @@ export const settingsSchema = () => [
   { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
   { section: "capy-web", key: "web.access", label: t("Acceso desde otro equipo"), type: "choice", options: [{ value: "", label: t("Local (túnel SSH)") }, { value: "tailscale", label: "Tailscale (HTTPS)" }, { value: "tailscale-ip", label: t("Tailscale (IP)") }, { value: "cloudflare", label: "Cloudflare Tunnel" }], description: t("Cómo se abre capy-web desde otro equipo. Se usa al iniciarlo desde el globo de la barra; también se cambia en ese diálogo.") },
-  { section: "capy-web", key: "web.cloudflare.tunnel", validate: validTunnelName, label: t("Túnel de Cloudflare"), type: "text", placeholder: "capy", description: t("Nombre del túnel creado con cloudflared tunnel create.") },
-  { section: "capy-web", key: "web.cloudflare.hostname", validate: validHostname, label: t("Dominio de Cloudflare"), type: "text", placeholder: "capy.example.com", description: t("Dominio que apunta al túnel, protegido con Cloudflare Access.") },
   { section: "Git", key: "git.scanDepth", label: t("Profundidad al buscar repositorios"), type: "number", min: 1, max: 8, step: 1, description: t("Niveles de subcarpetas que se recorren al buscar repositorios git desde el panel de Cambios.") },
 ];
 
