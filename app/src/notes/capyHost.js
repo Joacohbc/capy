@@ -5,6 +5,7 @@ import * as capynote from "capynote-editor";
 import { invoke, isTauriRuntime } from "@/lib/ipc.js";
 import { readImage as capyReadImage, readText as capyReadText, writeText as capyWriteText } from "@/lib/clipboard.js";
 import { openDialog, saveDialog } from "@/lib/window.js";
+import { openUrl as capyOpenUrl } from "@/lib/links.js";
 import { getLang as getUiLang, t as capyT } from "@/lib/i18n.js";
 
 const { assetBytes, initCore, isCoreReady, open: coreOpen, serializeDocJson, serializeToMarkdown, setLang: setEditorLang } = capynote;
@@ -85,15 +86,47 @@ function storedZip(entries) {
   return out;
 }
 
+function basename(path) {
+  return String(path ?? "").split("/").pop() ?? "";
+}
+
+function stripOrdinal(name) {
+  return String(name ?? "").replace(/^\d{2}-/, "");
+}
+
 function slugifyTitle(title) {
-  const cleaned = String(title ?? "")
+  return String(title ?? "")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
-  return cleaned || "note";
+}
+
+function formatSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value >= 1048576) return `${(value / 1048576).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(value / 1024))} KB`;
+}
+
+function inspectRequestFor(info, t) {
+  const detail = [
+    t("Archivos: {n}", { n: info?.entries ?? 0 }),
+    t("Comprimido: {size}", { size: formatSize(info?.compressedBytes) }),
+    t("Descomprimido: {size}", { size: formatSize(info?.uncompressedBytes) }),
+    info?.largest?.name
+      ? t("Archivo más grande: {name} ({size})", { name: info.largest.name, size: formatSize(info.largest.bytes) })
+      : "",
+    ...(info?.warnings ?? []),
+  ].filter(Boolean).join("\n");
+  return {
+    kind: "inspect",
+    message: t("La nota supera umbrales de aviso"),
+    detail,
+    action: t("Abrir igual"),
+    cancel: t("Cancelar"),
+  };
 }
 
 function normalizeStatus(raw) {
@@ -117,20 +150,44 @@ function normalizeStatus(raw) {
   };
 }
 
-/** Maps hydrated chip ids to their host staged names (blocks and table cells). */
-function collectStagedChips(value, out = new Map(), seen = new Set()) {
+/** Hydrated chip identity from the document model: id → main staged name and associated files. */
+function collectChips(value, out = new Map(), seen = new Set()) {
   if (!value || typeof value !== "object" || seen.has(value)) return out;
   seen.add(value);
   if (Array.isArray(value)) {
-    for (const item of value) collectStagedChips(item, out, seen);
+    for (const item of value) collectChips(item, out, seen);
     return out;
   }
   if (value.type === "chip" && value.id != null && value.image?.stagedName) {
-    out.set(String(value.id), String(value.image.stagedName));
+    out.set(String(value.id), {
+      stagedName: String(value.image.stagedName),
+      assetName: String(value.image.assetName ?? ""),
+    });
   }
-  if (value.type === "table" && Array.isArray(value.rows)) collectStagedChips(value.rows, out, seen);
-  if (Array.isArray(value.children)) collectStagedChips(value.children, out, seen);
-  if (Array.isArray(value.runs)) collectStagedChips(value.runs, out, seen);
+  if (value.type === "table" && Array.isArray(value.rows)) collectChips(value.rows, out, seen);
+  if (Array.isArray(value.children)) collectChips(value.children, out, seen);
+  if (Array.isArray(value.runs)) collectChips(value.runs, out, seen);
+  return out;
+}
+
+function collectHydratedChipFiles(value, out = new Map(), seen = new Set()) {
+  if (!value || typeof value !== "object" || seen.has(value)) return out;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) collectHydratedChipFiles(item, out, seen);
+    return out;
+  }
+  if (value.type === "chip" && value.id != null) {
+    const main = value.image?.stagedName ?? value.stagedName ?? "";
+    const files = value.image?.files ?? value.files ?? [];
+    out.set(String(value.id), {
+      stagedName: String(main || ""),
+      files: (Array.isArray(files) ? files : []).map((file) => String(file?.stagedName ?? "")),
+    });
+  }
+  if (value.type === "table" && Array.isArray(value.rows)) collectHydratedChipFiles(value.rows, out, seen);
+  if (Array.isArray(value.children)) collectHydratedChipFiles(value.children, out, seen);
+  if (Array.isArray(value.runs)) collectHydratedChipFiles(value.runs, out, seen);
   return out;
 }
 
@@ -159,29 +216,47 @@ function serializedChips(blocks) {
   return chips;
 }
 
-/** Prompt markdown (with the {{ASSETS}} placeholder) and its staged/export asset pairs. */
-function promptPayload(doc) {
-  const markdown = serializeToMarkdown(doc, { imagePathPrefix: "{{ASSETS}}/" });
-  const serialized = JSON.parse(serializeDocJson(doc));
-  const stagedById = collectStagedChips(doc?.blocks ?? []);
-  const assets = [];
-  const seen = new Set();
-  for (const chip of serializedChips(serialized.blocks)) {
-    const stagedName = stagedById.get(String(chip.id));
-    const exportName = String(chip.archivePath ?? "").split("/").pop();
-    if (!stagedName || !exportName) continue;
-    const key = `${stagedName}\0${exportName}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    assets.push({ stagedName, exportName });
+function docChipAssets(docJson) {
+  const out = [];
+  let parsed;
+  try { parsed = JSON.parse(docJson); } catch { return out; }
+  const visitObject = (object) => {
+    if (!object || typeof object !== "object") return;
+    if (object.type === "chip" || object.type === "image") {
+      out.push({ archivePath: object.archivePath, assetName: object.assetName ?? object.name ?? "" });
+      for (const file of Array.isArray(object.files) ? object.files : []) {
+        out.push({ archivePath: file?.archivePath, assetName: file?.assetName ?? "" });
+      }
+    }
+  };
+  const visitRuns = (runs) => {
+    for (const node of Array.isArray(runs) ? runs : []) visitObject(node);
+  };
+  for (const block of Array.isArray(parsed?.blocks) ? parsed.blocks : []) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "table" && Array.isArray(block.rows)) {
+      for (const row of block.rows) {
+        for (const cell of Array.isArray(row) ? row : []) visitRuns(cell);
+      }
+      continue;
+    }
+    if (block.type === "chip" || block.type === "image") {
+      visitObject(block);
+      continue;
+    }
+    visitRuns(block.children ?? block.runs);
   }
-  return { markdown, assets };
+  return out;
+}
+
+function minimalDocJson() {
+  return JSON.stringify({ version: 3, title: "", blocks: [] });
 }
 
 export function createCapyHost(options = {}) {
   const {
     token,
-    host: remoteHost = null,
+    remoteHost: passedRemoteHost = options.host ?? null,
     defaultDir = "",
     onDirty = () => {},
     onNotice = () => {},
@@ -191,19 +266,71 @@ export function createCapyHost(options = {}) {
     onSaveSettled = () => {},
     t = capyT,
   } = options;
+  const remoteHost = passedRemoteHost;
   let currentPath = options.path ?? "";
   let stageDir = "";
   let meta = "{}";
   let sourceVersion = 3;
   let savedJson = "";
+  let savedDocJson = "";
+  let savedMarkdown = "";
+  let savedMeta = "{}";
+  let openHistoryError = "";
   let historyError = "";
-  let draftAssets = [];
+  let aliases = new Map();
+  let knownStaging = new Set();
+  let suppressInspectConfirm = null;
+  let draftEpoch = 0;
+  let draftQueue = Promise.resolve();
   setEditorLang(getUiLang());
 
   const notice = (message) => onNotice(String(message));
 
   async function ensureCore() {
     if (!isCoreReady()) await initCore();
+  }
+
+  function registerStaged(stagedName, details = {}) {
+    if (!stagedName) return;
+    knownStaging.add(stagedName);
+    const keys = [stagedName, details.exportName, details.name, details.assetName];
+    if (details.archivePath) keys.push(basename(details.archivePath), details.archivePath);
+    for (const key of keys) {
+      if (!key) continue;
+      aliases.set(String(key), stagedName);
+      const stripped = stripOrdinal(key);
+      if (stripped) aliases.set(stripped, stagedName);
+    }
+  }
+
+  function resolveStagedName(descriptor, hint = "") {
+    const tries = [];
+    if (descriptor) {
+      tries.push(descriptor);
+      const withoutEditorPrefix = String(descriptor).replace(/^(?:load|jump)-\d+-/, "");
+      tries.push(withoutEditorPrefix, stripOrdinal(withoutEditorPrefix));
+    }
+    if (hint) tries.push(hint, stripOrdinal(hint));
+    for (const candidate of tries) {
+      if (!candidate) continue;
+      if (knownStaging.has(candidate)) return candidate;
+      if (aliases.has(candidate)) return aliases.get(candidate);
+    }
+    return "";
+  }
+
+  function resolveDraftAssets(docJson) {
+    const assets = [];
+    const seen = new Set();
+    for (const entry of docChipAssets(docJson)) {
+      const exportName = basename(entry.archivePath);
+      if (!exportName || seen.has(exportName)) continue;
+      const stagedName = resolveStagedName(exportName, entry.assetName);
+      if (!stagedName) continue;
+      seen.add(exportName);
+      assets.push({ name: exportName, stagedName });
+    }
+    return assets;
   }
 
   function readClipboardImage() {
@@ -228,6 +355,10 @@ export function createCapyHost(options = {}) {
   }
 
   function confirmRequest(request) {
+    if (suppressInspectConfirm && request?.kind === "inspect" && request?.detail === suppressInspectConfirm.detail && request?.message === suppressInspectConfirm.message) {
+      suppressInspectConfirm = null;
+      return Promise.resolve(true);
+    }
     if (typeof onConfirm !== "function") return Promise.resolve(false);
     return new Promise((resolve) => {
       let settled = false;
@@ -246,85 +377,206 @@ export function createCapyHost(options = {}) {
     });
   }
 
-  async function restoreDraft(draft) {
-    const staged = [];
-    let docJson = "";
-    let markdown = "";
-    let title = "";
-    let draftMeta = meta;
+  function askInspectConfirm(request) {
+    if (typeof onConfirm !== "function") return Promise.resolve(true);
+    return confirmRequest(request);
+  }
 
-    if (draft && typeof draft.docJson === "string") {
-      docJson = draft.docJson;
-      markdown = typeof draft.markdown === "string" ? draft.markdown : "";
-      title = draft.title ?? "";
-      if (draft.meta !== undefined) draftMeta = typeof draft.meta === "string" ? draft.meta : JSON.stringify(draft.meta ?? {});
-      for (const item of Array.isArray(draft.assets) ? draft.assets : []) {
-        if (!item?.stagedName || !item?.name) continue;
-        const raw = await invoke("file_bytes", { path: `${stageDir}/assets/${item.stagedName}` }).catch(() => null);
-        if (!raw) continue;
-        staged.push({ exportName: item.name, bytes: toBytes(raw) });
-        draftAssets.push(item.stagedName);
+  function parseDraft(value) {
+    if (!value) return null;
+    if (typeof value === "string") {
+      try { return JSON.parse(value); } catch { return null; }
+    }
+    return typeof value === "object" ? value : null;
+  }
+
+  function oldDraftToSnapshot(draft) {
+    const oldDoc = draft?.doc && typeof draft.doc === "object" ? draft.doc : { title: draft?.title ?? "Untitled Note", blocks: [] };
+    const docJson = serializeDocJson(oldDoc);
+    const serialized = JSON.parse(docJson);
+    const hydrated = collectHydratedChipFiles(oldDoc.blocks ?? []);
+    const assets = [];
+    const seen = new Set();
+    for (const chip of serializedChips(serialized.blocks)) {
+      const info = hydrated.get(String(chip.id));
+      if (!info) continue;
+      const mainExport = basename(chip.archivePath);
+      if (mainExport && info.stagedName) {
+        const key = `${mainExport}\0${info.stagedName}`;
+        if (!seen.has(key)) { seen.add(key); assets.push({ name: mainExport, stagedName: info.stagedName }); }
       }
+      const files = Array.isArray(chip.files) ? chip.files : [];
+      for (let index = 0; index < files.length; index += 1) {
+        const exportName = basename(files[index]?.archivePath);
+        const stagedName = info.files?.[index] ?? "";
+        if (!exportName || !stagedName) continue;
+        const key = `${exportName}\0${stagedName}`;
+        if (!seen.has(key)) { seen.add(key); assets.push({ name: exportName, stagedName }); }
+      }
+    }
+    const oldSaved = typeof draft?.savedJson === "string" && draft.savedJson.trim() ? draft.savedJson : "";
+    let savedPreview = "";
+    if (oldSaved) {
+      try {
+        const parsed = JSON.parse(oldSaved);
+        if (parsed && typeof parsed === "object") savedPreview = oldSaved;
+      } catch {}
+    }
+    const snapshot = {
+      version: 1,
+      title: String(draft?.title ?? oldDoc.title ?? ""),
+      docJson,
+      meta: typeof draft?.meta === "string" ? draft.meta : JSON.stringify(draft?.meta ?? {}),
+      sourceVersion,
+      path: currentPath,
+      capy: {
+        saved: { docJson: savedPreview, markdown: "" },
+        assets,
+      },
+    };
+    return snapshot;
+  }
+
+  function enrichDraft(snapshot) {
+    const parsed = parseDraft(snapshot);
+    if (!parsed || typeof parsed !== "object" || typeof parsed.docJson !== "string") return String(snapshot);
+    return JSON.stringify({
+      ...parsed,
+      path: currentPath,
+      capy: {
+        saved: { docJson: savedDocJson || "", markdown: savedMarkdown || "", meta: savedMeta || "{}" },
+        assets: resolveDraftAssets(parsed.docJson),
+      },
+    });
+  }
+
+  function queueDraftWrite(snapshot) {
+    if (snapshot === null || snapshot === undefined) {
+      draftEpoch += 1;
+      return queueDraftTask(async () => {
+        await invoke("note_draft", { token, draft: null });
+      });
+    }
+    const epoch = draftEpoch;
+    let payload;
+    try { payload = enrichDraft(String(snapshot)); } catch { payload = String(snapshot); }
+    return queueDraftTask(async () => {
+      if (epoch !== draftEpoch) return;
+      await invoke("note_draft", { token, draft: payload });
+    });
+  }
+
+  let pendingDraftTasks = 0;
+  function queueDraftTask(task) {
+    pendingDraftTasks += 1;
+    let next;
+    if (pendingDraftTasks === 1) {
+      // Start the IPC call in the same tick as beforeunload/unmount so the write is not lost
+      // when the WebView tears down before a microtask runs.
+      try { next = Promise.resolve(task()); } catch (error) { next = Promise.reject(error); }
     } else {
-      // Draft written by capy's previous editor: `doc` is the hydrated document.
-      const oldDoc = draft?.doc && typeof draft.doc === "object" ? draft.doc : { title: draft?.title ?? "Untitled Note", blocks: [] };
-      docJson = serializeDocJson(oldDoc);
-      markdown = serializeToMarkdown(oldDoc, { imagePathPrefix: "assets/" });
-      title = draft?.title || oldDoc.title || "";
-      if (draft?.meta !== undefined) draftMeta = typeof draft.meta === "string" ? draft.meta : JSON.stringify(draft.meta ?? {});
-      const stagedById = collectStagedChips(oldDoc.blocks ?? []);
-      for (const chip of serializedChips(JSON.parse(docJson).blocks)) {
-        const stagedName = stagedById.get(String(chip.id));
-        const exportName = String(chip.archivePath ?? "").split("/").pop();
-        if (!stagedName || !exportName) continue;
-        const raw = await invoke("file_bytes", { path: `${stageDir}/assets/${stagedName}` }).catch(() => null);
-        if (!raw) continue;
-        staged.push({ exportName, bytes: toBytes(raw) });
-        draftAssets.push(stagedName);
-      }
+      next = draftQueue.then(task, task);
     }
+    draftQueue = next.catch(() => {});
+    const done = next.then(() => {}, () => {});
+    done.then(() => {
+      pendingDraftTasks -= 1;
+      if (pendingDraftTasks === 0) draftQueue = Promise.resolve();
+    });
+    return next;
+  }
 
-    let metaJson = draftMeta ?? "{}";
-    try {
-      const parsed = JSON.parse(metaJson);
-      if (parsed && typeof parsed === "object") metaJson = JSON.stringify(parsed);
-    } catch {
-      metaJson = "{}";
+  async function restoreDraftArchive(draft) {
+    let snapshot = draft;
+    let migratedFromOld = false;
+    if (typeof draft?.docJson !== "string") {
+      snapshot = oldDraftToSnapshot(draft);
+      migratedFromOld = true;
+    } else if (!snapshot.capy || typeof snapshot.capy !== "object") {
+      snapshot = {
+        ...snapshot,
+        version: snapshot.version ?? 1,
+        path: currentPath,
+        capy: { saved: { docJson: "", markdown: "", meta: "" }, assets: [] },
+      };
     }
-    // Drafts are rebuilt as stored zips so restoring never depends on WASM and future-version
-    // drafts still open read-only.
-    return storedZip([
-      ["note.md", markdown],
-      ["doc.json", docJson],
-      ["meta.json", metaJson],
-      ...staged.map((item) => [`assets/${item.exportName}`, item.bytes]),
+    const capy = snapshot.capy && typeof snapshot.capy === "object" ? snapshot.capy : {};
+    const saved = capy.saved && typeof capy.saved === "object" ? capy.saved : {};
+    savedDocJson = typeof saved.docJson === "string" ? saved.docJson : "";
+    savedMarkdown = typeof saved.markdown === "string" ? saved.markdown : "";
+    savedMeta = typeof saved.meta === "string" && saved.meta.trim() ? saved.meta : "";
+    savedJson = savedDocJson;
+    meta = typeof snapshot.meta === "string" ? snapshot.meta : JSON.stringify(snapshot.meta ?? {});
+    if (snapshot.sourceVersion != null && Number.isFinite(Number(snapshot.sourceVersion))) {
+      sourceVersion = Number(snapshot.sourceVersion) || sourceVersion;
+    }
+    const entries = [];
+    for (const item of Array.isArray(capy.assets) ? capy.assets : []) {
+      if (!item?.stagedName || !item?.name) continue;
+      const raw = await invoke("note_asset_bytes", { token, name: item.stagedName }).catch(() => null);
+      if (!raw) continue;
+      entries.push([`assets/${item.name}`, toBytes(raw)]);
+      registerStaged(item.stagedName, { name: item.name, exportName: item.name });
+    }
+    const savedDoc = savedDocJson || minimalDocJson();
+    const storedMeta = savedMeta || meta || "{}";
+    const bytes = storedZip([
+      ["note.md", savedMarkdown],
+      ["doc.json", savedDoc],
+      ["meta.json", storedMeta],
+      ...entries,
     ]);
+    const persisted = JSON.stringify({ ...snapshot, path: currentPath });
+    if (migratedFromOld) await invoke("note_draft", { token, draft: persisted }).catch(() => {});
+    return bytes;
   }
 
   async function openFile() {
-    draftAssets = [];
+    aliases = new Map();
+    knownStaging = new Set();
+    suppressInspectConfirm = null;
+    openHistoryError = "";
     historyError = "";
+    if (currentPath) {
+      const info = await invoke("note_inspect", { token, path: currentPath, host: remoteHost }).catch(() => null);
+      if (info?.warnings?.length) {
+        const request = inspectRequestFor(info, t);
+        if (!(await askInspectConfirm(request))) {
+          await invoke("note_discard_cached", { token }).catch(() => {});
+          throw new Error(t("Se canceló la apertura de la nota."));
+        }
+        if (typeof onConfirm === "function") suppressInspectConfirm = request;
+      }
+    }
     const opened = await invoke("note_open", { token, path: currentPath, host: remoteHost });
     stageDir = opened?.stageDir ?? "";
     sourceVersion = Number(opened?.sourceVersion) || 3;
-    if (opened?.historyError) historyError = String(opened.historyError);
+    if (opened?.historyError) openHistoryError = String(opened.historyError);
     if (opened?.draft) {
-      const draft = typeof opened.draft === "string" ? JSON.parse(opened.draft) : opened.draft;
-      if (draft?.meta !== undefined) meta = typeof draft.meta === "string" ? draft.meta : JSON.stringify(draft.meta ?? {});
-      else meta = "{}";
-      if (draft?.sourceVersion) sourceVersion = Number(draft.sourceVersion) || sourceVersion;
-      const bytes = await restoreDraft(draft);
+      const draft = parseDraft(opened.draft);
+      if (!draft) throw new Error(t("borrador inválido"));
+      const bytes = await restoreDraftArchive(draft);
       onDirty(true);
       return { path: currentPath || null, bytes };
     }
     if (!opened?.contents) {
       meta = "{}";
+      savedJson = "";
+      savedDocJson = "";
+      savedMarkdown = "";
+      savedMeta = "{}";
       return null;
     }
     meta = typeof opened.contents.meta === "string" ? opened.contents.meta : "{}";
     sourceVersion = Number(opened.contents.sourceVersion) || sourceVersion;
     savedJson = typeof opened.contents.docJson === "string" ? opened.contents.docJson : "";
-    const raw = await invoke("file_bytes", { path: currentPath, host: remoteHost });
+    savedDocJson = savedJson;
+    savedMarkdown = typeof opened.contents.markdown === "string" ? opened.contents.markdown : "";
+    savedMeta = meta || "{}";
+    for (const asset of Array.isArray(opened.contents.assets) ? opened.contents.assets : []) {
+      registerStaged(asset?.stagedName, asset);
+    }
+    const raw = await invoke("note_archive_bytes", { token });
     return { path: currentPath || null, bytes: toBytes(raw) };
   }
 
@@ -342,7 +594,7 @@ export function createCapyHost(options = {}) {
           defaultPath,
           filters: [{ name: t("Nota de capy"), extensions: ["capynote"] }],
         });
-        if (!chosen) throw new Error(t("se canceló el guardado"));
+        if (!chosen) return { cancelled: true };
         target = /\.capynote$/i.test(chosen) ? chosen : `${chosen}.capynote`;
       }
       await ensureCore();
@@ -352,7 +604,7 @@ export function createCapyHost(options = {}) {
         const bytes = assetBytes(packed, asset.index);
         const res = await invoke("note_stage_bytes", bytes, { headers: { token, name: asset.name } });
         const stagedName = typeof res === "string" ? res : res?.stagedName;
-        if (!stagedName) throw new Error("el backend no devolvió stagedName");
+        if (!stagedName) throw new Error(t("el backend no devolvió stagedName"));
         staged.push({ stagedName, exportName: asset.name });
       }
       const payload = {
@@ -362,8 +614,9 @@ export function createCapyHost(options = {}) {
         title: opened.title ?? "",
         assets: staged,
       };
+      let statusRaw;
       try {
-        await invoke("note_save", { token, path: target, payload, host: remoteHost });
+        statusRaw = await invoke("note_save", { token, path: target, payload, host: remoteHost });
       } finally {
         if (staged.length) {
           invoke("note_discard_staged", { token, names: staged.map((item) => item.stagedName) }).catch(() => {});
@@ -376,14 +629,16 @@ export function createCapyHost(options = {}) {
       meta = opened.meta ?? "{}";
       sourceVersion = Number(opened.sourceVersion) || sourceVersion;
       savedJson = opened.docJson ?? "";
-      const oldDraftAssets = draftAssets;
-      draftAssets = [];
-      if (oldDraftAssets.length) {
-        invoke("note_discard_staged", { token, names: oldDraftAssets }).catch(() => {});
-      }
+      savedDocJson = savedJson;
+      savedMarkdown = opened.markdown ?? "";
+      savedMeta = opened.meta ?? "{}";
       onDirty(false);
+      draftEpoch += 1;
+      await queueDraftWrite(null).catch(() => {});
       succeeded = true;
-      return { path: target };
+      const result = { path: target };
+      if (statusRaw) result.history = normalizeStatus(statusRaw);
+      return result;
     } finally {
       onSaveSettled(succeeded);
     }
@@ -397,12 +652,13 @@ export function createCapyHost(options = {}) {
     else data = new Uint8Array();
     const res = await invoke("note_stage_bytes", data, { headers: { token, name } });
     const stagedName = typeof res === "string" ? res : res?.stagedName;
-    if (!stagedName) throw new Error("el backend no devolvió stagedName");
+    if (!stagedName) throw new Error(t("el backend no devolvió stagedName"));
+    registerStaged(stagedName, { name });
     return { stagedName, sizeBytes: Number(res?.sizeBytes) || data.byteLength };
   }
 
   async function readAsset(stagedName) {
-    const raw = await invoke("file_bytes", { path: `${stageDir}/assets/${stagedName}` });
+    const raw = await invoke("note_asset_bytes", { token, name: stagedName });
     return toBytes(raw);
   }
 
@@ -416,14 +672,14 @@ export function createCapyHost(options = {}) {
     const paths = Array.isArray(picked) ? picked : [picked];
     const files = [];
     for (const path of paths) {
-      const raw = await invoke("file_bytes", { path });
+      const raw = await invoke("note_media_bytes", { path, host: null });
       files.push({ name: String(path).split("/").pop() || "image.png", bytes: toBytes(raw) });
     }
     return files;
   }
 
   async function status() {
-    if (historyError) throw new Error(historyError);
+    if (openHistoryError) throw new Error(openHistoryError);
     try {
       const raw = await invoke("note_history", { token });
       historyError = "";
@@ -435,17 +691,25 @@ export function createCapyHost(options = {}) {
   }
 
   async function checkpoint(request = {}) {
-    if (historyError) throw new Error(historyError);
+    if (openHistoryError) throw new Error(openHistoryError);
     const assets = Array.isArray(request.assets) ? request.assets : [];
     const staged = [];
     for (const asset of assets) {
-      const bytes = asset?.bytes instanceof Uint8Array ? asset.bytes : toBytes(asset?.bytes ?? []);
-      const res = await invoke("note_stage_bytes", bytes, { headers: { token, name: asset.name } });
-      const stagedName = typeof res === "string" ? res : res?.stagedName;
-      if (!stagedName) throw new Error("el backend no devolvió stagedName");
-      staged.push({ stagedName, exportName: asset.name });
+      const exportName = asset?.name ?? asset?.exportName ?? "";
+      const descriptor = asset?.stagedName ?? asset?.name ?? "";
+      let stagedName = resolveStagedName(descriptor, exportName);
+      if (!stagedName && asset?.bytes) {
+        const bytes = asset.bytes instanceof Uint8Array ? asset.bytes : toBytes(asset.bytes);
+        if (bytes.byteLength) {
+          const res = await invoke("note_stage_bytes", bytes, { headers: { token, name: exportName || asset.name } });
+          stagedName = typeof res === "string" ? res : res?.stagedName;
+          if (!stagedName) throw new Error(t("el backend no devolvió stagedName"));
+          registerStaged(stagedName, { name: exportName, exportName });
+        }
+      }
+      if (!stagedName) throw new Error(t("el backend no devolvió stagedName"));
+      staged.push({ stagedName, exportName });
     }
-    const stagedNames = staged.map((item) => item.stagedName);
     const payload = {
       markdown: request.markdown ?? "",
       docJson: request.docJson ?? "",
@@ -453,36 +717,10 @@ export function createCapyHost(options = {}) {
       title: request.title ?? "",
       assets: staged,
     };
-    const draft = JSON.stringify({
-      path: currentPath,
-      markdown: payload.markdown,
-      docJson: payload.docJson,
-      title: payload.title,
-      meta: payload.meta,
-      sourceVersion,
-      assets: staged.map((item) => ({ name: item.exportName, stagedName: item.stagedName })),
-    });
-    let draftSaved = false;
-    try {
-      await invoke("note_draft", { token, draft });
-      draftSaved = true;
-    } catch {}
-    const previousAssets = draftAssets;
-    if (draftSaved) {
-      draftAssets = stagedNames;
-      if (previousAssets.length) {
-        invoke("note_discard_staged", { token, names: previousAssets }).catch(() => {});
-      }
-    }
     onDirty(payload.docJson !== savedJson);
-    try {
-      const raw = await invoke("note_checkpoint", { token, payload, message: request.message ?? "Editar" });
-      return normalizeStatus(raw);
-    } finally {
-      if (!draftSaved && stagedNames.length) {
-        invoke("note_discard_staged", { token, names: stagedNames }).catch(() => {});
-      }
-    }
+    const raw = await invoke("note_checkpoint", { token, payload, message: request.message ?? "Editar" });
+    historyError = "";
+    return normalizeStatus(raw);
   }
 
   async function jump(hash) {
@@ -490,11 +728,10 @@ export function createCapyHost(options = {}) {
     const assets = [];
     for (const asset of contents?.assets ?? []) {
       if (!asset?.stagedName) continue;
-      const raw = await invoke("file_bytes", { path: `${stageDir}/assets/${asset.stagedName}` });
-      assets.push({
-        name: asset.assetName || String(asset.archivePath ?? "").split("/").pop(),
-        bytes: toBytes(raw),
-      });
+      const raw = await invoke("note_asset_bytes", { token, name: asset.stagedName });
+      const name = asset.assetName || basename(asset.archivePath);
+      registerStaged(asset.stagedName, { ...asset, name, assetName: name });
+      assets.push({ name, bytes: toBytes(raw) });
     }
     if (typeof contents?.meta === "string") meta = contents.meta;
     if (Number(contents?.sourceVersion)) sourceVersion = Number(contents.sourceVersion);
@@ -509,12 +746,45 @@ export function createCapyHost(options = {}) {
     };
   }
 
+  function promptPayload(doc) {
+    const markdown = serializeToMarkdown(doc, { imagePathPrefix: "{{ASSETS}}/" });
+    const serialized = JSON.parse(serializeDocJson(doc));
+    const chipsById = collectChips(doc?.blocks ?? []);
+    const assets = [];
+    const seen = new Set();
+    for (const chip of serializedChips(serialized.blocks)) {
+      const info = chipsById.get(String(chip.id));
+      const exportName = basename(chip.archivePath);
+      const stagedName = resolveStagedName(info?.stagedName ?? "", chip.assetName ?? info?.assetName ?? "");
+      if (!stagedName || !exportName) continue;
+      const key = `${stagedName}\0${exportName}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      assets.push({ stagedName, exportName });
+    }
+    return { markdown, assets };
+  }
+
+  function exportSelection(markdown, assets = []) {
+    let out = String(markdown ?? "");
+    if (!stageDir || !Array.isArray(assets) || !assets.length) return out;
+    const assetsRoot = `${stageDir.replace(/\/+$/, "")}/assets`;
+    for (const asset of assets) {
+      const exportName = asset?.exportName ?? asset?.name;
+      if (!exportName) continue;
+      const stagedName = resolveStagedName(asset?.stagedName ?? "", exportName);
+      if (!stagedName) continue;
+      out = out.split(`assets/${exportName}`).join(`${assetsRoot}/${stagedName}`);
+    }
+    return out;
+  }
+
   async function exportCurrent(context) {
     const doc = context.getDoc();
     const { markdown, assets } = promptPayload(doc);
     return invoke("note_export_prompt", {
       token,
-      slug: slugifyTitle(doc?.title),
+      slug: slugifyTitle(doc?.title) || "note",
       markdown,
       assets,
       host: remoteHost,
@@ -554,8 +824,14 @@ export function createCapyHost(options = {}) {
     },
   ];
 
+  const drafts = {
+    write: (snapshot) => queueDraftWrite(snapshot),
+    read: () => invoke("note_draft_read", { token }),
+  };
+
   const host = {
     bytes: { openFile, saveFile, stageAsset, readAsset, pickFile },
+    drafts,
     system: {
       clipboard: {
         readText: () => capyReadText(),
@@ -563,8 +839,12 @@ export function createCapyHost(options = {}) {
         readImage: readClipboardImage,
       },
       t: (text, params) => t(text, params),
+      lang: getUiLang(),
       notice,
       confirm: confirmRequest,
+      openUrl: (url) => capyOpenUrl(url),
+      defaultFilename: (title) => `${slugifyTitle(title) || t("sin-titulo")}.capynote`,
+      exportSelection,
     },
     features: {
       history: true,
@@ -573,6 +853,7 @@ export function createCapyHost(options = {}) {
     },
     history: { status, checkpoint, jump },
     actions,
+    lang: getUiLang(),
     // Capynote's editor also accepts the translator/notice/confirm at the root.
     t: (text, params) => t(text, params),
     notice,

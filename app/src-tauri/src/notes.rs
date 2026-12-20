@@ -1,5 +1,5 @@
 //! Tauri side of `.capynote` notes (.docs/notes.md). Each note panel owns a staging folder named
-//! after its panel id; images travel by path (`file_bytes`) or raw bodies, never as JSON.
+//! after its panel id; images travel by path (`note_asset_bytes`/`note_media_bytes`) or raw bodies, never as JSON.
 
 use capy_note::archive::{self, Contents, Payload, PayloadAsset};
 use capy_note::history::{self, Status};
@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use tauri::ipc::Response;
 use tauri::State;
 
 use crate::workspace::Workspaces;
@@ -26,6 +27,7 @@ fn stage(token: &str) -> Result<PathBuf, String> {
 
 const CACHED_REMOTE: &str = ".remote.capynote";
 const CACHED_REMOTE_META: &str = ".remote.capynote.json";
+const ORIGINAL_ARCHIVE: &str = ".original.capynote";
 const REMOTE_SOURCE_META: &str = ".remote-source.json";
 const HISTORY_ERROR_FILE: &str = ".history-error";
 
@@ -118,7 +120,7 @@ fn existing_source_version(
             if version.is_none() {
                 return Ok((None, None));
             }
-            let bytes = ws.file_bytes(path.to_string())?;
+            let bytes = ws.note_file_bytes(path.to_string())?;
             Ok((Some(archive::source_version_from_bytes(&bytes)), version))
         }
     }
@@ -340,7 +342,8 @@ fn inspect_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspac
         None => archive::inspect(Path::new(&path)),
         Some(ws) => {
             let version = ws.file_version(path.clone())?;
-            let bytes = ws.file_bytes(path.clone())?;
+            let bytes = ws.note_file_bytes(path.clone())?;
+            let inspection = archive::inspect_bytes(&bytes)?;
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             archive::ensure_free_space(dir, bytes.len() as u64)?;
             fs::write(dir.join(CACHED_REMOTE), &bytes).map_err(|e| e.to_string())?;
@@ -350,7 +353,7 @@ fn inspect_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspac
                     let _ = fs::remove_file(dir.join(CACHED_REMOTE_META));
                 }
             }
-            archive::inspect_bytes(&bytes)
+            Ok(inspection)
         }
     }
 }
@@ -428,6 +431,7 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
         });
     }
     if path.is_empty() {
+        let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir.join("assets")).map_err(|e| e.to_string())?;
         let source_version = archive::FORMAT_VERSION;
         archive::write_source_version(dir, source_version)?;
@@ -467,21 +471,32 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     history::forget(&dir.join("repo"));
-    // Local archives unpack in place; remote ones reuse the inspect cache or are fetched whole first.
-    let contents = match remote {
-        None => archive::unpack(Path::new(&path), dir)?,
+    // Read the archive once (local file or remote cache/download), validate and extract it from
+    // those bytes, and keep the validated copy in staging for note_archive_bytes. This avoids a
+    // second read and the TOCTOU window between note_open and the editor reading the file.
+    let bytes = match remote {
+        None => archive::read_file_checked(Path::new(&path), None).map_err(|e| format!("no se puede leer la nota: {e}"))?,
         Some(ws) => {
-            let tmp = cached_remote;
-            if !reuse_remote {
-                let bytes = ws.file_bytes(path.clone())?;
-                archive::ensure_free_space(dir, bytes.len() as u64)?;
-                fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-            }
-            let res = archive::unpack(&tmp, dir);
-            discard_remote_cache(dir);
-            res?
+            let bytes = if reuse_remote {
+                archive::read_file_checked(&cached_remote, None).map_err(|e| format!("no se puede leer la nota: {e}"))?
+            } else {
+                ws.note_file_bytes(path.clone())?
+            };
+            bytes
         }
     };
+    discard_remote_cache(dir);
+    let contents = match archive::unpack_bytes(&bytes, dir) {
+        Ok(contents) => contents,
+        Err(error) => {
+            let _ = fs::remove_dir_all(dir);
+            return Err(error);
+        }
+    };
+    if let Err(error) = write_staged_0644(&dir.join(ORIGINAL_ARCHIVE), bytes.as_slice()) {
+        let _ = fs::remove_dir_all(dir);
+        return Err(error);
+    }
     let mut history_error = None;
     let _ = fs::remove_file(dir.join(HISTORY_ERROR_FILE));
     if contents.has_history && history {
@@ -519,12 +534,20 @@ pub async fn note_draft(token: String, draft: Option<String>) -> Result<(), Stri
     .await
 }
 
-/// Only the format is checked here; size over a threshold is a warning in the UI.
-fn check_media_format(name: &str) -> Result<(), String> {
-    if archive::media_limit(name).is_some() {
-        return Ok(());
-    }
-    Err(format!("formato no soportado: .{}", archive::extension(name)))
+#[tauri::command]
+pub async fn note_draft_read(token: String) -> Result<Option<String>, String> {
+    blocking(move || {
+        let file = stage(&token)?.join("draft.json");
+        match fs::read_to_string(&file) {
+            Ok(text) => {
+                archive::ensure_draft_memory(&file)?;
+                Ok(Some(text))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
 }
 
 fn unique_name(dir: &Path, name: &str) -> String {
@@ -554,26 +577,31 @@ pub struct Staged {
     size_bytes: u64,
 }
 
-/// Stages a pasted image, video or audio; the raw body is the file, headers carry `token` and `name`.
+fn stage_bytes_in(assets: &Path, name: &str, bytes: &[u8]) -> Result<Staged, String> {
+    // Associated files may use any extension (capynote's associated-file rules), so only the
+    // plain-name check, non-empty check and free-space budget apply here.
+    if !archive::is_plain_name(name) {
+        return Err("nombre de adjunto inválido".into());
+    }
+    if bytes.is_empty() {
+        return Err(format!("{name}: vacío"));
+    }
+    fs::create_dir_all(assets).map_err(|e| e.to_string())?;
+    archive::ensure_free_space(assets, bytes.len() as u64)?;
+    let staged_name = unique_name(assets, name);
+    write_staged_0644(&assets.join(&staged_name), bytes)?;
+    Ok(Staged { staged_name, size_bytes: bytes.len() as u64 })
+}
+
+/// Stages a pasted image, video, audio or associated file; the raw body is the file, headers carry `token` and `name`.
 #[tauri::command]
 pub async fn note_stage_bytes(request: tauri::ipc::Request<'_>) -> Result<Staged, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("se esperaban bytes".into()) };
     let header = |key: &str| request.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string).ok_or(format!("falta el encabezado {key}"));
     let (token, name, bytes) = (header("token")?, header("name")?, bytes.clone());
     blocking(move || {
-        check_media_format(&name)?;
-        if !archive::is_plain_name(&name) {
-            return Err("nombre de adjunto inválido".into());
-        }
-        if bytes.is_empty() {
-            return Err(format!("{name}: vacío"));
-        }
         let assets = stage(&token)?.join("assets");
-        fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
-        archive::ensure_free_space(&assets, bytes.len() as u64)?;
-        let staged_name = unique_name(&assets, &name);
-        write_staged_0644(&assets.join(&staged_name), bytes.as_slice())?;
-        Ok(Staged { staged_name, size_bytes: bytes.len() as u64 })
+        stage_bytes_in(&assets, &name, bytes.as_slice())
     })
     .await
 }
@@ -582,7 +610,6 @@ pub async fn note_stage_bytes(request: tauri::ipc::Request<'_>) -> Result<Staged
 #[tauri::command]
 pub async fn note_stage_file(token: String, path: String, name: String) -> Result<Staged, String> {
     blocking(move || {
-        check_media_format(&path)?;
         if !archive::is_plain_name(&name) {
             return Err("nombre de adjunto inválido".into());
         }
@@ -597,6 +624,53 @@ pub async fn note_stage_file(token: String, path: String, name: String) -> Resul
         let input = fs::File::open(&path).map_err(|e| format!("no se puede leer {path}: {e}"))?;
         write_staged_0644(&assets.join(&staged_name), input)?;
         Ok(Staged { staged_name, size_bytes: size })
+    })
+    .await
+}
+
+/// Serves the validated archive copy that `note_open` read and extracted, without reading the
+/// source file again (memory is checked by `read_file_checked`).
+#[tauri::command]
+pub async fn note_archive_bytes(token: String) -> Result<Response, String> {
+    blocking(move || {
+        let dir = stage(&token)?;
+        let bytes = archive::read_file_checked(&dir.join(ORIGINAL_ARCHIVE), None)
+            .map_err(|e| format!("no se puede leer la nota abierta: {e}"))?;
+        Ok(Response::new(bytes))
+    })
+    .await
+}
+
+/// Serves a staged attachment (image, media or associated file) with the note limits.
+#[tauri::command]
+pub async fn note_asset_bytes(token: String, name: String) -> Result<Response, String> {
+    blocking(move || {
+        if !archive::is_plain_name(&name) {
+            return Err("nombre de adjunto inválido".into());
+        }
+        let dir = stage(&token)?;
+        let bytes = archive::read_file_checked(&dir.join("assets").join(&name), None)
+            .map_err(|e| format!("no se puede leer el adjunto {name}: {e}"))?;
+        Ok(Response::new(bytes))
+    })
+    .await
+}
+
+/// Serves a picked or dropped media file with the note limits instead of the viewer byte cap.
+#[tauri::command]
+pub async fn note_media_bytes(path: String, host: Option<String>, ws: State<'_, Workspaces>) -> Result<Response, String> {
+    let remote = host.as_deref().filter(|h| !h.is_empty()).map(|h| ws.get(Some(h))).transpose()?;
+    blocking(move || {
+        let bytes = match remote {
+            Some(ws) => ws.note_file_bytes(path)?,
+            None => {
+                if !Path::new(&path).is_absolute() {
+                    return Err("ruta inválida".into());
+                }
+                archive::read_file_checked(Path::new(&path), None)?
+            }
+        };
+        Ok(Response::new(bytes))
     })
     .await
 }
@@ -740,6 +814,24 @@ pub async fn note_gc(live: Vec<String>) -> Result<usize, String> {
 /// Writes `prompt.md` plus its images to `/tmp/capy-prompts/<slug>-<stamp>/` on the machine of
 /// the space, where its agents can read them. The markdown uses `{{ASSETS}}/` as the image
 /// prefix, replaced by the absolute assets folder.
+fn copy_export_assets(staged: &Path, assets: &[&PayloadAsset], out: &Path) -> Result<(), String> {
+    for asset in assets {
+        fs::copy(staged.join(&asset.staged_name), out.join(&asset.export_name))
+            .map_err(|e| format!("no se puede copiar {}: {e}", asset.export_name))?;
+    }
+    Ok(())
+}
+
+fn read_export_assets(staged: &Path, assets: &[&PayloadAsset]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut bytes = Vec::with_capacity(assets.len());
+    for asset in assets {
+        let data = fs::read(staged.join(&asset.staged_name))
+            .map_err(|e| format!("no se puede leer {}: {e}", asset.export_name))?;
+        bytes.push((asset.export_name.clone(), data));
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 pub async fn note_export_prompt(
     token: String,
@@ -757,16 +849,9 @@ pub async fn note_export_prompt(
             assets.iter().filter(|a| is_plain_name(&a.staged_name) && is_plain_name(&a.export_name)).collect();
         match remote {
             // Local media is copied file to file, never loaded whole.
-            None => local.export_prompt_with(&slug, &markdown, |out| {
-                for asset in &assets {
-                    let _ = fs::copy(staged.join(&asset.staged_name), out.join(&asset.export_name));
-                }
-            }),
+            None => local.export_prompt_with(&slug, &markdown, |out| copy_export_assets(&staged, &assets, out)),
             Some(ws) => {
-                let bytes = assets
-                    .iter()
-                    .filter_map(|a| Some((a.export_name.clone(), fs::read(staged.join(&a.staged_name)).ok()?)))
-                    .collect();
+                let bytes = read_export_assets(&staged, &assets)?;
                 ws.export_prompt(slug, markdown, bytes)
             }
         }
@@ -915,6 +1000,92 @@ mod tests {
         let out = dir.join("unpacked");
         capy_note::archive::unpack(&note_path, &out).unwrap();
         assert_eq!(fs::read(out.join("history.bundle")).unwrap(), b"not a git bundle");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_bytes_accepts_associated_files_and_validates_names() {
+        let dir = std::env::temp_dir().join(format!("capy-stage-associated-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let staged = stage_bytes_in(&dir, "diagrama.excalidraw", b"{}").unwrap();
+        assert_eq!(staged.size_bytes, 2);
+        assert!(staged.staged_name.ends_with("-diagrama.excalidraw"));
+        assert_eq!(fs::metadata(dir.join(&staged.staged_name)).unwrap().permissions().mode() & 0o777, 0o644);
+        assert!(stage_bytes_in(&dir, "../escape.bin", b"x").is_err());
+        assert!(stage_bytes_in(&dir, "vacio.excalidraw", b"").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_and_save_v4_associated_fixture_keeps_associated_files() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
+        let root = std::env::temp_dir().join(format!("capy-note-v4-associated-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let note_path = root.join("associated.capynote");
+        fs::copy(fixture_path("v4-associated"), &note_path).unwrap();
+        let path = note_path.to_string_lossy().into_owned();
+        let stage_dir = root.join("stage");
+        let opened = open_note(&stage_dir, path.clone(), None).unwrap();
+        let contents = opened.contents.as_ref().unwrap();
+        assert_eq!(contents.assets.len(), 3);
+        assert!(contents.assets.iter().any(|asset| asset.asset_name.ends_with(".excalidraw")));
+        let original = stage_dir.join(ORIGINAL_ARCHIVE);
+        assert_eq!(fs::read(&original).unwrap(), fs::read(&note_path).unwrap());
+        let payload = payload_from_contents(contents);
+        save_note(&stage_dir, path.clone(), payload, None).unwrap();
+        let reopened_stage = root.join("reopened");
+        let reopened = open_note(&reopened_stage, path, None).unwrap();
+        let saved = reopened.contents.as_ref().unwrap();
+        assert_eq!(saved.assets.len(), 3);
+        for (before, after) in contents.assets.iter().zip(&saved.assets) {
+            assert_eq!(before.asset_name, after.asset_name);
+            assert_eq!(fs::read(stage_dir.join("assets").join(&before.staged_name)).unwrap(), fs::read(reopened_stage.join("assets").join(&after.staged_name)).unwrap());
+        }
+        capy_note::history::forget(&stage_dir.join("repo"));
+        capy_note::history::forget(&reopened_stage.join("repo"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inspect_caches_remote_archive_once_and_open_reuses_it() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
+        let root = std::env::temp_dir().join(format!("capy-note-remote-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let note_path = root.join("remote.capynote");
+        fs::copy(fixture_path("v3-images"), &note_path).unwrap();
+        let path = note_path.to_string_lossy().into_owned();
+        let ws = LocalWorkspace::new(std::time::Duration::from_secs(5));
+        let stage_dir = root.join("stage");
+        let info = inspect_note(&stage_dir, path.clone(), Some(&ws)).unwrap();
+        assert!(info.entries >= 3);
+        assert!(stage_dir.join(CACHED_REMOTE).is_file());
+        let opened = open_note(&stage_dir, path.clone(), Some(&ws)).unwrap();
+        assert_eq!(opened.contents.as_ref().unwrap().title, "Con dos imágenes");
+        assert!(stage_dir.join(ORIGINAL_ARCHIVE).is_file());
+        assert!(!stage_dir.join(CACHED_REMOTE).exists());
+        assert_eq!(fs::read(stage_dir.join(ORIGINAL_ARCHIVE)).unwrap(), fs::read(&note_path).unwrap());
+        capy_note::history::forget(&stage_dir.join("repo"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_asset_copy_copies_archive_image_and_propagates_errors() {
+        let dir = std::env::temp_dir().join(format!("capy-note-export-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let staged = dir.join("staged");
+        let out = dir.join("out");
+        fs::create_dir_all(&staged).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::write(staged.join("load-2-01-foto.png"), [1u8, 2, 3]).unwrap();
+        let asset = PayloadAsset { staged_name: "load-2-01-foto.png".into(), export_name: "01-foto.png".into() };
+        copy_export_assets(&staged, &[&asset], &out).unwrap();
+        assert_eq!(fs::read(out.join("01-foto.png")).unwrap(), [1u8, 2, 3]);
+        let missing = PayloadAsset { staged_name: "missing.png".into(), export_name: "02-missing.png".into() };
+        let err = copy_export_assets(&staged, &[&missing], &out).unwrap_err();
+        assert!(err.contains("no se puede copiar"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -187,6 +187,23 @@ pub fn jump(repo: &Path, stage: &Path, hash: &str) -> Result<Contents, String> {
     jump_with_limits(repo, stage, hash, archive::space_stats, archive::inode_stats, archive::default_open_memory)
 }
 
+fn repository_memory(repo: &capynote_history::Repository) -> u64 {
+    repo.object_ids()
+        .iter()
+        .filter_map(|id| repo.object(id))
+        .map(|(_, data)| 64u64.saturating_add(data.len() as u64))
+        .fold(0u64, u64::saturating_add)
+}
+
+fn cached_repositories_memory(map: &HashMap<PathBuf, CachedRepo>) -> u64 {
+    map.values()
+        .filter_map(|entry| match entry {
+            CachedRepo::Loaded(repo) => Some(repository_memory(repo)),
+            CachedRepo::Failed(_) => None,
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
 pub(crate) fn jump_with_limits(
     repo: &Path,
     stage: &Path,
@@ -196,14 +213,21 @@ pub(crate) fn jump_with_limits(
     memory: impl FnOnce() -> Result<(u64, u64), String>,
 ) -> Result<Contents, String> {
     ensure_cached(repo)?;
-    let mut candidate = {
+    let (memory_total, memory_available) = memory()?;
+    // `jump` works on a cloned repository so `main` can stay untouched on failure; check that the
+    // clone plus every cached repository fits before copying any object.
+    let (mut candidate, cached_memory, clone_memory) = {
         let map = lock_repositories();
-        match map.get(repo) {
+        let cached = cached_repositories_memory(&map);
+        let cloned = match map.get(repo) {
             Some(CachedRepo::Loaded(loaded)) => loaded.clone(),
             Some(CachedRepo::Failed(error)) => return Err(error.clone()),
             None => return Err("el historial no tiene main".to_string()),
-        }
+        };
+        let clone = repository_memory(&cloned);
+        (cloned, cached, clone)
     };
+    archive::check_free_memory_against(memory_total, memory_available, cached_memory.saturating_add(clone_memory))?;
     let jumped = capynote_history::jump(&mut candidate, hash)?;
 
     let doc_stats = match &jumped.doc_json {
@@ -212,9 +236,11 @@ pub(crate) fn jump_with_limits(
     };
     let meta_stats = if jumped.meta.is_empty() { JsonStats::default() } else { scan_or_conservative(&jumped.meta, "meta.json") };
     let asset_bytes = jumped.assets.iter().fold(0u64, |total, asset| total.saturating_add(asset.bytes.len() as u64));
-    let needed_memory = capynote_core::estimated_open_memory(&doc_stats, &meta_stats, jumped.markdown.len() as u64)
+    let needed_memory = cached_memory
+        .saturating_add(clone_memory)
+        .saturating_add(capynote_core::estimated_open_memory(&doc_stats, &meta_stats, jumped.markdown.len() as u64))
         .saturating_add(asset_bytes);
-    archive::ensure_free_memory_with(needed_memory, memory)?;
+    archive::check_free_memory_against(memory_total, memory_available, needed_memory)?;
 
     let entries = jumped.assets.len() as u64;
     let needed_space = asset_bytes.saturating_add(entries.saturating_mul(4096));

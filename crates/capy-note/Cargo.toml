@@ -10,6 +10,4 @@ capynote-history.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
 zip = { version = "2.4", default-features = false, features = ["deflate"] }

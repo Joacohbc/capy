@@ -33,6 +33,7 @@ export default defineConfig({
   plugins: [capynotePackages(), svelte()],
   resolve: {
     dedupe: ["svelte"],
+    conditions: ["browser"],
     alias: {
       "@assets/": fromRoot("../assets/"),
       "@plugins/": fromRoot("../plugins/"),

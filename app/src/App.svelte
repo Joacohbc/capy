@@ -2140,7 +2140,6 @@
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
                 onNotice={(text) => (notice = text)}
                 onConfirm={askConfirm}
-                onOpenPath={(path) => openFile(path, null, { as: "image", split: true })}
                 onPath={(path) => patchPanelState(p.id, { path })}
                 onSendToAgent={(markdown) => sendToAgent(markdown)}
                 defaultDir={space.cwd}

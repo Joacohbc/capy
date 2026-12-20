@@ -976,4 +976,6 @@ export default {
   "Solo lectura": "Read-only",
   "se canceló el guardado": "save cancelled",
   "Pegar en la terminal de un agente": "Paste into an agent's terminal",
+  "el backend no devolvió stagedName": "the backend did not return stagedName",
+  "borrador inválido": "invalid draft",
 };

@@ -50,7 +50,7 @@ impl LocalWorkspace {
 
     /// Like [`Workspace::export_prompt`], but `write_assets` puts files into the assets folder
     /// itself, so local notes can copy large media instead of loading it in memory.
-    pub fn export_prompt_with(&self, slug: &str, markdown: &str, write_assets: impl FnOnce(&Path)) -> Result<Exported, String> {
+    pub fn export_prompt_with(&self, slug: &str, markdown: &str, write_assets: impl FnOnce(&Path) -> Result<(), String>) -> Result<Exported, String> {
         export_prompt_in(Path::new(PROMPT_ROOT), slug, markdown, true, write_assets)
     }
 }
@@ -60,7 +60,7 @@ impl LocalWorkspace {
 /// or nothing is written (another user could read the prompt or swap a symlink in).
 /// `{{ASSETS}}/` becomes the assets folder only with `rewrite_assets`, so a patch quoting the
 /// placeholder is not changed.
-pub fn export_prompt_in(root: &Path, slug: &str, markdown: &str, rewrite_assets: bool, write_assets: impl FnOnce(&Path)) -> Result<Exported, String> {
+pub fn export_prompt_in(root: &Path, slug: &str, markdown: &str, rewrite_assets: bool, write_assets: impl FnOnce(&Path) -> Result<(), String>) -> Result<Exported, String> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
     let slug: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(MAX_SLUG).collect();
@@ -84,7 +84,7 @@ pub fn export_prompt_in(root: &Path, slug: &str, markdown: &str, rewrite_assets:
         .ok_or("no se pudo crear la carpeta del prompt")?;
     let assets = dir.join("assets");
     std::fs::DirBuilder::new().mode(0o700).create(&assets).map_err(|e| e.to_string())?;
-    write_assets(&assets);
+    write_assets(&assets)?;
     let markdown = if rewrite_assets { markdown.replace("{{ASSETS}}/", &format!("{}/", assets.display())) } else { markdown.to_owned() };
     let md_path = dir.join("prompt.md");
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&md_path).map_err(|e| e.to_string())?;
@@ -155,6 +155,17 @@ impl Workspace for LocalWorkspace {
         let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
         if size > MAX_BINARY_BYTES {
             return Err(format!("archivo demasiado grande ({} MB)", size / 1024 / 1024));
+        }
+        std::fs::read(&path).map_err(|e| e.to_string())
+    }
+
+    fn note_file_bytes(&self, path: String) -> Result<Vec<u8>, String> {
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("no es un archivo regular".into());
+        }
+        if meta.len() > MAX_NOTE_ARCHIVE_BYTES as u64 {
+            return Err(format!("archivo demasiado grande ({} MB)", meta.len() / 1024 / 1024));
         }
         std::fs::read(&path).map_err(|e| e.to_string())
     }
@@ -310,9 +321,10 @@ impl Workspace for LocalWorkspace {
         export_prompt_in(Path::new(PROMPT_ROOT), &slug, &markdown, !assets.is_empty(), |dir| {
             for (name, bytes) in &assets {
                 if is_plain_name(name) {
-                    let _ = std::fs::write(dir.join(name), bytes);
+                    std::fs::write(dir.join(name), bytes).map_err(|e| format!("no se puede escribir {name}: {e}"))?;
                 }
             }
+            Ok(())
         })
     }
 
@@ -362,12 +374,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(super::export_prompt_in(&root, "x", "hi", false, |_| {}).is_err(), "a world-writable root is someone else's trap");
+        assert!(super::export_prompt_in(&root, "x", "hi", false, |_| Ok(())).is_err(), "a world-writable root is someone else's trap");
         let link = std::env::temp_dir().join(format!("capy-prompts-link-{}", std::process::id()));
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&root, &link).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(super::export_prompt_in(&link, "x", "hi", false, |_| {}).is_err(), "a symlinked root is refused");
+        assert!(super::export_prompt_in(&link, "x", "hi", false, |_| Ok(())).is_err(), "a symlinked root is refused");
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -377,8 +389,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("capy-prompts-own-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let a = super::export_prompt_in(&root, "h", "uno {{ASSETS}}/x", false, |_| {}).unwrap();
-        let b = super::export_prompt_in(&root, "h", "dos", false, |_| {}).unwrap();
+        let a = super::export_prompt_in(&root, "h", "uno {{ASSETS}}/x", false, |_| Ok(())).unwrap();
+        let b = super::export_prompt_in(&root, "h", "dos", false, |_| Ok(())).unwrap();
         assert_ne!(a.dir, b.dir, "same second: a new folder, never the same file");
         assert_eq!(std::fs::read_to_string(&a.md_path).unwrap(), "uno {{ASSETS}}/x", "no rewrite without assets");
         assert_eq!(std::fs::metadata(&a.md_path).unwrap().permissions().mode() & 0o777, 0o600);
@@ -387,6 +399,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn note_file_bytes_accepts_files_above_the_viewer_binary_cap() {
+        let dir = std::env::temp_dir().join(format!("capy-rpc-note-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.bin");
+        let handle = std::fs::File::create(&file).unwrap();
+        handle.set_len(super::MAX_BINARY_BYTES + 1).unwrap();
+        drop(handle);
+        let ws = LocalWorkspace::new(Duration::from_secs(5));
+        let path = file.to_string_lossy().into_owned();
+        assert!(ws.file_bytes(path.clone()).unwrap_err().contains("demasiado grande"));
+        let bytes = ws.note_file_bytes(path).unwrap();
+        assert_eq!(bytes.len() as u64, super::MAX_BINARY_BYTES + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn space_state_ops_round_trip_over_the_wire_format() {

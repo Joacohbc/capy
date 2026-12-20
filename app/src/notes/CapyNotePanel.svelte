@@ -1,9 +1,12 @@
 <script>
   // Thin capy panel around capynote's reusable NoteEditor: the host moves bytes/history through
   // capy's commands and this shell keeps ViewerShell, dirty tracking and App's panel methods.
+  import { onDestroy, onMount } from "svelte";
   import { NoteEditor } from "capynote-editor";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { createCapyHost } from "@/notes/capyHost.js";
+  import { invoke } from "@/lib/ipc.js";
+  import { getCurrentWebview } from "@/lib/window.js";
   import { t } from "@/lib/i18n.js";
 
   let {
@@ -16,7 +19,6 @@
     onDirty = () => {},
     onFocusRequest = () => {},
     onNotice = () => {},
-    onOpenPath = () => {},
     onPath = () => {},
     onSendToAgent = null,
     onConfirm = null,
@@ -24,12 +26,15 @@
   } = $props();
 
   let rootEl = $state();
+  let editorRef = $state();
   let dirty = $state(false);
-  let pendingSave = null;
+  let stopDrop = null;
 
   function setDirty(value) {
-    dirty = Boolean(value);
-    onDirty(dirty);
+    const next = Boolean(value);
+    if (dirty === next) return;
+    dirty = next;
+    onDirty(next);
   }
 
   const host = createCapyHost({
@@ -41,36 +46,25 @@
     onNotice: (text) => onNotice(text),
     onConfirm: (request) => onConfirm?.(request),
     onPath: (next) => onPath(next),
-    onOpenPath: (next) => onOpenPath(next),
     onSendToAgent: (markdown) => onSendToAgent?.(markdown),
-    onSaveSettled: (ok) => {
-      const resolve = pendingSave;
-      pendingSave = null;
-      resolve?.(Boolean(ok));
-    },
   });
 
-  function saveButton() {
-    return rootEl?.querySelector(".actions-bar > button:last-of-type") ?? null;
-  }
-
   export function isDirty() {
-    return dirty;
+    return editorRef?.isDirty?.() ?? dirty;
   }
 
-  export function saveNow() {
-    const button = saveButton();
-    if (!button || button.disabled) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      pendingSave = resolve;
-      button.click();
-    });
+  export async function saveNow() {
+    if (!editorRef) return false;
+    try {
+      const result = await editorRef.saveNow();
+      return !result?.cancelled;
+    } catch {
+      // NoteEditor.saveNow already showed the error notice; keep the panel open.
+      return false;
+    }
   }
 
   export function discard() {
-    const resolve = pendingSave;
-    pendingSave = null;
-    resolve?.(false);
     setDirty(false);
   }
 
@@ -87,6 +81,52 @@
     visible.focus?.({ preventScroll: true });
     return true;
   }
+
+  async function insertPaths(paths, hostForPaths = null) {
+    const files = [];
+    for (const raw of paths ?? []) {
+      if (!raw) continue;
+      try {
+        const bytes = await invoke("note_media_bytes", { path: raw, host: hostForPaths });
+        files.push({ path: raw, name: String(raw).split("/").pop() || "image.png", bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes) });
+      } catch (error) {
+        onNotice(String(error));
+      }
+    }
+    if (files.length) await editorRef?.insertFiles?.(files);
+  }
+
+  function onPanelDrop(e) {
+    const internal = e.dataTransfer?.getData?.("text/x-capy-path");
+    if (!internal) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void insertPaths(internal.split("\n").filter(Boolean), remoteHost);
+  }
+
+  function onPanelDragOver(e) {
+    if ([...(e.dataTransfer?.types ?? [])].includes("text/x-capy-path")) e.preventDefault();
+  }
+
+  onMount(() => {
+    Promise.resolve(getCurrentWebview()?.onDragDropEvent?.((event) => {
+      const payload = event?.payload ?? event;
+      if (payload?.type !== "drop" || !rootEl || !payload.paths?.length) return;
+      const scale = window.devicePixelRatio || 1;
+      const x = payload.position.x / scale;
+      const y = payload.position.y / scale;
+      const rect = rootEl.getBoundingClientRect();
+      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return;
+      void insertPaths(payload.paths, null);
+    })).then((stop) => {
+      if (typeof stop === "function") stopDrop = stop;
+    }).catch(() => {});
+  });
+
+  onDestroy(() => {
+    stopDrop?.();
+    stopDrop = null;
+  });
 </script>
 
 <ViewerShell
@@ -98,11 +138,14 @@
 >
   <div
     class="capy-note"
+    role="region"
+    aria-label={relativePath}
     style="--capy-note-zoom:{zoom}"
     bind:this={rootEl}
-    oninput={() => { if (!dirty) setDirty(true); }}
+    ondragover={onPanelDragOver}
+    ondrop={onPanelDrop}
   >
-    <NoteEditor {host} />
+    <NoteEditor bind:this={editorRef} {host} onDirtyChange={(value) => setDirty(value)} />
   </div>
 </ViewerShell>
 

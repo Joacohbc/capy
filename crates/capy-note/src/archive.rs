@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -359,12 +359,50 @@ pub fn ensure_source_writable(stage: &Path) -> Result<(), String> {
 
 /// Source version of an archive on disk, read without unpacking its assets. Unreadable means future.
 pub fn source_version(archive: &Path) -> u64 {
+    source_version_with_memory(archive, default_open_memory)
+}
+
+pub(crate) fn source_version_with_memory(
+    archive: &Path,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> u64 {
     let Ok(meta) = fs::metadata(archive) else { return MAX_DOC_VERSION + 1 };
     if meta.len() == 0 {
         return FORMAT_VERSION;
     }
+    // Refuse to materialize an archive that cannot fit in memory before reading it; the caller
+    // treats the note as future (read-only) instead of aborting the process.
+    if ensure_free_memory_with(meta.len(), memory).is_err() {
+        return MAX_DOC_VERSION + 1;
+    }
     let Ok(bytes) = fs::read(archive) else { return MAX_DOC_VERSION + 1 };
     capynote_core::source_version(&bytes)
+}
+
+/// Reads a whole local file after checking its size against an optional cap and the free-memory
+/// budget (including the safety margin). Hosts use this for notes and picked media instead of the
+/// generic viewer byte command, whose limits are unrelated to notes.
+pub fn read_file_checked(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
+    read_file_checked_with_memory(path, max_bytes, default_open_memory)
+}
+
+pub(crate) fn read_file_checked_with_memory(
+    path: &Path,
+    max_bytes: Option<u64>,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<Vec<u8>, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("no se puede leer el archivo: {e}"))?;
+    if !meta.is_file() {
+        return Err("no es un archivo regular".into());
+    }
+    if let Some(max) = max_bytes {
+        if meta.len() > max {
+            return Err(format!("archivo demasiado grande ({} MB)", meta.len() / MIB));
+        }
+    }
+    let (total, available) = memory()?;
+    check_free_memory_against(total, available, meta.len())?;
+    fs::read(path).map_err(|e| format!("no se puede leer el archivo: {e}"))
 }
 
 pub fn source_version_from_bytes(bytes: &[u8]) -> u64 {
@@ -410,12 +448,22 @@ pub fn ensure_draft_memory(path: &Path) -> Result<(), String> {
 /// Reads the zip central directory plus a streamed scan of doc.json (never materializing it) to
 /// report sizes and warning thresholds before extracting.
 pub fn inspect(archive: &Path) -> Result<Inspection, String> {
+    inspect_with_memory_reader(archive, system_memory)
+}
+
+pub(crate) fn inspect_with_memory_reader(
+    archive: &Path,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<Inspection, String> {
     let meta = fs::metadata(archive).map_err(|e| format!("no se puede leer la nota: {e}"))?;
     if meta.len() == 0 {
         return Ok(Inspection::default());
     }
+    // Check the archive size against the memory budget before reading it into a Vec.
+    let (total, available) = memory()?;
+    check_free_memory_against(total, available, meta.len())?;
     let bytes = fs::read(archive).map_err(|e| format!("no se puede leer la nota: {e}"))?;
-    capynote_core::inspect_with_memory(&bytes, system_memory)
+    capynote_core::inspect_with_memory(&bytes, || Ok((total, available)))
 }
 
 #[cfg(test)]
@@ -424,15 +472,51 @@ pub(crate) fn inspect_bytes_with_memory(bytes: &[u8], memory: impl FnOnce() -> R
 }
 
 pub fn inspect_bytes(bytes: &[u8]) -> Result<Inspection, String> {
+    ensure_free_memory(bytes.len() as u64)?;
     capynote_core::inspect_with_memory(bytes, system_memory)
 }
 
-fn write_staged_file(dest: &Path, bytes: &[u8]) -> Result<u64, String> {
+struct CountingReader<'a, R: Read> {
+    inner: &'a mut R,
+    declared: u64,
+    read: u64,
+    name: &'a str,
+}
+
+impl<R: Read> Read for CountingReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.read = self.read.saturating_add(read as u64);
+        if self.read > self.declared {
+            return Err(std::io::Error::other(format!(
+                "la entrada {} produce más bytes que el tamaño declarado en el zip",
+                self.name
+            )));
+        }
+        Ok(read)
+    }
+}
+
+fn stream_error(name: &str, error: std::io::Error) -> String {
+    let message = error.to_string();
+    if message.contains("declarado") {
+        return message;
+    }
+    format!("la entrada {name} no coincide con el tamaño declarado en el zip ({message})")
+}
+
+fn stream_zip_entry(bytes: &[u8], index: usize, dest: &Path, name: &str) -> Result<u64, String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("la nota no es un zip válido: {e}"))?;
+    let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+    let declared = entry.size();
+    let mut reader = CountingReader { inner: &mut entry, declared, read: 0, name };
     let result = (|| -> Result<u64, String> {
         let mut file = fs::File::create(dest).map_err(|e| e.to_string())?;
-        file.write_all(bytes).map_err(|e| e.to_string())?;
+        let copied = std::io::copy(&mut reader, &mut file).map_err(|error| stream_error(name, error))?;
         file.flush().map_err(|e| e.to_string())?;
-        Ok(bytes.len() as u64)
+        drop(file);
+        fs::set_permissions(dest, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+        Ok(copied)
     })();
     if result.is_err() {
         let _ = fs::remove_file(dest);
@@ -440,7 +524,19 @@ fn write_staged_file(dest: &Path, bytes: &[u8]) -> Result<u64, String> {
     result
 }
 
-/// Extracts `archive` into `stage`: assets to `stage/assets/load-NN-<name>`, the history to
+fn declared_assets_bytes(bytes: &[u8]) -> Result<u64, String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("la nota no es un zip válido: {e}"))?;
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i).map_err(|e| e.to_string())?;
+        if !entry.is_dir() && entry.name().starts_with("assets/") {
+            total = total.saturating_add(entry.size());
+        }
+    }
+    Ok(total)
+}
+
+/// Extracts `archive` into `stage`: assets to `stage/assets/load-<index>-<name>`, the history to
 /// `stage/history.bundle`. Rejects unsafe paths, lying headers and insufficient resources.
 pub fn unpack(archive: &Path, stage: &Path) -> Result<Contents, String> {
     unpack_with_memory(archive, stage, default_open_memory)
@@ -452,17 +548,51 @@ pub(crate) fn unpack_with_memory(
     memory: impl FnOnce() -> Result<(u64, u64), String>,
 ) -> Result<Contents, String> {
     let meta = fs::metadata(archive).map_err(|e| format!("no se puede leer la nota: {e}"))?;
-    let assets_dir = stage.join("assets");
     if meta.len() == 0 {
+        fs::create_dir_all(stage.join("assets")).map_err(|e| e.to_string())?;
+        return Ok(Contents::default());
+    }
+    // Check metadata.len() against the memory budget before reading the whole archive.
+    let (memory_total, memory_available) = memory()?;
+    check_free_memory_against(memory_total, memory_available, meta.len())?;
+    let bytes = fs::read(archive).map_err(|e| format!("no se puede leer la nota: {e}"))?;
+    unpack_bytes_with_budget(&bytes, stage, memory_total, memory_available)
+}
+
+/// Extracts an archive already read into memory, streaming every asset to its staged file with a
+/// counting reader instead of inflating it into a Vec.
+pub fn unpack_bytes(bytes: &[u8], stage: &Path) -> Result<Contents, String> {
+    unpack_bytes_with_memory(bytes, stage, default_open_memory)
+}
+
+pub(crate) fn unpack_bytes_with_memory(
+    bytes: &[u8],
+    stage: &Path,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<Contents, String> {
+    let (memory_total, memory_available) = memory()?;
+    check_free_memory_against(memory_total, memory_available, bytes.len() as u64)?;
+    unpack_bytes_with_budget(bytes, stage, memory_total, memory_available)
+}
+
+fn unpack_bytes_with_budget(
+    bytes: &[u8],
+    stage: &Path,
+    memory_total: u64,
+    memory_available: u64,
+) -> Result<Contents, String> {
+    let assets_dir = stage.join("assets");
+    if bytes.is_empty() {
         fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
         return Ok(Contents::default());
     }
-    let bytes = fs::read(archive).map_err(|e| format!("no se puede leer la nota: {e}"))?;
-    let needed_space = capynote_core::needed_bytes_to_open(&bytes)?;
-    let needed_memory = capynote_core::needed_memory_to_open(&bytes)?;
-    let (memory_total, memory_available) = memory()?;
+    let needed_space = capynote_core::needed_bytes_to_open(bytes)?;
+    let declared_assets = declared_assets_bytes(bytes)?;
+    let needed_memory = capynote_core::needed_memory_to_open(bytes)?
+        .saturating_add(bytes.len() as u64)
+        .saturating_add(declared_assets);
     check_free_memory_against(memory_total, memory_available, needed_memory)?;
-    let opened = capynote_core::open(&bytes)?;
+    let opened = capynote_core::open(bytes)?;
     let history_bytes = opened.history_bundle.as_ref().map(|bundle| bundle.size_bytes).unwrap_or(0);
     if history_bytes > 0 {
         check_free_memory_against(memory_total, memory_available, needed_memory.saturating_add(history_bytes))?;
@@ -480,15 +610,14 @@ pub(crate) fn unpack_with_memory(
         source_version: opened.source_version,
         has_history: opened.has_history,
     };
-    for (index, asset) in opened.assets.into_iter().enumerate() {
-        let data = capynote_core::asset_bytes(&bytes, asset.entry_index)?;
-        let staged_name = format!("load-{:02}-{}", index + 1, asset.asset_name);
-        let size_bytes = write_staged_file(&assets_dir.join(&staged_name), &data)?;
+    for asset in opened.assets {
+        let staged_name = format!("load-{}-{}", asset.entry_index, asset.asset_name);
+        let size_bytes = stream_zip_entry(bytes, asset.entry_index, &assets_dir.join(&staged_name), &asset.asset_name)?;
         contents.assets.push(Asset { archive_path: asset.archive_path, asset_name: asset.asset_name, staged_name, size_bytes });
     }
     if let Some(bundle) = opened.history_bundle {
-        let data = capynote_core::bundle_bytes(&bytes, bundle.entry_index)?;
-        write_staged_file(&stage.join("history.bundle"), &data)?;
+        let name = "history.bundle";
+        stream_zip_entry(bytes, bundle.entry_index, &stage.join(name), name)?;
     }
     Ok(contents)
 }

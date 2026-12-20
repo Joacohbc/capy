@@ -4,7 +4,7 @@
 
 **Nada se instala en el host y no se llama a `docker` directo.** Todo se compila y prueba en un devcontainer manejado con `devcontainer-cli`. El repo se monta en `/workspaces/capy` dentro del contenedor (no en la ruta del host). `devcontainer.config.json` y `.dc_*/` son locales y están en `.gitignore`.
 
-capy depende del checkout hermano de capynote (`../capynote`, montado en `/workspaces/capynote` en el mismo contenedor): los crates `capynote-core`/`capynote-history` por ruta relativa y los paquetes JS `packages/editor` y `packages/core-wasm` por `link:` en `app/package.json` (D51). No se modifica capynote desde capy; los bugs del paquete se reportan allí.
+capy depende del checkout hermano de capynote (`../capynote`, montado en `/workspaces/capynote` en el mismo contenedor): los crates `capynote-core`/`capynote-history` por ruta relativa y los paquetes JS `packages/editor` y `packages/core-wasm` por `link:` en `app/package.json` (D51). La revisión de capynote que consume capy está fijada en `.capynote-rev` (un commit completo); el checkout hermano debe tener `git -C ../capynote rev-parse HEAD` igual a ese archivo, y CI lo clona en `../capynote`, comprueba el HEAD y falla si no coincide antes de compilar capynote y capy. No se modifica capynote desde capy; los bugs del paquete se reportan allí.
 
 ## 2. Contenedor
 
@@ -25,7 +25,7 @@ devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && <coma
 
 | Paso | Comando | Notas |
 | --- | --- | --- |
-| Dependencias y build de capynote | `cd ../capynote && pnpm install && pnpm -r build` | **Antes de compilar capy**: genera `packages/core-wasm/pkg/` (el `.wasm` que Vite sirve y empaqueta en `app/dist` y `capy-web`) y `packages/editor/dist/`. Sus salidas están ignoradas por git; el chequeo de `core-wasm` exige `wasm-bindgen` CLI de la versión fijada en el `Cargo.lock` de capynote. |
+| Dependencias y build de capynote | `git -C ../capynote rev-parse HEAD` (debe coincidir con `.capynote-rev`) y `cd ../capynote && pnpm install && pnpm -r build` | **Antes de compilar capy**: genera `packages/core-wasm/pkg/` (el `.wasm` que Vite sirve y empaqueta en `app/dist` y `capy-web`) y `packages/editor/dist/`. Sus salidas están ignoradas por git; el chequeo de `core-wasm` exige `wasm-bindgen` CLI de la versión fijada en el `Cargo.lock` de capynote. |
 | Dependencias del frontend | `cd app && pnpm install` | Los `link:` relativos apuntan a `../capynote/packages/{editor,core-wasm}` (desde `app/`, `../../capynote/...`). |
 | Frontend | `cd app && pnpm build` | `prebuild` corre `scripts/icons.mjs` (regenera `app/public/icons/`). Deja `app/dist`, incluido el `.wasm` de `capynote-core-wasm` con su MIME (`application/wasm` en `capy-web`). |
 | Binarios | `cargo build --release` | **Siempre después de `pnpm build`**: Tauri embebe `app/dist` y `include_dir!` embebe `plugins/`. |
@@ -57,6 +57,7 @@ Los binarios quedan en `target/release/capy` y `target/release/capyd`. `capy` co
 | La UI dice que el protocolo no coincide | Quedó corriendo un `capyd` de otra versión. Pedir al usuario permiso para cerrarlo (cierra sus terminales). |
 | `Cannot find module 'capynote-editor'` / error al resolver `@/` del editor | Falta `cd ../capynote && pnpm -r build` (y `pnpm install` en `app`), o el checkout hermano no está montado en `/workspaces/capynote`. |
 | `failed to fetch Wasm` o falta `capynote_core_wasm_bg.wasm` | Compilar capynote antes que capy (`pnpm -r build` en `../capynote`); los tests del host leen el `.wasm` generado en `packages/core-wasm/pkg/`. |
+| CI falla porque el HEAD de capynote no coincide | Actualizar el checkout a `git -C capynote checkout --detach $(cat .capynote-rev)`; si el pin debe cambiar, actualizar `.capynote-rev` en el mismo commit que adapta capy. |
 | Un plugin no refleja el cambio | El binario se compiló antes de `pnpm build` o con un archivo de `plugins/` viejo. Recompilar en orden. |
 | Faltan íconos de archivos | `app/public/icons/` se genera: correr `pnpm build` (o `pnpm icons`). |
 | Ventana en blanco o CPU alta con NVIDIA | Revisar que no esté `CAPY_GPU_COMPOSITING=1`. |

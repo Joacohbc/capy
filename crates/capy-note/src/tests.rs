@@ -886,3 +886,96 @@ fn pack_refuses_to_overwrite_a_note_from_a_newer_version() {
     let err = archive::pack(&invalid, &stage, &payload("x", vec![]), None).unwrap_err();
     assert!(err.contains("versión"), "{err}");
 }
+
+
+#[test]
+fn unpack_names_assets_with_the_zip_entry_index() {
+    let dir = temp("entry-index");
+    let target = dir.join("index.capynote");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&target).unwrap());
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("meta.json", opts).unwrap();
+    zip.write_all(br#"{"version":3,"title":"Index"}"#).unwrap();
+    zip.start_file("doc.json", opts).unwrap();
+    zip.write_all(br#"{"version":3,"title":"Index","blocks":[]}"#).unwrap();
+    zip.start_file("assets/01-a.png", opts).unwrap();
+    zip.write_all(b"png").unwrap();
+    zip.finish().unwrap();
+    assert_eq!(archive::source_version(&target), archive::FORMAT_VERSION);
+    let contents = archive::unpack(&target, &dir.join("out")).unwrap();
+    assert_eq!(contents.assets[0].staged_name, "load-2-01-a.png");
+    assert_eq!(fs::read(dir.join("out/assets/load-2-01-a.png")).unwrap(), b"png");
+}
+
+#[test]
+fn unpack_counts_archive_and_declared_assets_in_needed_memory() {
+    let dir = temp("memory-archive-assets");
+    let target = dir.join("assets.capynote");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&target).unwrap());
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("meta.json", opts).unwrap();
+    zip.write_all(br#"{"version":3,"title":"Mem"}"#).unwrap();
+    zip.start_file("doc.json", opts).unwrap();
+    zip.write_all(br#"{"version":3,"title":"Mem","blocks":[]}"#).unwrap();
+    zip.start_file("assets/01-big.png", opts).unwrap();
+    zip.write_all(&vec![0u8; 4096]).unwrap();
+    zip.finish().unwrap();
+    let bytes = fs::read(&target).unwrap();
+    let base = capynote_core::needed_memory_to_open(&bytes).unwrap()
+        .saturating_add(bytes.len() as u64)
+        .saturating_add(4096);
+    let total = 10 * 1024 * 1024 * 1024u64;
+    let margin = total / 10;
+    let out = dir.join("out");
+    let err = archive::unpack_bytes_with_memory(&bytes, &out, || Ok((total, margin + base - 1))).unwrap_err();
+    assert!(err.contains("memoria"), "{err}");
+    assert!(!out.exists());
+    archive::unpack_bytes_with_memory(&bytes, &out, || Ok((total, margin + base))).unwrap();
+    assert!(out.join("assets/load-2-01-big.png").is_file());
+}
+
+#[test]
+fn inspect_and_source_version_check_metadata_memory_before_reading() {
+    let dir = temp("memory-inspect-read");
+    let target = dir.join("note.capynote");
+    archive::pack(&target, &dir.join("stage"), &payload("hola", vec![]), None).unwrap();
+    let bytes = fs::read(&target).unwrap();
+    assert_eq!(archive::source_version_with_memory(&target, || Ok((10 * 1024 * 1024 * 1024, 1))), archive::MAX_DOC_VERSION + 1);
+    let err = archive::inspect_with_memory_reader(&target, || Ok((10 * 1024 * 1024 * 1024, 1))).unwrap_err();
+    assert!(err.contains("memoria"), "{err}");
+    assert!(bytes.len() > 0);
+}
+
+#[test]
+fn read_file_checked_checks_cap_and_memory_before_reading() {
+    let dir = temp("read-checked");
+    let file = dir.join("f.bin");
+    fs::write(&file, vec![1u8; 64]).unwrap();
+    assert!(archive::read_file_checked_with_memory(&file, Some(10), || Ok((10 * 1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024))).unwrap_err().contains("grande"));
+    assert!(archive::read_file_checked_with_memory(&file, Some(100), || Ok((10 * 1024 * 1024 * 1024, 1))).unwrap_err().contains("memoria"));
+    assert_eq!(archive::read_file_checked_with_memory(&file, Some(100), || Ok((10 * 1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024))).unwrap().len(), 64);
+}
+
+#[test]
+fn history_jump_checks_memory_before_cloning_the_repository() {
+    let dir = temp("jump-clone-memory");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    fs::write(stage.join("assets/big.bin"), vec![7u8; 4096]).unwrap();
+    let p = payload("uno", vec![PayloadAsset { staged_name: "big.bin".into(), export_name: "01-big.bin".into() }]);
+    history::checkpoint(&repo, &stage, &p, "first").unwrap();
+    let target = history::status(&repo).current.unwrap();
+    let total = 10 * 1024 * 1024 * 1024u64;
+    let margin = total / 10;
+    let err = history::jump_with_limits(
+        &repo,
+        &stage,
+        &target,
+        |_| Ok((u64::MAX, u64::MAX)),
+        |_| Ok((0, 0)),
+        || Ok((total, margin + 128)),
+    )
+    .unwrap_err();
+    assert!(err.contains("memoria"), "{err}");
+    assert_eq!(history::status(&repo).current.as_deref(), Some(target.as_str()));
+}
