@@ -1,7 +1,5 @@
 <script>
-  import { onDestroy, onMount } from "svelte";
   import { invoke } from "@/lib/ipc.js";
-  import { listen } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { columnWidths, detectDelimiter, MAX_COLS, MAX_ROWS, parseDelimited } from "@/viewers/csv.js";
   import { t } from "@/lib/i18n.js";
@@ -9,14 +7,13 @@
   const ROW = 24;
   const GUTTER = 52;
 
-  let { path, remoteHost = null, relativePath, controls = null, onOpenText, onFocusRequest } = $props();
+  let { path, remoteHost = null, focused = false, relativePath, controls = null, onOpenText, onFocusRequest } = $props();
 
   let table = $state.raw(null);
   let error = $state("");
   let host = $state();
   let scrollTop = $state(0);
   let viewHeight = $state(400);
-  let stopWatch;
 
   const header = $derived(table?.rows[0] ?? []);
   const body = $derived(table?.rows.slice(1) ?? []);
@@ -31,19 +28,18 @@
       const file = await invoke("file_read", { path, host: remoteHost });
       table = parseDelimited(file.text, detectDelimiter(file.text, path));
       error = "";
+      return true;
     } catch (e) {
+      // A failed reload keeps what was shown; the shell's banner says it is outdated.
+      if (table) return false;
       error = e?.kind === "too_large" ? t("El archivo es demasiado grande para la tabla.") : String(e?.message ?? e?.kind ?? e);
+      return false;
     }
   }
 
-  onMount(async () => {
-    load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
-  });
-  onDestroy(() => stopWatch?.());
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={table ? t("{rows} filas × {cols} columnas", { rows: body.length, cols: table.columns }) + (table.truncated ? " " + t("(se muestran como máx. {rows} × {cols})", { rows: MAX_ROWS, cols: MAX_COLS }) : "") : ""}>
+<ViewerShell {path} {relativePath} {remoteHost} {focused} onLoad={load} {onFocusRequest} {controls} info={table ? t("{rows} filas × {cols} columnas", { rows: body.length, cols: table.columns }) + (table.truncated ? " " + t("(se muestran como máx. {rows} × {cols})", { rows: MAX_ROWS, cols: MAX_COLS }) : "") : ""}>
   {#snippet actions()}
   {/snippet}
   {#if error}

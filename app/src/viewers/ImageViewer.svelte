@@ -1,13 +1,12 @@
 <script>
   import { hasFeature } from "@/lib/platform.js";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import { invoke } from "@/lib/ipc.js";
-  import { listen } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { extensionOf, MIME } from "@/viewers/kinds.js";
   import { t } from "@/lib/i18n.js";
 
-  let { path, remoteHost = null, relativePath, controls = null, onOpenText, onOpenExternal, onFocusRequest } = $props();
+  let { path, remoteHost = null, focused = false, relativePath, controls = null, onOpenText, onOpenExternal, onFocusRequest } = $props();
 
   let url = $state(null);
   let error = $state("");
@@ -15,7 +14,6 @@
   let bytes = $state(0);
   let fit = $state(true);
   let zoom = $state(1);
-  let stopWatch;
 
   async function load() {
     try {
@@ -25,8 +23,12 @@
       if (url) URL.revokeObjectURL(url);
       url = next;
       error = "";
+      return true;
     } catch (e) {
+      // A failed reload keeps what was shown; the shell's banner says it is outdated.
+      if (url) return false;
       error = String(e);
+      return false;
     }
   }
 
@@ -37,18 +39,12 @@
     zoom = Math.min(16, Math.max(0.05, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
   }
 
-  onMount(async () => {
-    load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
-  });
-
   onDestroy(() => {
-    stopWatch?.();
     if (url) URL.revokeObjectURL(url);
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={size ? `${size.w} × ${size.h} px · ${(bytes / 1024).toFixed(0)} KB${fit ? "" : ` · ${Math.round(zoom * 100)}%`}` : ""}>
+<ViewerShell {path} {relativePath} {remoteHost} {focused} onLoad={load} {onFocusRequest} {controls} info={size ? `${size.w} × ${size.h} px · ${(bytes / 1024).toFixed(0)} KB${fit ? "" : ` · ${Math.round(zoom * 100)}%`}` : ""}>
   {#snippet actions()}
     <button class:on={fit} onclick={() => (fit = true)}>{t("Ajustar")}</button>
     <button class:on={!fit && zoom === 1} onclick={() => { fit = false; zoom = 1; }}>100%</button>

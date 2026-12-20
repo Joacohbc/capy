@@ -322,7 +322,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 - `Ctrl+P` busca archivos del espacio con un índice difuso que respeta `.gitignore` (hasta 200 000 rutas). Si escribes una ruta que empieza con `/` o `~`, autocompleta carpetas y ofrece crear el archivo si no existe.
 - Abrir un archivo reutiliza un editor sin cambios de la pestaña; si no hay, abre un split. `Ctrl+S` guarda; `Ctrl+G` va a una línea; `Ctrl+F` / `Ctrl+H` buscan y reemplazan; `Alt+clic` y `Ctrl+D` agregan cursores.
-- **Guardar con versión esperada:** si el archivo cambió en disco desde que lo abriste, no se pisa: puedes sobrescribir, recargar o cancelar. Si cambia fuera y no tienes cambios, se recarga solo; si los tienes, aparece un aviso.
+- **Guardar con versión esperada:** si el archivo cambió en disco desde que lo abriste, no se pisa: puedes sobrescribir, recargar o cancelar. Si cambia fuera y no tienes cambios, se recarga solo; si los tienes, aparece un aviso. También se verifica al volver a la pestaña o al espacio del archivo y al recuperar el foco de la ventana, así un cambio hecho mientras no lo mirabas no queda oculto. Si la recarga falla, el editor muestra «El archivo cambió en disco: estás viendo una versión anterior» con el botón **Refrescar**.
 - **Hot exit:** los cambios sin guardar se respaldan cada segundo en `~/.local/state/capy/backups/` (máx. 50 archivos y 20 MB) y vuelven marcados al reabrir.
 - **Hibernación:** un editor oculto más de 45 s y sin cambios libera su memoria; uno con cambios nunca.
 - Límites: más de 2 MB sin resaltado, más de 20 MB solo lectura, más de 100 MB se ofrece abrirlo con `less` en una terminal.
@@ -389,7 +389,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
   - **HTML**: muestra la página sin scripts ni red, aislada en un `iframe` sin permisos. Solo se ven el marcado, los estilos en línea y las imágenes o fuentes incrustadas (`data:`); las imágenes relativas y las hojas de estilo externas no cargan, y una página que se arma con JavaScript queda en blanco. Los enlaces y formularios no navegan. Hasta 2 MB. Ver [security.md §3](security.md#3-contenido-no-confiable).
   - **JSON**: árbol plegable y virtualizado (hasta 5000 filas visibles), con «Expandir todo» (con tope), «Plegar todo» y «Copiar formateado». Si el JSON no es válido, indica la línea y la columna del error. Un `.json` de más de 200 KB o minificado en una sola línea larga (más de 500 caracteres) se abre directo en este visor, salvo que se abra en una posición concreta (desde la búsqueda, por ejemplo) o que se vuelva al texto con el botón «Raw» del visor.
 - En el editor, «Vista previa» (barra inferior) abre el visor al lado. Si el editor rechaza un binario, ofrece abrirlo en el visor o con la aplicación del sistema.
-- Los visores se recargan solos cuando el archivo cambia en disco.
+- Los visores se recargan solos cuando el archivo cambia en disco, también si cambió mientras estaban en otra pestaña, otro espacio o con la ventana sin foco (se verifica al volver). Si la recarga falla, siguen mostrando la versión anterior con el aviso «El archivo cambió en disco: estás viendo una versión anterior» y el botón **Refrescar**.
 
 ## Notas (`.capynote`)
 

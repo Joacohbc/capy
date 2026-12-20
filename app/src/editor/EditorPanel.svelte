@@ -16,6 +16,7 @@
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import { t } from "@/lib/i18n.js";
   import { prefersJsonViewer } from "@/viewers/json.js";
+  import { externalChangeAction, throttle } from "@/lib/freshness.js";
 
   const BACKUP_DEBOUNCE_MS = 1000;
   const VIEW_STATE_DEBOUNCE_MS = 2000;
@@ -55,9 +56,13 @@
   let cursor = $state({ line: 1, col: 1, selected: 0 });
   let language = $state("");
   let externalChange = $state(false);
+  let reloadFailed = $state(false);
   let conflict = $state(null);
   let iconSrc = $state(null);
   let version = null;
+  // Disk hash the user chose to keep their unsaved changes over ("Mantener los míos").
+  let dismissed = null;
+  let diskHash = null;
   let savedDoc = null;
   let backupTimer = null;
   let viewTimer = null;
@@ -229,9 +234,12 @@
       meta = parked.meta;
       dirty = parked.dirty;
       language = parked.language;
+      dismissed = parked.dismissed ?? null;
       createView(parked.state, null);
       view.dispatch({ effects: [themeConf.reconfigure(editorTheme()), optionsConf.reconfigure(options())] });
       loadVim();
+      // Watcher events are missed while the panel is unmounted (and other Spaces are not watched).
+      verify();
       return;
     }
     const [backupText, file] = await Promise.all([
@@ -259,7 +267,10 @@
     dirty = isDirty;
     onDirty(isDirty);
     if (!isDirty && backup) invoke("backup_delete", { key: panelId });
-    if (backup && disk && backup.version?.hash !== disk.version.hash) externalChange = true;
+    if (backup && disk && backup.version?.hash !== disk.version.hash) {
+      diskHash = disk.version.hash;
+      externalChange = true;
+    }
     createView(state, viewState);
     if (goto) gotoPosition(goto.line, goto.col);
     loadLanguage();
@@ -278,6 +289,8 @@
       version = outcome.version;
       savedDoc = view.state.doc;
       externalChange = false;
+      reloadFailed = false;
+      dismissed = null;
       conflict = null;
       setDirty(false);
       invoke("backup_delete", { key: panelId });
@@ -286,11 +299,20 @@
     }
   }
 
-  async function reload() {
+  /** Replaces the buffer with the disk. `auto` (a clean buffer following the disk) backs off if
+   *  the user starts typing while the file is read, so unsaved changes are never overwritten. */
+  async function reload(auto = false) {
     conflict = null;
     externalChange = false;
+    reloadFailed = false;
+    dismissed = null;
     try {
       const disk = await invoke("file_read", { path, host: remoteHost });
+      if (auto && dirty) {
+        diskHash = disk.version.hash;
+        externalChange = true;
+        return;
+      }
       const { anchor, head } = view.state.selection.main;
       const len = disk.text.length;
       view.dispatch({
@@ -302,18 +324,34 @@
       meta = { readOnly: disk.read_only, highlight: disk.highlight, lossy: disk.lossy, size: disk.size };
       setDirty(false);
       invoke("backup_delete", { key: panelId });
-    } catch (e) {
-      error = e;
-      status = "error";
+    } catch {
+      // Keep the buffer on screen; the banner says it is outdated and offers to retry.
+      if (view) reloadFailed = true;
     }
   }
 
-  async function onFileChanged(event) {
-    if (event.payload !== path || !view) return;
-    const current = await invoke("file_version", { path, host: remoteHost });
-    if (!current || current.hash === version?.hash) return;
-    if (dirty) externalChange = true;
-    else reload();
+  /** Compares the buffer's version with the disk and reloads or warns (lib/freshness.js). */
+  async function verify() {
+    if (!view) return;
+    const current = await invoke("file_version", { path, host: remoteHost }).catch(() => null);
+    if (!view) return;
+    const action = externalChangeAction({ known: version, disk: current, dirty, dismissed });
+    if (action === "reload") reload(true);
+    else if (action === "conflict") {
+      diskHash = current.hash;
+      externalChange = true;
+    }
+  }
+
+  const recheck = throttle(verify);
+
+  function onFileChanged(event) {
+    if (event.payload === path) verify();
+  }
+
+  function keepMine() {
+    dismissed = diskHash;
+    externalChange = false;
   }
 
   /** Moves the cursor to a 1-based line and column and centers it. */
@@ -344,6 +382,10 @@
   $effect(() => {
     void focusRequest;
     if (isFocused && view && !view.hasFocus) view.focus();
+  });
+
+  $effect(() => {
+    if (isFocused) untrack(recheck);
   });
 
   let appliedSettings = untrack(() => settings);
@@ -387,26 +429,34 @@
       writeBackup();
     }
     onViewState(currentViewState());
-    parkState(panelId, { state: view.state, dirty, version, savedDoc, meta, language });
+    parkState(panelId, { state: view.state, dirty, version, savedDoc, meta, language, dismissed });
     view.destroy();
     view = null;
   });
 </script>
 
+<svelte:window onfocus={recheck} />
+
 <div class="editor" style={zoom === 1 ? undefined : `--editor-font-size: ${Math.round(settings["editor.fontSize"] * zoom * 10) / 10}px`}>
   {#if externalChange}
     <div class="banner">
       <span>{t("El archivo cambió en disco y tienes cambios sin guardar.")}</span>
-      <button onclick={reload}>{t("Recargar (pierde tus cambios)")}</button>
+      <button onclick={() => reload()}>{t("Recargar (pierde tus cambios)")}</button>
       {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>{t("Comparar")}</button>{/if}
-      <button onclick={() => (externalChange = false)}>{t("Mantener los míos")}</button>
+      <button onclick={keepMine}>{t("Mantener los míos")}</button>
+    </div>
+  {/if}
+  {#if reloadFailed}
+    <div class="banner">
+      <span>{t("El archivo cambió en disco: estás viendo una versión anterior.")}</span>
+      <button onclick={() => reload()}>{t("Refrescar")}</button>
     </div>
   {/if}
   {#if conflict}
     <div class="banner danger">
       <span>{t("No se guardó: el archivo cambió en disco desde que lo abriste.")}</span>
       <button class="primary" onclick={() => save(true)}>{t("Sobrescribir")}</button>
-      <button onclick={reload}>{t("Recargar")}</button>
+      <button onclick={() => reload()}>{t("Recargar")}</button>
       {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>{t("Comparar")}</button>{/if}
       <button onclick={() => (conflict = null)}>{t("Cancelar")}</button>
     </div>

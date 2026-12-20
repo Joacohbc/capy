@@ -77,6 +77,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Término | Código | Definición |
 | --- | --- | --- |
 | Versión esperada | `file_version`, `capy-core::fs` | `mtime + hash` del archivo al leerlo. Guardar solo escribe si no cambió; si cambió, el usuario elige sobrescribir, recargar o comparar. |
+| Verificación de frescura | `externalChangeAction`, `createFileTracker` (`app/src/lib/freshness.js`) | Comparar la versión que muestra un editor o visor con `file_version` al montarse, al recibir el foco y al volver la ventana, para no mostrar en silencio una versión vieja cuando se perdió un evento `file-changed`. Buffer limpio → recarga; modificado → aviso. |
 | Hot exit | `backups` (`capy-core::backups`) | Respaldo de los buffers sin guardar en `~/.local/state/capy/backups/`, que vuelven marcados al reabrir. |
 | Hibernación | `HIBERNATE_AFTER_MS` (`app/src/editor/states.js`) | Un editor oculto más de 45 s **y sin cambios** libera su `EditorView`. Un editor con cambios nunca hiberna. |
 | Marcas de git en el margen | `gitChanges`, `setGitBase` (`app/src/editor/decorations.js`) | Barras del editor que comparan el buffer con el **index** de git: nuevas, modificadas o eliminadas. Ajuste `editor.gitGutter`. |

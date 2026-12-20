@@ -1,18 +1,29 @@
 <script>
-  // Common chrome for viewers: header with file name, extra info and actions.
-  import { onMount } from "svelte";
+  // Common chrome for viewers: header with file name, extra info and actions. With `onLoad` the
+  // shell also keeps the view in step with the disk (lib/freshness.js) and shows the
+  // "file changed" banner when a reload fails.
+  import { onMount, untrack } from "svelte";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
+  import { invoke, listen } from "@/lib/ipc.js";
+  import { createFileTracker, throttle } from "@/lib/freshness.js";
 
   const STEP_PIXELS = 50;
 
-  let { path, relativePath = path, info = "", zoom = null, onZoom = () => {}, actions = null, controls = null, children, onFocusRequest = () => {} } = $props();
+  let { path, relativePath = path, info = "", zoom = null, onZoom = () => {}, actions = null, controls = null, children, onFocusRequest = () => {}, onLoad = null, remoteHost = null, focused = false, reloadDelay = 0 } = $props();
 
   let iconSrc = $state(null);
   let header;
   let viewer;
   let wheelAccumulator = 0;
+  let stale = $state(false);
+  let tracker = null;
+  const recheck = throttle(() => tracker?.check());
+
+  $effect(() => {
+    if (focused) untrack(recheck);
+  });
 
   // Fold steps, applied one at a time until the header fits: action labels become icons, the
   // panel buttons go into "⋯", then secondary actions (class "minor") hide. Measured rather than
@@ -29,6 +40,18 @@
   }
 
   onMount(() => {
+    if (onLoad) {
+      tracker = createFileTracker({
+        path: () => path,
+        host: () => remoteHost,
+        load: () => onLoad(),
+        onStale: (value) => (stale = value),
+        delay: () => reloadDelay,
+        invoke,
+        listen,
+      });
+      tracker.refresh();
+    }
     loadIcons().then(() => (iconSrc = iconUrl(path.split("/").pop())));
     let queued = false;
     const schedule = () => {
@@ -52,12 +75,16 @@
     };
     viewer.addEventListener("wheel", onWheel, { capture: true, passive: false });
     return () => {
+      tracker?.stop();
+      tracker = null;
       resize.disconnect();
       content.disconnect();
       viewer.removeEventListener("wheel", onWheel, { capture: true });
     };
   });
 </script>
+
+<svelte:window onfocus={recheck} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="viewer" bind:this={viewer} onmousedown={onFocusRequest}>
@@ -76,6 +103,12 @@
     {#if actions}{@render actions()}{/if}
     {#if controls}{@render controls()}{/if}
   </header>
+  {#if stale}
+    <div class="banner" role="status">
+      <span>{t("El archivo cambió en disco: estás viendo una versión anterior.")}</span>
+      <button onclick={() => tracker?.refresh()}>{t("Refrescar")}</button>
+    </div>
+  {/if}
   <div class="body">{@render children()}</div>
 </div>
 
@@ -105,5 +138,9 @@
     header { gap: 2px; padding-left: 8px; }
     header :global(button) { padding: 1px 4px; }
   }
+  .banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; padding: 4px 10px; background: color-mix(in srgb, var(--warning) 18%, var(--bg-panel)); border-bottom: 1px solid var(--warning); font-size: 12px; }
+  .banner span { flex: 1; min-width: 160px; }
+  .banner button { background: var(--bg-selected); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 2px 10px; color: var(--fg); font: inherit; cursor: pointer; }
+  .banner button:hover { background: var(--bg-hover); }
   .body { position: relative; flex: 1; min-height: 0; }
 </style>

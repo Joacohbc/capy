@@ -1,8 +1,7 @@
 <script>
   import { openUrl } from "@/lib/links.js";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
-  import { listen } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import Icon from "@/lib/Icon.svelte";
@@ -91,10 +90,8 @@
   let findGroups = [];
   let findTimer = null;
   let blobs = [];
-  let stopWatch;
   let renderGen = 0;
   let loadGen = 0;
-  let reloadTimer = null;
   let lastText = null;
 
   function alertLabels() {
@@ -382,7 +379,7 @@
     renderMermaid(gen);
   }
 
-  async function load({ forceRead = true } = {}) {
+  async function load({ forceRead = true, keep = false } = {}) {
     const req = ++loadGen;
     try {
       let text = lastText;
@@ -412,27 +409,22 @@
         error = "";
       }
       await enhance();
+      return true;
     } catch (e) {
       if (req !== loadGen) return;
+      // A failed reload keeps what was shown; the shell's banner says it is outdated.
+      if (keep && html) {
+        loading = false;
+        return false;
+      }
       loading = false;
       error = String(e?.message ?? e?.kind ?? e);
     }
   }
 
   function toggleGithub() {
-    clearTimeout(reloadTimer);
-    reloadTimer = null;
     mode = mode === "github" ? "local" : "github";
     load({ forceRead: false });
-  }
-
-  function scheduleReload() {
-    clearTimeout(reloadTimer);
-    if (mode === "github") {
-      reloadTimer = setTimeout(() => { reloadTimer = null; load({ forceRead: true }); }, GITHUB_DEBOUNCE_MS);
-    } else {
-      load({ forceRead: true });
-    }
   }
 
   $effect(() => {
@@ -631,17 +623,10 @@
     }
   }
 
-  onMount(async () => {
-    load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) scheduleReload(); });
-  });
-
   onDestroy(() => {
     renderGen++;
     loadGen++;
-    clearTimeout(reloadTimer);
     clearTimeout(findTimer);
-    stopWatch?.();
     releaseImages();
   });
 </script>
@@ -651,6 +636,10 @@
 <ViewerShell
   {path}
   {relativePath}
+  {remoteHost}
+  {focused}
+  onLoad={() => load({ forceRead: true, keep: true })}
+  reloadDelay={mode === "github" ? GITHUB_DEBOUNCE_MS : 0}
   {zoom}
   {onZoom}
   {onFocusRequest}
