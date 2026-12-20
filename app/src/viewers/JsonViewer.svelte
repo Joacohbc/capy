@@ -1,20 +1,28 @@
 <script>
   // JSON as a foldable tree: only the open part is flattened (capped rows) and only the rows on screen are drawn.
+  import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { MAX_JSON_ROWS, expandedTo, flatten, formatJson, initialExpanded, parseJson, scalarText } from "@/viewers/json.js";
   import { t } from "@/lib/i18n.js";
+  import { normalizeScrollView, sameView } from "@/viewers/scrollAnchor.js";
 
   const ROW = 22;
   const INDENT = 14;
   const EXPAND_ALL_DEPTH = 64;
+  /** Open branches kept in the panel state; a larger set (e.g. "expand all" on a big file) is not saved. */
+  const MAX_SAVED_EXPANDED = 500;
 
-  let { path, remoteHost = null, focused = false, relativePath, controls = null, onFocusRequest, onNotice = () => {} } = $props();
+  let { path, remoteHost = null, focused = false, relativePath, controls = null, onFocusRequest, onNotice = () => {}, viewState = null, onViewState = () => {} } = $props();
+
+  // Saved scroll + open branches (panel `state.view`): the panel remounts on every tab switch.
+  const savedView = normalizeScrollView(untrack(() => viewState), { maxExpanded: MAX_SAVED_EXPANDED });
+  let restored = false;
 
   let root = $state.raw(undefined);
   let error = $state(null);
-  let expanded = $state.raw(initialExpanded());
+  let expanded = $state.raw(savedView.expanded ? new Set(savedView.expanded) : initialExpanded());
   let host = $state();
   let scrollTop = $state(0);
   let viewHeight = $state(400);
@@ -29,6 +37,12 @@
       const parsed = parseJson(file.text);
       error = parsed.error ?? null;
       root = parsed.error ? undefined : parsed.value;
+      // Only after the first load: a reload after an external change keeps the current scroll.
+      if (!restored && root !== undefined) {
+        restored = true;
+        await tick();
+        if (host && savedView.top) scrollTop = host.scrollTop = savedView.top;
+      }
       return true;
     } catch (e) {
       // A failed reload keeps what was shown; the shell's banner says it is outdated.
@@ -38,6 +52,11 @@
       return false;
     }
   }
+
+  onDestroy(() => {
+    const view = { top: Math.round(scrollTop), ...(expanded.size <= MAX_SAVED_EXPANDED && !sameView([...expanded], [...initialExpanded()]) ? { expanded: [...expanded] } : {}) };
+    if (!sameView(view, savedView)) onViewState(view);
+  });
 
   function toggle(row) {
     if (row.size === undefined || !row.size) return;

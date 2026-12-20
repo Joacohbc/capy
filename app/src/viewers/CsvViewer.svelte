@@ -1,13 +1,19 @@
 <script>
+  import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { columnWidths, detectDelimiter, MAX_COLS, MAX_ROWS, parseDelimited } from "@/viewers/csv.js";
   import { t } from "@/lib/i18n.js";
+  import { normalizeScrollView, sameView } from "@/viewers/scrollAnchor.js";
 
   const ROW = 24;
   const GUTTER = 52;
 
-  let { path, remoteHost = null, focused = false, relativePath, controls = null, onOpenText, onFocusRequest } = $props();
+  let { path, remoteHost = null, focused = false, relativePath, controls = null, onOpenText, onFocusRequest, viewState = null, onViewState = () => {} } = $props();
+
+  // Saved scroll (panel `state.view`): the panel remounts on every tab switch.
+  const savedView = normalizeScrollView(untrack(() => viewState));
+  let restored = false;
 
   let table = $state.raw(null);
   let error = $state("");
@@ -28,6 +34,12 @@
       const file = await invoke("file_read", { path, host: remoteHost });
       table = parseDelimited(file.text, detectDelimiter(file.text, path));
       error = "";
+      // Only after the first load: a reload after an external change keeps the current scroll.
+      if (!restored) {
+        restored = true;
+        await tick();
+        if (host && savedView.top) scrollTop = host.scrollTop = savedView.top;
+      }
       return true;
     } catch (e) {
       // A failed reload keeps what was shown; the shell's banner says it is outdated.
@@ -37,6 +49,10 @@
     }
   }
 
+  onDestroy(() => {
+    const view = { top: Math.round(scrollTop) };
+    if (!sameView(view, savedView)) onViewState(view);
+  });
 </script>
 
 <ViewerShell {path} {relativePath} {remoteHost} {focused} onLoad={load} {onFocusRequest} {controls} info={table ? t("{rows} filas × {cols} columnas", { rows: body.length, cols: table.columns }) + (table.truncated ? " " + t("(se muestran como máx. {rows} × {cols})", { rows: MAX_ROWS, cols: MAX_COLS }) : "") : ""}>
