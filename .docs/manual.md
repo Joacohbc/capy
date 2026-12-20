@@ -390,6 +390,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
   - **JSON**: árbol plegable y virtualizado (hasta 5000 filas visibles), con «Expandir todo» (con tope), «Plegar todo» y «Copiar formateado». Si el JSON no es válido, indica la línea y la columna del error. Un `.json` de más de 200 KB o minificado en una sola línea larga (más de 500 caracteres) se abre directo en este visor, salvo que se abra en una posición concreta (desde la búsqueda, por ejemplo) o que se vuelva al texto con el botón «Raw» del visor.
 - En el editor, «Vista previa» (barra inferior) abre el visor al lado. Si el editor rechaza un binario, ofrece abrirlo en el visor o con la aplicación del sistema.
 - Los visores se recargan solos cuando el archivo cambia en disco, también si cambió mientras estaban en otra pestaña, otro espacio o con la ventana sin foco (se verifica al volver). Si la recarga falla, siguen mostrando la versión anterior con el aviso «El archivo cambió en disco: estás viendo una versión anterior» y el botón **Refrescar**.
+- El editor, Markdown, CSV, JSON y PDF recuerdan dónde estabas: al cambiar de pestaña y volver (o al mover el panel) siguen en la misma sección, fila o página. En Markdown la posición se ancla al título más cercano, así que se mantiene aunque los diagramas o imágenes cambien de alto al cargar.
 
 ## Notas (`.capynote`)
 

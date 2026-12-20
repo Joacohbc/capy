@@ -13,6 +13,7 @@
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { bracketColors, gitChanges, indentColors, sameGitBase, setGitBase } from "@/editor/decorations.js";
   import { compartments, fileName, parkState, stateCache } from "@/editor/session.js";
+  import { createScrollTopTracker } from "@/viewers/scrollAnchor.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
   import { t } from "@/lib/i18n.js";
   import { prefersJsonViewer } from "@/viewers/json.js";
@@ -67,6 +68,8 @@
   let savedDoc = null;
   let backupTimer = null;
   let viewTimer = null;
+  // scrollTop seen on the last scroll: in onDestroy the DOM is already detached and reads 0.
+  let scrollTracker = null;
   let dirtyTimer = null;
 
   const { language: languageConf, theme: themeConf, options: optionsConf, readOnly: readOnlyConf, vim: vimConf } = compartments;
@@ -206,21 +209,22 @@
   function currentViewState() {
     if (!view) return viewState;
     const { anchor, head } = view.state.selection.main;
-    return { anchor, head, scrollTop: view.scrollDOM.scrollTop };
+    return { anchor, head, scrollTop: Math.round(scrollTracker?.top ?? 0) };
   }
 
   function reportViewState() {
     if (view) onViewState(currentViewState());
   }
 
-  function createView(state, restore) {
+  function createView(state, restore, scrollTop = restore?.scrollTop ?? 0) {
     view = new EditorView({ state, parent: host });
+    scrollTracker = createScrollTopTracker(view.scrollDOM, scrollTop);
+    if (scrollTop) requestAnimationFrame(() => view && (view.scrollDOM.scrollTop = scrollTop));
     if (restore) {
       const len = state.doc.length;
       const anchor = Math.min(restore.anchor ?? 0, len);
       const head = Math.min(restore.head ?? anchor, len);
       view.dispatch({ selection: EditorSelection.single(anchor, head), effects: EditorView.scrollIntoView(head, { y: "center" }) });
-      if (restore.scrollTop) requestAnimationFrame(() => view && (view.scrollDOM.scrollTop = restore.scrollTop));
     }
     status = "ready";
     if (isFocused) view.focus();
@@ -236,7 +240,7 @@
       dirty = parked.dirty;
       language = parked.language;
       dismissed = parked.dismissed ?? null;
-      createView(parked.state, null);
+      createView(parked.state, null, parked.scrollTop ?? viewState?.scrollTop ?? 0);
       view.dispatch({ effects: [themeConf.reconfigure(editorTheme()), optionsConf.reconfigure(options())] });
       loadVim();
       // Watcher events are missed while the panel is unmounted (and other Spaces are not watched).
@@ -431,8 +435,10 @@
       clearTimeout(backupTimer);
       writeBackup();
     }
-    onViewState(currentViewState());
-    parkState(panelId, { state: view.state, dirty, version, savedDoc, meta, language, dismissed });
+    const viewNow = currentViewState();
+    onViewState(viewNow);
+    scrollTracker?.stop();
+    parkState(panelId, { state: view.state, dirty, version, savedDoc, meta, language, dismissed, scrollTop: viewNow.scrollTop });
     view.destroy();
     view = null;
   });

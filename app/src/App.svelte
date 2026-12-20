@@ -2026,6 +2026,8 @@
                 {themeTick}
                 {tokenColors}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                viewState={p.state.view ?? null}
+                onViewState={(view) => patchPanelState(p.id, { view: view ?? undefined })}
                 onOpenText={() => reopenAs(p.id, "editor")}
                 onOpenPath={(path) => openFile(path)}
                 onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}

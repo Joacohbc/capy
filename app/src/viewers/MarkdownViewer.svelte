@@ -1,6 +1,6 @@
 <script>
   import { openUrl } from "@/lib/links.js";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
@@ -30,6 +30,7 @@
     stepMatchIndex,
   } from "@/viewers/markdownFind.js";
   import { highlightCode } from "@/viewers/codeHighlight.js";
+  import { applyAnchor, createAnchorTracker, createRestorer, normalizeAnchor, sameView } from "@/viewers/scrollAnchor.js";
   import { extensionOf, MIME } from "@/viewers/kinds.js";
   import { t } from "@/lib/i18n.js";
 
@@ -70,10 +71,15 @@
     onOpenPath,
     onNotice,
     onFocusRequest,
+    viewState = null,
+    onViewState = () => {},
   } = $props();
 
   let html = $state("");
   let error = $state("");
+  // Saved reading position (panel `state.view`): read once, the panel remounts on every tab switch.
+  // GitHub mode is not restored: it would call the GitHub API (uncached) on every tab switch.
+  const savedView = untrack(() => viewState);
   let mode = $state("local");
   let loading = $state(false);
   let expanded = $state(null);
@@ -95,6 +101,9 @@
   let loadGen = 0;
   let lastText = null;
   let shell;
+  let pendingAnchor = normalizeAnchor(savedView);
+  let restorer = null;
+  let tracker = null;
 
   function alertLabels() {
     return {
@@ -411,7 +420,9 @@
         error = "";
       }
       await enhance();
-      return req === loadGen ? LOAD.ok : LOAD.superseded;
+      if (req !== loadGen) return LOAD.superseded;
+      restorePosition();
+      return LOAD.ok;
     } catch (e) {
       if (req !== loadGen) return LOAD.superseded;
       // A failed reload keeps what was shown; the shell's banner says it is outdated.
@@ -423,6 +434,25 @@
       error = String(e?.message ?? e?.kind ?? e);
       return LOAD.error;
     }
+  }
+
+  /** Brings back the saved position once the first render is in, and keeps it while Mermaid/images settle. */
+  function restorePosition() {
+    if (!pendingAnchor || !scrollEl || !article) return;
+    const anchor = pendingAnchor;
+    pendingAnchor = null;
+    restorer = createRestorer(scrollEl, () => applyAnchor(scrollEl, article, anchor), { observe: article });
+    restorer.apply();
+  }
+
+  function trackScroll() {
+    // While restoring, the saved anchor stays the position (a clamped, half-rendered scroll is not).
+    if (!restorer?.active) tracker?.update();
+  }
+
+  function saveView() {
+    const view = tracker?.anchor ?? null;
+    if (view && !sameView(view, savedView)) onViewState(view);
   }
 
   function toggleGithub() {
@@ -460,6 +490,7 @@
   }
 
   function scrollToAnchor(rawId) {
+    restorer?.stop();
     const id = decodeURIComponent(rawId);
     const lower = id.toLowerCase();
     const byId = article.querySelector(`[id="${CSS.escape(id)}"], [id="${CSS.escape(lower)}"]`);
@@ -507,6 +538,7 @@
       return;
     }
     findIndex = preserveIndex && findIndex >= 0 ? Math.min(findIndex, res.total - 1) : 0;
+    if (scroll) restorer?.stop(); // A jump to a match is the user's position now.
     activateMatch(findGroups, -1, findIndex, { scroll });
   }
 
@@ -531,12 +563,14 @@
       return;
     }
     if (!findTotal) return;
+    restorer?.stop();
     const next = stepMatchIndex(findIndex, findTotal, delta);
     activateMatch(findGroups, findIndex, next);
     findIndex = next;
   }
 
   async function openFind() {
+    restorer?.stop();
     const wasOpen = findOpen;
     const selected = extractSelectionQuery(window.getSelection(), article);
     if (selected) findQuery = selected;
@@ -627,7 +661,15 @@
     }
   }
 
+  onMount(() => {
+    tracker = createAnchorTracker(scrollEl, article, pendingAnchor);
+    scrollEl?.addEventListener("scroll", trackScroll, { passive: true });
+  });
+
   onDestroy(() => {
+    saveView();
+    restorer?.stop();
+    tracker?.stop();
     renderGen++;
     loadGen++;
     clearTimeout(findTimer);
