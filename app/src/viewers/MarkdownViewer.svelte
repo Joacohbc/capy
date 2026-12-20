@@ -1,10 +1,10 @@
 <script>
   import { openUrl } from "@/lib/links.js";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
-  import { listen } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import { LOAD } from "@/lib/freshness.js";
   import Icon from "@/lib/Icon.svelte";
   import {
     clampDiagramZoom,
@@ -91,11 +91,10 @@
   let findGroups = [];
   let findTimer = null;
   let blobs = [];
-  let stopWatch;
   let renderGen = 0;
   let loadGen = 0;
-  let reloadTimer = null;
   let lastText = null;
+  let shell;
 
   function alertLabels() {
     return {
@@ -382,13 +381,13 @@
     renderMermaid(gen);
   }
 
-  async function load({ forceRead = true } = {}) {
+  async function load({ forceRead = true, keep = false } = {}) {
     const req = ++loadGen;
     try {
       let text = lastText;
       if (forceRead || text === null) {
         const file = await invoke("file_read", { path, host: remoteHost });
-        if (req !== loadGen) return;
+        if (req !== loadGen) return LOAD.superseded;
         text = file.text;
         lastText = text;
       }
@@ -400,7 +399,7 @@
             invoke("gh_render_markdown", { text, path, host: remoteHost }),
             ensureGithubCss(),
           ]);
-          if (req !== loadGen) return;
+          if (req !== loadGen) return LOAD.superseded;
           html = sanitizeGithubHtml(res.html);
           error = "";
         } finally {
@@ -412,27 +411,24 @@
         error = "";
       }
       await enhance();
+      return req === loadGen ? LOAD.ok : LOAD.superseded;
     } catch (e) {
-      if (req !== loadGen) return;
+      if (req !== loadGen) return LOAD.superseded;
+      // A failed reload keeps what was shown; the shell's banner says it is outdated.
+      if (keep && html) {
+        loading = false;
+        return LOAD.failed;
+      }
       loading = false;
       error = String(e?.message ?? e?.kind ?? e);
+      return LOAD.error;
     }
   }
 
   function toggleGithub() {
-    clearTimeout(reloadTimer);
-    reloadTimer = null;
     mode = mode === "github" ? "local" : "github";
-    load({ forceRead: false });
-  }
-
-  function scheduleReload() {
-    clearTimeout(reloadTimer);
-    if (mode === "github") {
-      reloadTimer = setTimeout(() => { reloadTimer = null; load({ forceRead: true }); }, GITHUB_DEBOUNCE_MS);
-    } else {
-      load({ forceRead: true });
-    }
+    // Through the shell's tracker, so a success clears a stale banner left by a failed render.
+    shell?.refresh({ keep: false });
   }
 
   $effect(() => {
@@ -631,17 +627,10 @@
     }
   }
 
-  onMount(async () => {
-    load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) scheduleReload(); });
-  });
-
   onDestroy(() => {
     renderGen++;
     loadGen++;
-    clearTimeout(reloadTimer);
     clearTimeout(findTimer);
-    stopWatch?.();
     releaseImages();
   });
 </script>
@@ -651,6 +640,11 @@
 <ViewerShell
   {path}
   {relativePath}
+  {remoteHost}
+  {focused}
+  bind:this={shell}
+  onLoad={(options) => load({ forceRead: true, keep: true, ...options })}
+  reloadDelay={mode === "github" ? GITHUB_DEBOUNCE_MS : 0}
   {zoom}
   {onZoom}
   {onFocusRequest}
@@ -685,7 +679,7 @@
         disabled={loading}
         title={t("Actualizar vista previa de GitHub")}
         aria-label={t("Actualizar vista previa de GitHub")}
-        onclick={() => load({ forceRead: true })}
+        onclick={() => shell?.refresh({ keep: false })}
       >
         <Icon name="refresh" size={12} />
       </button>

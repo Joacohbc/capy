@@ -1,7 +1,6 @@
 <script>
   // JSON as a foldable tree: only the open part is flattened (capped rows) and only the rows on screen are drawn.
-  import { onDestroy, onMount } from "svelte";
-  import { invoke, listen } from "@/lib/ipc.js";
+  import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { MAX_JSON_ROWS, expandedTo, flatten, formatJson, initialExpanded, parseJson, scalarText } from "@/viewers/json.js";
@@ -11,7 +10,7 @@
   const INDENT = 14;
   const EXPAND_ALL_DEPTH = 64;
 
-  let { path, remoteHost = null, relativePath, controls = null, onFocusRequest, onNotice = () => {} } = $props();
+  let { path, remoteHost = null, focused = false, relativePath, controls = null, onFocusRequest, onNotice = () => {} } = $props();
 
   let root = $state.raw(undefined);
   let error = $state(null);
@@ -19,7 +18,6 @@
   let host = $state();
   let scrollTop = $state(0);
   let viewHeight = $state(400);
-  let stopWatch;
 
   const tree = $derived(root === undefined ? { rows: [], truncated: false } : flatten(root, expanded));
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 10));
@@ -31,9 +29,13 @@
       const parsed = parseJson(file.text);
       error = parsed.error ?? null;
       root = parsed.error ? undefined : parsed.value;
+      return true;
     } catch (e) {
+      // A failed reload keeps what was shown; the shell's banner says it is outdated.
+      if (root !== undefined) return false;
       root = undefined;
       error = { message: String(e?.message ?? e?.kind ?? e) };
+      return false;
     }
   }
 
@@ -57,18 +59,12 @@
   const keyText = (row) => (row.key === null ? "" : typeof row.key === "number" ? String(row.key) : JSON.stringify(row.key));
   const summary = (row) => (row.kind === "array" ? (row.size ? `[ ${row.size} ]` : "[]") : row.size ? `{ ${row.size} }` : "{}");
 
-  onMount(async () => {
-    load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
-  });
-  onDestroy(() => stopWatch?.());
-
   const info = $derived(
     error ? t("JSON inválido") : tree.truncated ? t("se muestran las primeras {n} filas", { n: MAX_JSON_ROWS }) : "",
   );
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} {info}>
+<ViewerShell {path} {relativePath} {remoteHost} {focused} onLoad={load} {onFocusRequest} {controls} {info}>
   {#snippet actions()}
     <button disabled={root === undefined} onclick={() => (expanded = expandedTo(root, EXPAND_ALL_DEPTH))}>{t("Expandir todo")}</button>
     <button disabled={root === undefined} onclick={() => (expanded = initialExpanded())}>{t("Plegar todo")}</button>

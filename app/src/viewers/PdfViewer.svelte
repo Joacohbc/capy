@@ -1,12 +1,11 @@
 <script>
   import { hasFeature } from "@/lib/platform.js";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import { invoke } from "@/lib/ipc.js";
-  import { listen } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { path, remoteHost = null, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
+  let { path, remoteHost = null, focused = false, relativePath, controls = null, onOpenExternal, onFocusRequest } = $props();
 
   let canvas;
   let stage;
@@ -16,7 +15,7 @@
   let pages = $state(0);
   let zoom = $state(0);
   let error = $state("");
-  let stopWatch;
+  let destroyed = false;
 
   async function pdfjs() {
     const lib = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -29,14 +28,25 @@
     try {
       const lib = await pdfjs();
       const data = new Uint8Array(await invoke("file_bytes", { path, host: remoteHost }));
-      await doc?.destroy();
-      doc = await lib.getDocument({ data, isEvalSupported: false }).promise;
+      const next = await lib.getDocument({ data, isEvalSupported: false }).promise;
+      // Unmounted while parsing: nothing will ever destroy this document but us.
+      if (destroyed) {
+        await next.destroy();
+        return false;
+      }
+      const old = doc;
+      doc = next;
+      await old?.destroy();
       pages = doc.numPages;
       page = Math.min(page, pages);
       error = "";
       await render();
+      return true;
     } catch (e) {
+      // A failed reload keeps what was shown; the shell's banner says it is outdated.
+      if (doc) return false;
       error = t("No se pudo abrir el PDF: {error}", { error: e?.message ?? e });
+      return false;
     }
   }
 
@@ -81,20 +91,15 @@
     if (e.key === "PageUp" || e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
   }
 
-  onMount(async () => {
-    load();
-    stopWatch = await listen("file-changed", (e) => { if (e.payload === path) load(); });
-  });
-
   onDestroy(() => {
-    stopWatch?.();
+    destroyed = true;
     task?.cancel();
     doc?.destroy();
     doc = null;
   });
 </script>
 
-<ViewerShell {path} {relativePath} {onFocusRequest} {controls} info={pages ? t("página {page} de {pages}", { page, pages }) : ""}>
+<ViewerShell {path} {relativePath} {remoteHost} {focused} onLoad={load} {onFocusRequest} {controls} info={pages ? t("página {page} de {pages}", { page, pages }) : ""}>
   {#snippet actions()}
     <button disabled={page <= 1} onclick={() => go(-1)}>◀</button>
     <button disabled={page >= pages} onclick={() => go(1)}>▶</button>

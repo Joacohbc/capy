@@ -272,6 +272,8 @@ export default {
   "{n} pestañas · {cwd}": "{n} tabs · {cwd}",
   "ejecutar": "run",
   "El archivo cambió en disco y tienes cambios sin guardar.": "The file changed on disk and you have unsaved changes.",
+  "El archivo cambió en disco: estás viendo una versión anterior.": "The file changed on disk: you are viewing an older version.",
+  "Refrescar": "Refresh",
   "Recargar (pierde tus cambios)": "Reload (discards your changes)",
   "Comparar": "Compare",
   "Mantener los míos": "Keep mine",
