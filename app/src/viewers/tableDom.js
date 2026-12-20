@@ -274,8 +274,17 @@ function restoreHoveredTitle(cell) {
   else cell.removeAttribute("title");
 }
 
+function pruneDisconnectedHoverCells(keepRoot = null) {
+  for (const cell of activeHoverCells) {
+    if (cell.isConnected || keepRoot?.contains(cell)) continue;
+    hoveredTitles.delete(cell);
+    activeHoverCells.delete(cell);
+  }
+}
+
 /** Restores any transient truncate tooltip inside `root` (undo snapshots, clipboard, mode changes). */
 export function clearHoverTooltips(root) {
+  pruneDisconnectedHoverCells(root);
   for (const cell of root?.querySelectorAll?.("th, td") ?? []) restoreHoveredTitle(cell);
 }
 
@@ -287,6 +296,7 @@ export function clearResizeFocus(root) {
 /** Serializes `root` without transient focus marks or hover tooltips, leaving the live DOM intact. */
 export function snapshotInnerHtml(root) {
   if (!root) return "";
+  pruneDisconnectedHoverCells(root);
   const hasFocusMark = Boolean(root.querySelector?.(`.${COL_RESIZE_CLASS}.kbd-focus`));
   let hasHover = false;
   for (const cell of activeHoverCells) {

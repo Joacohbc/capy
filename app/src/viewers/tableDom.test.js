@@ -104,6 +104,20 @@ describe("tableDom columns", () => {
     spy.mockRestore();
   });
 
+  it("drops removed hovered cells so later snapshots use the fast path again", () => {
+    const table = mountTable("<table><tr><th>Header</th></tr><tr><td>Text</td></tr></table>");
+    applyTableCellWrap(table, "truncate");
+    const cell = table.querySelector("td");
+    handleTableTooltipHover({ type: "mouseover", target: cell, relatedTarget: null });
+    cell.remove();
+    snapshotInnerHtml(table);
+    table.querySelector("tr").append(cell);
+    const spy = vi.spyOn(table, "cloneNode");
+    expect(snapshotInnerHtml(table)).toBe(table.innerHTML);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it("serializes snapshots without transient focus/title state and leaves the live DOM intact", () => {
     const table = mountTable("<table><tr><th>Header</th></tr><tr><td>Text</td></tr></table>");
     ensureColumnHandles(table, { label: "Resize column" });
