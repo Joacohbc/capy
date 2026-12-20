@@ -14,7 +14,7 @@ Un `.capynote` es un zip:
 | `history.bundle` | `git bundle` con los checkpoints (opcional) | stored |
 | `assets/NN-nombre.ext` | Adjuntos, numerados según su orden en el documento | stored si ya vienen comprimidos (`ALREADY_COMPRESSED`), si no deflate |
 
-- **Bloques:** `paragraph`, `heading` (`level` 1–6), `bullet`, `numbered` y `check` (con `indent` 0–4; `check` lleva `checked`), `quote`, `codeblock`, `table` (`rows[r][c]` con runs) y `divider`.
+- **Bloques:** `paragraph`, `heading` (`level` 1–6), `bullet`, `numbered` y `check` (con `indent` 0–4; `check` lleva `checked`), `quote`, `codeblock`, `table` (`rows[r][c]` con runs; opcionalmente `colWidths`, un arreglo de anchos en px o `null` para automático, y `cellWrap`, `"wrap"` o `"truncate"`) y `divider`.
 - **Runs:** `{ type: "text", text, bold, italic, underline, strike, code, link }` o el chip `{ type: "chip", id, archivePath, assetName, caption, width, height, sizeBytes, media?, files? }`.
 - **Al abrir** se usa `doc.json`; si falta, se parsea `note.md`.
 - **Los campos desconocidos de cada bloque, de cada chip y de `meta.json` se conservan al guardar.** Es lo que permite que el editor multimedia agregue campos (v4) sin que capy los borre.
@@ -32,7 +32,7 @@ Un `.capynote` es un zip:
 
 ### Compatibilidad hacia adelante
 
-- **Campos desconocidos:** los bloques y los chips guardan los campos que capy no conoce (en el modelo, `extra`) y los reemiten tal cual al guardar; `meta.json` conserva los suyos como slices JSON crudos (`RawValue`) al fusionar el guardado, sin parsearlos a `serde_json::Value`, manteniendo el formato bonito y el orden de claves. Un chip con un campo futuro sobrevive a abrir, editar y guardar en capy.
+- **Campos desconocidos:** los bloques y los chips guardan los campos que capy no conoce (en el modelo, `extra`) y los reemiten tal cual al guardar; `meta.json` conserva los suyos como slices JSON crudos (`RawValue`) al fusionar el guardado, sin parsearlos a `serde_json::Value`, manteniendo el formato bonito y el orden de claves. Un chip con un campo futuro sobrevive a abrir, editar y guardar en capy. En las tablas, `colWidths` y `cellWrap` son campos propios (no van en `extra`); los anchos y el ajuste de celdas se editan en el DOM (`data-col-widths`, `data-cell-wrap`) y en `note.md` la tabla sale igual, sin columnas ni ajuste.
 - **Archivos asociados:** un chip puede llevar `files: [{ archivePath, assetName }]` además de su adjunto principal. Al abrir se extraen a staging junto con el chip; al guardar viajan en el zip con el mismo prefijo `NN-` que su chip, así que se renombran juntos al reordenar la nota y se reescribe su `archivePath`. Se descartan entradas con `archivePath` repetido dentro del mismo chip o que coincida con el de un chip; dos chips duplicados pueden compartir el mismo archivo asociado y su `stagedName` sale solo del staging, nunca del JSON; la deduplicación no es un límite. Un archivo que no se pudo preparar (por ejemplo, ausente o no presente en staging) conserva su `archivePath` original y no se exporta con un nombre nuevo. Capy no los muestra, previsualiza ni exporta como imágenes.
 
 ### Umbrales de aviso

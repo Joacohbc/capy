@@ -1,5 +1,6 @@
 // Document model of a .capynote (.docs/notes.md): doc.json v3 and note.md.
 // Unknown block fields survive (kept in `extra`) for format v4.
+import { normalizeColumnWidths } from "@/viewers/tableWidths.js";
 
 export const MAX_BLOCKS = 80;
 export const MAX_IMAGES = 20;
@@ -148,10 +149,31 @@ export function makeNodeId() {
 const KNOWN_BLOCK_KEYS = new Set(["id", "type", "level", "indent", "checked", "children", "runs", "rows", "extra"]);
 const KNOWN_CHIP_KEYS = new Set(["type", "id", "archivePath", "assetName", "caption", "width", "height", "sizeBytes", "media", "files"]);
 
+const isValidTableColWidths = (value) =>
+  Array.isArray(value) && value.every((width) => width === null || (typeof width === "number" && Number.isFinite(width) && width > 0));
+const isValidCellWrap = (value) => value === "wrap" || value === "truncate";
+
+function isKnownTableField(raw, key, value) {
+  if (raw?.type !== "table") return false;
+  if (key === "colWidths") return isValidTableColWidths(value);
+  if (key === "cellWrap") return isValidCellWrap(value);
+  return false;
+}
+
 function extraFields(raw) {
   const out = {};
-  for (const [key, value] of Object.entries(raw ?? {})) if (!KNOWN_BLOCK_KEYS.has(key)) out[key] = value;
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    if (KNOWN_BLOCK_KEYS.has(key) || isKnownTableField(raw, key, value)) continue;
+    out[key] = value;
+  }
   return Object.keys(out).length ? { extra: out } : {};
+}
+
+function tableLayoutFields(raw) {
+  const out = {};
+  if (isValidTableColWidths(raw?.colWidths)) out.colWidths = normalizeColumnWidths(raw.colWidths);
+  if (isValidCellWrap(raw?.cellWrap)) out.cellWrap = raw.cellWrap;
+  return out;
 }
 
 export function chipExtraFields(raw) {
@@ -526,7 +548,7 @@ export function createTableBlock(rows = 3, cols = 3) {
     }
     grid.push(row);
   }
-  return { id: makeBlockId(), type: "table", rows: grid };
+  return { id: makeBlockId(), type: "table", rows: grid, colWidths: Array(cCount).fill(null), cellWrap: "wrap" };
 }
 
 export function createHeaderCell(colIndex) {
@@ -867,7 +889,14 @@ export function serializeDocJson(doc) {
   const assetPlan = computeAssetPlan(doc?.blocks ?? []);
   const blocks = (doc?.blocks ?? []).map(b => {
     if (b.type === "table") {
-      return { ...b.extra, id: b.id, type: "table", rows: (b.rows ?? []).map(row => row.map(cell => serializeNodes(cell, assetPlan))) };
+      return {
+        ...b.extra,
+        id: b.id,
+        type: "table",
+        rows: (b.rows ?? []).map(row => row.map(cell => serializeNodes(cell, assetPlan))),
+        ...(Array.isArray(b.colWidths) ? { colWidths: normalizeColumnWidths(b.colWidths) } : {}),
+        ...(b.cellWrap === "wrap" || b.cellWrap === "truncate" ? { cellWrap: b.cellWrap } : {}),
+      };
     }
     if (b.type === "divider") return { ...b.extra, id: b.id, type: "divider" };
     return {
@@ -971,7 +1000,7 @@ export function hydrateDocJson(parsed, assetLookup) {
       const rows = raw.rows.map(row =>
         (Array.isArray(row) ? row : []).map(cell => hydrateNodes(cell, assetLookup, budget)),
       );
-      if (rows.length) blocks.push({ id: raw.id || makeBlockId(), type: "table", rows, ...extraFields(raw) });
+      if (rows.length) blocks.push({ id: raw.id || makeBlockId(), type: "table", rows, ...tableLayoutFields(raw), ...extraFields(raw) });
       continue;
     }
     if (raw.type === "divider") {

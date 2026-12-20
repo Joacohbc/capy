@@ -11,10 +11,12 @@ import {
   frameTables,
   isExpandBlocked,
   pointerMoved,
+  shouldExpandAfterPointer,
   shouldExpandOnClick,
 } from "@/viewers/markdownExpand.js";
 import { applyHighlights } from "@/viewers/markdownFind.js";
 import { renderMarkdown, sanitizeGithubHtml } from "@/viewers/markdown.js";
+import { applyTableColumnWidths, ensureColumnHandles } from "@/viewers/tableDom.js";
 
 function mount(html) {
   const root = document.createElement("article");
@@ -121,6 +123,14 @@ describe("frameTables", () => {
     frameTables(root, { title: "t" });
     expect(applyHighlights(root, "⛶").total).toBe(0);
   });
+
+  it("builds a toolbar with wrap and expand buttons", () => {
+    const root = mount(renderMarkdown(TABLE_MD));
+    frameTables(root, { title: "t" });
+    const frame = root.querySelector(".table-frame");
+    expect(frame.querySelector(".md-table-toolbar button.md-wrap-btn")).not.toBeNull();
+    expect(frame.querySelector(".md-table-toolbar button.md-expand-btn")).not.toBeNull();
+  });
 });
 
 describe("click timing and focus trap", () => {
@@ -155,6 +165,30 @@ describe("cloneTableForExpand", () => {
     expect(first.querySelector("thead th").textContent).toBe("Rol");
     expect(first.querySelector("a").getAttribute("href")).toBe("https://x.dev");
   });
+
+  it("carries column widths and resize handles into the expanded clone", () => {
+    const root = mount(renderMarkdown(TABLE_MD));
+    frameTables(root, { title: "t" });
+    const table = root.querySelector("table");
+    applyTableColumnWidths(table, [140, null]);
+    ensureColumnHandles(table, { label: "Resize column" });
+    const clone = cloneTableForExpand(table);
+    expect(clone.style.tableLayout).toBe("fixed");
+    expect(clone.querySelector("colgroup")).not.toBeNull();
+    expect(clone.querySelectorAll(".col-resize")).toHaveLength(2);
+  });
+});
+
+describe("MarkdownViewer column resize click guard", () => {
+  it("does not expand when a click follows a column drag", () => {
+    const downAt = { x: 100, y: 20 };
+    const upAt = { x: 140, y: 20 };
+    expect(shouldExpandAfterPointer({ downAt, upAt, suppressed: false })).toBe(false);
+    expect(shouldExpandAfterPointer({ downAt, upAt: downAt, suppressed: true })).toBe(false);
+    expect(shouldExpandAfterPointer({ downAt, upAt: downAt, suppressed: false })).toBe(true);
+    expect(shouldExpandAfterPointer({ downAt, upAt: downAt, suppressed: false, button: 1 })).toBe(false);
+    expect(shouldExpandAfterPointer({ downAt, upAt: downAt, suppressed: false, blocked: true })).toBe(false);
+  });
 });
 
 describe("MarkdownViewer expanded view CSS", () => {
@@ -167,5 +201,7 @@ describe("MarkdownViewer expanded view CSS", () => {
     expect(md).not.toMatch(/translateX\(-50%\)/);
     expect(md).toMatch(/\.md-expand \{[^}]*z-index: 40;/);
     expect(md).toMatch(/:global\(thead th\) \{ position: sticky; top: 0;/);
+    expect(md).toMatch(/word-break: normal;\s*overflow-wrap: break-word;/);
+    expect(md).not.toContain("overflow-wrap: anywhere");
   });
 });

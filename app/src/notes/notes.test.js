@@ -320,6 +320,82 @@ let b = 2;
     expect(serializeDocJson(back)).toBe(expectedDocJson);
   });
 
+  it("round-trips table colWidths and cellWrap through hydrate, DOM and serialize", () => {
+    const raw = {
+      version: 3,
+      title: "Tabla",
+      blocks: [{
+        id: "t1",
+        type: "table",
+        future: { kept: true },
+        colWidths: [120, null],
+        cellWrap: "truncate",
+        rows: [[[text("A", { bold: true })], [text("B", { bold: true })]], [[text("1")], [text("2")]]],
+      }],
+    };
+    const doc = hydrateDocJson(raw, new Map());
+    expect(doc.blocks[0].colWidths).toEqual([120, null]);
+    expect(doc.blocks[0].cellWrap).toBe("truncate");
+    expect(doc.blocks[0].extra).toEqual({ future: { kept: true } });
+
+    const root = document.createElement("div");
+    renderBlocks(root, doc.blocks, TOKEN);
+    const table = root.querySelector("table");
+    expect(table.dataset.colWidths).toBe("[120,null]");
+    expect(table.dataset.cellWrap).toBe("truncate");
+    expect(table.querySelector("colgroup col").style.width).toBe("120px");
+    expect(root.querySelector("td").hasAttribute("title")).toBe(false);
+    expect(serializeToMarkdown(doc)).toBe("| **A** | **B** |\n| --- | --- |\n| 1 | 2 |\n");
+
+    const back = { title: doc.title, blocks: blocksFromDom(root, { token: TOKEN }) };
+    const json = JSON.parse(serializeDocJson(back));
+    expect(json.version).toBe(3);
+    expect(json.blocks[0]).toMatchObject({ colWidths: [120, null], cellWrap: "truncate", future: { kept: true } });
+  });
+
+  it("serializes note snapshots without touching live focus and strips kbd-focus in decoration", () => {
+    const src = readFileSync(join(import.meta.dirname, "NotePanel.svelte"), "utf8");
+    const snapshot = src.slice(src.indexOf("function snapshot()"), src.indexOf("function record("));
+    expect(snapshot).toContain("snapshotInnerHtml(root)");
+    expect(snapshot).not.toContain("clearResizeFocus(root)");
+    const decorate = src.slice(src.indexOf("function decorateTables()"), src.indexOf("function isPaste"));
+    expect(decorate).toContain("clearResizeFocus(root)");
+  });
+
+  it("does not persist fitted display widths as table colWidths", () => {
+    const raw = {
+      version: 3,
+      title: "Cortar",
+      blocks: [{ id: "t3", type: "table", cellWrap: "truncate", rows: [[[text("A")], [text("B")]], [[text("1")], [text("2")]]] }],
+    };
+    const doc = hydrateDocJson(raw, new Map());
+    expect(doc.blocks[0].colWidths).toBeUndefined();
+    const json = JSON.parse(serializeDocJson(roundTrip(doc)));
+    expect(json.blocks[0].cellWrap).toBe("truncate");
+    expect("colWidths" in json.blocks[0]).toBe(false);
+  });
+
+  it("keeps future or invalid table fields raw in extra so they round-trip", () => {
+    const raw = {
+      version: 3,
+      title: "",
+      blocks: [
+        { id: "t2", type: "table", rows: [[[text("x")]]], colWidths: [0, "x", 200], cellWrap: "clip", future: 1 },
+        { id: "p2", type: "paragraph", children: [text("texto")], colWidths: [100], cellWrap: "truncate" },
+      ],
+    };
+    const doc = hydrateDocJson(raw, new Map());
+    expect(doc.blocks[0].colWidths).toBeUndefined();
+    expect(doc.blocks[0].cellWrap).toBeUndefined();
+    expect(doc.blocks[0].extra).toEqual({ colWidths: [0, "x", 200], cellWrap: "clip", future: 1 });
+    expect(doc.blocks[1].colWidths).toBeUndefined();
+    expect(doc.blocks[1].cellWrap).toBeUndefined();
+    expect(doc.blocks[1].extra).toEqual({ colWidths: [100], cellWrap: "truncate" });
+    const json = JSON.parse(serializeDocJson(roundTrip(doc)));
+    expect(json.blocks[0]).toMatchObject({ colWidths: [0, "x", 200], cellWrap: "clip", future: 1 });
+    expect(json.blocks[1]).toMatchObject({ colWidths: [100], cellWrap: "truncate" });
+  });
+
   it("drops images that belong to another note", () => {
     const root = document.createElement("div");
     renderBlocks(root, hydrateDocJson(docJson, lookup).blocks, "other");

@@ -7,7 +7,7 @@ export const MAX_PREFILL_CHARS = 200;
 export const FIND_DEBOUNCE_MS = 350;
 
 const SKIP_TAGS = new Set(["SVG", "SCRIPT", "STYLE"]);
-const SKIP_CLASSES = ["code-toolbar", "mmd-toolbar", "mermaid-block", "md-expand-btn"];
+const SKIP_CLASSES = ["code-toolbar", "mmd-toolbar", "mermaid-block", "md-table-toolbar", "md-expand-btn", "col-resize"];
 const BLOCK_TAGS = new Set([
   "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DETAILS", "DIV", "DL", "DT",
   "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER",

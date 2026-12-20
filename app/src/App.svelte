@@ -11,6 +11,7 @@
   import StatusBar from "@/layout/StatusBar.svelte";
   import ResizeEdges from "@/layout/ResizeEdges.svelte";
   import { CommandRegistry } from "@/commands/registry.js";
+  import { tableResizePanel } from "@/commands/tableResize.js";
   import { chordFromEvent, Keymap, parseKeysJson, BROWSER_RESERVED } from "@/keymap/keymap.js";
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
@@ -123,6 +124,7 @@
   const UPDATE_FIRST_CHECK_MS = 15_000;
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
+  let viewerRefs = {};
   let confirmDialog = $state(null);
   let confirmQueue = [];
   let webLauncher = $state(null);
@@ -1513,6 +1515,12 @@
       setTimeout(() => searchView?.focus(), 0);
     });
     commands.register("note.new", t("Nueva nota"), newNote);
+    commands.register("table.resizeColumn", t("Tabla: redimensionar columna"), () => {
+      const panel = tableResizePanel(tab.tree, tab.focus);
+      if (!panel) return;
+      const component = panel.kind === "note" ? editorRefs[panel.id] : viewerRefs[panel.id];
+      component?.focusColumnResize?.();
+    });
     commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!spUi.filesOpen) setSpaceUi({ filesOpen: true }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", t("Explorador: colapsar todo"), () => explorer?.collapseAll());
     commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
@@ -2042,6 +2050,7 @@
             {:else if VIEWER_KINDS.includes(p.kind)}
               {#await loadViewer(p.kind) then { default: Viewer }}
               <Viewer
+                bind:this={viewerRefs[p.id]}
                 path={p.state.path}
                 remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
@@ -2053,6 +2062,9 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 viewState={p.state.view ?? null}
                 onViewState={(view) => patchPanelState(p.id, { view: view ?? undefined })}
+                tableCells={settings["markdown.tableCells"]}
+                tableState={p.state.tables ?? null}
+                onTableState={(tables) => patchPanelState(p.id, { tables: tables && Object.keys(tables).length ? tables : undefined })}
                 onOpenText={() => reopenAs(p.id, "editor")}
                 onOpenPath={(path) => openFile(path)}
                 onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}

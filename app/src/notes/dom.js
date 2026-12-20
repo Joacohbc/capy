@@ -2,6 +2,8 @@
 // one element per block; `blocksFromDom` also reads foreign HTML (pastes), flattening lists.
 
 import { CHIP_CHAR, chipExtraFields, isChip, makeBlockId, makeImageChip, normalizeRuns, fitImageDimensions } from "@/notes/doc.js";
+import { normalizeColumnWidths } from "@/viewers/tableWidths.js";
+import { applyTableColumnWidths, applyTableCellWrap } from "@/viewers/tableDom.js";
 
 export const LIST_TYPES = ["bullet", "numbered", "check"];
 const MARK_TAGS = [["link", "a"], ["code", "code"], ["strike", "s"], ["underline", "u"], ["italic", "em"], ["bold", "strong"]];
@@ -124,6 +126,14 @@ export function renderBlock(doc, block, token) {
       body.append(tr);
     }
     el.append(body);
+    if (Array.isArray(block.colWidths)) {
+      el.dataset.colWidths = JSON.stringify(normalizeColumnWidths(block.colWidths));
+      applyTableColumnWidths(el, block.colWidths);
+    }
+    if (block.cellWrap === "wrap" || block.cellWrap === "truncate") {
+      el.dataset.cellWrap = block.cellWrap;
+      applyTableCellWrap(el, block.cellWrap);
+    }
     return el;
   }
   if (block.type === "codeblock") el.textContent = (block.children ?? []).map((r) => (isChip(r) ? "" : r.text)).join("");
@@ -167,6 +177,7 @@ export function runsOf(el, opts = {}) {
         if (opts.foreign) text = text.replace(/[\t\n\r ]+/g, " ");
         if (text) out.push({ type: "text", text, ...marks });
       } else if (child.nodeType === 1) {
+        if (child.classList?.contains("col-resize")) continue;
         if (child.tagName === "BR") out.push({ type: "text", text: "\n", ...marks });
         else if (isChipNode(child) || child.tagName === "IMG") {
           const chip = opts.chip?.(child);
@@ -272,7 +283,17 @@ export function blocksFromDom(root, { token = null, foreign = false, assignIds =
     if (tag === "HR") return push({ id: idOf(el, assignIds), type: "divider", ...extraOf(el) });
     if (tag === "TABLE") {
       const rows = [...el.querySelectorAll("tr")].map((tr) => [...tr.children].map((cell) => runsOf(cell, opts)));
-      if (rows.length) push({ id: idOf(el, assignIds), type: "table", rows, ...extraOf(el) });
+      if (rows.length) {
+        const layout = {};
+        if (el.dataset?.colWidths) {
+          try {
+            const parsed = JSON.parse(el.dataset.colWidths);
+            if (Array.isArray(parsed)) layout.colWidths = normalizeColumnWidths(parsed);
+          } catch {}
+        }
+        if (el.dataset?.cellWrap === "wrap" || el.dataset?.cellWrap === "truncate") layout.cellWrap = el.dataset.cellWrap;
+        push({ id: idOf(el, assignIds), type: "table", rows, ...layout, ...extraOf(el) });
+      }
       return;
     }
     if (tag === "PRE") return push({ id: idOf(el, assignIds), type: "codeblock", children: normalizeRuns([{ type: "text", text: el.textContent.replace(ZWSP, "").replace(/\n$/, "") }]), ...extraOf(el) });

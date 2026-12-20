@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   "editor.gitGutter": true,
   "editor.bracketColors": true,
   "editor.indentColors": true,
+  "markdown.tableCells": "wrap",
   "explorer.showHidden": true,
   "explorer.compactFolders": true,
   "explorer.exclude": [],
@@ -58,6 +59,7 @@ const DEFAULT_NAMES = { "ui.appIcon": "peek" };
 /** Strings that must be one of a list, or pass a check; anything else falls back to the default. */
 const STRING_CHECKS = {
   "web.access": (v) => ["tailscale", "tailscale-ip", "cloudflare"].includes(v),
+  "markdown.tableCells": (v) => ["wrap", "truncate"].includes(v),
 };
 
 export function parseSettings(text) {
@@ -70,12 +72,12 @@ export function parseSettings(text) {
     if (RANGES[key]) {
       const [min, max] = RANGES[key];
       if (typeof value === "number" && value >= min && value <= max) out[key] = value;
+    } else if (STRING_CHECKS[key]) {
+      if (typeof value === "string" && STRING_CHECKS[key](value)) out[key] = value;
     } else if (typeof fallback === "boolean") {
       if (typeof value === "boolean") out[key] = value;
     } else if (Array.isArray(fallback)) {
       if (Array.isArray(value)) out[key] = value.filter((v) => typeof v === "string" && v).slice(0, 200);
-    } else if (typeof value === "string" && STRING_CHECKS[key]) {
-      if (STRING_CHECKS[key](value)) out[key] = value;
     } else if (typeof value === "string" || value === null) {
       out[key] = value;
     }
@@ -146,6 +148,7 @@ export const settingsSchema = () => [
   { section: "Editor", key: "editor.gitGutter", label: t("Cambios de git en el margen"), type: "boolean", description: t("Marcas en el margen del editor para las líneas nuevas, modificadas o eliminadas respecto del index de git.") },
   { section: "Editor", key: "editor.bracketColors", label: t("Colorear corchetes"), type: "boolean", description: t("Colorea (), [] y {} según su nivel de anidamiento.") },
   { section: "Editor", key: "editor.indentColors", label: t("Colorear la indentación"), type: "boolean", description: t("Fondo de un color distinto para cada nivel de sangría.") },
+  { section: t("Visor Markdown"), key: "markdown.tableCells", label: t("Celdas de tablas"), type: "choice", options: [{ value: "wrap", label: t("Ajustar texto") }, { value: "truncate", label: t("Cortar") }], description: t("Cómo se muestran las celdas de las tablas en el visor Markdown: en varias líneas o cortadas en una sola línea con «…». Cada tabla puede cambiarlo desde su botón.") },
   { section: t("Explorador"), key: "explorer.compactFolders", label: t("Compactar carpetas"), type: "boolean", description: t("Une en una sola fila las carpetas cuyo único contenido es otra carpeta, como src/main/java/com.") },
   { section: t("Explorador"), key: "explorer.showHidden", label: t("Mostrar archivos ocultos"), type: "boolean", description: t("Archivos y carpetas que empiezan con «.».") },
   { section: "Plugins", key: "plugins.disabled", label: t("Plugins desactivados"), type: "list", description: t("Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage, pets. Se aplica al reiniciar.") },
