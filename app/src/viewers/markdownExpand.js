@@ -6,7 +6,8 @@
 export const CLICK_MOVE_TOLERANCE = 4;
 
 /** Delay before opening, so the first click of a double-click (select a word) does not open it. */
-export const EXPAND_CLICK_DELAY_MS = 250;
+/** Matches GTK's default double-click interval (400 ms). */
+export const EXPAND_CLICK_DELAY_MS = 400;
 
 /** Clicks on or inside these elements keep their own meaning and never expand. */
 export const EXPAND_BLOCKERS = [
@@ -95,7 +96,8 @@ function wrapWith(doc, node, className) {
  * Gives every top-level table a `.table-frame > .table-wrap > table` structure plus a hover
  * "expand" button, so wide tables can break out of the prose column (CSS) and be opened in the
  * expanded view. Idempotent; covers local tables (already in `.table-wrap`), raw HTML tables and
- * GitHub-rendered ones. Returns the number of frames created.
+ * GitHub-rendered ones. Frames that are direct children of `root` also get a `.table-bleed`
+ * parent, the only ones allowed to grow past the prose column. Returns the number of frames created.
  */
 export function frameTables(root, { title = "", doc = root?.ownerDocument } = {}) {
   if (!root || !doc) return 0;
@@ -107,6 +109,7 @@ export function frameTables(root, { title = "", doc = root?.ownerDocument } = {}
     if (!wrap?.classList.contains("table-wrap")) wrap = wrapWith(doc, table, "table-wrap");
     if (wrap.parentElement?.classList.contains("table-frame")) continue;
     const frame = wrapWith(doc, wrap, "table-frame");
+    if (frame.parentElement === root) wrapWith(doc, frame, "table-bleed");
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "md-expand-btn";
@@ -132,4 +135,20 @@ export function cloneTableForExpand(table) {
   clone.removeAttribute("id");
   for (const el of clone.querySelectorAll("[id]")) el.removeAttribute("id");
   return clone;
+}
+
+/**
+ * Where Tab should move focus to keep it inside a modal: wraps from the last focusable to the
+ * first (or first to last with Shift), and pulls focus back in when it is outside. Null means the
+ * browser's default move stays inside.
+ */
+export function focusTrapTarget(focusables, active, shift = false) {
+  if (!focusables.length) return null;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const idx = focusables.indexOf(active);
+  if (idx === -1) return shift ? last : first;
+  if (shift && idx === 0) return last;
+  if (!shift && idx === focusables.length - 1) return first;
+  return null;
 }

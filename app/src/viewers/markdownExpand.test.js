@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   CLICK_MOVE_TOLERANCE,
   cloneTableForExpand,
+  EXPAND_CLICK_DELAY_MS,
+  focusTrapTarget,
   expandTargetOf,
   frameTables,
   isExpandBlocked,
@@ -101,10 +103,41 @@ describe("frameTables", () => {
     expect(gh.querySelector(".table-frame > .table-wrap > table")).not.toBe(null);
   });
 
+  it("lets only tables that are direct children of the document break out", () => {
+    const root = mount(renderMarkdown(TABLE_MD + "\n- item\n\n  " + TABLE_MD.replace(/\n(?=.)/g, "\n  ") + "\n> " + TABLE_MD.trim().replace(/\n/g, "\n> ")));
+    expect(frameTables(root, { title: "t" })).toBe(3);
+    const bleeds = root.querySelectorAll(".table-bleed");
+    expect(bleeds).toHaveLength(1);
+    expect(bleeds[0].parentElement).toBe(root);
+    expect(bleeds[0].firstElementChild.className).toBe("table-frame");
+    expect(root.querySelector("li .table-frame").parentElement.tagName).toBe("LI");
+    expect(root.querySelector("blockquote .table-bleed")).toBe(null);
+    expect(frameTables(root, { title: "t" })).toBe(0);
+    expect(root.querySelectorAll(".table-bleed")).toHaveLength(1);
+  });
+
   it("keeps the expand button out of in-document search", () => {
     const root = mount(renderMarkdown(TABLE_MD));
     frameTables(root, { title: "t" });
     expect(applyHighlights(root, "⛶").total).toBe(0);
+  });
+});
+
+describe("click timing and focus trap", () => {
+  it("waits at least GTK's default double-click interval before opening", () => {
+    expect(EXPAND_CLICK_DELAY_MS).toBeGreaterThanOrEqual(400);
+  });
+
+  it("wraps Tab inside the modal and pulls outside focus back in", () => {
+    const [a, b, c] = ["a", "b", "c"].map((id) => ({ id }));
+    const outside = { id: "x" };
+    expect(focusTrapTarget([a, b, c], c, false)).toBe(a);
+    expect(focusTrapTarget([a, b, c], a, true)).toBe(c);
+    expect(focusTrapTarget([a, b, c], b, false)).toBe(null);
+    expect(focusTrapTarget([a, b, c], b, true)).toBe(null);
+    expect(focusTrapTarget([a, b, c], outside, false)).toBe(a);
+    expect(focusTrapTarget([a, b, c], outside, true)).toBe(c);
+    expect(focusTrapTarget([], a, false)).toBe(null);
   });
 });
 
@@ -130,7 +163,9 @@ describe("MarkdownViewer expanded view CSS", () => {
     expect(md).toMatch(/\.md-expand \{[^}]*position: fixed;[^}]*inset: 0;/);
     expect(md).toContain("use:portal");
     expect(md).toMatch(/\.scroll \{[^}]*container: md-scroll \/ inline-size/);
-    expect(md).toMatch(/\.table-frame\) \{[^}]*max-width: calc\(100cqw - 32px\)/);
+    expect(md).toMatch(/\.table-bleed\) \{[^}]*margin: 1em calc\(50% - 50cqw \+ 16px\)/);
+    expect(md).not.toMatch(/translateX\(-50%\)/);
+    expect(md).toMatch(/\.md-expand \{[^}]*z-index: 40;/);
     expect(md).toMatch(/:global\(thead th\) \{ position: sticky; top: 0;/);
   });
 });

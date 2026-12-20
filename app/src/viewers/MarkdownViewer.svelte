@@ -25,6 +25,7 @@
     cloneTableForExpand,
     EXPAND_CLICK_DELAY_MS,
     expandTargetOf,
+    focusTrapTarget,
     frameTables,
     isExpandBlocked,
     pointerMoved,
@@ -601,12 +602,24 @@
     }, EXPAND_CLICK_DELAY_MS);
   }
 
-  /** Links inside the expanded table: anchors close it first so the document can scroll to them. */
+  /** Links inside the expanded table close it first, so what they open (or scroll to) is visible. */
   function onExpandedClick(e) {
     const link = e.target.closest("a[href]");
     if (!link) return;
-    if (link.getAttribute("href").startsWith("#")) closeExpanded();
+    closeExpanded();
     followLink(e, link);
+  }
+
+  /** Keeps Tab inside the expanded view (it is aria-modal; the panels behind are hidden). */
+  function trapExpandedFocus(e) {
+    if (e.key !== "Tab" || !expanded) return;
+    const box = e.currentTarget;
+    const focusables = [...box.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled);
+    const next = focusTrapTarget(focusables, document.activeElement, e.shiftKey);
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
   }
 
   function followLink(e, link) {
@@ -750,6 +763,11 @@
     }
   }
 
+  function onExpandedKeyDown(e) {
+    trapExpandedFocus(e);
+    if (!e.defaultPrevented) onKeyDown(e);
+  }
+
   function onKeyDown(e) {
     if (e.key === "Escape" && expanded) {
       e.preventDefault();
@@ -891,7 +909,7 @@
       aria-label={expanded.kind === "table" ? t("Tabla") : t("Diagrama")}
       tabindex="-1"
       use:portal
-      onkeydown={onKeyDown}
+      onkeydown={onExpandedKeyDown}
     >
       <div class="md-expand-bar">
         {#if expanded.kind === "diagram"}
@@ -1126,11 +1144,12 @@
   .md :global(.mmd-viewport.panning), .md-expand-body:global(.panning) { cursor: grabbing; user-select: none; -webkit-user-select: none; }
   .md :global(.mermaid-err) { margin: 8px 0 0; font-size: 0.85em; color: var(--warning); }
 
-  /* Expanded table/diagram: covers the whole window (portaled to <body>), below modal dialogs. */
+  /* Expanded table/diagram: covers the whole window (portaled to <body>), above floating panels and
+     pets (≤ 28) but below the palette, confirmations and every other dialog (≥ 50). */
   .md-expand {
     position: fixed;
     inset: 0;
-    z-index: 1000;
+    z-index: 40;
     display: flex;
     flex-direction: column;
     background: var(--bg);
@@ -1181,18 +1200,28 @@
   .md-expand-body.markdown-body .md-expanded :global(thead th) { background-color: inherit; }
 
   /* Tables */
-  /* Wide tables leave the prose column and grow up to the panel width (minus a gutter), centered on
-     it; narrow ones keep the column width. `.table-frame` is added by frameTables(). */
-  .scroll :global(.table-frame) {
-    position: relative;
+  /* Tables that are direct children of the document leave the prose column (`.table-bleed`, added
+     by frameTables()): the bleed spans the panel minus a 16px gutter and centers the table with flex
+     (layout, no transform, so no half-pixel blur); narrow tables keep the column width. Nested
+     tables (lists, quotes, alerts) stay in their box and scroll horizontally. */
+  .md { --md-col: min(860px, 100cqw - 64px); }
+  .scroll.gh-mode :global(.markdown-body) { --md-col: min(932px, 100cqw - 80px); }
+  .scroll :global(.table-bleed) {
+    display: flex;
+    justify-content: center;
+    margin: 1em calc(50% - 50cqw + 16px);
+  }
+  .scroll.gh-mode :global(.markdown-body .table-bleed) { margin-top: 0; margin-bottom: 1rem; }
+  .scroll :global(.table-frame) { position: relative; margin: 1em 0; }
+  .scroll.gh-mode :global(.markdown-body .table-frame) { margin: 0 0 1rem; }
+  .scroll :global(.table-bleed > .table-frame) {
+    flex: 0 1 auto;
     box-sizing: border-box;
     width: max-content;
-    min-width: 100%;
-    max-width: calc(100cqw - 32px);
-    margin: 1em 0 1em 50%;
-    transform: translateX(-50%);
+    min-width: min(var(--md-col), 100%);
+    max-width: 100%;
+    margin: 0;
   }
-  .scroll.gh-mode :global(.markdown-body .table-frame) { margin: 0 0 1rem 50%; }
   .scroll :global(.table-wrap) { margin: 0; overflow-x: auto; }
   .scroll.gh-mode :global(.markdown-body .table-wrap table) { display: table; max-width: none; margin: 0; }
   .scroll :global(.md-expand-btn) {
