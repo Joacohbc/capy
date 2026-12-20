@@ -813,6 +813,8 @@ export default {
   "No se pudo renderizar el diagrama Mermaid": "Could not render the Mermaid diagram",
   "Volver": "Back",
   "Expandir diagrama": "Expand diagram",
+  "Expandir tabla": "Expand table",
+  "Diagrama": "Diagram",
   "Tamaño real (100%)": "Actual size (100%)",
   "ref": "ref",
   "Base": "Base",
