@@ -64,7 +64,10 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | `postcard`, `serde` | MIT / Apache-2.0 | Protocolo del daemon |
 | `ignore`, `grep-searcher`, `grep-regex`, `grep-matcher` (ripgrep) | Unlicense / MIT | Búsqueda e índice (D18) |
 | `nucleo-matcher` | MPL-2.0 | Búsqueda difusa de archivos |
-| `zip` | MIT | Archivo `.capynote` |
+| `capynote` (`capynote-core`, `capynote-history`; mismo autor) | MIT | Núcleo del formato `.capynote` (zip, límites, compatibilidad, estimación de memoria y forma del historial) e historial git nativo en memoria; dependencia de ruta relativa temporal `../capynote/crates/...` hasta que exista un tag de git (D51). Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden generado desde capy y compartido con `capynote-core` (MIT) |
+| `gix-hash`, `gix-object`, `gix-pack`, `gix-zlib` | MIT OR Apache-2.0 | Objetos, packs, hashes y deflate del historial nativo en `capynote-history` (sin el crate `gix` ni el CLI `git`) |
+| Transitivas de gitoxide (`gix-*`, `bstr`, `faster-hex`, `fastrand`, `getrandom`, `jiff`, `jiff-core`, `libc`, `lock_api`, `memmap2`, `parking_lot`, `parking_lot_core`, `prodash`, `regex-automata`, `scopeguard`, `sha1dc`, `smallvec`, `tinyvec`, `unicode-normalization`, `zlib-rs`) | Mayoría MIT OR Apache-2.0; `faster-hex`, `prodash` y `parking_lot*`/`lock_api` según su manifiesto (MIT o MIT OR Apache-2.0), `jiff*` Unlicense OR MIT, `tinyvec` Zlib OR Apache-2.0 OR MIT, `unicode-normalization` (MIT OR Apache-2.0) AND Unicode-3.0, `zlib-rs` Zlib | Dependencias del historial nativo de `capynote-history`; versiones fijadas en `Cargo.lock` |
+| `zip` | MIT | Archivo `.capynote` en `capynote-core` (y dependencia de desarrollo de `capy-note` para los tests) |
 | `notify` | CC0-1.0 | Watchers de archivos y config |
 | `trash` | MIT | Mover a la papelera |
 | `notify-rust` | MIT / Apache-2.0 | Notificaciones de escritorio |

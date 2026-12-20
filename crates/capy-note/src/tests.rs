@@ -2,10 +2,9 @@ use crate::archive::{self, Payload, PayloadAsset};
 use crate::{history, remove_orphans, stage_dir};
 use serde_json::json;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 fn temp(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("capy-note-{tag}-{}", std::process::id()));
@@ -17,6 +16,10 @@ fn temp(tag: &str) -> PathBuf {
 fn payload(text: &str, assets: Vec<PayloadAsset>) -> Payload {
     let doc = json!({ "version": 3, "title": "Test", "blocks": [{ "id": "b1", "type": "paragraph", "children": [{ "type": "text", "text": text }] }] });
     Payload { markdown: format!("{text}\n"), doc_json: doc.to_string(), meta: r#"{"version":3,"custom":1}"#.into(), title: "Test".into(), assets }
+}
+
+fn payload_with_assets(assets: Vec<PayloadAsset>) -> Payload {
+    payload("x", assets)
 }
 
 #[test]
@@ -155,6 +158,19 @@ fn media_limits_depend_on_the_kind() {
 }
 
 #[test]
+fn compatibility_limit_aliases_match_the_core() {
+    assert_eq!(archive::FORMAT_VERSION, capynote_core::FORMAT_VERSION);
+    assert_eq!(archive::MAX_DOC_VERSION, capynote_core::MAX_DOC_VERSION);
+    assert_eq!(archive::MAX_ARCHIVE_BYTES, capynote_core::MAX_ARCHIVE_BYTES);
+    assert_eq!(archive::MAX_UNCOMPRESSED_BYTES, capynote_core::MAX_UNCOMPRESSED_BYTES);
+    assert_eq!(archive::MAX_ASSETS, capynote_core::MAX_ASSETS);
+    assert_eq!(archive::MAX_IMAGE_BYTES, capynote_core::MAX_IMAGE_BYTES);
+    assert_eq!(archive::MAX_AUDIO_BYTES, capynote_core::MAX_AUDIO_BYTES);
+    assert_eq!(archive::MAX_ASSET_BYTES, capynote_core::MAX_ASSET_BYTES);
+    assert_eq!(archive::MAX_COMPRESSION_RATIO, capynote_core::MAX_COMPRESSION_RATIO);
+}
+
+#[test]
 fn stage_tokens_are_plain() {
     let root = std::path::Path::new("/tmp/r");
     assert!(stage_dir(root, "p-12").is_ok());
@@ -169,13 +185,11 @@ fn orphans_are_removed() {
     fs::create_dir_all(dir.join("root/gone")).unwrap();
     assert_eq!(remove_orphans(&dir.join("root"), &["keep".into()]), 1);
     assert!(dir.join("root/keep").exists());
+    assert!(!dir.join("root/gone").exists());
 }
 
 #[test]
 fn history_checkpoints_jump_and_survive_a_bundle() {
-    if !history::available() {
-        return;
-    }
     let dir = temp("history");
     let stage = dir.join("stage");
     let repo = stage.join("repo");
@@ -193,7 +207,9 @@ fn history_checkpoints_jump_and_survive_a_bundle() {
     let back = history::jump(&repo, &stage, &first).unwrap();
     assert_eq!(back.markdown, "one\n");
     assert_eq!(back.assets.len(), 1);
-    assert_eq!(fs::read(stage.join("assets").join(&back.assets[0].staged_name)).unwrap(), b"img");
+    let staged = stage.join("assets").join(&back.assets[0].staged_name);
+    assert_eq!(fs::read(&staged).unwrap(), b"img");
+    assert_eq!(fs::metadata(&staged).unwrap().permissions().mode() & 0o777, 0o644);
     let status = history::status(&repo);
     assert!(status.undo.is_none());
     assert_eq!(status.redo.as_deref(), Some(status.commits[0].hash.as_str()));
@@ -213,131 +229,46 @@ fn history_checkpoints_jump_and_survive_a_bundle() {
 }
 
 #[test]
-fn tree_blob_bytes_sums_only_numeric_blob_sizes() {
-    let listing = "100644 blob abc 12\tnote.md\n100644 blob def 345\tdoc.json\n040000 tree 000 -\tassets\n";
-    assert_eq!(history::tree_blob_bytes(listing), 357);
+fn history_export_is_false_without_checkpoints() {
+    let dir = temp("history-empty");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    let out = dir.join("empty.bundle");
+    assert!(!history::export(&repo, &out).unwrap());
+    assert!(!out.exists());
 }
 
 #[test]
-fn history_restore_and_load_enforce_space_and_memory_limits() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("history-limits");
+fn history_restore_rejects_broken_bundles_and_keeps_the_original_file() {
+    let dir = temp("history-broken");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    let original = stage.join("history.bundle");
+    fs::write(&original, b"not a git bundle").unwrap();
+    let err = history::restore(&repo, &original).unwrap_err();
+    assert!(err.contains("historial") || err.contains("bundle"), "{err}");
+    assert!(history::status(&repo).current.is_none());
+    assert_eq!(fs::read(&original).unwrap(), b"not a git bundle");
+    assert!(!repo.exists());
+    assert!(history::checkpoint(&repo, &stage, &payload("uno", vec![]), "x").is_err());
+}
+
+#[test]
+fn history_restore_respects_the_memory_budget() {
+    let dir = temp("history-memory");
     let stage = dir.join("stage");
     let repo = stage.join("repo");
     history::checkpoint(&repo, &stage, &payload("uno", vec![]), "first").unwrap();
     let bundle = dir.join("h.bundle");
     assert!(history::export(&repo, &bundle).unwrap());
-
     let restored = dir.join("restored");
-    let err = history::restore_with_limits(
-        &restored,
-        &bundle,
-        |path| {
-            assert_eq!(path, restored.as_path());
-            Ok((1_000_000_000, 1))
-        },
-        |_| Ok((1_000_000_000, 1_000_000_000)),
-    )
-    .unwrap_err();
-    assert!(err.contains("espacio"), "{err}");
-    assert!(!restored.join("doc.json").exists());
-
-    let restored_zero = dir.join("restored-zero");
-    history::restore_with_limits(
-        &restored_zero,
-        &bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((0, 0)),
-    )
-    .unwrap();
-    assert!(restored_zero.join("doc.json").is_file());
-
-    let refused = dir.join("load-refused");
-    let err = history::load_with_memory(&repo, &refused, || Ok((10 * 1024 * 1024 * 1024, 1))).unwrap_err();
+    let err = history::restore_with_memory(&restored, &bundle, || Ok((10 * 1024 * 1024 * 1024, 1))).unwrap_err();
     assert!(err.contains("memoria"), "{err}");
-    assert!(!refused.join("assets").exists());
-
-    let contents = history::load_with_memory(&repo, &dir.join("load-ok"), || Ok((10 * 1024 * 1024 * 1024, 5 * 1024 * 1024 * 1024))).unwrap();
-    assert_eq!(contents.markdown, "uno\n");
-}
-
-fn run_git_stdin(dir: &std::path::Path, args: &[&str], input: &str) -> String {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn init_bundle_repo(build: &std::path::Path, name: &str) {
-    fs::create_dir_all(build).unwrap();
-    run_git_stdin(build, &["init", "-q", "-b", "main"], "");
-    run_git_stdin(build, &["config", "user.name", "test"], "");
-    run_git_stdin(build, &["config", "user.email", "test@example.com"], "");
-    let _ = name;
-}
-
-fn write_bundle(dir: &std::path::Path, build: &std::path::Path, top: &str, bundle_name: &str) -> PathBuf {
-    let commit = run_git_stdin(build, &["commit-tree", top, "-m", "history"], "");
-    run_git_stdin(build, &["update-ref", "refs/heads/main", &commit], "");
-    let bundle = dir.join(bundle_name);
-    run_git_stdin(build, &["bundle", "create", "-q", bundle.to_str().unwrap(), "main"], "");
-    bundle
-}
-
-fn valid_note_tree(build: &std::path::Path, prefix: &str) -> String {
-    let note = run_git_stdin(build, &["hash-object", "-w", "--stdin"], &format!("{prefix}note\n"));
-    let doc = run_git_stdin(build, &["hash-object", "-w", "--stdin"], r#"{"version":3,"blocks":[]}"#);
-    let meta = run_git_stdin(build, &["hash-object", "-w", "--stdin"], r#"{"version":3,"title":"T"}"#);
-    format!("100644 blob {note}\tnote.md\n100644 blob {doc}\tdoc.json\n100644 blob {meta}\tmeta.json\n")
-}
-
-fn assets_fanout_bundle(dir: &std::path::Path, entries: usize) -> PathBuf {
-    let build = dir.join("assets-build");
-    init_bundle_repo(&build, "assets");
-    let blob = run_git_stdin(&build, &["hash-object", "-w", "--stdin"], "");
-    let mut asset_lines = String::new();
-    for i in 0..entries {
-        asset_lines.push_str(&format!("100644 blob {blob}\t{i:04}.bin\n"));
-    }
-    let assets = run_git_stdin(&build, &["mktree"], &asset_lines);
-    let mut top_lines = valid_note_tree(&build, "uno");
-    top_lines.push_str(&format!("040000 tree {assets}\tassets\n"));
-    let top = run_git_stdin(&build, &["mktree"], &top_lines);
-    write_bundle(dir, &build, &top, "assets-fanout.bundle")
-}
-
-fn nested_chain_bundle(dir: &std::path::Path) -> PathBuf {
-    let build = dir.join("chain-build");
-    init_bundle_repo(&build, "chain");
-    let blob = run_git_stdin(&build, &["hash-object", "-w", "--stdin"], "x");
-    let mut tree = run_git_stdin(&build, &["mktree"], &format!("100644 blob {blob}\tfile\n"));
-    for _ in 0..300 {
-        tree = run_git_stdin(&build, &["mktree"], &format!("040000 tree {tree}\ta\n"));
-    }
-    let mut top = String::new();
-    for i in 0..200 {
-        top.push_str(&format!("040000 tree {tree}\t{i:04}\n"));
-    }
-    let top = run_git_stdin(&build, &["mktree"], &top);
-    write_bundle(dir, &build, &top, "chain.bundle")
+    assert!(history::status(&restored).current.is_none());
 }
 
 #[test]
-fn history_jump_checks_before_resetting_main_and_keeps_stage_untouched() {
-    if !history::available() {
-        return;
-    }
+fn history_jump_checks_before_mutating_main_and_keeps_stage_untouched() {
     let dir = temp("jump-limits");
     let stage = dir.join("stage");
     let repo = stage.join("repo");
@@ -345,8 +276,7 @@ fn history_jump_checks_before_resetting_main_and_keeps_stage_untouched() {
     history::checkpoint(&repo, &stage, &payload("dos", vec![]), "second").unwrap();
     let status = history::status(&repo);
     let first = status.undo.clone().unwrap();
-    let main_before = run_git_stdin(&repo, &["rev-parse", "main"], "");
-    let tip_before = run_git_stdin(&repo, &["rev-parse", "refs/capy/tip"], "");
+    let main_before = status.current.clone();
     let jump_stage = dir.join("jump-stage");
     fs::create_dir_all(&jump_stage).unwrap();
     fs::write(jump_stage.join("sentinel"), b"x").unwrap();
@@ -361,8 +291,7 @@ fn history_jump_checks_before_resetting_main_and_keeps_stage_untouched() {
     )
     .unwrap_err();
     assert!(err.contains("memoria"), "{err}");
-    assert_eq!(run_git_stdin(&repo, &["rev-parse", "main"], ""), main_before);
-    assert_eq!(run_git_stdin(&repo, &["rev-parse", "refs/capy/tip"], ""), tip_before);
+    assert_eq!(history::status(&repo).current, main_before);
     assert!(!jump_stage.join("assets").exists());
     assert_eq!(fs::read(jump_stage.join("sentinel")).unwrap(), b"x");
 
@@ -376,245 +305,13 @@ fn history_jump_checks_before_resetting_main_and_keeps_stage_untouched() {
     )
     .unwrap_err();
     assert!(err.contains("espacio"), "{err}");
-    assert_eq!(run_git_stdin(&repo, &["rev-parse", "main"], ""), main_before);
-    assert_eq!(run_git_stdin(&repo, &["rev-parse", "refs/capy/tip"], ""), tip_before);
+    assert_eq!(history::status(&repo).current, main_before);
     assert!(!jump_stage.join("assets").exists());
     assert_eq!(fs::read(jump_stage.join("sentinel")).unwrap(), b"x");
 }
 
 #[test]
-fn history_restore_refuses_asset_fanout_without_buffering() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("fanout-space");
-    let bundle = assets_fanout_bundle(&dir, 1000);
-    let restored = dir.join("restored");
-    let started = std::time::Instant::now();
-    let err = history::restore_with_limits(
-        &restored,
-        &bundle,
-        |_| Ok((1_000_000_000, 50_100_000)),
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-    )
-    .unwrap_err();
-    assert!(err.contains("espacio"), "{err}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
-    assert!(!restored.join("doc.json").exists());
-}
-
-#[test]
-fn history_restore_refuses_fanout_by_inode_limit() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("fanout-inodes");
-    let bundle = assets_fanout_bundle(&dir, 1000);
-    let restored = dir.join("restored");
-    let err = history::restore_with_limits(
-        &restored,
-        &bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((1_000_000_000, 10_000_500)),
-    )
-    .unwrap_err();
-    assert!(err.contains("inodos"), "{err}");
-    assert!(!restored.join("doc.json").exists());
-}
-
-#[test]
-fn history_restore_rejects_nested_chain_shape_quickly_without_checkout() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("shape-chain");
-    let bundle = nested_chain_bundle(&dir);
-    let restored = dir.join("restored");
-    let started = std::time::Instant::now();
-    let err = history::restore_with_limits(
-        &restored,
-        &bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((0, 0)),
-    )
-    .unwrap_err();
-    assert!(err.contains("historial"), "{err}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
-    assert!(!restored.join("0000").exists());
-    assert!(!restored.join("a").exists());
-    assert!(restored.read_dir().unwrap().all(|entry| entry.unwrap().file_name() == ".git"));
-}
-
-#[test]
-fn history_restore_rejects_in_tree_gitattributes_and_keeps_blob_sizes() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("shape-attributes");
-    let malicious = dir.join("malicious-build");
-    init_bundle_repo(&malicious, "malicious");
-    let attr = run_git_stdin(&malicious, &["hash-object", "-w", "--stdin"], "* ident\n");
-    let mut top_lines = valid_note_tree(&malicious, "uno");
-    top_lines.push_str(&format!("100644 blob {attr}\t.gitattributes\n"));
-    let top = run_git_stdin(&malicious, &["mktree"], &top_lines);
-    let bad_bundle = write_bundle(&dir, &malicious, &top, "bad-attributes.bundle");
-    let rejected = dir.join("rejected");
-    let err = history::restore_with_limits(
-        &rejected,
-        &bad_bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((0, 0)),
-    )
-    .unwrap_err();
-    assert!(err.contains("historial"), "{err}");
-    assert!(!rejected.join(".gitattributes").exists());
-    assert!(!rejected.join("note.md").exists());
-
-    let valid = dir.join("valid-build");
-    init_bundle_repo(&valid, "valid");
-    let note_text = "$Id$\n".repeat(1000);
-    let asset_text = "$Id$\n".repeat(500);
-    let note = run_git_stdin(&valid, &["hash-object", "-w", "--stdin"], &note_text);
-    let doc = run_git_stdin(&valid, &["hash-object", "-w", "--stdin"], r#"{"version":3,"blocks":[]}"#);
-    let meta = run_git_stdin(&valid, &["hash-object", "-w", "--stdin"], r#"{"version":3,"title":"T"}"#);
-    let asset = run_git_stdin(&valid, &["hash-object", "-w", "--stdin"], &asset_text);
-    let assets = run_git_stdin(&valid, &["mktree"], &format!("100644 blob {asset}\t01-file.bin\n"));
-    let top_lines = format!(
-        "100644 blob {note}\tnote.md\n100644 blob {doc}\tdoc.json\n100644 blob {meta}\tmeta.json\n040000 tree {assets}\tassets\n"
-    );
-    let top = run_git_stdin(&valid, &["mktree"], &top_lines);
-    let good_bundle = write_bundle(&dir, &valid, &top, "good-attributes.bundle");
-    let restored = dir.join("restored-ok");
-    history::restore_with_limits(
-        &restored,
-        &good_bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((0, 0)),
-    )
-    .unwrap();
-    assert_eq!(fs::read_to_string(restored.join("note.md")).unwrap(), note_text);
-    assert_eq!(fs::read_to_string(restored.join("assets/01-file.bin")).unwrap(), asset_text);
-    let attributes = fs::read_to_string(restored.join(".git/info/attributes")).unwrap();
-    assert_eq!(attributes, "* -text -ident -filter -diff -working-tree-encoding -eol\n");
-    let attributes_file = run_git_stdin(&restored, &["config", "core.attributesFile"], "");
-    assert!(PathBuf::from(&attributes_file).starts_with(restored.join(".git")));
-    assert_eq!(fs::metadata(&attributes_file).unwrap().len(), 0);
-}
-
-#[test]
-fn history_accepts_executable_asset_and_stages_0644() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("history-exec-stage");
-    let stage = dir.join("stage");
-    let repo = stage.join("repo");
-    let staged = stage.join("assets/s.png");
-    fs::write(&staged, b"img").unwrap();
-    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
-    let payload = payload("uno", vec![PayloadAsset { staged_name: "s.png".into(), export_name: "01-s.png".into() }]);
-    history::checkpoint(&repo, &stage, &payload, "first").unwrap();
-    let listing = run_git_stdin(&repo, &["ls-tree", "-r", "main"], "");
-    assert!(listing.contains("100644 blob"), "{listing}");
-    assert!(!listing.contains("100755"), "{listing}");
-    let bundle = dir.join("h.bundle");
-    assert!(history::export(&repo, &bundle).unwrap());
-    let restored = dir.join("restored");
-    history::restore_with_limits(
-        &restored,
-        &bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((0, 0)),
-    )
-    .unwrap();
-    let load_stage = dir.join("loaded");
-    let contents = history::load_with_memory(&restored, &load_stage, || Ok((10 * 1024 * 1024 * 1024, 5 * 1024 * 1024 * 1024))).unwrap();
-    assert_eq!(contents.assets.len(), 1);
-    let mode = fs::metadata(load_stage.join("assets").join(&contents.assets[0].staged_name)).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o644, "{mode:o}");
-}
-
-#[test]
-fn history_restore_accepts_executable_blobs_in_bundle() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("history-exec-bundle");
-    let build = dir.join("build-exec");
-    init_bundle_repo(&build, "exec");
-    fs::create_dir_all(build.join("assets")).unwrap();
-    fs::write(build.join("note.md"), b"uno\n").unwrap();
-    fs::write(build.join("doc.json"), br#"{"version":3,"blocks":[]}"#).unwrap();
-    fs::write(build.join("meta.json"), br#"{"version":3,"title":"T"}"#).unwrap();
-    fs::write(build.join("assets/01-file.bin"), b"exec-asset").unwrap();
-    run_git_stdin(&build, &["add", "-A"], "");
-    run_git_stdin(&build, &["update-index", "--chmod=+x", "note.md", "assets/01-file.bin"], "");
-    run_git_stdin(&build, &["commit", "-q", "-m", "exec"], "");
-    let listing = run_git_stdin(&build, &["ls-tree", "-r", "HEAD"], "");
-    assert!(listing.contains("100755"), "{listing}");
-    run_git_stdin(&build, &["update-ref", "refs/capy/tip", "main"], "");
-    let bundle = dir.join("exec.bundle");
-    run_git_stdin(&build, &["bundle", "create", "-q", bundle.to_str().unwrap(), "--all"], "");
-    let restored = dir.join("restored");
-    history::restore_with_limits(
-        &restored,
-        &bundle,
-        |_| Ok((1_000_000_000_000, 1_000_000_000_000)),
-        |_| Ok((0, 0)),
-    )
-    .unwrap();
-    assert_eq!(fs::read(restored.join("assets/01-file.bin")).unwrap(), b"exec-asset");
-    let load_stage = dir.join("loaded");
-    let contents = history::load_with_memory(&restored, &load_stage, || Ok((10 * 1024 * 1024 * 1024, 5 * 1024 * 1024 * 1024))).unwrap();
-    let mode = fs::metadata(load_stage.join("assets").join(&contents.assets[0].staged_name)).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o644, "{mode:o}");
-}
-
-#[test]
-fn history_load_does_not_follow_symlinked_doc_json() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("history-symlink-doc");
-    let stage = dir.join("stage");
-    let repo = stage.join("repo");
-    history::checkpoint(&repo, &stage, &payload("uno", vec![]), "first").unwrap();
-    fs::remove_file(repo.join("doc.json")).unwrap();
-    std::os::unix::fs::symlink("/dev/zero", repo.join("doc.json")).unwrap();
-    let started = std::time::Instant::now();
-    let contents = history::load_with_memory(&repo, &dir.join("load-ok"), || Ok((10 * 1024 * 1024 * 1024, 5 * 1024 * 1024 * 1024))).unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
-    assert!(contents.doc_json.is_none());
-    assert_eq!(contents.markdown, "uno\n");
-}
-
-#[test]
-fn history_load_skips_symlinked_assets() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("history-symlink-asset");
-    let stage = dir.join("stage");
-    let repo = stage.join("repo");
-    history::checkpoint(&repo, &stage, &payload("uno", vec![]), "first").unwrap();
-    let secret_dir = dir.join("secret");
-    fs::create_dir_all(&secret_dir).unwrap();
-    fs::write(secret_dir.join("key.txt"), b"secret").unwrap();
-    std::os::unix::fs::symlink(&secret_dir, repo.join("assets/evil")).unwrap();
-    let out = dir.join("load-ok");
-    let contents = history::load_with_memory(&repo, &out, || Ok((10 * 1024 * 1024 * 1024, 5 * 1024 * 1024 * 1024))).unwrap();
-    assert!(contents.assets.is_empty());
-    assert!(!out.join("assets").read_dir().unwrap().any(|e| {
-        let name = e.unwrap().file_name().into_string().unwrap();
-        name.contains("evil") || name == "key.txt"
-    }));
-}
-
-#[test]
 fn history_keeps_only_the_newest_checkpoints() {
-    if !history::available() {
-        return;
-    }
     let dir = temp("trim");
     let stage = dir.join("stage");
     let repo = stage.join("repo");
@@ -624,7 +321,28 @@ fn history_keeps_only_the_newest_checkpoints() {
     let status = history::status(&repo);
     assert_eq!(status.total, history::MAX_COMMITS);
     assert_eq!(status.commits[0].message, format!("edit {}", history::MAX_COMMITS + 2));
-    assert_eq!(fs::read_to_string(repo.join("note.md")).unwrap(), format!("v{}\n", history::MAX_COMMITS + 2));
+    let oldest = status.commits.last().unwrap().hash.clone();
+    let old = history::jump(&repo, &stage, &oldest).unwrap();
+    assert_eq!(old.markdown, "v3\n");
+}
+
+#[test]
+fn history_checkpoint_uses_0644_and_accepts_executable_sources() {
+    let dir = temp("history-exec");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    let staged = stage.join("assets/s.png");
+    fs::write(&staged, b"img").unwrap();
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+    let p = payload("uno", vec![PayloadAsset { staged_name: "s.png".into(), export_name: "01-s.png".into() }]);
+    history::checkpoint(&repo, &stage, &p, "first").unwrap();
+    let status = history::status(&repo);
+    let current = status.current.unwrap();
+    let out = dir.join("unpacked");
+    fs::create_dir_all(&out).unwrap();
+    let jumped = history::jump(&repo, &out, &current).unwrap();
+    assert_eq!(jumped.assets.len(), 1);
+    assert_eq!(fs::read(out.join("assets").join(&jumped.assets[0].staged_name)).unwrap(), b"img");
 }
 
 fn note_zip_with_assets(dir: &std::path::Path, count: usize) -> PathBuf {
@@ -843,20 +561,6 @@ fn merged_meta_preserves_unknown_fields() {
     assert_eq!(parsed["app"], "capy");
 }
 
-fn write_versioned_zip(path: &std::path::Path, doc: serde_json::Value, meta: serde_json::Value) {
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    let opts = zip::write::SimpleFileOptions::default();
-    zip.start_file("meta.json", opts).unwrap();
-    zip.write_all(meta.to_string().as_bytes()).unwrap();
-    zip.start_file("doc.json", opts).unwrap();
-    zip.write_all(doc.to_string().as_bytes()).unwrap();
-    zip.finish().unwrap();
-}
-
-fn payload_with_assets(assets: Vec<PayloadAsset>) -> Payload {
-    payload("x", assets)
-}
-
 #[test]
 fn pack_and_checkpoint_accept_many_assets_and_copy_identical_duplicates_once() {
     let dir = temp("many-assets");
@@ -874,11 +578,10 @@ fn pack_and_checkpoint_accept_many_assets_and_copy_identical_duplicates_once() {
     let contents = archive::unpack(&target, &dir.join("out")).unwrap();
     assert_eq!(contents.assets.len(), 100);
 
-    if history::available() {
-        let repo = stage.join("repo");
-        assert!(history::checkpoint(&repo, &stage, &p, "many").unwrap());
-        assert_eq!(fs::read_dir(repo.join("assets")).unwrap().count(), 100);
-    }
+    let repo = stage.join("repo");
+    assert!(history::checkpoint(&repo, &stage, &p, "many").unwrap());
+    let status = history::status(&repo);
+    assert_eq!(status.total, 1);
 }
 
 #[test]
@@ -923,6 +626,16 @@ fn version_parsing_matches_capynote_rules() {
     assert!(archive::ensure_writable(&p).is_err());
     p.doc_json = json!({ "blocks": [] }).to_string();
     assert!(archive::ensure_writable(&p).is_ok());
+}
+
+fn write_versioned_zip(path: &std::path::Path, doc: serde_json::Value, meta: serde_json::Value) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    zip.start_file("meta.json", opts).unwrap();
+    zip.write_all(meta.to_string().as_bytes()).unwrap();
+    zip.start_file("doc.json", opts).unwrap();
+    zip.write_all(doc.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap();
 }
 
 #[test]
@@ -1108,58 +821,6 @@ fn scanner_counts_values_blocks_table_cells_and_chips() {
 }
 
 #[test]
-fn newlines_in_strings_cost_a_line_box_each() {
-    let raw = format!(r#"{{"version":3,"blocks":[{{"id":"b1","type":"paragraph","children":[{{"type":"text","text":"{}"}}]}}]}}"#, "\\n".repeat(500_000));
-    let stats = archive::scan_json_bytes(raw.as_bytes(), "doc.json").unwrap();
-    assert_eq!(stats.line_breaks, 500_000);
-    let estimate = archive::estimated_doc_memory(&stats, 0);
-    assert!(estimate >= 512 * 500_000, "{estimate}");
-}
-
-#[test]
-fn structural_memory_estimate_scales_with_cells_arrays_and_objects() {
-    let cells = 10_000usize;
-    let row = format!("[{}]", vec!["[]"; cells].join(","));
-    let doc = format!(r#"{{"version":3,"title":"T","blocks":[{{"id":"b1","type":"table","rows":[{row}]}}]}}"#);
-    let stats = archive::scan_json_bytes(doc.as_bytes(), "doc.json").unwrap();
-    assert_eq!(stats.table_cells, cells as u64);
-    let estimate = archive::estimated_doc_memory(&stats, 0);
-    assert!(estimate >= cells as u64 * archive::DOM_NODE_COST, "{estimate}");
-
-    let arrays = format!("[{}]", vec!["[]"; 1000].join(","));
-    let stats = archive::scan_json_bytes(arrays.as_bytes(), "doc.json").unwrap();
-    let estimate = archive::estimated_json_memory(&stats);
-    assert!(estimate >= 31 * arrays.len() as u64, "{estimate} vs {}", arrays.len());
-
-    let mut objects = String::from("[");
-    for i in 0..1000 {
-        if i > 0 {
-            objects.push(',');
-        }
-        objects.push_str(&format!(r#"{{"k{i}":0}}"#));
-    }
-    objects.push(']');
-    let stats = archive::scan_json_bytes(objects.as_bytes(), "doc.json").unwrap();
-    let estimate = archive::estimated_json_memory(&stats);
-    assert!(estimate >= 31 * objects.len() as u64, "{estimate} vs {}", objects.len());
-
-    let realistic = json!({
-        "version": 3,
-        "title": "Real",
-        "blocks": [
-            { "id": "b1", "type": "paragraph", "children": [{ "type": "text", "text": "hola mundo ".repeat(200) }] },
-            { "id": "b2", "type": "table", "rows": [[[{ "type": "text", "text": "A" }], [{ "type": "text", "text": "B" }]]] },
-            { "id": "b3", "type": "heading", "level": 2, "children": [{ "type": "text", "text": "Título" }] },
-            { "id": "b4", "type": "bullet", "children": [{ "type": "text", "text": "elemento" }] }
-        ]
-    });
-    let raw = realistic.to_string();
-    let stats = archive::scan_json_bytes(raw.as_bytes(), "doc.json").unwrap();
-    let estimate = archive::estimated_doc_memory(&stats, 0);
-    assert!(estimate < 50 * raw.len() as u64, "{estimate} vs {}", raw.len());
-}
-
-#[test]
 fn inspect_streams_a_large_doc_json_for_chips() {
     let dir = temp("inspect-large-doc");
     let target = dir.join("large-chips.capynote");
@@ -1208,88 +869,6 @@ fn zero_byte_target_has_v3_and_can_be_saved() {
     assert_eq!(contents.markdown, "desde cero\n");
 }
 
-struct LazyDocReader<'a> {
-    prefix: &'a [u8],
-    byte: u8,
-    remaining: u64,
-    pos: usize,
-}
-
-impl<'a> LazyDocReader<'a> {
-    fn new(prefix: &'a [u8], byte: u8, remaining: u64) -> Self {
-        Self { prefix, byte, remaining, pos: 0 }
-    }
-}
-
-impl Read for LazyDocReader<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.pos < self.prefix.len() {
-            let count = buf.len().min(self.prefix.len() - self.pos);
-            buf[..count].copy_from_slice(&self.prefix[self.pos..self.pos + count]);
-            self.pos += count;
-            return Ok(count);
-        }
-        if self.remaining == 0 {
-            return Ok(0);
-        }
-        let count = (buf.len() as u64).min(self.remaining) as usize;
-        buf[..count].fill(self.byte);
-        self.remaining -= count as u64;
-        Ok(count)
-    }
-}
-
-#[test]
-fn version_probe_is_bounded_on_lazily_generated_huge_doc_json() {
-    let declared = 400 * 1024 * 1024;
-    let mut huge_key = LazyDocReader::new(br#"{"#, b'a', declared - 2);
-    let started = std::time::Instant::now();
-    assert_eq!(archive::read_version_from(&mut huge_key, declared, "doc.json"), archive::VersionRead::Oversized);
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
-
-    let mut version_early = LazyDocReader::new(br#"{"version":3,"pad":""#, b'x', declared - 22);
-    assert_eq!(archive::read_version_from(&mut version_early, declared, "doc.json"), archive::VersionRead::Found(3));
-}
-
-#[test]
-fn source_version_streams_a_large_doc_json_without_a_size_limit() {
-    let dir = temp("large-doc-version");
-    let target = dir.join("large.capynote");
-    let mut zip = zip::ZipWriter::new(fs::File::create(&target).unwrap());
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    zip.start_file("meta.json", opts).unwrap();
-    zip.write_all(br#"{"version":3,"title":"Big"}"#).unwrap();
-    zip.start_file("doc.json", opts).unwrap();
-    zip.write_all(br#"{"version":3,"title":"Big","blocks":[],"pad":""#).unwrap();
-    let chunk = vec![b'x'; 1024 * 1024];
-    for _ in 0..20 {
-        zip.write_all(&chunk).unwrap();
-    }
-    zip.write_all(br#""}"#).unwrap();
-    zip.finish().unwrap();
-
-    assert_eq!(archive::source_version(&target), 3);
-    assert!(archive::check_version(archive::source_version(&target)).is_ok());
-    let contents = archive::unpack(&target, &dir.join("out")).unwrap();
-    assert_eq!(contents.source_version, 3);
-}
-
-#[test]
-fn source_version_stops_at_version_before_reading_the_rest() {
-    let dir = temp("version-stops-early");
-    let target = dir.join("truncated.capynote");
-    let mut zip = zip::ZipWriter::new(fs::File::create(&target).unwrap());
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    zip.start_file("doc.json", opts).unwrap();
-    zip.write_all(br#"{"version":3,"pad":""#).unwrap();
-    let chunk = vec![b'x'; 1024 * 1024];
-    for _ in 0..20 {
-        zip.write_all(&chunk).unwrap();
-    }
-    zip.finish().unwrap();
-    assert_eq!(archive::source_version(&target), 3);
-}
-
 #[test]
 fn pack_refuses_to_overwrite_a_note_from_a_newer_version() {
     let dir = temp("overwrite-future");
@@ -1307,4 +886,3 @@ fn pack_refuses_to_overwrite_a_note_from_a_newer_version() {
     let err = archive::pack(&invalid, &stage, &payload("x", vec![]), None).unwrap_err();
     assert!(err.contains("versión"), "{err}");
 }
-

@@ -1,0 +1,18 @@
+{
+  "assets": [
+    {
+      "exportName": "01-clip.mp4",
+      "file": "files/01-clip.mp4"
+    },
+    {
+      "exportName": "02-voz.opus",
+      "file": "files/02-voz.opus"
+    }
+  ],
+  "clockMs": 1700000000000,
+  "docJson": "{\n  \"blocks\": [\n    {\n      \"children\": [\n        {\n          \"text\": \"Multimedia: \",\n          \"type\": \"text\"\n        },\n        {\n          \"archivePath\": \"assets/01-clip.mp4\",\n          \"assetName\": \"clip.mp4\",\n          \"caption\": \"Demo\",\n          \"height\": 720,\n          \"id\": \"c1\",\n          \"media\": \"video\",\n          \"sizeBytes\": 216,\n          \"type\": \"chip\",\n          \"width\": 1280\n        },\n        {\n          \"archivePath\": \"assets/02-voz.opus\",\n          \"assetName\": \"voz.opus\",\n          \"caption\": \"Nota de voz\",\n          \"height\": 0,\n          \"id\": \"c2\",\n          \"media\": \"audio\",\n          \"sizeBytes\": 156,\n          \"type\": \"chip\",\n          \"width\": 0\n        }\n      ],\n      \"id\": \"b1\",\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"title\": \"Video y audio\",\n  \"version\": 4\n}",
+  "markdown": "Multimedia: [Video: Demo](assets/01-clip.mp4) [Audio: Nota de voz](assets/02-voz.opus)\n",
+  "meta": "{\"version\":4,\"title\":\"Video y audio\"}",
+  "sourceVersion": 4,
+  "title": "Video y audio"
+}

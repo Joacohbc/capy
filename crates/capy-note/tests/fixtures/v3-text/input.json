@@ -1,0 +1,9 @@
+{
+  "assets": [],
+  "clockMs": 1700000000000,
+  "docJson": "{\n  \"blocks\": [\n    {\n      \"children\": [\n        {\n          \"text\": \"Notas de prueba\",\n          \"type\": \"text\"\n        }\n      ],\n      \"id\": \"b1\",\n      \"level\": 1,\n      \"type\": \"heading\"\n    },\n    {\n      \"children\": [\n        {\n          \"text\": \"Hola desde capynote.\",\n          \"type\": \"text\"\n        }\n      ],\n      \"id\": \"b2\",\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"title\": \"Notas de prueba\",\n  \"version\": 3\n}",
+  "markdown": "# Notas de prueba\n\nHola desde capynote.\n",
+  "meta": "{\"version\":3,\"title\":\"Notas de prueba\"}",
+  "sourceVersion": 3,
+  "title": "Notas de prueba"
+}

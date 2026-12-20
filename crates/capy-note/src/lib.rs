@@ -1,5 +1,5 @@
-//! `.capynote` notes (.docs/notes.md): the archive format and its git history. Shared with the
-//! multimedia editor (D23), so it has no Tauri dependency.
+//! `.capynote` notes host layer (.docs/notes.md): filesystem staging, atomic writes, resource
+//! checks and in-memory history over `capynote-core` / `capynote-history`. No Tauri dependency.
 
 pub mod archive;
 pub mod history;
@@ -21,8 +21,11 @@ pub fn remove_orphans(root: &Path, live: &[String]) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !live.contains(&name) && entry.path().is_dir() && fs::remove_dir_all(entry.path()).is_ok() {
-            removed += 1;
+        if !live.contains(&name) && entry.path().is_dir() {
+            history::forget(&entry.path().join("repo"));
+            if fs::remove_dir_all(entry.path()).is_ok() {
+                removed += 1;
+            }
         }
     }
     removed

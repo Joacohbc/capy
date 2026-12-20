@@ -414,5 +414,5 @@ Una nota es texto con formato, imágenes, tablas e historial en un solo archivo.
 - **Pegar:** el HTML y el markdown de varias líneas se convierten en bloques. `Ctrl+Shift+V` pega texto plano. Un texto plano de 8 líneas o más (o más de 1200 caracteres) queda plegado como «Texto pegado #N · X líneas»; un clic lo despliega. En el markdown y el prompt sale como bloque de código.
 - **Guardar** (`Ctrl+S`) y **Deshacer** (`Ctrl+Z`, `Ctrl+Y`). Si se cierra capy sin guardar, la nota se recupera al reabrirlo.
 - Si la nota se guardó con una versión más nueva, se abre en solo lectura: no se puede editar ni guardar y el historial queda desactivado.
-- **Historial:** se guarda un checkpoint en git a los 700 ms sin escribir, hasta 80, y viaja dentro del archivo. Desde «Historial» se salta a cualquiera, también de sesiones anteriores. Sin `git` instalado, el historial se desactiva.
+- **Historial:** se guarda un checkpoint a los 700 ms sin escribir, hasta 80, y viaja dentro del archivo. Desde «Historial» se salta a cualquiera, también de sesiones anteriores. Funciona siempre, sin necesidad de tener `git` instalado.
 - **Exportar prompt:** escribe `prompt.md` con sus imágenes en `/tmp/capy-prompts/`. Puedes copiar la ruta o el markdown, o pegarlo en la terminal de un agente (pide confirmación y no envía Enter).

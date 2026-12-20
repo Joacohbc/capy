@@ -103,7 +103,7 @@ fn write_remote_source_meta(dir: &Path, path: &str, version: &capy_core::files::
 
 fn existing_source_version(
     path: &str,
-    remote: &Option<std::sync::Arc<dyn capy_rpc::Workspace>>,
+    remote: Option<&dyn capy_rpc::Workspace>,
 ) -> Result<(Option<u64>, Option<capy_core::files::Version>), String> {
     if path.is_empty() {
         return Ok((None, None));
@@ -327,28 +327,32 @@ pub async fn note_inspect(token: String, path: String, host: Option<String>, ws:
     let remote = host.as_deref().filter(|h| !h.is_empty()).map(|h| ws.get(Some(h))).transpose()?;
     blocking(move || {
         let dir = stage(&token)?;
-        if draft_path_of(&dir.join("draft.json")).is_some_and(|draft_path| draft_path == path) {
-            return Ok(archive::Inspection::default());
-        }
-        match remote {
-            None => archive::inspect(Path::new(&path)),
-            Some(ws) => {
-                let version = ws.file_version(path.clone())?;
-                let bytes = ws.file_bytes(path.clone())?;
-                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                archive::ensure_free_space(&dir, bytes.len() as u64)?;
-                fs::write(dir.join(CACHED_REMOTE), &bytes).map_err(|e| e.to_string())?;
-                match version {
-                    Some(version) => write_remote_cache_meta(&dir, &path, &version)?,
-                    None => {
-                        let _ = fs::remove_file(dir.join(CACHED_REMOTE_META));
-                    }
-                }
-                archive::inspect_bytes(&bytes)
-            }
-        }
+        inspect_note(&dir, path, remote.as_deref())
     })
     .await
+}
+
+fn inspect_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>) -> Result<archive::Inspection, String> {
+    if draft_path_of(&dir.join("draft.json")).is_some_and(|draft_path| draft_path == path) {
+        return Ok(archive::Inspection::default());
+    }
+    match remote {
+        None => archive::inspect(Path::new(&path)),
+        Some(ws) => {
+            let version = ws.file_version(path.clone())?;
+            let bytes = ws.file_bytes(path.clone())?;
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            archive::ensure_free_space(dir, bytes.len() as u64)?;
+            fs::write(dir.join(CACHED_REMOTE), &bytes).map_err(|e| e.to_string())?;
+            match version {
+                Some(version) => write_remote_cache_meta(dir, &path, &version)?,
+                None => {
+                    let _ = fs::remove_file(dir.join(CACHED_REMOTE_META));
+                }
+            }
+            archive::inspect_bytes(&bytes)
+        }
+    }
 }
 
 /// Packs an empty archive in `scratch` and writes it to `path` on `ws`, unless `path` exists.
@@ -375,126 +379,131 @@ pub async fn note_open(token: String, path: String, host: Option<String>, ws: St
     let remote = host.as_deref().filter(|h| !h.is_empty()).map(|h| ws.get(Some(h))).transpose()?;
     blocking(move || {
         let dir = stage(&token)?;
-        let draft_file = dir.join("draft.json");
-        let draft_path = draft_path_of(&draft_file);
-        let history = history::available();
-        if draft_path.as_deref() == Some(path.as_str()) {
-            archive::ensure_draft_memory(&draft_file)?;
-            let draft = fs::read_to_string(&draft_file).map_err(|e| e.to_string())?;
-            discard_remote_cache(&dir);
-            let source_version = match &remote {
-                None => match existing_source_version(&path, &remote) {
-                    Ok((Some(version), _)) => version,
-                    Ok((None, _)) => archive::FORMAT_VERSION,
-                    Err(_) => archive::MAX_DOC_VERSION + 1,
-                },
-                Some(ws) => {
-                    let current = ws.file_version(path.clone()).ok().flatten();
-                    let meta = read_remote_source_meta(&dir);
-                    if remote_cache_reusable(meta.as_ref(), &path, current.as_ref()) {
-                        archive::read_source_version(&dir)
-                    } else {
-                        match existing_source_version(&path, &remote) {
-                            Ok((Some(version), version_meta)) => {
-                                if let Some(version_meta) = version_meta {
-                                    write_remote_source_meta(&dir, &path, &version_meta)?;
-                                }
-                                version
-                            }
-                            Ok((None, _)) => archive::FORMAT_VERSION,
-                            Err(_) => archive::MAX_DOC_VERSION + 1,
-                        }
-                    }
-                }
-            };
-            archive::write_source_version(&dir, source_version)?;
-            return Ok(Opened {
-                stage_dir: dir.to_string_lossy().into_owned(),
-                contents: None,
-                draft: Some(draft),
-                source_version,
-                history,
-                history_error: history_error_marker(&dir),
-            });
-        }
-        if path.is_empty() {
-            fs::create_dir_all(dir.join("assets")).map_err(|e| e.to_string())?;
-            let source_version = archive::FORMAT_VERSION;
-            archive::write_source_version(&dir, source_version)?;
-            return Ok(Opened {
-                stage_dir: dir.to_string_lossy().into_owned(),
-                contents: None,
-                draft: None,
-                source_version,
-                history,
-                history_error: history_error_marker(&dir),
-            });
-        }
-        let cached_remote = dir.join(CACHED_REMOTE);
-        let cached_meta = fs::read(dir.join(CACHED_REMOTE_META)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        let remote_version = match &remote {
-            Some(ws) => ws.file_version(path.clone())?,
-            None => None,
-        };
-        let reuse_remote = remote.is_some() && cached_remote.is_file() && remote_cache_reusable(cached_meta.as_ref(), &path, remote_version.as_ref());
-        if reuse_remote {
-            if let Ok(entries) = fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    if name == CACHED_REMOTE || name == CACHED_REMOTE_META {
-                        continue;
-                    }
-                    let path = entry.path();
-                    if path.is_dir() {
-                        let _ = fs::remove_dir_all(&path);
-                    } else {
-                        let _ = fs::remove_file(&path);
-                    }
-                }
-            }
-        } else {
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        }
-        // Local archives unpack in place; remote ones reuse the inspect cache or are fetched whole first.
-        let contents = match remote {
-            None => archive::unpack(Path::new(&path), &dir)?,
+        open_note(&dir, path, remote.as_deref())
+    })
+    .await
+}
+
+fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>) -> Result<Opened, String> {
+    let draft_file = dir.join("draft.json");
+    let draft_path = draft_path_of(&draft_file);
+    let history = history::available();
+    if draft_path.as_deref() == Some(path.as_str()) {
+        archive::ensure_draft_memory(&draft_file)?;
+        let draft = fs::read_to_string(&draft_file).map_err(|e| e.to_string())?;
+        discard_remote_cache(dir);
+        let source_version = match remote {
+            None => match existing_source_version(&path, None) {
+                Ok((Some(version), _)) => version,
+                Ok((None, _)) => archive::FORMAT_VERSION,
+                Err(_) => archive::MAX_DOC_VERSION + 1,
+            },
             Some(ws) => {
-                let tmp = cached_remote;
-                if !reuse_remote {
-                    let bytes = ws.file_bytes(path.clone())?;
-                    archive::ensure_free_space(&dir, bytes.len() as u64)?;
-                    fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+                let current = ws.file_version(path.clone()).ok().flatten();
+                let meta = read_remote_source_meta(dir);
+                if remote_cache_reusable(meta.as_ref(), &path, current.as_ref()) {
+                    archive::read_source_version(dir)
+                } else {
+                    match existing_source_version(&path, Some(ws)) {
+                        Ok((Some(version), version_meta)) => {
+                            if let Some(version_meta) = version_meta {
+                                write_remote_source_meta(dir, &path, &version_meta)?;
+                            }
+                            version
+                        }
+                        Ok((None, _)) => archive::FORMAT_VERSION,
+                        Err(_) => archive::MAX_DOC_VERSION + 1,
+                    }
                 }
-                let res = archive::unpack(&tmp, &dir);
-                discard_remote_cache(&dir);
-                res?
             }
         };
-        let mut history_error = None;
-        let _ = fs::remove_file(dir.join(HISTORY_ERROR_FILE));
-        if contents.has_history && history {
-            if let Err(e) = history::restore(&dir.join("repo"), &dir.join("history.bundle")) {
-                eprintln!("capy: note history not restored: {e}");
-                let _ = fs::write(dir.join(HISTORY_ERROR_FILE), &e);
-                history_error = Some(e);
-            }
-        }
-        let source_version = contents.source_version;
-        archive::write_source_version(&dir, source_version)?;
-        if let Some(version) = remote_version.as_ref() {
-            write_remote_source_meta(&dir, &path, version)?;
-        }
-        Ok(Opened {
+        archive::write_source_version(dir, source_version)?;
+        return Ok(Opened {
             stage_dir: dir.to_string_lossy().into_owned(),
-            contents: Some(contents),
+            contents: None,
+            draft: Some(draft),
+            source_version,
+            history,
+            history_error: history_error_marker(dir),
+        });
+    }
+    if path.is_empty() {
+        fs::create_dir_all(dir.join("assets")).map_err(|e| e.to_string())?;
+        let source_version = archive::FORMAT_VERSION;
+        archive::write_source_version(dir, source_version)?;
+        return Ok(Opened {
+            stage_dir: dir.to_string_lossy().into_owned(),
+            contents: None,
             draft: None,
             source_version,
             history,
-            history_error,
-        })
+            history_error: history_error_marker(dir),
+        });
+    }
+    let cached_remote = dir.join(CACHED_REMOTE);
+    let cached_meta = fs::read(dir.join(CACHED_REMOTE_META)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let remote_version = match remote {
+        Some(ws) => ws.file_version(path.clone())?,
+        None => None,
+    };
+    let reuse_remote = remote.is_some() && cached_remote.is_file() && remote_cache_reusable(cached_meta.as_ref(), &path, remote_version.as_ref());
+    if reuse_remote {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name == CACHED_REMOTE || name == CACHED_REMOTE_META {
+                    continue;
+                }
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = fs::remove_dir_all(&path);
+                } else {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+    } else {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    history::forget(&dir.join("repo"));
+    // Local archives unpack in place; remote ones reuse the inspect cache or are fetched whole first.
+    let contents = match remote {
+        None => archive::unpack(Path::new(&path), dir)?,
+        Some(ws) => {
+            let tmp = cached_remote;
+            if !reuse_remote {
+                let bytes = ws.file_bytes(path.clone())?;
+                archive::ensure_free_space(dir, bytes.len() as u64)?;
+                fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+            }
+            let res = archive::unpack(&tmp, dir);
+            discard_remote_cache(dir);
+            res?
+        }
+    };
+    let mut history_error = None;
+    let _ = fs::remove_file(dir.join(HISTORY_ERROR_FILE));
+    if contents.has_history && history {
+        if let Err(e) = history::restore(&dir.join("repo"), &dir.join("history.bundle")) {
+            eprintln!("capy: note history not restored: {e}");
+            let _ = fs::write(dir.join(HISTORY_ERROR_FILE), &e);
+            history_error = Some(e);
+        }
+    }
+    let source_version = contents.source_version;
+    archive::write_source_version(dir, source_version)?;
+    if let Some(version) = remote_version.as_ref() {
+        write_remote_source_meta(dir, &path, version)?;
+    }
+    Ok(Opened {
+        stage_dir: dir.to_string_lossy().into_owned(),
+        contents: Some(contents),
+        draft: None,
+        source_version,
+        history,
+        history_error,
     })
-    .await
 }
 
 /// Keeps (or drops, with `null`) the unsaved state as opaque JSON text so it survives a UI restart.
@@ -592,63 +601,67 @@ pub async fn note_stage_file(token: String, path: String, name: String) -> Resul
     .await
 }
 
-/// Checkpoints (when git exists) and writes the archive with the history inside (local or remote).
+/// Checkpoints and writes the archive with the history inside (local or remote).
 #[tauri::command]
 pub async fn note_save(token: String, path: String, payload: Payload, host: Option<String>, ws: State<'_, Workspaces>) -> Result<Status, String> {
     let remote = host.as_deref().filter(|h| !h.is_empty()).map(|h| ws.get(Some(h))).transpose()?;
     blocking(move || {
         let dir = stage(&token)?;
-        archive::ensure_writable(&payload)?;
-        if remote.is_some() {
-            let current = match &remote {
-                Some(ws) => ws.file_version(path.clone()).ok().flatten(),
-                None => None,
-            };
-            let meta = read_remote_source_meta(&dir);
-            if remote_cache_reusable(meta.as_ref(), &path, current.as_ref()) {
-                archive::check_version(archive::read_source_version(&dir))?;
-            } else if let (Some(version), version_meta) = existing_source_version(&path, &remote)? {
-                if let Some(version_meta) = version_meta {
-                    write_remote_source_meta(&dir, &path, &version_meta)?;
-                }
-                archive::write_source_version(&dir, version)?;
-                archive::check_version(version)?;
-            }
-        } else if let Some(version) = existing_source_version(&path, &remote)?.0 {
-            archive::check_version(version)?;
-        }
-        archive::ensure_source_writable(&dir)?;
-        let repo = dir.join("repo");
-        let bundle = history_bundle_for_save(&dir, &repo, &payload, "Guardar")?;
-        match remote {
-            None => archive::pack(Path::new(&path), &dir, &payload, bundle.as_deref())?,
-            Some(ws) => {
-                let tmp = dir.join(".out.capynote");
-                archive::pack(&tmp, &dir, &payload, bundle.as_deref())?;
-                let size = fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
-                if size > capy_rpc::MAX_NOTE_ARCHIVE_BYTES as u64 {
-                    let _ = fs::remove_file(&tmp);
-                    return Err(format!(
-                        "la nota es demasiado grande para enviarla: supera {} MB",
-                        capy_rpc::MAX_NOTE_ARCHIVE_BYTES / 1024 / 1024
-                    ));
-                }
-                let bytes = fs::read(&tmp).map_err(|e| e.to_string());
-                let _ = fs::remove_file(&tmp);
-                ws.write_bytes_atomic(path.clone(), bytes?)?;
-                if let Some(version) = ws.file_version(path.clone())? {
-                    write_remote_source_meta(&dir, &path, &version)?;
-                }
-                archive::write_source_version(&dir, archive::payload_version(&payload))?;
-            }
-        }
-        if let Some(out) = bundle.filter(|b| b.ends_with("out.bundle")) {
-            let _ = fs::remove_file(out);
-        }
-        let _ = fs::remove_file(dir.join("draft.json"));
-        Ok(history::status(&repo))
+        save_note(&dir, path, payload, remote.as_deref())
     })
     .await
+}
+
+fn save_note(dir: &Path, path: String, payload: Payload, remote: Option<&dyn capy_rpc::Workspace>) -> Result<Status, String> {
+    archive::ensure_writable(&payload)?;
+    if remote.is_some() {
+        let current = match remote {
+            Some(ws) => ws.file_version(path.clone()).ok().flatten(),
+            None => None,
+        };
+        let meta = read_remote_source_meta(dir);
+        if remote_cache_reusable(meta.as_ref(), &path, current.as_ref()) {
+            archive::check_version(archive::read_source_version(dir))?;
+        } else if let (Some(version), version_meta) = existing_source_version(&path, remote)? {
+            if let Some(version_meta) = version_meta {
+                write_remote_source_meta(dir, &path, &version_meta)?;
+            }
+            archive::write_source_version(dir, version)?;
+            archive::check_version(version)?;
+        }
+    } else if let Some(version) = existing_source_version(&path, remote)?.0 {
+        archive::check_version(version)?;
+    }
+    archive::ensure_source_writable(dir)?;
+    let repo = dir.join("repo");
+    let bundle = history_bundle_for_save(dir, &repo, &payload, "Guardar")?;
+    match remote {
+        None => archive::pack(Path::new(&path), dir, &payload, bundle.as_deref())?,
+        Some(ws) => {
+            let tmp = dir.join(".out.capynote");
+            archive::pack(&tmp, dir, &payload, bundle.as_deref())?;
+            let size = fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+            if size > capy_rpc::MAX_NOTE_ARCHIVE_BYTES as u64 {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!(
+                    "la nota es demasiado grande para enviarla: supera {} MB",
+                    capy_rpc::MAX_NOTE_ARCHIVE_BYTES / 1024 / 1024
+                ));
+            }
+            let bytes = fs::read(&tmp).map_err(|e| e.to_string());
+            let _ = fs::remove_file(&tmp);
+            ws.write_bytes_atomic(path.clone(), bytes?)?;
+            if let Some(version) = ws.file_version(path.clone())? {
+                write_remote_source_meta(dir, &path, &version)?;
+            }
+            archive::write_source_version(dir, archive::payload_version(&payload))?;
+        }
+    }
+    if let Some(out) = bundle.filter(|b| b.ends_with("out.bundle")) {
+        let _ = fs::remove_file(out);
+    }
+    let _ = fs::remove_file(dir.join("draft.json"));
+    Ok(history::status(&repo))
 }
 
 #[tauri::command]
@@ -709,6 +722,7 @@ pub async fn note_jump(token: String, hash: String) -> Result<Contents, String> 
 pub async fn note_close(token: String) -> Result<(), String> {
     blocking(move || {
         let dir = stage(&token)?;
+        history::forget(&dir.join("repo"));
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
@@ -765,7 +779,6 @@ mod tests {
     use super::*;
     use capy_core::files::{Hash, Version};
     use capy_rpc::local::LocalWorkspace;
-    use std::process::Command;
 
     fn test_payload() -> Payload {
         Payload {
@@ -777,10 +790,96 @@ mod tests {
         }
     }
 
-    fn git_in(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    fn fixture_path(case: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../crates/capy-note/tests/fixtures/{case}/expected.capynote"))
+    }
+
+    fn payload_from_contents(contents: &Contents) -> Payload {
+        Payload {
+            markdown: contents.markdown.clone(),
+            doc_json: contents.doc_json.clone().unwrap_or_default(),
+            meta: contents.meta.clone(),
+            title: contents.title.clone(),
+            assets: contents
+                .assets
+                .iter()
+                .map(|asset| PayloadAsset { staged_name: asset.staged_name.clone(), export_name: asset.asset_name.clone() })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn open_and_save_a_fixture_through_the_command_helpers() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
+        let root = std::env::temp_dir().join(format!("capy-note-smoke-open-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let note_path = root.join("note.capynote");
+        fs::copy(fixture_path("v3-images"), &note_path).unwrap();
+        let path = note_path.to_string_lossy().into_owned();
+        let stage_dir = root.join("stage");
+        let info = inspect_note(&stage_dir, path.clone(), None).unwrap();
+        assert!(info.entries >= 3);
+
+        let opened = open_note(&stage_dir, path.clone(), None).unwrap();
+        let contents = opened.contents.as_ref().unwrap();
+        assert_eq!(contents.title, "Con dos imágenes");
+        assert_eq!(contents.assets.len(), 2);
+        let payload = payload_from_contents(contents);
+        let status = save_note(&stage_dir, path.clone(), payload, None).unwrap();
+        assert!(status.current.is_some());
+
+        let stage_after = root.join("stage-after");
+        let reopened = open_note(&stage_after, path.clone(), None).unwrap();
+        let saved = reopened.contents.as_ref().unwrap();
+        assert_eq!(saved.markdown, contents.markdown);
+        assert_eq!(saved.doc_json, contents.doc_json);
+        assert_eq!(saved.assets.len(), 2);
+        for (before, after) in contents.assets.iter().zip(&saved.assets) {
+            assert_eq!(fs::read(stage_dir.join("assets").join(&before.staged_name)).unwrap(), fs::read(stage_after.join("assets").join(&after.staged_name)).unwrap());
+        }
+        capy_note::history::forget(&stage_dir.join("repo"));
+        capy_note::history::forget(&stage_after.join("repo"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checkpoint_export_and_reimport_history_through_the_command_helpers() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
+        let root = std::env::temp_dir().join(format!("capy-note-smoke-history-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let note_path = root.join("note.capynote");
+        fs::copy(fixture_path("v3-history"), &note_path).unwrap();
+        let path = note_path.to_string_lossy().into_owned();
+        let stage_dir = root.join("stage");
+        let opened = open_note(&stage_dir, path.clone(), None).unwrap();
+        let contents = opened.contents.as_ref().unwrap();
+        assert!(contents.has_history);
+        let repo = stage_dir.join("repo");
+        assert_eq!(capy_note::history::status(&repo).total, 2);
+
+        let mut payload = payload_from_contents(contents);
+        payload.markdown = "actualizado\n".into();
+        checkpoint_history(&stage_dir, &payload, "Editar").unwrap();
+        assert_eq!(capy_note::history::status(&repo).total, 3);
+        let exported = root.join("exported.bundle");
+        assert!(capy_note::history::export(&repo, &exported).unwrap());
+        let restored_stage = root.join("restored");
+        fs::create_dir_all(&restored_stage).unwrap();
+        let restored_repo = restored_stage.join("repo");
+        capy_note::history::restore(&restored_repo, &exported).unwrap();
+        assert_eq!(capy_note::history::status(&restored_repo).total, 3);
+
+        save_note(&stage_dir, path.clone(), payload, None).unwrap();
+        let reopened_stage = root.join("reopened");
+        let reopened = open_note(&reopened_stage, path, None).unwrap();
+        assert!(reopened.contents.as_ref().unwrap().has_history);
+        assert_eq!(capy_note::history::status(&reopened_stage.join("repo")).total, 3);
+        capy_note::history::forget(&repo);
+        capy_note::history::forget(&restored_repo);
+        capy_note::history::forget(&reopened_stage.join("repo"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -816,49 +915,6 @@ mod tests {
         let out = dir.join("unpacked");
         capy_note::archive::unpack(&note_path, &out).unwrap();
         assert_eq!(fs::read(out.join("history.bundle")).unwrap(), b"not a git bundle");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn save_clears_marker_and_keeps_fetched_refs_after_shape_failure() {
-        if !capy_note::history::available() {
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("capy-history-refs-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
-        let build = dir.join("build");
-        fs::create_dir_all(&build).unwrap();
-        git_in(&build, &["init", "-q", "-b", "main"]);
-        git_in(&build, &["config", "user.name", "test"]);
-        git_in(&build, &["config", "user.email", "test@example.com"]);
-        fs::write(build.join("note.md"), b"viejo\n").unwrap();
-        fs::write(build.join("doc.json"), br#"{"version":3,"blocks":[]}"#).unwrap();
-        fs::write(build.join("meta.json"), br#"{"version":3,"title":"V"}"#).unwrap();
-        fs::write(build.join(".gitattributes"), b"* ident\n").unwrap();
-        git_in(&build, &["add", "-A"]);
-        git_in(&build, &["commit", "-q", "-m", "viejo"]);
-        git_in(&build, &["update-ref", "refs/capy/tip", "main"]);
-        let bundle = dir.join("history.bundle");
-        git_in(&build, &["bundle", "create", "-q", bundle.to_str().unwrap(), "--all"]);
-
-        let repo = dir.join("repo");
-        let err = capy_note::history::restore(&repo, &bundle).unwrap_err();
-        assert!(err.contains("historial"), "{err}");
-        assert!(capy_note::history::status(&repo).current.is_some());
-        fs::write(dir.join(HISTORY_ERROR_FILE), &err).unwrap();
-        assert!(history_status(&dir).is_err());
-        assert!(history_jump(&dir, &"a".repeat(40)).is_err());
-
-        let payload = test_payload();
-        let exported = history_bundle_for_save(&dir, &repo, &payload, "Guardar").unwrap().unwrap();
-        assert!(history_error_marker(&dir).is_none());
-        assert!(history_status(&dir).is_ok());
-        assert!(capy_note::history::status(&repo).total >= 2, "{:?}", capy_note::history::status(&repo));
-
-        let restored = dir.join("restored");
-        capy_note::history::restore(&restored, &exported).unwrap();
-        assert_eq!(capy_note::history::status(&restored).total, 2);
         let _ = fs::remove_dir_all(&dir);
     }
 

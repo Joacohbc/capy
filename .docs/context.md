@@ -90,12 +90,13 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 
 | Término | Código | Definición |
 | --- | --- | --- |
-| Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
+| Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. `capy-note` es el host fino sobre `capynote-core`/`capynote-history` (D51). Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
 | Bloque / Run / Chip | `doc.json` | Bloque: párrafo, título, lista, cita, código, tabla (con `colWidths` y `cellWrap`) o divisor. Run: tramo de texto con formato. Chip: referencia a un adjunto (imagen, video o audio). |
 | Archivo asociado | `chip.image.files`, `files` en `doc.json` | Archivo extra vinculado a un chip (por ejemplo, datos del editor multimedia). Se guarda con el mismo prefijo `NN-` que su chip, no cuenta como adjunto ni se muestra como imagen. Ver [notes.md §1](notes.md#compatibilidad-hacia-adelante). |
-| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes. v4: con video o audio. |
-| Staging | `stage_dir` | Carpeta temporal de un panel de nota (`$XDG_STATE_HOME/capy/notes/<panelId>/`) con assets, repo git y borrador. Vive mientras exista el panel. |
-| Checkpoint | `history::checkpoint` | Commit en el repo git del staging tras 700 ms sin escribir o una acción estructural. Máximo 80. Viaja en `history.bundle`. |
+| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes. v4: con video o audio. Los define `capynote-core`; `doc.js` los alinea hasta la parte B. |
+| Staging | `stage_dir` | Carpeta temporal de un panel de nota (`$XDG_STATE_HOME/capy/notes/<panelId>/`) con assets, borrador, `history.bundle` y caché remota. Vive mientras exista el panel. |
+| Checkpoint | `capynote_history::checkpoint` (`capy_note::history`) | Commit en el repositorio git en memoria del panel tras 700 ms sin escribir o una acción estructural. Máximo 80. Viaja en `history.bundle`. |
+| Historial nativo | `capynote-history`, `capy_note::history` | Historial git en memoria con `main` y `refs/capy/tip` en hosts nativos (capy y capynote); sin CLI `git` ni repo en disco. El build web conserva `history.bundle` opaco. Ver [notes.md §3](notes.md#3-staging-e-historial). |
 | Exportar prompt | `note_export_prompt` | Copia la nota como `prompt.md` con assets en `/tmp/capy-prompts/` para pasársela a un agente. |
 
 ## Extensión y aspecto
