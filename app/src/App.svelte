@@ -124,6 +124,7 @@
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
   let confirmDialog = $state(null);
+  let confirmQueue = [];
   let webLauncher = $state(null);
   let sshConnectOpen = $state(false);
   let askpassRequest = $state(null);
@@ -768,8 +769,32 @@
     });
   }
 
+  function showNextConfirm() {
+    if (confirmDialog || !confirmQueue.length) return;
+    confirmDialog = confirmQueue.shift();
+  }
+
+  function settleConfirm(confirmed) {
+    const current = confirmDialog;
+    confirmDialog = null;
+    if (current) {
+      if (confirmed) current.run?.();
+      else current.cancel?.();
+    }
+    if (!confirmed) focusTick++;
+    showNextConfirm();
+  }
+
   function askConfirm(request) {
-    confirmDialog = { message: request.message, detail: request.detail ?? "", action: request.action, secondary: null, run: request.run, cancel: request.cancel ?? null };
+    confirmQueue.push({
+      message: request.message,
+      detail: request.detail ?? "",
+      action: request.action,
+      secondary: request.secondary ?? null,
+      run: request.run,
+      cancel: request.cancel ?? null,
+    });
+    showNextConfirm();
   }
 
   /** Swaps a file panel for another view of the same file (viewer ↔ editor). */
@@ -830,13 +855,13 @@
 
   function confirmDiscard(dirty, onDiscard, onSave = null) {
     const names = dirty.map(nameOf);
-    confirmDialog = {
+    askConfirm({
       message: dirty.length === 1 ? t("«{name}» tiene cambios sin guardar", { name: names[0] }) : t("{n} archivos tienen cambios sin guardar", { n: dirty.length }),
       detail: dirty.length > 1 ? names.join("\n") : "",
       action: t("Descartar cambios"),
-      secondary: onSave ? { label: t("Guardar"), run: () => { confirmDialog = null; onSave(); } } : null,
+      secondary: onSave ? { label: t("Guardar"), run: onSave } : null,
       run: onDiscard,
-    };
+    });
   }
 
   function closePanel(panelId, force = false) {
@@ -2102,6 +2127,7 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
                 onNotice={(text) => (notice = text)}
+                onConfirm={askConfirm}
                 onOpenPath={(path) => openFile(path, null, { as: "image", split: true })}
                 onPath={(path) => patchPanelState(p.id, { path })}
                 onSendToAgent={(markdown) => sendToAgent(markdown)}
@@ -2168,9 +2194,9 @@
           message={confirmDialog.message}
           detail={confirmDialog.detail}
           action={confirmDialog.action}
-          secondary={confirmDialog.secondary}
-          onConfirm={() => { const c = confirmDialog; confirmDialog = null; c.run(); }}
-          onCancel={() => { const c = confirmDialog; confirmDialog = null; c?.cancel?.(); focusTick++; }}
+          secondary={confirmDialog.secondary ? { label: confirmDialog.secondary.label, run: () => { const c = confirmDialog; confirmDialog = null; c?.secondary?.run(); showNextConfirm(); } } : null}
+          onConfirm={() => settleConfirm(true)}
+          onCancel={() => settleConfirm(false)}
         />
       {/if}
       {#if webLauncher}

@@ -61,7 +61,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 - **Frames:** `capy-term`'s frame format and `app/src/terminal/frame.js` change together, with tests on both sides.
 - **Workspace:** layout operations are pure functions in `app/src/layout/{model,workspace}.js`; moving a panel keeps its `id` and `state`.
 - **Files:** user files are written with the expected version (`mtime + hash`) and atomically; deletes go to the trash. A modified buffer never hibernates or gets dropped silently.
-- **Notes:** limits live in both `app/src/notes/doc.js` and `crates/capy-note/src/archive.rs`; unknown block and `meta.json` fields are preserved; v3 output stays byte-stable (golden tests). Skill `change-note-format`.
+- **Notes:** note warning thresholds live in both `app/src/notes/doc.js` and `crates/capy-note/src/archive.rs`; limits warn, only device-safety checks (unsafe paths, free disk space, insufficient free memory, lying zip headers, newer versions) block; unknown block, chip and `meta.json` fields are preserved; v3 output stays byte-stable (golden tests). Skill `change-note-format`.
 - **Destructive git actions** (discard, delete untracked, revert hunk, drop/clear stash, amend a pushed HEAD) ask for a red confirmation.
 - **Processes:** spawn with `argv` via `Command`, never a shell string; scrub inherited agent markers.
 - **i18n:** every visible string goes through `t("Spanish literal")` / `tn(...)` with its entry in `app/src/lib/locales/en.js` in the same change.

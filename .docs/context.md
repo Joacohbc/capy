@@ -92,6 +92,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | --- | --- | --- |
 | Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
 | Bloque / Run / Chip | `doc.json` | Bloque: párrafo, título, lista, cita, código, tabla o divisor. Run: tramo de texto con formato. Chip: referencia a un adjunto (imagen, video o audio). |
+| Archivo asociado | `chip.image.files`, `files` en `doc.json` | Archivo extra vinculado a un chip (por ejemplo, datos del editor multimedia). Se guarda con el mismo prefijo `NN-` que su chip, no cuenta como adjunto ni se muestra como imagen. Ver [notes.md §1](notes.md#compatibilidad-hacia-adelante). |
 | Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes. v4: con video o audio. |
 | Staging | `stage_dir` | Carpeta temporal de un panel de nota (`$XDG_STATE_HOME/capy/notes/<panelId>/`) con assets, repo git y borrador. Vive mientras exista el panel. |
 | Checkpoint | `history::checkpoint` | Commit en el repo git del staging tras 700 ms sin escribir o una acción estructural. Máximo 80. Viaja en `history.bundle`. |

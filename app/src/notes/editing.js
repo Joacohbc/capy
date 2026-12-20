@@ -22,6 +22,13 @@ export function charClass(ch) {
   return CLASS_PUNCT;
 }
 
+/** Ordered paste steps: confirm first, then record the undo snapshot, then mutate the DOM. */
+export function planPaste({ needsConfirm = false, confirmed = true } = {}) {
+  const steps = needsConfirm ? ["confirm"] : [];
+  if (needsConfirm && !confirmed) return steps;
+  return [...steps, "record", "insert"];
+}
+
 export function wordLeft(text, pos) {
   let i = Math.max(0, Math.min(text.length, pos));
   while (i > 0 && charClass(text[i - 1]) === CLASS_SPACE) i--;

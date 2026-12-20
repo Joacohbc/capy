@@ -9,11 +9,11 @@
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { MIME, extensionOf } from "@/viewers/kinds.js";
   import {
-    ALLOWED_IMAGE_EXTS, ALLOWED_MEDIA_EXTS, AUDIO_EXTS, MAX_BLOCKS, MEDIA_DOC_JSON_VERSION, VIDEO_EXTS, hasMedia, mediaOf, MAX_IMAGES, computeOrderedAssets, createTableBlock, fitImageDimensions, hydrateDocJson,
+    ALLOWED_IMAGE_EXTS, ALLOWED_MEDIA_EXTS, AUDIO_EXTS, MAX_DOC_JSON_VERSION, MAX_TEXT_CHARS, MEDIA_DOC_JSON_VERSION, VIDEO_EXTS, hasMedia, isReadOnlyVersion, mediaOf, computeAssetPlan, computeOrderedAssets, createTableBlock, fitImageDimensions, hydrateDocJson, parseMetaJson,
     listImageChips, makeBlockId, makeImageChip, parseMarkdownToBlocks, readImageDimensionsFromBytes, sanitizeAssetName, serializeDocJson,
-    serializeToMarkdown, slugifyTitle,
+    serializeToMarkdown, slugifyTitle, thresholdWarnings,
   } from "@/notes/doc.js";
-  import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, shouldAutoClose } from "@/notes/editing.js";
+  import { AUTO_PAIRS, detectInlineAutoformat, isEmptyAutoPair, isOvertypeCloser, planPaste, shouldAutoClose } from "@/notes/editing.js";
   import { LIST_TYPES, adjacentChip, appendRuns, blockElement, blockTypeOf, blocksFromDom, chipElement, ensureCaretSlot, isChipNode, isEmptyBlock, removeChipNode, renderBlock, renderBlocks, runsOf } from "@/notes/dom.js";
   import { t } from "@/lib/i18n.js";
   import Icon from "@/lib/Icon.svelte";
@@ -31,6 +31,7 @@
     onOpenPath = () => {},
     onPath = () => {},
     onSendToAgent = null,
+    onConfirm = null,
     defaultDir = "",
   } = $props();
 
@@ -50,11 +51,13 @@
   let fmtCanRight = $state(false);
   let loading = $state(true);
   let error = $state("");
+  let readOnly = $state(false);
   let title = $state("");
   let dirty = $state(false);
   let saving = $state(false);
   let historyOn = $state(false);
   let history = $state({ commits: [], current: null, undo: null, redo: null, total: 0 });
+  let historyError = $state("");
   let showHistory = $state(false);
   let showExport = $state(false);
   let linkBar = $state(null);
@@ -99,17 +102,114 @@
   }
 
   function payloadOf(doc) {
-    const ordered = computeOrderedAssets(doc.blocks);
+    const plan = computeAssetPlan(doc.blocks);
     const seen = new Set();
+    const seenStaged = new Set();
     const assets = [];
-    for (const chip of listImageChips(doc.blocks)) {
-      const exportName = ordered.get(chip.id);
-      if (!exportName || seen.has(exportName)) continue;
+    const addAsset = (stagedName, exportName) => {
+      if (!stagedName || !exportName || seen.has(exportName) || seenStaged.has(stagedName)) return;
       seen.add(exportName);
-      assets.push({ stagedName: chip.image.stagedName, exportName });
+      seenStaged.add(stagedName);
+      assets.push({ stagedName, exportName });
+    };
+    for (const chip of listImageChips(doc.blocks)) {
+      const chipPlan = plan.get(chip.id);
+      addAsset(chip.image.stagedName, chipPlan?.main);
+      for (const [index, file] of (chip.image.files ?? []).entries()) {
+        addAsset(file.stagedName, chipPlan?.files?.[index]?.exportName);
+      }
     }
     const version = hasMedia(doc.blocks) ? Math.max(Number(meta.version) || 0, MEDIA_DOC_JSON_VERSION) : meta.version;
-    return { markdown: serializeToMarkdown(doc, { imagePathPrefix: "assets/" }), docJson: serializeDocJson(doc), meta: version ? { ...meta, version } : meta, title: doc.title, assets };
+    const payloadMeta = version ? { ...meta, version } : meta;
+    return { markdown: serializeToMarkdown(doc, { imagePathPrefix: "assets/" }), docJson: serializeDocJson(doc), meta: JSON.stringify(payloadMeta ?? {}), title: doc.title, assets };
+  }
+
+  function thresholdDetail(warnings) {
+    const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
+    return warnings.map((w) => {
+      if (w.key === "attachments") return t("Adjuntos: {n} (umbral {limit})", { n: w.n, limit: w.limit });
+      if (w.key === "fileSize") return t("{name}: {mb} MB (umbral {limit} MB)", { name: w.name, mb: mb(w.bytes), limit: w.limit / (1024 * 1024) });
+      if (w.key === "noteSize") return t("Tamaño total: {mb} MB (umbral {limit} MB)", { mb: mb(w.bytes), limit: w.limit / (1024 * 1024) });
+      if (w.key === "blocks") return t("Bloques: {n} (umbral {limit})", { n: w.n, limit: w.limit });
+      if (w.key === "tableRows") return t("Filas de tabla: {n} (umbral {limit})", { n: w.n, limit: w.limit });
+      if (w.key === "tableCols") return t("Columnas de tabla: {n} (umbral {limit})", { n: w.n, limit: w.limit });
+      if (w.key === "chars") return t("Caracteres: {n} (umbral {limit})", { n: w.n, limit: w.limit });
+      return "";
+    }).filter(Boolean).join("\n");
+  }
+
+  function askUserConfirm(request) {
+    if (!onConfirm) return Promise.resolve(false);
+    return new Promise((resolve) => onConfirm({
+      message: request.message,
+      detail: request.detail ?? "",
+      action: request.action,
+      run: () => resolve(true),
+      cancel: () => resolve(false),
+    }));
+  }
+
+  function saveRange() {
+    return selection()?.getRangeAt(0).cloneRange() ?? null;
+  }
+
+  function restoreRange(saved) {
+    root?.focus();
+    if (!saved) return;
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(saved);
+  }
+
+  async function confirmThresholds(warnings) {
+    if (!warnings.length) return true;
+    const saved = saveRange();
+    const ok = await askUserConfirm({
+      message: t("La nota supera un umbral de aviso"),
+      detail: thresholdDetail(warnings),
+      action: t("Continuar"),
+    });
+    if (ok) restoreRange(saved);
+    return ok;
+  }
+
+  function currentAssetBytes() {
+    let total = 0;
+    for (const el of root?.querySelectorAll(".nchip") ?? []) {
+      total += Number(el.dataset.size) || 0;
+      try {
+        const files = JSON.parse(el.dataset.files || "[]");
+        if (Array.isArray(files)) for (const file of files) total += Number(file.stagedSize) || 0;
+      } catch {}
+    }
+    return total;
+  }
+
+  function totalTextChars() {
+    return root ? root.textContent.replace(/\u200b/g, "").length : 0;
+  }
+
+  async function inspectBeforeOpen() {
+    if (!path) return true;
+    let info;
+    try {
+      info = await invoke("note_inspect", { token, path, host: remoteHost });
+    } catch {
+      return true;
+    }
+    if (!info?.warnings?.length) return true;
+    const detail = [
+      t("Archivos: {n}", { n: info.entries }),
+      t("Comprimido: {size}", { size: fmtSize(Number(info.compressedBytes) || 0) }),
+      t("Descomprimido: {size}", { size: fmtSize(Number(info.uncompressedBytes) || 0) }),
+      info.largest?.name ? t("Archivo más grande: {name} ({size})", { name: info.largest.name, size: fmtSize(Number(info.largest.bytes) || 0) }) : "",
+      ...info.warnings,
+    ].filter(Boolean).join("\n");
+    return askUserConfirm({
+      message: t("La nota supera umbrales de aviso"),
+      detail,
+      action: t("Abrir igual"),
+    });
   }
 
   function show(blocks) {
@@ -158,11 +258,26 @@
 
   async function load() {
     try {
+      if (!(await inspectBeforeOpen())) {
+        await invoke("note_discard_cached", { token }).catch(() => {});
+        error = t("Se canceló la apertura de la nota.");
+        onNotice(error);
+        loading = false;
+        return;
+      }
       const opened = await invoke("note_open", { token, path: path ?? "", host: remoteHost });
       stageDir = opened.stageDir;
-      historyOn = opened.history;
-      if (opened.draft) {
-        const d = opened.draft;
+      const draft = typeof opened.draft === "string" ? JSON.parse(opened.draft) : opened.draft;
+      const future = (draft
+        ? isReadOnlyVersion(draft.savedJson, draft.meta)
+        : opened.contents ? Number(opened.contents.sourceVersion) > MAX_DOC_JSON_VERSION : false)
+        || Number(opened.sourceVersion) > MAX_DOC_JSON_VERSION;
+      readOnly = future;
+      historyOn = opened.history && !readOnly;
+      historyError = opened.historyError ?? "";
+      if (historyError) onNotice(t("historial: {error}", { error: historyError }));
+      if (draft) {
+        const d = draft;
         meta = d.meta ?? {};
         title = d.title ?? "";
         savedJson = d.savedJson ?? "";
@@ -174,7 +289,7 @@
         savedJson = serializeDocJson(currentDoc());
         tick().then(() => { root?.focus(); placeCaret(root?.firstElementChild, 0); });
       } else {
-        meta = opened.contents.meta ?? {};
+        meta = parseMetaJson(opened.contents.meta);
         const doc = docFromContents(opened.contents);
         title = opened.contents.title || (doc.title !== "Untitled Note" ? doc.title : "") || fileStem;
         show(doc.blocks);
@@ -182,8 +297,17 @@
       }
       checkpointJson = "";
       loading = false;
-      await flush();
-      if (historyOn) history = await invoke("note_history", { token });
+      if (!readOnly) await flush();
+      if (historyOn) {
+        try {
+          history = await invoke("note_history", { token });
+          historyError = "";
+        } catch (e) {
+          historyError = String(e);
+          history = { commits: [], current: null, undo: null, redo: null, total: 0 };
+          if (!opened.historyError) onNotice(t("historial: {error}", { error: historyError }));
+        }
+      }
     } catch (e) {
       error = String(e);
       loading = false;
@@ -205,6 +329,7 @@
   }
 
   function changed(label = "Editar") {
+    if (readOnly) return;
     lastAction = t(label);
     setDirty(true);
     clearTimeout(changeTimer);
@@ -213,15 +338,17 @@
 
   async function flush() {
     clearTimeout(changeTimer);
-    if (!root) return;
+    if (!root || readOnly) return;
     const doc = currentDoc();
     const json = serializeDocJson(doc);
     const isDirty = json !== savedJson;
     setDirty(isDirty);
-    invoke("note_draft", { token, draft: isDirty ? { path: path ?? "", doc, meta, title, savedJson } : null }).catch(() => {});
-    if (historyOn && json !== checkpointJson) {
+    invoke("note_draft", { token, draft: isDirty ? JSON.stringify({ path: path ?? "", doc, meta, title, savedJson }) : null }).catch(() => {});
+    if (historyOn && !historyError && json !== checkpointJson) {
       checkpointJson = json;
-      history = await invoke("note_checkpoint", { token, payload: payloadOf(doc), message: lastAction }).catch((e) => { onNotice(t("historial: {error}", { error: e })); return history; });
+      history = await invoke("note_checkpoint", { token, payload: payloadOf(doc), message: lastAction })
+        .then((next) => { historyError = ""; return next; })
+        .catch((e) => { onNotice(t("historial: {error}", { error: e })); return history; });
     }
   }
 
@@ -234,7 +361,7 @@
   }
 
   async function save() {
-    if (saving || loading || error) return;
+    if (saving || loading || error || readOnly) return;
     saving = true;
     try {
       clearTimeout(changeTimer);
@@ -243,6 +370,7 @@
       if (!target) return;
       const payload = payloadOf(doc);
       history = await invoke("note_save", { token, path: target, payload, host: remoteHost });
+      historyError = "";
       savedJson = payload.docJson;
       checkpointJson = payload.docJson;
       setDirty(false);
@@ -299,13 +427,23 @@
     }
   }
 
-  async function insertImages(staged) {
+  async function insertImages(staged, { skipConfirm = false } = {}) {
+    if (readOnly || !staged.length) return false;
     const count = root.querySelectorAll(".nchip").length;
-    if (count + staged.length > MAX_IMAGES) {
-      onNotice(t("Una nota admite hasta {n} adjuntos", { n: MAX_IMAGES }));
-      staged = staged.slice(0, Math.max(0, MAX_IMAGES - count));
+    const beforeBytes = currentAssetBytes();
+    const newBytes = staged.reduce((n, s) => n + (Number(s.sizeBytes) || 0), 0);
+    const warnings = thresholdWarnings(
+      { attachments: count, totalBytes: beforeBytes },
+      {
+        attachments: count + staged.length,
+        files: staged.map((s) => ({ name: s.assetName, bytes: Number(s.sizeBytes) || 0 })),
+        totalBytes: beforeBytes + newBytes,
+      },
+    );
+    if (!skipConfirm && !(await confirmThresholds(warnings))) {
+      await invoke("note_discard_staged", { token, names: staged.map((s) => s.stagedName).filter(Boolean) }).catch(() => {});
+      return false;
     }
-    if (!staged.length) return;
     record("image");
     const frag = document.createDocumentFragment();
     for (const s of staged) {
@@ -316,9 +454,21 @@
     insertFragment(frag);
     loadImages();
     changed(staged.every((s) => mediaOf(s.assetName) === "image") ? "Imagen" : "Adjunto");
+    return true;
+  }
+
+  function stagedFileWarnings(files) {
+    const count = root.querySelectorAll(".nchip").length;
+    const beforeBytes = currentAssetBytes();
+    const total = files.reduce((n, f) => n + (Number(f.bytes) || 0), 0);
+    return thresholdWarnings(
+      { attachments: count, totalBytes: beforeBytes },
+      { attachments: count + files.length, files, totalBytes: beforeBytes + total },
+    );
   }
 
   async function stagePaths(paths) {
+    if (readOnly) return;
     const staged = [];
     for (const p of paths) {
       const ext = extensionOf(p);
@@ -506,6 +656,7 @@
   }
 
   function undo() {
+    if (readOnly) return;
     const entry = undoStack.pop();
     if (!entry) return;
     redoStack.push(snapshot());
@@ -516,6 +667,7 @@
   }
 
   function redo() {
+    if (readOnly) return;
     const entry = redoStack.pop();
     if (!entry) return;
     undoStack.push({ ...snapshot(), kind: "redo", at: 0 });
@@ -569,10 +721,11 @@
     return true;
   }
 
-  function insertBlockAfter(after, el) {
-    if (root.children.length >= MAX_BLOCKS) {
-      onNotice(t("Una nota admite hasta {n} bloques", { n: MAX_BLOCKS }));
-      return null;
+  async function insertBlockAfter(after, el, { skipConfirm = false } = {}) {
+    if (!skipConfirm) {
+      const before = root.children.length;
+      const warnings = thresholdWarnings({ blocks: before }, { blocks: before + 1 });
+      if (warnings.length && !(await confirmThresholds(warnings))) return null;
     }
     if (after) after.after(el);
     else root.append(el);
@@ -587,7 +740,7 @@
     return p;
   }
 
-  function enter(e) {
+  async function enter(e) {
     const block = caretBlock();
     if (!block) return;
     const sel = selection();
@@ -599,15 +752,30 @@
       return;
     }
     const type = blockTypeOf(block);
-    record("enter");
-    if (!sel.isCollapsed) sel.getRangeAt(0).deleteContents();
+    const emptyList = isEmptyBlock(block) && (LIST_TYPES.includes(type) || type === "quote" || type === "heading");
+    let addsBlock = false;
     if (type === "codeblock") {
-      const text = block.textContent;
       const atEnd = offsetIn(block, sel.anchorNode, sel.anchorOffset) >= unitsOf(block);
+      addsBlock = atEnd && block.textContent.endsWith("\n");
+    } else if (!emptyList) {
+      addsBlock = true;
+    }
+    if (addsBlock) {
+      const before = root.children.length;
+      const warnings = thresholdWarnings({ blocks: before }, { blocks: before + 1 });
+      if (warnings.length && !(await confirmThresholds(warnings))) return;
+    }
+    const activeSel = selection() ?? sel;
+    record("enter");
+    if (!activeSel.isCollapsed) activeSel.getRangeAt(0).deleteContents();
+    if (type === "codeblock") {
+      const live = selection() ?? activeSel;
+      const text = block.textContent;
+      const atEnd = offsetIn(block, live.anchorNode, live.anchorOffset) >= unitsOf(block);
       if (atEnd && text.endsWith("\n")) {
         block.textContent = text.replace(/\n$/, "");
         ensureCaretSlot(block);
-        const p = insertBlockAfter(block, blockElement(document, "paragraph"));
+        const p = await insertBlockAfter(block, blockElement(document, "paragraph"), { skipConfirm: true });
         if (p) { ensureCaretSlot(p); placeCaret(p, 0); }
       } else {
         document.execCommand("insertText", false, "\n");
@@ -615,20 +783,21 @@
       changed("Salto");
       return;
     }
-    if (isEmptyBlock(block) && (LIST_TYPES.includes(type) || type === "quote" || type === "heading")) {
+    if (emptyList) {
       if (LIST_TYPES.includes(type) && Number(block.dataset.indent)) indent(-1);
       else placeCaret(convert(block, "paragraph"), 0);
       changed("Formato");
       return;
     }
+    const live = selection() ?? activeSel;
+    const range = live.getRangeAt(0);
     const tail = document.createRange();
-    const range = getSelection().getRangeAt(0);
     tail.setStart(range.startContainer, range.startOffset);
     tail.setEnd(block, block.childNodes.length);
     const atEnd = !tail.toString().length && !tail.cloneContents().querySelector?.(".nchip, img");
     const nextType = LIST_TYPES.includes(type) || (type === "heading" && !atEnd) || type === "quote" ? type : "paragraph";
     const el = blockElement(document, nextType, { ...optionsOf(block), checked: false });
-    if (!insertBlockAfter(block, el)) return;
+    if (!(await insertBlockAfter(block, el, { skipConfirm: true }))) return;
     el.append(tail.extractContents());
     for (const node of [block, el]) {
       if (isEmptyBlock(node)) node.replaceChildren();
@@ -830,23 +999,33 @@
 
   // ---- tables, dividers ----
 
-  function insertAfterCaret(el) {
+  async function insertAfterCaret(el, { skipConfirm = false } = {}) {
     const block = caretBlock() ?? root.lastElementChild;
-    if (!insertBlockAfter(block, el)) return;
+    if (!(await insertBlockAfter(block, el, { skipConfirm }))) return false;
     const next = ensureParagraphAfter(el);
     if (block && isEmptyBlock(block) && blockTypeOf(block) === "paragraph") block.remove();
     placeCaret(el.tagName === "TABLE" ? el.querySelector("td") : next, 0);
+    return true;
   }
 
-  function insertTable() {
+  async function confirmBlockAddition() {
+    const before = root.children.length;
+    const warnings = thresholdWarnings({ blocks: before }, { blocks: before + 1 });
+    if (warnings.length && !(await confirmThresholds(warnings))) return false;
+    return true;
+  }
+
+  async function insertTable() {
+    if (!(await confirmBlockAddition())) return;
     record("table");
-    insertAfterCaret(renderBlock(document, createTableBlock(3, 3), token));
+    await insertAfterCaret(renderBlock(document, createTableBlock(3, 3), token), { skipConfirm: true });
     changed("Tabla");
   }
 
-  function insertDivider() {
+  async function insertDivider() {
+    if (!(await confirmBlockAddition())) return;
     record("divider");
-    insertAfterCaret(blockElement(document, "divider"));
+    await insertAfterCaret(blockElement(document, "divider"), { skipConfirm: true });
     changed("Divisor");
   }
 
@@ -856,7 +1035,8 @@
     return (node?.nodeType === 1 ? node : node?.parentElement)?.closest("td") ?? null;
   }
 
-  function tableOp(op) {
+  async function tableOp(op) {
+    if (readOnly) return;
     const cell = currentCell();
     if (!cell) return;
     const row = cell.parentElement;
@@ -864,13 +1044,20 @@
     const rows = [...table.querySelectorAll("tr")];
     const col = [...row.children].indexOf(cell);
     const emptyCell = () => { const td = document.createElement("td"); td.append(document.createElement("br")); return td; };
+    if (op === "addRow") {
+      const warnings = thresholdWarnings({ tableRows: rows.length }, { tableRows: rows.length + 1 });
+      if (warnings.length && !(await confirmThresholds(warnings))) return;
+    } else if (op === "addCol") {
+      const warnings = thresholdWarnings({ tableCols: row.children.length }, { tableCols: row.children.length + 1 });
+      if (warnings.length && !(await confirmThresholds(warnings))) return;
+    }
     record("table");
-    if (op === "addRow" && rows.length < 25) {
+    if (op === "addRow") {
       const tr = document.createElement("tr");
       for (let i = 0; i < row.children.length; i++) tr.append(emptyCell());
       row.after(tr);
       placeCaret(tr.firstChild, 0);
-    } else if (op === "addCol" && row.children.length < 10) {
+    } else if (op === "addCol") {
       for (const r of rows) r.children[col].after(emptyCell());
       placeCaret(row.children[col + 1], 0);
     } else if (op === "delRow" && rows.length > 2) {
@@ -910,7 +1097,7 @@
   }
 
   function commitCaption() {
-    if (!chipBar) return;
+    if (!chipBar || readOnly) return;
     const { img, caption } = chipBar;
     if ((img.dataset.caption ?? "") === caption.trim()) return;
     record("caption");
@@ -921,7 +1108,7 @@
   }
 
   function removeChip() {
-    if (!chipBar) return;
+    if (!chipBar || readOnly) return;
     const img = chipBar.img;
     const block = topOf(img);
     record("image");
@@ -1031,14 +1218,19 @@
     placeCaret(lastNode.parentNode, [...lastNode.parentNode.childNodes].indexOf(lastNode) + 1);
   }
 
-  function insertBlocks(blocks) {
-    if (!blocks.length) return;
+  async function insertBlocks(blocks, { skipConfirm = false } = {}) {
+    if (!blocks.length) return false;
     const textual = (b) => !["table", "divider", "codeblock"].includes(b.type);
     if (blocks.length === 1 && textual(blocks[0])) {
       const frag = document.createDocumentFragment();
       appendRuns(frag, blocks[0].children, token);
       insertFragment(frag);
-      return;
+      return true;
+    }
+    if (!skipConfirm) {
+      const before = root.children.length;
+      const warnings = thresholdWarnings({ blocks: before }, { blocks: before + blocks.length });
+      if (warnings.length && !(await confirmThresholds(warnings))) return false;
     }
     const block = caretBlock() ?? root.lastElementChild;
     const sel = selection();
@@ -1059,12 +1251,13 @@
     for (const b of blocks) {
       const el = renderBlock(document, { ...b, id: b.id }, token);
       delete el.dataset.id;
-      if (!insertBlockAfter(after, el)) break;
+      if (!(await insertBlockAfter(after, el, { skipConfirm: true }))) break;
       if (!after) root.prepend(el);
       after = el;
       last = el;
     }
     if (last) placeCaret(last, last.childNodes.length && last.lastChild.nodeName === "BR" ? last.childNodes.length - 1 : last.childNodes.length);
+    return last !== null;
   }
 
   /** WebKitGTK often hides clipboard images from the paste event; read them through the plugin. */
@@ -1080,11 +1273,14 @@
     canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) return false;
-    try { await insertImages([await stageBlob(blob, "clipboard.png")]); } catch (err) { onNotice(String(err)); }
+    const warnings = stagedFileWarnings([{ name: "clipboard.png", bytes: blob.size }]);
+    if (!(await confirmThresholds(warnings))) return true;
+    try { await insertImages([await stageBlob(blob, "clipboard.png")], { skipConfirm: true }); } catch (err) { onNotice(String(err)); }
     return true;
   }
 
   let pasteSeen = false;
+  let allowNextInput = false;
 
   function onPasteKey() {
     pasteSeen = false;
@@ -1092,6 +1288,7 @@
   }
 
   async function onPaste(e) {
+    if (readOnly) return;
     pasteSeen = true;
     e.preventDefault();
     const data = e.clipboardData;
@@ -1099,11 +1296,13 @@
     const fromItems = [...(data?.items ?? [])].filter((i) => i.kind === "file" && isMedia(i.type)).map((i) => i.getAsFile()).filter(Boolean);
     const files = fromItems.length ? fromItems : [...(data?.files ?? [])].filter((f) => isMedia(f.type));
     if (files.length) {
+      const warnings = stagedFileWarnings(files.map((f) => ({ name: f.name || "clipboard.png", bytes: f.size })));
+      if (!(await confirmThresholds(warnings))) return;
       const staged = [];
       for (const f of files) {
         try { staged.push(await stageBlob(f, f.name)); } catch (err) { onNotice(String(err)); }
       }
-      await insertImages(staged);
+      await insertImages(staged, { skipConfirm: true });
       return;
     }
     const html = data?.getData("text/html") ?? "";
@@ -1112,20 +1311,44 @@
       if (!(await pasteClipboardImage())) onNotice(t("El portapapeles no tiene texto ni una imagen que se pueda pegar"));
       return;
     }
-    record("paste");
+    const beforeChars = totalTextChars();
+    const charWarnings = thresholdWarnings({ chars: beforeChars }, { chars: beforeChars + plain.length });
     const lines = plain.split("\n").length;
+    let pendingBlocks = null;
+    let collapsedPaste = false;
     if (!inCode() && (lines >= PASTE_COLLAPSE_LINES || plain.length >= PASTE_COLLAPSE_CHARS)) {
-      insertBlocks([{ id: makeBlockId(), type: "codeblock", extra: { paste: true }, children: [{ type: "text", text: plain.replace(/\n+$/, "") }] }]);
-      decorate();
-      const folded = topOf(getSelection().anchorNode);
-      if (folded && isPaste(folded)) placeCaret(ensureParagraphAfter(folded), 0);
-    } else if (inCode()) document.execCommand("insertText", false, plain);
-    else if (html && !html.includes("<pre")) {
+      collapsedPaste = true;
+      pendingBlocks = [{ id: makeBlockId(), type: "codeblock", extra: { paste: true }, children: [{ type: "text", text: plain.replace(/\n+$/, "") }] }];
+    } else if (inCode()) {
+      // plain text goes straight into the current code block
+    } else if (html && !html.includes("<pre")) {
       const holder = document.createElement("div");
       holder.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
-      insertBlocks(blocksFromDom(holder, { token, foreign: true }));
-    } else if (plain.includes("\n")) insertBlocks(parseMarkdownToBlocks(plain, null));
-    else document.execCommand("insertText", false, plain);
+      pendingBlocks = blocksFromDom(holder, { token, foreign: true });
+    } else if (plain.includes("\n")) {
+      pendingBlocks = parseMarkdownToBlocks(plain, null);
+    }
+    if (pendingBlocks && !pendingBlocks.length) pendingBlocks = null;
+    const textual = (b) => !["table", "divider", "codeblock"].includes(b.type);
+    const blockWarnings = pendingBlocks && !(pendingBlocks.length === 1 && textual(pendingBlocks[0]))
+      ? thresholdWarnings({ blocks: root.children.length }, { blocks: root.children.length + pendingBlocks.length })
+      : [];
+    const warnings = [...charWarnings, ...blockWarnings];
+    const needsConfirm = warnings.length > 0;
+    const confirmed = needsConfirm ? await confirmThresholds(warnings) : true;
+    const steps = planPaste({ needsConfirm, confirmed });
+    if (!steps.includes("record")) return;
+    record("paste");
+    if (pendingBlocks) {
+      if (!(await insertBlocks(pendingBlocks, { skipConfirm: true }))) return;
+      if (collapsedPaste) {
+        decorate();
+        const folded = topOf(getSelection().anchorNode);
+        if (folded && isPaste(folded)) placeCaret(ensureParagraphAfter(folded), 0);
+      }
+    } else {
+      document.execCommand("insertText", false, plain);
+    }
     loadImages();
     changed("Pegar");
   }
@@ -1156,6 +1379,9 @@
   async function pastePlain() {
     const text = await readText().catch(() => "");
     if (!text) return;
+    const beforeChars = totalTextChars();
+    const warnings = thresholdWarnings({ chars: beforeChars }, { chars: beforeChars + text.length });
+    if (warnings.length && !(await confirmThresholds(warnings))) return;
     record("paste");
     document.execCommand("insertText", false, text);
     changed("Pegar");
@@ -1168,6 +1394,7 @@
   };
 
   function onDrop(e) {
+    if (readOnly) return;
     const internal = e.dataTransfer?.getData("text/x-capy-path");
     if (!internal) return;
     e.preventDefault();
@@ -1183,6 +1410,23 @@
     if (kind === "historyUndo") { e.preventDefault(); undo(); return; }
     if (kind === "historyRedo") { e.preventDefault(); redo(); return; }
     if (kind === "insertParagraph") { e.preventDefault(); return; }
+    if (kind === "insertText" && e.data && !allowNextInput) {
+      const beforeChars = totalTextChars();
+      const nextChars = beforeChars + e.data.length;
+      if (nextChars > MAX_TEXT_CHARS) {
+        const warnings = thresholdWarnings({ chars: beforeChars }, { chars: nextChars });
+        if (warnings.length) {
+          e.preventDefault();
+          allowNextInput = true;
+          confirmThresholds(warnings).then((ok) => {
+            if (ok) document.execCommand("insertText", false, e.data);
+            allowNextInput = false;
+            refreshState();
+          });
+          return;
+        }
+      }
+    }
     if (kind === "insertText" && e.data && !inCode()) {
       const sel = selection();
       const node = sel?.anchorNode;
@@ -1246,11 +1490,20 @@
     if (before === "```" && typed === "`") {
       stripPrefix(block, 3);
       placeCaret(convert(block, "codeblock"), 0);
-    } else if (before === "---" && typed === "-" && root.children.length < MAX_BLOCKS) {
-      stripPrefix(block, 3);
+    } else if (before === "---" && typed === "-") {
       const hr = blockElement(document, "divider");
-      if (isEmptyBlock(block)) { block.replaceWith(hr); } else block.before(hr);
-      placeCaret(ensureParagraphAfter(hr), 0);
+      const onlyPrefix = block.textContent.replace(/\u200b/g, "").trim() === "---";
+      const beforeCount = root.children.length;
+      const warnings = thresholdWarnings({ blocks: beforeCount }, { blocks: beforeCount + (onlyPrefix ? 0 : 1) });
+      const run = () => {
+        record("divider");
+        stripPrefix(block, 3);
+        if (isEmptyBlock(block)) { block.replaceWith(hr); } else block.before(hr);
+        placeCaret(ensureParagraphAfter(hr), 0);
+        changed("Divisor");
+      };
+      if (!warnings.length) return run();
+      confirmThresholds(warnings).then((ok) => { if (ok) run(); });
     } else inlineMarkdown(typed);
   }
 
@@ -1284,6 +1537,10 @@
   }
 
   function onKeyDown(e) {
+    if (readOnly) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") e.preventDefault();
+      return;
+    }
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     const code = e.code;
@@ -1338,7 +1595,7 @@
       return;
     }
     const item = e.target.closest?.('.nlist[data-type="check"]');
-    if (item && e.target === item) {
+    if (!readOnly && item && e.target === item) {
       const rect = item.getBoundingClientRect();
       const pad = parseFloat(getComputedStyle(item).paddingLeft);
       if (e.clientX < rect.left + pad) {
@@ -1390,6 +1647,7 @@
       show(doc.blocks);
       checkpointJson = serializeDocJson(currentDoc());
       history = await invoke("note_history", { token });
+      historyError = "";
       changed("Historial");
     } catch (e) {
       onNotice(t("historial: {error}", { error: e }));
@@ -1474,19 +1732,19 @@
 
 <ViewerShell path={path || t("sin-titulo.capynote")} relativePath={untitled ? t("Nota sin guardar") : relativePath} {onFocusRequest} {controls} info={saving ? t("guardando…") : untitled ? t("solo en memoria · Ctrl+S para guardar") : dirty ? "●" : ""}>
   {#snippet actions()}
-    <button class="minor" disabled={!canUndo} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
-    <button class="minor" disabled={!canRedo} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
+    <button class="minor" disabled={!canUndo || readOnly} onclick={undo} title={t("Deshacer (Ctrl+Z)")}>↶</button>
+    <button class="minor" disabled={!canRedo || readOnly} onclick={redo} title={t("Rehacer (Ctrl+Y)")}>↷</button>
     <button class="act" class:on={showAttachments} onclick={toggleAttachments} title={t("Imágenes y textos pegados de la nota, con su número")}><Icon name="paperclip" size={13} /><span class="lbl">{t("Adjuntos")}</span></button>
     {#if historyOn}
       <button class:on={showHistory} onclick={() => { showExport = false; showAttachments = false; showHistory = !showHistory; }} class="act" title={t("Checkpoints guardados en la nota")}><Icon name="history" size={13} /><span class="lbl">{t("Historial")}</span> {history.total ?? 0}</button>
     {/if}
     <button class:on={showExport} onclick={() => { showHistory = false; showAttachments = false; showExport = !showExport; }} class="act" title={t("Markdown con imágenes para un agente")}><Icon name="share" size={13} /><span class="lbl">{t("Exportar prompt")}</span></button>
-    <button class="act" onclick={save} disabled={saving} title={t("Guardar (Ctrl+S)")}><Icon name="save" size={13} /><span class="lbl">{t("Guardar")}</span></button>
+    <button class="act" onclick={save} disabled={saving || readOnly} title={t("Guardar (Ctrl+S)")}><Icon name="save" size={13} /><span class="lbl">{t("Guardar")}</span></button>
   {/snippet}
 
   <div class="note" style="--note-zoom:{zoom}">
     <div class="toolbar" role="toolbar" onfocusin={(e) => e.target.tagName === "BUTTON" && root?.focus()}>
-      <input class="title" bind:value={title} oninput={() => changed(t("Título"))} placeholder={t("Título")} spellcheck="false" />
+      <input class="title" bind:value={title} oninput={() => changed(t("Título"))} placeholder={t("Título")} spellcheck="false" disabled={readOnly} />
       <span class="sep wide-only"></span>
       <!-- One row that scrolls sideways with arrows when the panel is narrow, instead of wrapping. -->
       <div class="fmt-wrap">
@@ -1494,29 +1752,29 @@
           <button class="fmt-arrow" onmousedown={(e) => e.preventDefault()} onclick={() => scrollFmt(-1)} aria-label={t("Desplazar barra a la izquierda")} title={t("Desplazar barra a la izquierda")}><Icon name="chevronLeft" size={12} /></button>
         {/if}
         <div class="fmt" bind:this={fmtEl} onwheel={scrollSideways} onscroll={syncFmtArrows}>
-      <button class:on={active.type === "paragraph"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("paragraph")} title={t("Texto (Ctrl+Alt+0)")}>P</button>
+      <button class:on={active.type === "paragraph"} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("paragraph")} title={t("Texto (Ctrl+Alt+0)")}>P</button>
       {#each [1, 2, 3] as level}
-        <button class:on={active.type === "heading" && active.level === level} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("heading", level)} title={t("Título {level} (Ctrl+Alt+{level})", { level })}>H{level}</button>
+        <button class:on={active.type === "heading" && active.level === level} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("heading", level)} title={t("Título {level} (Ctrl+Alt+{level})", { level })}>H{level}</button>
       {/each}
       <span class="sep"></span>
-      <button class="b" class:on={active.bold} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("bold")} title={t("Negrita (Ctrl+B)")}>B</button>
-      <button class="i" class:on={active.italic} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("italic")} title={t("Itálica (Ctrl+I)")}>I</button>
-      <button class="u" class:on={active.underline} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("underline")} title={t("Subrayado (Ctrl+U)")}>U</button>
-      <button class="s" class:on={active.strike} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("strike")} title={t("Tachado (Alt+Shift+5)")}>S</button>
-      <button class:on={active.code} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("code")} title={t("Código (Ctrl+E)")}>&lt;/&gt;</button>
-      <button class:on={active.link} onmousedown={(e) => e.preventDefault()} onclick={openLinkBar} title="Link (Ctrl+K)">Link</button>
-      <button onmousedown={(e) => e.preventDefault()} onclick={clearFormatting} title={t("Limpiar formato (Ctrl+\\)")}>{t("Limpiar")}</button>
+      <button class="b" class:on={active.bold} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("bold")} title={t("Negrita (Ctrl+B)")}>B</button>
+      <button class="i" class:on={active.italic} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("italic")} title={t("Itálica (Ctrl+I)")}>I</button>
+      <button class="u" class:on={active.underline} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("underline")} title={t("Subrayado (Ctrl+U)")}>U</button>
+      <button class="s" class:on={active.strike} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("strike")} title={t("Tachado (Alt+Shift+5)")}>S</button>
+      <button class:on={active.code} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => toggleMark("code")} title={t("Código (Ctrl+E)")}>&lt;/&gt;</button>
+      <button class:on={active.link} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={openLinkBar} title="Link (Ctrl+K)">Link</button>
+      <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={clearFormatting} title={t("Limpiar formato (Ctrl+\\)")}>{t("Limpiar")}</button>
       <span class="sep"></span>
-      <button class:on={active.type === "bullet"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("bullet", 1, true)} title={t("Viñetas (Ctrl+Shift+8)")}>•<span class="lbl sp">{t("Lista")}</span></button>
-      <button class:on={active.type === "numbered"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("numbered", 1, true)} title={t("Numerada (Ctrl+Shift+7)")}>1.<span class="lbl sp">{t("Lista")}</span></button>
-      <button class:on={active.type === "check"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("check", 1, true)} title={t("Checks (Ctrl+Shift+9)")}>☑<span class="lbl sp">{t("Tarea")}</span></button>
-      <button class:on={active.type === "quote"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("quote", 1, true)} title={t("Cita")}>❝</button>
-      <button class:on={active.type === "codeblock"} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("codeblock", 1, true)} title={t("Bloque de código")}>{"{ }"}</button>
+      <button class:on={active.type === "bullet"} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("bullet", 1, true)} title={t("Viñetas (Ctrl+Shift+8)")}>•<span class="lbl sp">{t("Lista")}</span></button>
+      <button class:on={active.type === "numbered"} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("numbered", 1, true)} title={t("Numerada (Ctrl+Shift+7)")}>1.<span class="lbl sp">{t("Lista")}</span></button>
+      <button class:on={active.type === "check"} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("check", 1, true)} title={t("Checks (Ctrl+Shift+9)")}>☑<span class="lbl sp">{t("Tarea")}</span></button>
+      <button class:on={active.type === "quote"} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("quote", 1, true)} title={t("Cita")}>❝</button>
+      <button class:on={active.type === "codeblock"} disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => setBlockType("codeblock", 1, true)} title={t("Bloque de código")}>{"{ }"}</button>
       <span class="sep"></span>
-      <button onmousedown={(e) => e.preventDefault()} onclick={pickImages} title={t("Insertar imagen (también pegar o arrastrar)")}>{t("Imagen")}</button>
+      <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={pickImages} title={t("Insertar imagen (también pegar o arrastrar)")}>{t("Imagen")}</button>
       <button class:on={bigImages} onmousedown={(e) => e.preventDefault()} onclick={toggleBig} title={t("Mostrar las imágenes dentro del texto en vez de «Imagen #N»")}>{t("Ver imágenes")}</button>
-      <button onmousedown={(e) => e.preventDefault()} onclick={insertTable} title={t("Insertar tabla")}>{t("Tabla")}</button>
-      <button onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title={t("Insertar divisor")}>―</button>
+      <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={insertTable} title={t("Insertar tabla")}>{t("Tabla")}</button>
+      <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={insertDivider} title={t("Insertar divisor")}>―</button>
         </div>
         {#if fmtCanRight}
           <button class="fmt-arrow" onmousedown={(e) => e.preventDefault()} onclick={() => scrollFmt(1)} aria-label={t("Desplazar barra a la derecha")} title={t("Desplazar barra a la derecha")}><Icon name="chevronRight" size={12} /></button>
@@ -1528,38 +1786,42 @@
       <div class="subbar">
         <span>Link</span>
         <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={linkBar.url} autofocus onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyLink(); } else if (e.key === "Escape") { linkBar = null; root.focus(); } }} />
-        <button onclick={applyLink}>{t("Aplicar")}</button>
-        {#if linkBar.editing}<button onclick={removeLink}>{t("Quitar link")}</button>{/if}
+        <input bind:value={linkBar.url} disabled={readOnly} autofocus onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyLink(); } else if (e.key === "Escape") { linkBar = null; root.focus(); } }} />
+        <button disabled={readOnly} onclick={applyLink}>{t("Aplicar")}</button>
+        {#if linkBar.editing}<button disabled={readOnly} onclick={removeLink}>{t("Quitar link")}</button>{/if}
         <button onclick={() => { linkBar = null; root.focus(); }}>{t("Cancelar")}</button>
       </div>
     {:else if chipBar}
       <div class="subbar">
         <span>{MEDIA_LABEL[chipBar.img.dataset.media || "image"]}</span>
-        <input bind:value={chipBar.caption} placeholder={t("Pie")} onchange={commitCaption} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCaption(); } }} />
+        <input bind:value={chipBar.caption} disabled={readOnly} placeholder={t("Pie")} onchange={commitCaption} onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitCaption(); } }} />
         <button onclick={() => openChip(chipBar.img)}>{chipBar.img.dataset.media ? t("Reproducir") : t("Abrir")}</button>
-        <button onclick={removeChip}>{t("Quitar")}</button>
+        <button disabled={readOnly} onclick={removeChip}>{t("Quitar")}</button>
       </div>
     {:else if tableActive}
       <div class="subbar">
         <span>{t("Tabla")}</span>
-        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("addRow")}>+ fila</button>
-        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("addCol")}>+ columna</button>
-        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("delRow")}>− fila</button>
-        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("delCol")}>− columna</button>
-        <button onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("remove")}>{t("Quitar tabla")}</button>
+        <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("addRow")}>+ fila</button>
+        <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("addCol")}>+ columna</button>
+        <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("delRow")}>− fila</button>
+        <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("delCol")}>− columna</button>
+        <button disabled={readOnly} onmousedown={(e) => e.preventDefault()} onclick={() => tableOp("remove")}>{t("Quitar tabla")}</button>
       </div>
     {/if}
 
     {#if showHistory}
       <div class="popover history">
-        {#each hist as c (c.hash)}
-          <button class:current={c.hash === history.current} onclick={() => jump(c.hash)}>
-            <span class="when">{fmtTime(c.at)}</span><span class="msg">{c.message}</span>{#if c.hash === history.current}<span class="here">{t("actual")}</span>{/if}
-          </button>
+        {#if historyError}
+          <p class="empty">{t("historial: {error}", { error: historyError })}</p>
         {:else}
-          <p class="empty">{t("Todavía no hay checkpoints.")}</p>
-        {/each}
+          {#each hist as c (c.hash)}
+            <button class:current={c.hash === history.current} onclick={() => jump(c.hash)}>
+              <span class="when">{fmtTime(c.at)}</span><span class="msg">{c.message}</span>{#if c.hash === history.current}<span class="here">{t("actual")}</span>{/if}
+            </button>
+          {:else}
+            <p class="empty">{t("Todavía no hay checkpoints.")}</p>
+          {/each}
+        {/if}
       </div>
     {/if}
     {#if showAttachments}
@@ -1598,12 +1860,15 @@
       {#if error}
         <p class="error">{error}</p>
       {/if}
+      {#if readOnly}
+        <p class="notice">{t("Esta nota se guardó con una versión más nueva; se abre en solo lectura.")}</p>
+      {/if}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div
         class="doc"
         class:hidden={loading || error}
         bind:this={root}
-        contenteditable="true"
+        contenteditable={readOnly ? "false" : "true"}
         spellcheck="false"
         role="textbox"
         tabindex="0"
@@ -1686,6 +1951,7 @@
   .popover .empty { margin: 8px; color: var(--fg-muted); font-size: 12px; }
   .scroll { flex: 1; min-height: 0; overflow: auto; }
   .error { color: var(--danger); padding: 16px 24px; }
+  .notice { margin: 0; padding: 8px 24px; border-bottom: 1px solid var(--line); color: var(--fg-muted); font-size: 12px; }
   .doc { max-width: 860px; margin: 0 auto; padding: 20px 32px 40vh; outline: none; font-family: var(--font-ui); font-size: calc(14px * var(--note-zoom, 1)); line-height: 1.65; color: var(--fg); caret-color: var(--accent); word-wrap: break-word; counter-reset: num chip paste; }
   .doc.hidden { visibility: hidden; }
   .doc :global(> *) { margin: 0 0 6px; }

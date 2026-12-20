@@ -1,7 +1,7 @@
 // doc.json v3 ↔ the editor's DOM (.docs/notes.md). The editor is a contenteditable whose children are
 // one element per block; `blocksFromDom` also reads foreign HTML (pastes), flattening lists.
 
-import { CHIP_CHAR, MAX_BLOCKS, MAX_TABLE_COLS, MAX_TABLE_ROWS, isChip, makeBlockId, makeImageChip, normalizeRuns, fitImageDimensions } from "@/notes/doc.js";
+import { CHIP_CHAR, chipExtraFields, isChip, makeBlockId, makeImageChip, normalizeRuns, fitImageDimensions } from "@/notes/doc.js";
 
 export const LIST_TYPES = ["bullet", "numbered", "check"];
 const MARK_TAGS = [["link", "a"], ["code", "code"], ["strike", "s"], ["underline", "u"], ["italic", "em"], ["bold", "strong"]];
@@ -71,6 +71,8 @@ export function chipElement(doc, chip, token) {
     token: token ?? "",
   });
   if (chip.image.media && chip.image.media !== "image") el.dataset.media = chip.image.media;
+  if (chip.image.extra && Object.keys(chip.image.extra).length) el.dataset.extra = JSON.stringify(chip.image.extra);
+  if (chip.image.files?.length) el.dataset.files = JSON.stringify(chip.image.files);
   return el;
 }
 
@@ -190,9 +192,21 @@ export function runsOf(el, opts = {}) {
   return runs;
 }
 
+function parseDatasetJson(raw) {
+  try {
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The chip an editor image stands for, when it belongs to the note `token`. */
 export function chipFromImage(img, token) {
   if (!img.classList.contains("nchip") || !img.dataset.staged || (token != null && img.dataset.token !== token)) return null;
+  const rawExtra = parseDatasetJson(img.dataset.extra);
+  const extra = rawExtra && !Array.isArray(rawExtra) ? chipExtraFields(rawExtra) : undefined;
+  const files = parseDatasetJson(img.dataset.files);
   const chip = makeImageChip({
     assetName: img.dataset.asset || "image.png",
     stagedName: img.dataset.staged,
@@ -201,6 +215,8 @@ export function chipFromImage(img, token) {
     height: Number(img.dataset.h) || 0,
     sizeBytes: Number(img.dataset.size) || 0,
     media: img.dataset.media || "image",
+    ...(Array.isArray(files) && files.length ? { files } : {}),
+    ...(extra ? { extra } : {}),
   }, img.dataset.caption || "");
   if (img.dataset.nodeId) chip.id = img.dataset.nodeId;
   return chip;
@@ -226,7 +242,7 @@ export function blocksFromDom(root, { token = null, foreign = false, assignIds =
   const opts = { foreign, chip: (img) => chipFromImage(img, token) };
   let loose = [];
 
-  const push = (block) => { if (blocks.length < MAX_BLOCKS) blocks.push(block); };
+  const push = (block) => { blocks.push(block); };
   const flushLoose = () => {
     if (!loose.length) return;
     const holder = root.ownerDocument.createElement("p");
@@ -255,7 +271,7 @@ export function blocksFromDom(root, { token = null, foreign = false, assignIds =
     }
     if (tag === "HR") return push({ id: idOf(el, assignIds), type: "divider", ...extraOf(el) });
     if (tag === "TABLE") {
-      const rows = [...el.querySelectorAll("tr")].slice(0, MAX_TABLE_ROWS).map((tr) => [...tr.children].slice(0, MAX_TABLE_COLS).map((cell) => runsOf(cell, opts)));
+      const rows = [...el.querySelectorAll("tr")].map((tr) => [...tr.children].map((cell) => runsOf(cell, opts)));
       if (rows.length) push({ id: idOf(el, assignIds), type: "table", rows, ...extraOf(el) });
       return;
     }

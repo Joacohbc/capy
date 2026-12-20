@@ -6,8 +6,13 @@ export const MAX_IMAGES = 20;
 export const MAX_TABLE_ROWS = 25;
 export const MAX_TABLE_COLS = 10;
 export const MAX_TEXT_CHARS = 200_000;
+// Warning thresholds kept equal to crates/capy-note/src/archive.rs (notes.test.js checks both sides).
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
+export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+export const MAX_ASSET_BYTES = 50 * 1024 * 1024;
+export const MAX_ARCHIVE_BYTES = 250 * 1024 * 1024;
+export const MAX_UNCOMPRESSED_BYTES = 300 * 1024 * 1024;
+export const MAX_COMPRESSION_RATIO = 100;
 export const ALLOWED_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"]);
 // Video and audio chips make a note format v4 (.docs/notes.md); notes without them stay v3.
 export const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
@@ -15,6 +20,33 @@ export const AUDIO_EXTS = new Set(["mp3", "ogg", "oga", "opus", "wav", "m4a", "f
 export const ALLOWED_MEDIA_EXTS = new Set([...ALLOWED_IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS]);
 export const DOC_JSON_VERSION = 3;
 export const MEDIA_DOC_JSON_VERSION = 4;
+export const MAX_DOC_JSON_VERSION = MEDIA_DOC_JSON_VERSION;
+
+function versionOf(value) {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try { parsed = JSON.parse(parsed); } catch { return DOC_JSON_VERSION; }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DOC_JSON_VERSION;
+  if (!Object.prototype.hasOwnProperty.call(parsed, "version")) return DOC_JSON_VERSION;
+  const version = parsed.version;
+  if (typeof version === "number" && Number.isInteger(version) && version >= 0) return version;
+  return MAX_DOC_JSON_VERSION + 1;
+}
+
+/** A note written by a newer editor opens read-only so capy never drops its fields. */
+export function isReadOnlyVersion(docJson, meta) {
+  return versionOf(docJson) > MAX_DOC_JSON_VERSION || versionOf(meta) > MAX_DOC_JSON_VERSION;
+}
+
+/** Parses meta.json received as a raw string; anything that is not a JSON object becomes {}. */
+export function parseMetaJson(value) {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try { parsed = JSON.parse(parsed); } catch { return {}; }
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+}
 
 /** "image", "video" or "audio" by file extension. */
 export function mediaOf(name) {
@@ -22,6 +54,56 @@ export function mediaOf(name) {
   if (VIDEO_EXTS.has(ext)) return "video";
   if (AUDIO_EXTS.has(ext)) return "audio";
   return "image";
+}
+
+export function mediaLimitBytes(name) {
+  const ext = String(name ?? "").split(".").pop().toLowerCase();
+  if (VIDEO_EXTS.has(ext)) return MAX_ASSET_BYTES;
+  if (AUDIO_EXTS.has(ext)) return MAX_AUDIO_BYTES;
+  if (ALLOWED_IMAGE_EXTS.has(ext)) return MAX_IMAGE_BYTES;
+  return MAX_ASSET_BYTES;
+}
+
+const thresholdCrossed = (before, after, limit) => {
+  const b = Number(before) || 0;
+  const a = Number(after) || 0;
+  return b <= limit && a > limit;
+};
+
+/** Pure helper: returns each warning threshold an action crosses from `before` to `after`. */
+export function thresholdWarnings(before = {}, after = {}) {
+  const b = before ?? {};
+  const a = after ?? {};
+  const warnings = [];
+  if (thresholdCrossed(b.attachments, a.attachments, MAX_IMAGES)) {
+    warnings.push({ key: "attachments", n: a.attachments, limit: MAX_IMAGES });
+  }
+  const beforeFiles = new Map((Array.isArray(b.files) ? b.files : b.file ? [b.file] : []).map((f) => [f?.key ?? f?.name ?? "", f]));
+  const afterFiles = Array.isArray(a.files) ? a.files : a.file ? [a.file] : [];
+  for (const file of afterFiles) {
+    const limit = mediaLimitBytes(file?.name || "");
+    const beforeBytes = Number(beforeFiles.get(file?.key ?? file?.name ?? "")?.bytes) || 0;
+    const afterBytes = Number(file?.bytes) || 0;
+    if (thresholdCrossed(beforeBytes, afterBytes, limit)) {
+      warnings.push({ key: "fileSize", name: file.name || "", bytes: afterBytes, limit });
+    }
+  }
+  if (thresholdCrossed(b.totalBytes, a.totalBytes, MAX_ARCHIVE_BYTES)) {
+    warnings.push({ key: "noteSize", bytes: a.totalBytes, limit: MAX_ARCHIVE_BYTES });
+  }
+  if (thresholdCrossed(b.blocks, a.blocks, MAX_BLOCKS)) {
+    warnings.push({ key: "blocks", n: a.blocks, limit: MAX_BLOCKS });
+  }
+  if (thresholdCrossed(b.tableRows, a.tableRows, MAX_TABLE_ROWS)) {
+    warnings.push({ key: "tableRows", n: a.tableRows, limit: MAX_TABLE_ROWS });
+  }
+  if (thresholdCrossed(b.tableCols, a.tableCols, MAX_TABLE_COLS)) {
+    warnings.push({ key: "tableCols", n: a.tableCols, limit: MAX_TABLE_COLS });
+  }
+  if (thresholdCrossed(b.chars, a.chars, MAX_TEXT_CHARS)) {
+    warnings.push({ key: "chars", n: a.chars, limit: MAX_TEXT_CHARS });
+  }
+  return warnings;
 }
 
 const MEDIA_WORD = { image: "Image", video: "Video", audio: "Audio" };
@@ -64,11 +146,18 @@ export function makeNodeId() {
 }
 
 const KNOWN_BLOCK_KEYS = new Set(["id", "type", "level", "indent", "checked", "children", "runs", "rows", "extra"]);
+const KNOWN_CHIP_KEYS = new Set(["type", "id", "archivePath", "assetName", "caption", "width", "height", "sizeBytes", "media", "files"]);
 
 function extraFields(raw) {
   const out = {};
   for (const [key, value] of Object.entries(raw ?? {})) if (!KNOWN_BLOCK_KEYS.has(key)) out[key] = value;
   return Object.keys(out).length ? { extra: out } : {};
+}
+
+export function chipExtraFields(raw) {
+  const out = {};
+  for (const [key, value] of Object.entries(raw ?? {})) if (!KNOWN_CHIP_KEYS.has(key)) out[key] = value;
+  return Object.keys(out).length ? out : undefined;
 }
 
 export function isTextBlock(block) {
@@ -80,25 +169,26 @@ export function isChip(node) {
 }
 
 export function makeImageChip(meta, caption = "") {
-  return {
-    type: "chip",
-    id: makeNodeId(),
-    text: CHIP_CHAR,
-    image: {
-      assetName: meta.assetName || "image.png",
-      stagedName: meta.stagedName,
-      relPath: meta.relPath,
-      caption: String(caption || meta.caption || ""),
-      width: meta.width || 640,
-      height: meta.height || 400,
-      sizeBytes: meta.sizeBytes || 0,
-      media: meta.media || mediaOf(meta.assetName || meta.stagedName),
-    },
+  const image = {
+    assetName: meta.assetName || "image.png",
+    stagedName: meta.stagedName,
+    relPath: meta.relPath,
+    caption: String(caption || meta.caption || ""),
+    width: meta.width || 640,
+    height: meta.height || 400,
+    sizeBytes: meta.sizeBytes || 0,
+    media: meta.media || mediaOf(meta.assetName || meta.stagedName),
   };
+  if (Array.isArray(meta.files) && meta.files.length) image.files = meta.files.map((file) => ({ ...file }));
+  if (meta.extra && Object.keys(meta.extra).length) image.extra = { ...meta.extra };
+  return { type: "chip", id: makeNodeId(), text: CHIP_CHAR, image };
 }
 
 function cloneChip(node, freshId = false) {
-  return { type: "chip", id: freshId || !node.id ? makeNodeId() : node.id, text: CHIP_CHAR, image: { ...node.image } };
+  const image = { ...node.image };
+  if (Array.isArray(node.image?.files)) image.files = node.image.files.map((file) => ({ ...file }));
+  if (node.image?.extra) image.extra = { ...node.image.extra };
+  return { type: "chip", id: freshId || !node.id ? makeNodeId() : node.id, text: CHIP_CHAR, image };
 }
 
 export function normalizeMarks(marks) {
@@ -130,28 +220,22 @@ function stripChipChars(text) {
 
 export function normalizeRuns(runs) {
   const out = [];
-  let total = 0;
   for (const raw of runs ?? []) {
     if (!raw) continue;
-    const avail = MAX_TEXT_CHARS - total;
-    if (avail <= 0) break;
     if (isChip(raw)) {
       if (!raw.image?.stagedName) continue;
       out.push(raw);
-      total += 1;
       continue;
     }
     if (typeof raw.text !== "string") continue;
     const clean = stripChipChars(raw.text);
     if (!clean.length) continue;
-    const text = clean.length > avail ? clean.slice(0, avail) : clean;
-    total += text.length;
     const m = normalizeMarks(raw);
     const prev = out[out.length - 1];
     if (prev && !isChip(prev) && marksEqual(prev, m)) {
-      prev.text += text;
+      prev.text += clean;
     } else {
-      out.push({ type: "text", text, ...m });
+      out.push({ type: "text", text: clean, ...m });
     }
   }
   return out;
@@ -432,8 +516,8 @@ function headerCellRuns(c) {
 }
 
 export function createTableBlock(rows = 3, cols = 3) {
-  const rCount = Math.max(2, Math.min(MAX_TABLE_ROWS, rows));
-  const cCount = Math.max(1, Math.min(MAX_TABLE_COLS, cols));
+  const rCount = Math.max(2, rows);
+  const cCount = Math.max(1, cols);
   const grid = [];
   for (let r = 0; r < rCount; r++) {
     const row = [];
@@ -480,6 +564,40 @@ export function sanitizeAssetName(name, fallbackExt = "png") {
   return `${base}.${ext}`;
 }
 
+/** Associated files may use any extension, unlike media chips. */
+export function sanitizeFileName(name, fallbackExt = "bin") {
+  const raw = String(name ?? "").split(/[\\/]/).pop() || "";
+  const dot = raw.lastIndexOf(".");
+  const rawExt = dot > 0 ? raw.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "") : "";
+  const ext = rawExt ? rawExt.slice(0, 12) : fallbackExt;
+  const baseRaw = dot > 0 ? raw.slice(0, dot) : raw;
+  const base = baseRaw
+    .replace(/^\d{2}-/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32) || "file";
+  return `${base}.${ext}`;
+}
+
+function uniqueName(name, used) {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  let n = 2;
+  let candidate = `${stem}-${n}${ext}`;
+  while (used.has(candidate)) {
+    n += 1;
+    candidate = `${stem}-${n}${ext}`;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
 export function forEachNodeList(blocks, fn) {
   for (const b of blocks ?? []) {
     if (isTextBlock(b)) fn(b.children ?? [], b);
@@ -503,13 +621,32 @@ export function computeChipOrdinals(blocks) {
   return map;
 }
 
-export function computeOrderedAssets(blocks) {
+export function computeAssetPlan(blocks) {
   const map = new Map();
+  const firstByStaged = new Map();
   listImageChips(blocks).forEach((chip, i) => {
     const prefix = String(i + 1).padStart(2, "0");
     const clean = sanitizeAssetName(chip.image.assetName || chip.image.stagedName || "image.png");
-    map.set(chip.id, `${prefix}-${clean}`);
+    const staged = chip.image.stagedName;
+    const main = staged && firstByStaged.has(staged) ? firstByStaged.get(staged) : `${prefix}-${clean}`;
+    if (staged && !firstByStaged.has(staged)) firstByStaged.set(staged, main);
+    const used = new Set([main]);
+    const files = (chip.image.files ?? []).map((file) => {
+      if (!file.stagedName) return { file, exportName: null };
+      if (firstByStaged.has(file.stagedName)) return { file, exportName: firstByStaged.get(file.stagedName) };
+      const cleanFile = sanitizeFileName(file.assetName || file.archivePath || "file.bin");
+      const exportName = uniqueName(`${prefix}-${cleanFile}`, used);
+      firstByStaged.set(file.stagedName, exportName);
+      return { file, exportName };
+    });
+    map.set(chip.id, { main, files });
   });
+  return map;
+}
+
+export function computeOrderedAssets(blocks) {
+  const map = new Map();
+  for (const [id, plan] of computeAssetPlan(blocks)) map.set(id, plan.main);
   return map;
 }
 
@@ -549,7 +686,7 @@ function resolveImageRef(rawRef, assetLookup) {
   return assetLookup?.get(ref) ?? assetLookup?.get(ref.split("/").pop()) ?? null;
 }
 
-export function parseInlineMarkdownToRuns(mdLine, assetLookup = null, budget = { images: 0 }) {
+export function parseInlineMarkdownToRuns(mdLine, assetLookup = null) {
   const src = String(mdLine ?? "");
   if (!src) return [];
   const runs = [];
@@ -558,17 +695,14 @@ export function parseInlineMarkdownToRuns(mdLine, assetLookup = null, budget = {
   const pushPlain = (text, marks = EMPTY_MARKS) => {
     if (text) runs.push({ type: "text", text, ...marks });
   };
-  const nested = text => parseInlineMarkdownToRuns(text, assetLookup, budget);
+  const nested = text => parseInlineMarkdownToRuns(text, assetLookup);
 
   while (i < src.length) {
     if (src.startsWith("![", i)) {
       const m = /^!\[((?:\\.|[^\]])*)\]\(([^)]+)\)/.exec(src.slice(i));
       if (m) {
-        const meta = budget.images < MAX_IMAGES ? resolveImageRef(m[2], assetLookup) : null;
-        if (meta) {
-          budget.images += 1;
-          runs.push(makeImageChip(meta, m[1].replace(/\\([\[\]])/g, "$1").trim()));
-        }
+        const meta = resolveImageRef(m[2], assetLookup);
+        if (meta) runs.push(makeImageChip(meta, m[1].replace(/\\([\[\]])/g, "$1").trim()));
         i += m[0].length;
         continue;
       }
@@ -690,11 +824,28 @@ export function serializeToMarkdown(doc, { imagePathPrefix = "assets/", includeT
   return body ? `${body}\n` : "";
 }
 
-function serializeNodes(list, assetMap) {
+function serializeNodeFile(file, exportName) {
+  const { stagedName: _stagedName, stagedSize: _stagedSize, ...rest } = file ?? {};
+  if (!exportName) return rest;
+  const fallbackName = exportName.replace(/^\d{2}-/, "");
+  return {
+    ...rest,
+    archivePath: `assets/${exportName}`,
+    assetName: file?.assetName || fallbackName,
+  };
+}
+
+function serializeNodes(list, assetPlan) {
   return normalizeRuns(list).map(n => {
     if (!isChip(n)) return n;
-    const exportName = assetMap.get(n.id) || sanitizeAssetName(n.image.assetName || "image.png");
-    return {
+    const plan = assetPlan.get(n.id);
+    const exportName = plan?.main || sanitizeAssetName(n.image.assetName || "image.png");
+    const files = (n.image.files ?? []).map((file, index) => {
+      const fileExport = plan?.files?.[index]?.exportName;
+      return serializeNodeFile(file, fileExport);
+    });
+    const out = {
+      ...(n.image.extra ?? {}),
       type: "chip",
       id: n.id,
       archivePath: `assets/${exportName}`,
@@ -703,16 +854,20 @@ function serializeNodes(list, assetMap) {
       width: n.image.width || 640,
       height: n.image.height || 400,
       sizeBytes: n.image.sizeBytes || 0,
-      ...(n.image.media && n.image.media !== "image" ? { media: n.image.media } : {}),
     };
+    if (n.image.media && n.image.media !== "image") out.media = n.image.media;
+    else delete out.media;
+    if (files.length) out.files = files;
+    else delete out.files;
+    return out;
   });
 }
 
 export function serializeDocJson(doc) {
-  const assetMap = computeOrderedAssets(doc?.blocks ?? []);
+  const assetPlan = computeAssetPlan(doc?.blocks ?? []);
   const blocks = (doc?.blocks ?? []).map(b => {
     if (b.type === "table") {
-      return { ...b.extra, id: b.id, type: "table", rows: (b.rows ?? []).map(row => row.map(cell => serializeNodes(cell, assetMap))) };
+      return { ...b.extra, id: b.id, type: "table", rows: (b.rows ?? []).map(row => row.map(cell => serializeNodes(cell, assetPlan))) };
     }
     if (b.type === "divider") return { ...b.extra, id: b.id, type: "divider" };
     return {
@@ -722,11 +877,53 @@ export function serializeDocJson(doc) {
       ...(b.level ? { level: b.level } : {}),
       ...(b.indent ? { indent: b.indent } : {}),
       ...(b.type === "check" ? { checked: Boolean(b.checked) } : {}),
-      children: serializeNodes(b.children, assetMap),
+      children: serializeNodes(b.children, assetPlan),
     };
   });
   const version = hasMedia(doc?.blocks ?? []) ? MEDIA_DOC_JSON_VERSION : DOC_JSON_VERSION;
   return JSON.stringify({ version, title: doc?.title || "Untitled Note", blocks }, null, 2);
+}
+
+function collectChipPaths(rawBlocks) {
+  const paths = new Set();
+  const addList = (list) => {
+    for (const raw of Array.isArray(list) ? list : []) {
+      if ((raw?.type === "chip" || raw?.type === "image") && typeof raw.archivePath === "string" && raw.archivePath) paths.add(raw.archivePath);
+    }
+  };
+  for (const raw of rawBlocks ?? []) {
+    if (!raw) continue;
+    if ((raw.type === "chip" || raw.type === "image") && typeof raw.archivePath === "string" && raw.archivePath) paths.add(raw.archivePath);
+    if (raw.type === "table" && Array.isArray(raw.rows)) {
+      for (const row of raw.rows) for (const cell of Array.isArray(row) ? row : []) addList(cell);
+    } else {
+      addList(raw.children ?? raw.runs);
+    }
+  }
+  return paths;
+}
+
+function hydrateFiles(rawFiles, assetLookup, budget) {
+  if (!Array.isArray(rawFiles) || !rawFiles.length) return undefined;
+  const files = [];
+  const seenInChip = new Set();
+  for (const raw of rawFiles) {
+    if (!raw || typeof raw !== "object") continue;
+    const { archivePath: rawPath, assetName: rawName, stagedName: _drop, ...rest } = raw;
+    const meta = assetLookup?.get(rawPath) ?? assetLookup?.get(rawName);
+    const archivePath = rawPath || (meta?.assetName ? `assets/${meta.assetName}` : "");
+    if (!archivePath) continue;
+    if (budget.chipPaths.has(archivePath) || seenInChip.has(archivePath)) continue;
+    const assetName = rawName || meta?.assetName || archivePath.split("/").pop() || "file";
+    files.push({
+      archivePath,
+      assetName,
+      ...(meta?.stagedName ? { stagedName: meta.stagedName, stagedSize: Number(meta.sizeBytes) || 0 } : {}),
+      ...rest,
+    });
+    seenInChip.add(archivePath);
+  }
+  return files.length ? files : undefined;
 }
 
 function hydrateNodes(rawList, assetLookup, budget) {
@@ -737,11 +934,17 @@ function hydrateNodes(rawList, assetLookup, budget) {
       out.push(raw);
       continue;
     }
-    if (budget.images >= MAX_IMAGES) continue;
     const meta = assetLookup?.get(raw.archivePath) ?? assetLookup?.get(raw.assetName);
     if (!meta) continue;
-    budget.images += 1;
-    const chip = makeImageChip({ ...meta, media: raw.media || mediaOf(raw.archivePath || meta.assetName), width: meta.width || raw.width, height: meta.height || raw.height, sizeBytes: meta.sizeBytes || raw.sizeBytes }, raw.caption);
+    const chip = makeImageChip({
+      ...meta,
+      media: raw.media || mediaOf(raw.archivePath || meta.assetName),
+      width: meta.width || raw.width,
+      height: meta.height || raw.height,
+      sizeBytes: meta.sizeBytes || raw.sizeBytes,
+      files: hydrateFiles(raw.files, assetLookup, budget),
+      extra: chipExtraFields(raw),
+    }, raw.caption);
     if (raw.id) chip.id = String(raw.id);
     chip.image.assetName = raw.assetName || meta.assetName;
     out.push(chip);
@@ -750,20 +953,23 @@ function hydrateNodes(rawList, assetLookup, budget) {
 }
 
 export function hydrateDocJson(parsed, assetLookup) {
+  if (typeof parsed === "string") {
+    try { parsed = JSON.parse(parsed); } catch { parsed = null; }
+  }
   const rawBlocks = Array.isArray(parsed?.blocks) ? parsed.blocks : [];
   const blocks = [];
-  const budget = { images: 0 };
+  const budget = { chipPaths: collectChipPaths(rawBlocks) };
 
   for (const raw of rawBlocks) {
-    if (!raw || blocks.length >= MAX_BLOCKS) break;
+    if (!raw) continue;
     if (raw.type === "image") {
       const chips = hydrateNodes([{ ...raw, type: "chip" }], assetLookup, budget);
       if (chips.length) blocks.push({ id: raw.id || makeBlockId(), type: "paragraph", children: chips });
       continue;
     }
     if (raw.type === "table" && Array.isArray(raw.rows)) {
-      const rows = raw.rows.slice(0, MAX_TABLE_ROWS).map(row =>
-        (Array.isArray(row) ? row : []).slice(0, MAX_TABLE_COLS).map(cell => hydrateNodes(cell, assetLookup, budget)),
+      const rows = raw.rows.map(row =>
+        (Array.isArray(row) ? row : []).map(cell => hydrateNodes(cell, assetLookup, budget)),
       );
       if (rows.length) blocks.push({ id: raw.id || makeBlockId(), type: "table", rows, ...extraFields(raw) });
       continue;
@@ -804,11 +1010,10 @@ export function serializeSnapshot(doc) {
 export function parseMarkdownToBlocks(markdown, assetLookup) {
   const lines = String(markdown ?? "").replace(/\r\n/g, "\n").split("\n");
   const blocks = [];
-  const budget = { images: 0 };
-  const inline = text => parseInlineMarkdownToRuns(text, assetLookup, budget);
+  const inline = text => parseInlineMarkdownToRuns(text, assetLookup);
   let i = 0;
 
-  while (i < lines.length && blocks.length < MAX_BLOCKS) {
+  while (i < lines.length) {
     const line = lines[i];
     const trimmed = line.trim();
     if (!trimmed) { i += 1; continue; }
@@ -834,10 +1039,10 @@ export function parseMarkdownToBlocks(markdown, assetLookup) {
     if (trimmed.startsWith("|") && i + 1 < lines.length && /^\|\s*[-:|\s]+\|$/.test(lines[i + 1].trim())) {
       const rows = [];
       const parsePipeRow = rowStr =>
-        rowStr.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").slice(0, MAX_TABLE_COLS).map(c => inline(c.trim()));
+        rowStr.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => inline(c.trim()));
       rows.push(parsePipeRow(line));
       i += 2;
-      while (i < lines.length && lines[i].trim().startsWith("|") && rows.length < MAX_TABLE_ROWS) {
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
         rows.push(parsePipeRow(lines[i]));
         i += 1;
       }
