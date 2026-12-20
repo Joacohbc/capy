@@ -90,8 +90,7 @@
   let stopDrop = null;
 
   const token = $derived(panelId);
-  const savePath = $derived((path ?? "").replace(/\.hnote$/i, ".capynote"));
-  const fileStem = $derived(((path ?? "").split("/").pop() ?? "").replace(/\.(capynote|hnote)$/i, ""));
+  const fileStem = $derived(((path ?? "").split("/").pop() ?? "").replace(/\.capynote$/i, ""));
 
   // ---- document ----
 
@@ -119,7 +118,7 @@
     decorate();
   }
 
-  /** Big pastes are code blocks tagged `paste` (Herdr shows them as plain code); here they fold. */
+  /** Big pastes are code blocks tagged `paste`; they fold. */
   const isPaste = (el) => {
     if (el?.tagName !== "PRE" || !el.dataset.extra) return false;
     try { return JSON.parse(el.dataset.extra).paste === true; } catch { return false; }
@@ -240,7 +239,7 @@
     try {
       clearTimeout(changeTimer);
       const doc = currentDoc();
-      const target = untitled ? await chooseTarget(doc) : savePath;
+      const target = untitled ? await chooseTarget(doc) : path;
       if (!target) return;
       const payload = payloadOf(doc);
       history = await invoke("note_save", { token, path: target, payload, host: remoteHost });
@@ -249,9 +248,6 @@
       setDirty(false);
       if (untitled) {
         onNotice(t("Nota guardada en {path}", { path: target }));
-        onPath(target);
-      } else if (target !== path) {
-        onNotice(t("Guardada como {name} (el .hnote original no se modificó)", { name: target.split("/").pop() }));
         onPath(target);
       }
     } catch (e) {

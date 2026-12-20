@@ -13,7 +13,7 @@ Inventario de recursos, código y formatos que vienen de afuera: de dónde salen
 | Cómo entra | `app/scripts/icons.mjs` (corre en `pnpm build` vía `prebuild`, o con `pnpm icons`): copia los SVG de `node_modules/material-icon-theme/icons/` a `app/public/icons/` y genera `manifest.json` a partir de `dist/material-icons.json` |
 | En git | **No.** `app/public/icons/*` está en `.gitignore` salvo los íconos propios |
 | Resolución | `manifest.json` resuelve como VS Code: nombre de archivo → extensión más larga → id de lenguaje. Las extensiones que el tema mapea por id de lenguaje se traducen con `LANGUAGE_BY_EXTENSION`, una copia de las asociaciones de lenguajes de VS Code dentro de `icons.mjs`. Código en `app/src/icons/resolve.js` e `icons.js` |
-| Íconos propios | `app/public/icons/antigravity.svg` y `capynote.svg` (en git). Ganan ante un nombre repetido y `icons.mjs` nunca los borra. `.capynote` y `.hnote` usan `capynote` |
+| Íconos propios | `app/public/icons/antigravity.svg` y `capynote.svg` (en git). Ganan ante un nombre repetido y `icons.mjs` nunca los borra. `.capynote` usa `capynote` |
 | Uso | Explorador, pestañas, git, búsqueda, paleta, y el ícono elegible de cada espacio |
 
 **Actualizar:** cambiar la versión en `app/package.json`, `pnpm install`, `pnpm build`, correr `app/src/icons/icons.test.js` y revisar el explorador. Si el paquete cambia la estructura de `material-icons.json`, ajustar `icons.mjs`.

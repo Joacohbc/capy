@@ -39,13 +39,268 @@ describe("notes dom", () => {
     expect(JSON.parse(serializeDocJson(back)).blocks[6]).toEqual({ future: "v4", id: "b7", type: "divider" });
   });
 
-  it("keeps the markdown Herdr writes", () => {
-    const md = serializeToMarkdown(roundTrip(hydrateDocJson(docJson, lookup)));
-    expect(md).toContain("## Título");
-    expect(md).toContain("Hola ***mundo*** y [link](https://x.dev)");
-    expect(md).toContain("  - Ver ![cap](assets/01-shot.png) ahí");
-    expect(md).toContain("- [x] ~~hecho~~");
-    expect(md).toContain("| **A** | **B** |\n| --- | --- |\n| 1 | `x` |");
+  it("keeps capy's golden markdown and doc.json output", () => {
+    const back = roundTrip(hydrateDocJson(docJson, lookup));
+    const expectedMarkdown = `## Título
+
+Hola ***mundo*** y [link](https://x.dev)
+
+  - Ver ![cap](assets/01-shot.png) ahí
+
+- [x] ~~hecho~~
+
+1. uno
+
+\`\`\`
+let a = 1;
+let b = 2;
+\`\`\`
+
+---
+
+| **A** | **B** |
+| --- | --- |
+| 1 | \`x\` |
+
+> línea 1
+> línea 2
+`;
+    const expectedDocJson = `{
+  "version": 3,
+  "title": "Prueba",
+  "blocks": [
+    {
+      "id": "b1",
+      "type": "heading",
+      "level": 2,
+      "children": [
+        {
+          "type": "text",
+          "text": "Título",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        }
+      ]
+    },
+    {
+      "id": "b2",
+      "type": "paragraph",
+      "children": [
+        {
+          "type": "text",
+          "text": "Hola ",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        },
+        {
+          "type": "text",
+          "text": "mundo",
+          "bold": true,
+          "italic": true,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        },
+        {
+          "type": "text",
+          "text": " y ",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        },
+        {
+          "type": "text",
+          "text": "link",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": "https://x.dev"
+        }
+      ]
+    },
+    {
+      "id": "b3",
+      "type": "bullet",
+      "indent": 1,
+      "children": [
+        {
+          "type": "text",
+          "text": "Ver ",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        },
+        {
+          "type": "chip",
+          "id": "n1",
+          "archivePath": "assets/01-shot.png",
+          "assetName": "shot.png",
+          "caption": "cap",
+          "width": 800,
+          "height": 400,
+          "sizeBytes": 9
+        },
+        {
+          "type": "text",
+          "text": " ahí",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        }
+      ]
+    },
+    {
+      "id": "b4",
+      "type": "check",
+      "checked": true,
+      "children": [
+        {
+          "type": "text",
+          "text": "hecho",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": true,
+          "code": false,
+          "link": null
+        }
+      ]
+    },
+    {
+      "id": "b5",
+      "type": "numbered",
+      "children": [
+        {
+          "type": "text",
+          "text": "uno",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        }
+      ]
+    },
+    {
+      "id": "b6",
+      "type": "codeblock",
+      "children": [
+        {
+          "type": "text",
+          "text": "let a = 1;\\nlet b = 2;",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        }
+      ]
+    },
+    {
+      "future": "v4",
+      "id": "b7",
+      "type": "divider"
+    },
+    {
+      "id": "b8",
+      "type": "table",
+      "rows": [
+        [
+          [
+            {
+              "type": "text",
+              "text": "A",
+              "bold": true,
+              "italic": false,
+              "underline": false,
+              "strike": false,
+              "code": false,
+              "link": null
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "text": "B",
+              "bold": true,
+              "italic": false,
+              "underline": false,
+              "strike": false,
+              "code": false,
+              "link": null
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "type": "text",
+              "text": "1",
+              "bold": false,
+              "italic": false,
+              "underline": false,
+              "strike": false,
+              "code": false,
+              "link": null
+            }
+          ],
+          [
+            {
+              "type": "text",
+              "text": "x",
+              "bold": false,
+              "italic": false,
+              "underline": false,
+              "strike": false,
+              "code": true,
+              "link": null
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "b9",
+      "type": "quote",
+      "children": [
+        {
+          "type": "text",
+          "text": "línea 1\\nlínea 2",
+          "bold": false,
+          "italic": false,
+          "underline": false,
+          "strike": false,
+          "code": false,
+          "link": null
+        }
+      ]
+    }
+  ]
+}`;
+    expect(serializeToMarkdown(back)).toBe(expectedMarkdown);
+    expect(serializeDocJson(back)).toBe(expectedDocJson);
   });
 
   it("drops images that belong to another note", () => {

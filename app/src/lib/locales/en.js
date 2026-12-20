@@ -573,7 +573,6 @@ export default {
   "Guardar nota": "Save note",
   "Nota de capy": "capy note",
   "Nota guardada en {path}": "Note saved to {path}",
-  "Guardada como {name} (el .hnote original no se modificó)": "Saved as {name} (the original .hnote was not changed)",
   "{name}: formato no soportado": "{name}: unsupported format",
   "Insertar imágenes, video o audio": "Insert images, video or audio",
   "Imágenes, video y audio": "Images, video and audio",

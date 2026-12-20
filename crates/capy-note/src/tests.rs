@@ -1,6 +1,6 @@
 use crate::archive::{self, Payload, PayloadAsset};
 use crate::{history, remove_orphans, stage_dir};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -160,22 +160,3 @@ fn history_keeps_only_the_newest_checkpoints() {
     assert_eq!(fs::read_to_string(repo.join("note.md")).unwrap(), format!("v{}\n", history::MAX_COMMITS + 2));
 }
 
-#[test]
-fn herdr_bundles_map_their_tip() {
-    if !history::available() {
-        return;
-    }
-    let dir = temp("herdr");
-    let stage = dir.join("stage");
-    let repo = stage.join("repo");
-    history::checkpoint(&repo, &stage, &payload("h", vec![]), "herdr").unwrap();
-    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
-    git(&["update-ref", "refs/herdr/tip", "main"]);
-    git(&["update-ref", "-d", "refs/capy/tip"]);
-    let bundle = dir.join("herdr.bundle");
-    git(&["bundle", "create", "-q", bundle.to_str().unwrap(), "main", "refs/herdr/tip"]);
-    let restored = dir.join("restored");
-    history::restore(&restored, &bundle).unwrap();
-    assert_eq!(history::status(&restored).total, 1);
-    let _: Value = json!(null);
-}

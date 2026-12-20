@@ -1,6 +1,6 @@
 # Notas `.capynote`
 
-Panel nativo de tipo `note`, como los visores; no es un plugin (D21). Port del mod `rich-notes` de Herdr, con el mismo formato de archivo (D22). Lo que se copió de Herdr está listado en [third-party.md §3](third-party.md#3-código-adaptado-de-otros-proyectos).
+Panel nativo de tipo `note`, como los visores; no es un plugin (D21).
 
 ## 1. Formato
 
@@ -10,7 +10,7 @@ Un `.capynote` es un zip:
 | --- | --- | --- |
 | `note.md` | Markdown legible, con las imágenes como `assets/NN-nombre.ext` | deflate |
 | `doc.json` | `{ version, title, blocks[] }`: la fuente de verdad al abrir | deflate |
-| `meta.json` | `{ version, title, updatedAt, app: "capy" }` (Herdr ignora `app`) | deflate |
+| `meta.json` | `{ version, title, updatedAt, app: "capy" }` | deflate |
 | `history.bundle` | `git bundle` con los checkpoints (opcional) | stored |
 | `assets/NN-nombre.ext` | Adjuntos, numerados según su orden en el documento | stored si ya vienen comprimidos (`ALREADY_COMPRESSED`), si no deflate |
 
@@ -23,18 +23,12 @@ Un `.capynote` es un zip:
 
 | Versión | Cuándo | Quién la abre |
 | --- | --- | --- |
-| **v3** (`FORMAT_VERSION`, `DOC_JSON_VERSION`) | Nota con texto e imágenes | capy y Herdr |
-| **v4** (`MEDIA_DOC_JSON_VERSION`) | Al menos un chip con `media: "video" | "audio"` | capy y el editor multimedia; **Herdr no** |
+| **v3** (`FORMAT_VERSION`, `DOC_JSON_VERSION`) | Nota con texto e imágenes | capy |
+| **v4** (`MEDIA_DOC_JSON_VERSION`) | Al menos un chip con `media: "video" | "audio"` | capy y el editor multimedia |
 
 - Las imágenes nunca llevan `media`: una nota solo con imágenes sigue siendo v3.
 - Video: `mp4`, `webm`, `mov`, `m4v`, `ogv`. Audio: `mp3`, `ogg`, `oga`, `opus`, `wav`, `m4a`, `flac`, `aac`. En `note.md` y en el prompt salen como link: `[Video: pie](assets/01-clip.mp4)`.
 - capy muestra los medios («▶ Video #N», «♪ Audio #N») y edita el texto, pero no edita ni comprime medios. La reproducción depende de GStreamer del sistema.
-
-### Compatibilidad con Herdr
-
-- Un `.hnote` se abre igual. Guardar propone el mismo nombre con `.capynote` y no modifica el original.
-- Un `.capynote` v3 renombrado a `.hnote` se abre en Herdr. El `note.md` es idéntico byte a byte al que escribe Herdr para el mismo documento (test en `app/src/notes/notes.test.js`).
-- Los checkpoints de Herdr (`refs/herdr/tip`) se importan como `refs/capy/tip` (test `herdr_bundles_map_their_tip`).
 
 ### Límites
 

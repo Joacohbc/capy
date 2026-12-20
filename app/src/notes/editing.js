@@ -1,4 +1,4 @@
-// Text helpers for notes, copied from Herdr's rich-notes (auto pairs and inline markdown).
+// Text helpers for notes (auto pairs and inline markdown).
 import { CHIP_CHAR } from "@/notes/doc.js";
 
 export const MULTI_CLICK_MS = 400;

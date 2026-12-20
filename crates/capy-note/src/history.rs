@@ -11,7 +11,6 @@ use std::process::Command;
 
 pub const MAX_COMMITS: usize = 80;
 const TIP: &str = "refs/capy/tip";
-const HERDR_TIP: &str = "refs/herdr/tip";
 
 #[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +58,7 @@ fn head(repo: &Path) -> Option<String> {
     git(repo, &["rev-parse", "--verify", "-q", "main"]).ok().filter(|h| !h.is_empty())
 }
 
-/// Rebuilds the repo from a bundle (ours or Herdr's). Missing or broken bundles leave an empty repo.
+/// Rebuilds the repo from a bundle. Missing or broken bundles leave an empty repo.
 pub fn restore(repo: &Path, bundle: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(repo);
     init(repo)?;
@@ -70,7 +69,7 @@ pub fn restore(repo: &Path, bundle: &Path) -> Result<(), String> {
         let Some((_, name)) = line.split_once(' ') else { continue };
         match name {
             "refs/heads/main" => specs.push("+refs/heads/main:refs/heads/main".to_string()),
-            TIP | HERDR_TIP => specs.push(format!("+{name}:{TIP}")),
+            TIP => specs.push(format!("+{name}:{TIP}")),
             _ => {}
         }
     }

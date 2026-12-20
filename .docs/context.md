@@ -91,9 +91,8 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Término | Código | Definición |
 | --- | --- | --- |
 | Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
-| `.hnote` | — | Nota de Herdr. Mismo zip v3: capy la abre y al guardar escribe un `.capynote` al lado, sin tocar el original. |
 | Bloque / Run / Chip | `doc.json` | Bloque: párrafo, título, lista, cita, código, tabla o divisor. Run: tramo de texto con formato. Chip: referencia a un adjunto (imagen, video o audio). |
-| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes, compatible con Herdr. v4: con video o audio; Herdr ya no la abre. |
+| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes. v4: con video o audio. |
 | Staging | `stage_dir` | Carpeta temporal de un panel de nota (`$XDG_STATE_HOME/capy/notes/<panelId>/`) con assets, repo git y borrador. Vive mientras exista el panel. |
 | Checkpoint | `history::checkpoint` | Commit en el repo git del staging tras 700 ms sin escribir o una acción estructural. Máximo 80. Viaja en `history.bundle`. |
 | Exportar prompt | `note_export_prompt` | Copia la nota como `prompt.md` con assets en `/tmp/capy-prompts/` para pasársela a un agente. |
