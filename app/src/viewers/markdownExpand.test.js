@@ -1,0 +1,136 @@
+// @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  CLICK_MOVE_TOLERANCE,
+  cloneTableForExpand,
+  expandTargetOf,
+  frameTables,
+  isExpandBlocked,
+  pointerMoved,
+  shouldExpandOnClick,
+} from "@/viewers/markdownExpand.js";
+import { applyHighlights } from "@/viewers/markdownFind.js";
+import { renderMarkdown, sanitizeGithubHtml } from "@/viewers/markdown.js";
+
+function mount(html) {
+  const root = document.createElement("article");
+  root.innerHTML = html;
+  document.body.replaceChildren(root);
+  return root;
+}
+
+const TABLE_MD = "| Rol | Admin |\n| --- | --- |\n| a [link](https://x.dev) | b |\n";
+
+describe("pointerMoved", () => {
+  it("treats travel under the tolerance as a click and missing points as no movement", () => {
+    expect(pointerMoved({ x: 10, y: 10 }, { x: 12, y: 11 })).toBe(false);
+    expect(pointerMoved({ x: 10, y: 10 }, { x: 10 + CLICK_MOVE_TOLERANCE, y: 10 })).toBe(true);
+    expect(pointerMoved({ x: 0, y: 0 }, { x: 30, y: 40 })).toBe(true);
+    expect(pointerMoved(null, { x: 5, y: 5 })).toBe(false);
+  });
+});
+
+describe("shouldExpandOnClick", () => {
+  it("opens only on a plain single primary click", () => {
+    expect(shouldExpandOnClick({})).toBe(true);
+    expect(shouldExpandOnClick({ button: 1 })).toBe(false);
+    expect(shouldExpandOnClick({ detail: 2 })).toBe(false);
+    expect(shouldExpandOnClick({ moved: true })).toBe(false);
+    expect(shouldExpandOnClick({ selection: true })).toBe(false);
+    expect(shouldExpandOnClick({ blocked: true })).toBe(false);
+    expect(shouldExpandOnClick({ modifier: true })).toBe(false);
+    expect(shouldExpandOnClick({ defaultPrevented: true })).toBe(false);
+  });
+});
+
+describe("expandTargetOf / isExpandBlocked", () => {
+  it("finds the outermost table and blocks links, buttons and toolbars", () => {
+    const root = mount(renderMarkdown(TABLE_MD));
+    frameTables(root, { title: "Expand table" });
+    const cell = root.querySelector("td");
+    const target = expandTargetOf(cell.firstChild, root);
+    expect(target.kind).toBe("table");
+    expect(target.el).toBe(root.querySelector("table"));
+    expect(isExpandBlocked(cell, root)).toBe(false);
+    expect(isExpandBlocked(root.querySelector("td a"), root)).toBe(true);
+    expect(isExpandBlocked(root.querySelector(".md-expand-btn"), root)).toBe(true);
+    expect(expandTargetOf(root, root)).toBe(null);
+    expect(expandTargetOf(document.body, root)).toBe(null);
+  });
+
+  it("picks the outer table for nested raw HTML tables", () => {
+    const root = mount("<table><tr><td><table><tr><td id='in'>x</td></tr></table></td></tr></table>");
+    expect(expandTargetOf(root.querySelector("#in"), root).el).toBe(root.querySelector("table"));
+  });
+
+  it("expands rendered diagrams only, and blocks clicks on their zoom toolbar or code toolbar", () => {
+    const root = mount(
+      '<div class="mermaid-block" id="ok"><div class="mmd-toolbar"><button>+</button></div><div class="mmd-viewport"><svg><g id="node"></g></svg></div></div>' +
+      '<div class="mermaid-block" id="raw"><pre><code>graph TD</code></pre></div>' +
+      '<div class="code-block"><div class="code-toolbar"><span id="lang">js</span></div><pre><code>x</code></pre></div>',
+    );
+    const ok = expandTargetOf(root.querySelector("#node"), root);
+    expect(ok).toEqual({ kind: "diagram", el: root.querySelector("#ok") });
+    expect(expandTargetOf(root.querySelector("#raw code"), root)).toBe(null);
+    expect(isExpandBlocked(root.querySelector(".mmd-toolbar button"), root)).toBe(true);
+    expect(isExpandBlocked(root.querySelector("#lang"), root)).toBe(true);
+    expect(expandTargetOf(root.querySelector(".code-block pre"), root)).toBe(null);
+  });
+});
+
+describe("frameTables", () => {
+  it("frames local, raw and GitHub tables once, with a titled expand button", () => {
+    const local = mount(renderMarkdown(TABLE_MD) + "<table><tr><td>raw</td></tr></table>");
+    expect(frameTables(local, { title: "Expand table" })).toBe(2);
+    expect(frameTables(local, { title: "Expand table" })).toBe(0);
+    const frames = local.querySelectorAll(".table-frame");
+    expect(frames).toHaveLength(2);
+    for (const frame of frames) {
+      expect(frame.firstElementChild.className).toBe("table-wrap");
+      expect(frame.firstElementChild.firstElementChild.tagName).toBe("TABLE");
+      const btn = frame.querySelector("button.md-expand-btn");
+      expect(btn.title).toBe("Expand table");
+      expect(btn.getAttribute("aria-label")).toBe("Expand table");
+    }
+    expect(local.querySelectorAll(".table-wrap")).toHaveLength(2);
+
+    const gh = mount(sanitizeGithubHtml("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>"));
+    expect(frameTables(gh, { title: "t" })).toBe(1);
+    expect(gh.querySelector(".table-frame > .table-wrap > table")).not.toBe(null);
+  });
+
+  it("keeps the expand button out of in-document search", () => {
+    const root = mount(renderMarkdown(TABLE_MD));
+    frameTables(root, { title: "t" });
+    expect(applyHighlights(root, "⛶").total).toBe(0);
+  });
+});
+
+describe("cloneTableForExpand", () => {
+  it("deep-clones the sanitized table without search marks or duplicate ids", () => {
+    const root = mount(renderMarkdown(TABLE_MD) + '<table><tr><td id="dup">Admin</td></tr></table>');
+    applyHighlights(root, "Admin");
+    expect(root.querySelectorAll("mark[data-md-find]").length).toBeGreaterThan(0);
+    const clone = cloneTableForExpand(root.querySelectorAll("table")[1]);
+    expect(clone.querySelector("mark")).toBe(null);
+    expect(clone.querySelector("[id]")).toBe(null);
+    expect(clone.textContent).toBe("Admin");
+    expect(root.querySelector("#dup")).not.toBe(null);
+    const first = cloneTableForExpand(root.querySelector("table"));
+    expect(first.querySelector("thead th").textContent).toBe("Rol");
+    expect(first.querySelector("a").getAttribute("href")).toBe("https://x.dev");
+  });
+});
+
+describe("MarkdownViewer expanded view CSS", () => {
+  const md = readFileSync(join(import.meta.dirname, "MarkdownViewer.svelte"), "utf8");
+  it("covers the whole window from <body> and lets wide tables leave the prose column", () => {
+    expect(md).toMatch(/\.md-expand \{[^}]*position: fixed;[^}]*inset: 0;/);
+    expect(md).toContain("use:portal");
+    expect(md).toMatch(/\.scroll \{[^}]*container: md-scroll \/ inline-size/);
+    expect(md).toMatch(/\.table-frame\) \{[^}]*max-width: calc\(100cqw - 32px\)/);
+    expect(md).toMatch(/:global\(thead th\) \{ position: sticky; top: 0;/);
+  });
+});

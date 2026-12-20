@@ -22,6 +22,15 @@
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
   import {
+    cloneTableForExpand,
+    EXPAND_CLICK_DELAY_MS,
+    expandTargetOf,
+    frameTables,
+    isExpandBlocked,
+    pointerMoved,
+    shouldExpandOnClick,
+  } from "@/viewers/markdownExpand.js";
+  import {
     activateMatch,
     applyHighlights,
     clearHighlights,
@@ -84,6 +93,11 @@
   let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
+  let tableHost = $state(null);
+  let expandCloseBtn = $state(null);
+  let downAt = null;
+  let expandTimer = null;
+  const diagramData = new WeakMap();
   let findOpen = $state(false);
   let findQuery = $state("");
   let findCase = $state(false);
@@ -283,7 +297,7 @@
       pctBtn,
       mkBtn("+", t("Acercar"), () => setScale(stepDiagramZoom(scale, 1))),
       mkBtn(t("Ajustar"), t("Ajustar"), fit),
-      mkBtn("⛶", t("Expandir diagrama"), () => openExpanded(svgMarkup, natW, natH)),
+      mkBtn("⛶", t("Expandir diagrama"), () => openDiagram(svgMarkup, natW, natH)),
     );
 
     viewport.addEventListener("wheel", (e) => {
@@ -294,14 +308,46 @@
     }, { passive: false });
 
     enableDragPan(viewport);
+    diagramData.set(block, { svgMarkup, natW, natH });
     block.replaceChildren(bar, viewport);
     fit();
   }
 
-  function openExpanded(svgMarkup, natW, natH) {
-    expanded = { svgMarkup, natW, natH, scale: 1 };
+  /** Moves the expanded view to <body>: panes are size containers, which would clip position:fixed. */
+  function portal(node) {
+    document.body.appendChild(node);
+    return { destroy() { node.remove(); } };
+  }
+
+  function closeExpanded() {
+    clearTimeout(expandTimer);
+    expandTimer = null;
+    if (!expanded) return;
+    expanded = null;
+    scrollEl?.focus({ preventScroll: true });
+  }
+
+  function openTable(table) {
+    expanded = { kind: "table" };
     tick().then(() => {
-      if (!lightboxHost || !expanded) return;
+      if (!tableHost || expanded?.kind !== "table") return;
+      tableHost.replaceChildren(cloneTableForExpand(table));
+      expandCloseBtn?.focus({ preventScroll: true });
+    });
+  }
+
+  function openExpandTarget(target) {
+    if (!target?.el.isConnected) return;
+    if (target.kind === "table") { openTable(target.el); return; }
+    const data = diagramData.get(target.el);
+    if (data) openDiagram(data.svgMarkup, data.natW, data.natH);
+  }
+
+  function openDiagram(svgMarkup, natW, natH) {
+    expanded = { kind: "diagram", svgMarkup, natW, natH, scale: 1 };
+    tick().then(() => {
+      if (!lightboxHost || expanded?.kind !== "diagram") return;
+      expandCloseBtn?.focus({ preventScroll: true });
       lightboxHost.innerHTML = svgMarkup;
       const svgEl = lightboxHost.querySelector("svg");
       if (!svgEl) return;
@@ -317,7 +363,7 @@
   }
 
   function setExpandedScale(next, pointer = null) {
-    if (!expanded || !lightboxHost) return;
+    if (expanded?.kind !== "diagram" || !lightboxHost) return;
     const svgEl = lightboxHost.querySelector("svg");
     if (!svgEl) return;
     const scale = applySvgZoom(lightboxHost, svgEl, expanded.natW, expanded.natH, next, expanded.scale, pointer);
@@ -328,6 +374,7 @@
     if (!e.ctrlKey || !expanded) return;
     e.preventDefault();
     e.stopPropagation();
+    if (expanded.kind === "table") { onZoom(e.deltaY < 0 ? 1 : -1); return; }
     setExpandedScale(stepDiagramZoom(expanded.scale, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
   }
 
@@ -384,6 +431,7 @@
   async function enhance() {
     const gen = ++renderGen;
     await tick();
+    frameTables(article, { title: t("Expandir tabla") });
     loadImages();
     if (gen !== renderGen) return;
     enhanceCodeBlocks(gen);
@@ -467,6 +515,7 @@
     if (mode === "github") ensureGithubCss();
     if (!html || !article) return;
     const gen = ++renderGen;
+    frameTables(article, { title: t("Expandir tabla") });
     loadImages();
     enhanceCodeBlocks(gen);
     renderMermaid(gen);
@@ -500,6 +549,14 @@
     heading?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  function onMouseDown(e) {
+    downAt = { x: e.clientX, y: e.clientY };
+    if (e.detail > 1) {
+      clearTimeout(expandTimer);
+      expandTimer = null;
+    }
+  }
+
   function onClick(e) {
     const copyBtn = e.target.closest("button.copy-btn");
     if (copyBtn) {
@@ -507,8 +564,52 @@
       copyCode(copyBtn);
       return;
     }
+    const expandBtn = e.target.closest("button.md-expand-btn");
+    if (expandBtn) {
+      e.preventDefault();
+      const table = expandBtn.closest(".table-frame")?.querySelector("table");
+      if (table) openTable(table);
+      return;
+    }
+    const link = e.target.closest("a[href]");
+    if (!link) {
+      maybeExpand(e);
+      return;
+    }
+    followLink(e, link);
+  }
+
+  /** Plain click on a table or diagram opens it full window, after the double-click window. */
+  function maybeExpand(e) {
+    clearTimeout(expandTimer);
+    expandTimer = null;
+    const target = expandTargetOf(e.target, article);
+    if (!target) return;
+    const ok = shouldExpandOnClick({
+      button: e.button,
+      detail: e.detail,
+      moved: pointerMoved(downAt, { x: e.clientX, y: e.clientY }),
+      selection: hasSelection(window.getSelection()),
+      blocked: isExpandBlocked(e.target, article),
+      modifier: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
+      defaultPrevented: e.defaultPrevented,
+    });
+    if (!ok) return;
+    expandTimer = setTimeout(() => {
+      expandTimer = null;
+      if (!hasSelection(window.getSelection())) openExpandTarget(target);
+    }, EXPAND_CLICK_DELAY_MS);
+  }
+
+  /** Links inside the expanded table: anchors close it first so the document can scroll to them. */
+  function onExpandedClick(e) {
     const link = e.target.closest("a[href]");
     if (!link) return;
+    if (link.getAttribute("href").startsWith("#")) closeExpanded();
+    followLink(e, link);
+  }
+
+  function followLink(e, link) {
     if (hasSelection(window.getSelection())) return;
     e.preventDefault();
     const href = link.getAttribute("href");
@@ -626,7 +727,7 @@
     if (e.key === "Escape") {
       if (expanded) {
         e.preventDefault();
-        expanded = null;
+        closeExpanded();
         return;
       }
       if (focused && findOpen && !isBlockedKeyContext(e.target)) {
@@ -652,12 +753,13 @@
   function onKeyDown(e) {
     if (e.key === "Escape" && expanded) {
       e.preventDefault();
-      expanded = null;
+      e.stopPropagation();
+      closeExpanded();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyA") {
       e.preventDefault();
-      selectAllContents(article);
+      selectAllContents(expanded ? (expanded.kind === "table" ? tableHost : lightboxHost) : article);
     }
   }
 
@@ -673,6 +775,7 @@
     renderGen++;
     loadGen++;
     clearTimeout(findTimer);
+    clearTimeout(expandTimer);
     releaseImages();
   });
 </script>
@@ -728,7 +831,7 @@
     {/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
-  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onclick={onClick} onkeydown={onKeyDown}>
+  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onmousedown={onMouseDown} onclick={onClick} onkeydown={onKeyDown}>
     {#if error}<p class="error">{error}</p>{/if}
     <article class={mode === "github" ? "markdown-body" : "md"} bind:this={article}>{@html html}</article>
   </div>
@@ -780,23 +883,43 @@
     </div>
   {/if}
   {#if expanded}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="mmd-lightbox" data-zoom-self="1" onkeydown={onKeyDown}>
-      <div class="mmd-lightbox-bar">
-        <button type="button" title={t("Alejar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, -1))}>−</button>
-        <button type="button" class="mmd-pct" title={t("Tamaño real (100%)")} onclick={() => setExpandedScale(1)}>{Math.round(expanded.scale * 100)}%</button>
-        <button type="button" title={t("Acercar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, 1))}>+</button>
-        <button type="button" onclick={() => setExpandedScale(fitDiagramZoom(expanded.natW, Math.max(300, (lightboxHost?.clientWidth ?? 800) - 48)))}>{t("Ajustar")}</button>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="md-expand"
+      role="dialog"
+      aria-modal="true"
+      aria-label={expanded.kind === "table" ? t("Tabla") : t("Diagrama")}
+      tabindex="-1"
+      use:portal
+      onkeydown={onKeyDown}
+    >
+      <div class="md-expand-bar">
+        {#if expanded.kind === "diagram"}
+          <button type="button" title={t("Alejar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, -1))}>−</button>
+          <button type="button" class="mmd-pct" title={t("Tamaño real (100%)")} onclick={() => setExpandedScale(1)}>{Math.round(expanded.scale * 100)}%</button>
+          <button type="button" title={t("Acercar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, 1))}>+</button>
+          <button type="button" onclick={() => setExpandedScale(fitDiagramZoom(expanded.natW, Math.max(300, (lightboxHost?.clientWidth ?? 800) - 48)))}>{t("Ajustar")}</button>
+        {:else}
+          <span class="md-expand-title">{relativePath}</span>
+        {/if}
         <span class="mmd-spacer"></span>
-        <button type="button" title={t("Cerrar (Esc)")} onclick={() => (expanded = null)}>✕</button>
+        <button type="button" bind:this={expandCloseBtn} title={t("Cerrar (Esc)")} aria-label={t("Cerrar (Esc)")} onclick={closeExpanded}>✕</button>
       </div>
-      <div class="mmd-lightbox-body" bind:this={lightboxHost} onwheel={onLightboxWheel}></div>
+      {#if expanded.kind === "diagram"}
+        <div class="md-expand-body diagram" bind:this={lightboxHost} onwheel={onLightboxWheel}></div>
+      {:else}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="md-expand-body table" class:markdown-body={mode === "github"} style="--md-zoom:{zoom}" onwheel={onLightboxWheel} onclick={onExpandedClick}>
+          <div class="md-expanded" class:md={mode !== "github"} bind:this={tableHost}></div>
+        </div>
+      {/if}
     </div>
   {/if}
 </ViewerShell>
 
 <style>
-  .scroll { position: absolute; inset: 0; overflow: auto; outline: none; }
+  /* A size container so wide tables can measure the whole panel (cqw) and break out of the prose column. */
+  .scroll { position: absolute; inset: 0; overflow: auto; outline: none; container: md-scroll / inline-size; }
   .md {
     max-width: 860px;
     margin: 0 auto;
@@ -985,7 +1108,7 @@
     -webkit-user-select: none;
   }
   .md :global(.mermaid-block:hover .mmd-toolbar) { opacity: 1; }
-  .md :global(.mmd-toolbar button), .mmd-lightbox-bar button {
+  .md :global(.mmd-toolbar button), .md-expand-bar button {
     border: 0;
     border-radius: var(--radius-chip);
     background: none;
@@ -997,43 +1120,108 @@
     font-variant-numeric: tabular-nums;
     transition: background var(--ease), color var(--ease);
   }
-  .md :global(.mmd-toolbar button:hover), .mmd-lightbox-bar button:hover { background: var(--bg-hover); color: var(--fg); }
-  .md :global(.mmd-toolbar .mmd-pct), .mmd-lightbox-bar .mmd-pct { min-width: 42px; color: var(--fg); }
+  .md :global(.mmd-toolbar button:hover), .md-expand-bar button:hover { background: var(--bg-hover); color: var(--fg); }
+  .md :global(.mmd-toolbar .mmd-pct), .md-expand-bar .mmd-pct { min-width: 42px; color: var(--fg); }
   .md :global(.mmd-viewport) { overflow: auto; max-height: 75vh; cursor: grab; padding-top: 4px; }
-  .md :global(.mmd-viewport.panning), .mmd-lightbox-body:global(.panning) { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+  .md :global(.mmd-viewport.panning), .md-expand-body:global(.panning) { cursor: grabbing; user-select: none; -webkit-user-select: none; }
   .md :global(.mermaid-err) { margin: 8px 0 0; font-size: 0.85em; color: var(--warning); }
 
-  /* Expanded Mermaid lightbox */
-  .mmd-lightbox {
-    position: absolute;
+  /* Expanded table/diagram: covers the whole window (portaled to <body>), below modal dialogs. */
+  .md-expand {
+    position: fixed;
     inset: 0;
-    z-index: 20;
+    z-index: 1000;
     display: flex;
     flex-direction: column;
     background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-ui);
+    outline: none;
   }
-  .mmd-lightbox-bar {
+  .md-expand-bar {
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
     padding: 6px 10px;
     border-bottom: 1px solid var(--line);
     background: var(--bg-raised);
     flex-shrink: 0;
   }
+  .md-expand-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
   .mmd-spacer { flex: 1; }
-  .mmd-lightbox-body {
+  .md-expand-body {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding: 24px;
-    cursor: grab;
     user-select: text;
     -webkit-user-select: text;
   }
+  .md-expand-body.diagram { cursor: grab; }
+  .md-expand-body.table { padding: 0 24px 24px; }
+  .md-expand-body.table.markdown-body { font-size: calc(16px * var(--md-zoom, 1)); }
+  .md-expand-body .md-expanded {
+    max-width: none;
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  .md-expand-body .md-expanded :global(table) { display: table; width: max-content; min-width: 100%; max-width: none; margin: 0; }
+  .md-expand-body .md-expanded :global(thead th) { position: sticky; top: 0; z-index: 1; }
+  .md-expand-body .md.md-expanded :global(thead th) { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); box-shadow: inset 0 -1px 0 var(--border); }
+  .md-expand-body.markdown-body .md-expanded :global(thead th) { background-color: inherit; }
 
   /* Tables */
-  .md :global(.table-wrap) { margin: 1em 0; overflow-x: auto; }
+  /* Wide tables leave the prose column and grow up to the panel width (minus a gutter), centered on
+     it; narrow ones keep the column width. `.table-frame` is added by frameTables(). */
+  .scroll :global(.table-frame) {
+    position: relative;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;
+    max-width: calc(100cqw - 32px);
+    margin: 1em 0 1em 50%;
+    transform: translateX(-50%);
+  }
+  .scroll.gh-mode :global(.markdown-body .table-frame) { margin: 0 0 1rem 50%; }
+  .scroll :global(.table-wrap) { margin: 0; overflow-x: auto; }
+  .scroll.gh-mode :global(.markdown-body .table-wrap table) { display: table; max-width: none; margin: 0; }
+  .scroll :global(.md-expand-btn) {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-ctl);
+    background: var(--bg-raised);
+    color: var(--fg-muted);
+    box-shadow: var(--shadow-pop);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--ease), background var(--ease), color var(--ease);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .scroll :global(.table-frame:hover .md-expand-btn),
+  .scroll :global(.md-expand-btn:focus-visible) { opacity: 1; }
+  .scroll :global(.md-expand-btn:hover) { background: var(--bg-hover); color: var(--fg); }
   .md :global(table) { border-collapse: collapse; width: max-content; min-width: 100%; }
   .md :global(th), .md :global(td) { border: 1px solid var(--border); padding: 6px 10px; }
   .md :global(thead th) { background: color-mix(in srgb, var(--fg) 6%, transparent); font-weight: 600; text-align: left; }
