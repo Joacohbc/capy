@@ -10,6 +10,8 @@
     "prebuild": "node scripts/icons.mjs"
   },
   "dependencies": {
+    "capynote-core-wasm": "link:../../capynote/packages/core-wasm",
+    "capynote-editor": "link:../../capynote/packages/editor",
     "@codemirror/commands": "6.11.2",
     "@codemirror/language": "6.13.1",
     "@codemirror/language-data": "6.5.2",

@@ -90,14 +90,15 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 
 | Término | Código | Definición |
 | --- | --- | --- |
-| Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. `capy-note` es el host fino sobre `capynote-core`/`capynote-history` (D51). Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
+| Nota | `.capynote` (`crates/capy-note`, `app/src/notes`) | Zip con texto con formato, imágenes, medios e historial. `capy-note` es el host fino sobre `capynote-core`/`capynote-history` (D51); el editor es `packages/editor` de capynote y `CapyHost`/`CapyNotePanel` lo conectan a los comandos de capy. Panel nativo `note`, no plugin. Ver [notes.md](notes.md). |
+| CapyHost | `app/src/notes/capyHost.js`, `createCapyHost` | Implementación de `NoteHost` para capy: mueve bytes con `note_open`, `file_bytes`, `note_stage_bytes` y `note_save`, el historial con `note_history`/`note_checkpoint`/`note_jump`, restaura borradores y ofrece las acciones «Exportar prompt» y «Pegar en la terminal de un agente». |
 | Bloque / Run / Chip | `doc.json` | Bloque: párrafo, título, lista, cita, código, tabla (con `colWidths` y `cellWrap`) o divisor. Run: tramo de texto con formato. Chip: referencia a un adjunto (imagen, video o audio). |
 | Archivo asociado | `chip.image.files`, `files` en `doc.json` | Archivo extra vinculado a un chip (por ejemplo, datos del editor multimedia). Se guarda con el mismo prefijo `NN-` que su chip, no cuenta como adjunto ni se muestra como imagen. Ver [notes.md §1](notes.md#compatibilidad-hacia-adelante). |
-| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes. v4: con video o audio. Los define `capynote-core`; `doc.js` los alinea hasta la parte B. |
+| Formato v3 / v4 | `FORMAT_VERSION`, `MEDIA_DOC_JSON_VERSION` | v3: solo imágenes. v4: con video o audio. Los define `capynote-core`; el editor los consulta a `packages/core-wasm`. |
 | Staging | `stage_dir` | Carpeta temporal de un panel de nota (`$XDG_STATE_HOME/capy/notes/<panelId>/`) con assets, borrador, `history.bundle` y caché remota. Vive mientras exista el panel. |
 | Checkpoint | `capynote_history::checkpoint` (`capy_note::history`) | Commit en el repositorio git en memoria del panel tras 700 ms sin escribir o una acción estructural. Máximo 80. Viaja en `history.bundle`. |
 | Historial nativo | `capynote-history`, `capy_note::history` | Historial git en memoria con `main` y `refs/capy/tip` en hosts nativos (capy y capynote); sin CLI `git` ni repo en disco. El build web conserva `history.bundle` opaco. Ver [notes.md §3](notes.md#3-staging-e-historial). |
-| Exportar prompt | `note_export_prompt` | Copia la nota como `prompt.md` con assets en `/tmp/capy-prompts/` para pasársela a un agente. |
+| Exportar prompt | `note_export_prompt`, acciones del host | Escribe la nota como `prompt.md` con assets en `/tmp/capy-prompts/`: «Exportar prompt» copia su ruta y «Pegar en la terminal de un agente» la pega tras confirmar, sin Enter. |
 
 ## Extensión y aspecto
 
@@ -124,7 +125,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Medidor de disco | `pickDisks`, `DF_ARGV` (`plugins/system-monitor/disks.js`) | Ocupación de un disco local real en el plugin System, leída con `df` cada 30 s en la máquina del espacio ([plugins.md §5](plugins.md#5-plugins-incluidos)). |
 | Permiso | `exec:<programa>`, `system`, `terminal` | Capacidad que el manifiesto declara y Rust verifica en cada llamada. |
 | Tema de VS Code | `theme_load`, `vscode-theme.js` | JSON de tema importado. Solo pinta la terminal, el código, git y los diffs; nunca la interfaz. |
-| Token de diseño | `--bg-card`, `--accent`… (`app/src/theme.css`) | Variables CSS de la paleta neutra de capy. Ver [design.md](design.md). |
+| Token de diseño | `--bg-card`, `--accent`… (`app/src/theme.css`) | Variables CSS de la paleta neutra de capy. El panel de notas mapea los tokens `--cn-*` de capynote a estos en `.capy-note`. Ver [design.md](design.md). |
 | Clave de traducción | `t("Cerrar panel")` | El texto en español **es** la clave; `locales/en.js` lo traduce. Ver [i18n.md](i18n.md). |
 | Ícono de la app | `ui.appIcon` | Asoma (`peek`, por defecto), Onsen o Yuzu. |
 | Lanzador web | `web_launch`, `WebLauncher.svelte` | Abre un link en un navegador Chromium instalado, con un perfil, como app o en sesión limpia. Recuerda navegador y perfil por dominio (hasta 200) y se abre también al pegar un link en la paleta. |

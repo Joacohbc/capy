@@ -1745,7 +1745,7 @@
   .md :global(thead th) { background: color-mix(in srgb, var(--fg) 6%, transparent); font-weight: 600; text-align: left; }
   .md :global(tbody tr:nth-child(2n)) { background: color-mix(in srgb, var(--fg) 2.5%, transparent); }
 
-  /* Resizable columns, truncation, wrapping and handles (shared with note tables via viewers/tableDom.js) */
+  /* Resizable columns, truncation, wrapping and handles (viewers/tableDom.js) */
   .scroll :global(table th), .scroll :global(table td),
   .md-expand-body :global(table th), .md-expand-body :global(table td) { position: relative; }
   .scroll :global(table.table-resized), .md-expand-body :global(table.table-resized) { min-width: 0; }

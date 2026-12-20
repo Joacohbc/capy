@@ -14,24 +14,11 @@ use std::path::{Path, PathBuf};
 pub use capynote_core::{
     asset_limit, check_version, estimated_doc_memory, estimated_draft_memory, estimated_json_memory, estimated_open_memory, extension, is_plain_name, media_limit,
     merged_meta, scan_json_bytes, threshold_warnings, version_of, Inspection, JsonHeader, JsonStats, LargestAsset, ThresholdFile, ThresholdSnapshot, ThresholdWarning,
-    AUDIO_EXTS, BR_COST, DOM_NODE_COST, IMAGE_EXTS, JSON_BYTE_COST, JSON_VALUE_COST, VIDEO_EXTS,
+    AUDIO_EXTS, BR_COST, DOM_NODE_COST, FORMAT_VERSION, IMAGE_EXTS, JSON_BYTE_COST, JSON_VALUE_COST, MAX_ARCHIVE_BYTES, MAX_ASSETS, MAX_ASSET_BYTES, MAX_AUDIO_BYTES,
+    MAX_COMPRESSION_RATIO, MAX_DOC_VERSION, MAX_IMAGE_BYTES, MAX_UNCOMPRESSED_BYTES, VIDEO_EXTS,
 };
 
-// These aliases stay numeric because `app/src/notes/notes.test.js` reads this file until part B
-// swaps the JS editor; the backend decisions use `capynote_core`'s constants and a test below
-// keeps both sides equal.
-pub const FORMAT_VERSION: u64 = 3;
-/// Highest document version this crate understands (v4 media chips).
-pub const MAX_DOC_VERSION: u64 = 4;
-pub const MAX_ARCHIVE_BYTES: u64 = 250 * 1024 * 1024;
-pub const MAX_UNCOMPRESSED_BYTES: u64 = 300 * 1024 * 1024;
-pub const MAX_ASSETS: usize = 20;
 pub const SOURCE_VERSION_FILE: &str = "source-version";
-/// The biggest single asset (a video); images and audio have lower limits, see [`media_limit`].
-pub const MAX_ASSET_BYTES: u64 = 50 * 1024 * 1024;
-pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
-pub const MAX_AUDIO_BYTES: u64 = 20 * 1024 * 1024;
-pub const MAX_COMPRESSION_RATIO: u64 = 100;
 
 const MIB: u64 = 1024 * 1024;
 

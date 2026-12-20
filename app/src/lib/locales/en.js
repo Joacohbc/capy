@@ -968,4 +968,12 @@ export default {
   "Cerrar el túnel": "Close the tunnel",
   "Valor no válido: no se guardó": "Invalid value: not saved",
   "Abre capy-web en un navegador de esta máquina": "Opens capy-web in a browser on this machine",
+  "No se pudo abrir la nota: {error}": "Could not open the note: {error}",
+  "{n} línea": "{n} line",
+  "Texto pegado": "Pasted text",
+  "clic para ver": "click to view",
+  "Archivos asociados": "Associated files",
+  "Solo lectura": "Read-only",
+  "se canceló el guardado": "save cancelled",
+  "Pegar en la terminal de un agente": "Paste into an agent's terminal",
 };

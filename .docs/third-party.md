@@ -35,6 +35,7 @@ El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing
 | Archivo de capy | Origen | Qué se tomó | Regla |
 | --- | --- | --- | --- |
 | `LANGUAGE_BY_EXTENSION` en `app/scripts/icons.mjs` | Asociaciones de lenguajes de VS Code | Mapa extensión → id de lenguaje | Ver §1 |
+| `app/src/notes/NotePanel.svelte`, `doc.js`, `dom.js`, `editing.js` (histórico de capy) | `../capynote/packages/editor` | El editor de notas es ahora el paquete de capynote consumido por `CapyNotePanel`/`CapyHost`; los archivos viejos se eliminaron de capy | MIT, mismo autor (D51) |
 
 ## 4. Formatos y ecosistemas compatibles
 
@@ -64,7 +65,7 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | `postcard`, `serde` | MIT / Apache-2.0 | Protocolo del daemon |
 | `ignore`, `grep-searcher`, `grep-regex`, `grep-matcher` (ripgrep) | Unlicense / MIT | Búsqueda e índice (D18) |
 | `nucleo-matcher` | MPL-2.0 | Búsqueda difusa de archivos |
-| `capynote` (`capynote-core`, `capynote-history`; mismo autor) | MIT | Núcleo del formato `.capynote` (zip, límites, compatibilidad, estimación de memoria y forma del historial) e historial git nativo en memoria; dependencia de ruta relativa temporal `../capynote/crates/...` hasta que exista un tag de git (D51). Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden generado desde capy y compartido con `capynote-core` (MIT) |
+| `capynote` (`capynote-core`, `capynote-history`, `packages/editor`, `packages/core-wasm`; mismo autor) | MIT | Núcleo del formato `.capynote` (zip, límites, compatibilidad, estimación de memoria y forma del historial), historial git nativo en memoria, bindings WASM y editor Svelte reutilizable (`NoteEditor`, modelo `doc.json ↔ note.md`, tablas, tema `--cn-*`). Crate por ruta relativa temporal `../capynote/crates/...` y paquetes JS por `link:../../capynote/packages/{editor,core-wasm}` desde `app/package.json` hasta que exista un tag de git (D51); se compilan con `pnpm -r build` en capynote antes de `pnpm build` en capy. Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden generado desde capy y compartido con `capynote-core` (MIT) |
 | `gix-hash`, `gix-object`, `gix-pack`, `gix-zlib` | MIT OR Apache-2.0 | Objetos, packs, hashes y deflate del historial nativo en `capynote-history` (sin el crate `gix` ni el CLI `git`) |
 | Transitivas de gitoxide (`gix-*`, `bstr`, `faster-hex`, `fastrand`, `getrandom`, `jiff`, `jiff-core`, `libc`, `lock_api`, `memmap2`, `parking_lot`, `parking_lot_core`, `prodash`, `regex-automata`, `scopeguard`, `sha1dc`, `smallvec`, `tinyvec`, `unicode-normalization`, `zlib-rs`) | Mayoría MIT OR Apache-2.0; `faster-hex`, `prodash` y `parking_lot*`/`lock_api` según su manifiesto (MIT o MIT OR Apache-2.0), `jiff*` Unlicense OR MIT, `tinyvec` Zlib OR Apache-2.0 OR MIT, `unicode-normalization` (MIT OR Apache-2.0) AND Unicode-3.0, `zlib-rs` Zlib | Dependencias del historial nativo de `capynote-history`; versiones fijadas en `Cargo.lock` |
 | `zip` | MIT | Archivo `.capynote` en `capynote-core` (y dependencia de desarrollo de `capy-note` para los tests) |

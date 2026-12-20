@@ -152,7 +152,7 @@
     json: () => import("@/viewers/JsonViewer.svelte"),
   }[kind]());
   let noteModule = null;
-  const loadNote = () => (noteModule ??= import("@/notes/NotePanel.svelte"));
+  const loadNote = () => (noteModule ??= import("@/notes/CapyNotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
   const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
@@ -2128,8 +2128,8 @@
               {/key}
               {/await}
             {:else if p.kind === "note"}
-              {#await loadNote() then { default: NotePanel }}
-              <NotePanel
+              {#await loadNote() then { default: CapyNotePanel }}
+              <CapyNotePanel
                 bind:this={editorRefs[p.id]}
                 panelId={p.id}
                 path={p.state.path}
@@ -2146,7 +2146,7 @@
                 defaultDir={space.cwd}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </NotePanel>
+              </CapyNotePanel>
               {/await}
             {:else if p.kind === "settings"}
               <PanelFrame title={t("Ajustes")} iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>

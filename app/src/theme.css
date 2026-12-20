@@ -117,6 +117,41 @@
   :root { --ease: 0s linear; }
 }
 
+/* capynote's reusable editor (packages/editor) consumes --cn-* tokens; the note panel maps them
+   to capy's palette (.docs/design.md). Declaring them on the container wins over the package's
+   :root defaults whatever order its stylesheet loads in. */
+.capy-note {
+  --cn-font-ui: var(--font-ui);
+  --cn-font-mono: var(--font-mono);
+  --cn-font-editor: var(--font-editor);
+  --cn-font-size-ui: var(--font-size-ui);
+  --cn-bg-app: var(--bg-app);
+  --cn-bg: var(--bg-card);
+  --cn-bg-card: var(--bg-card);
+  --cn-bg-raised: var(--bg-raised);
+  --cn-bg-hover: var(--bg-hover);
+  --cn-bg-selected: var(--bg-selected);
+  --cn-line: var(--line);
+  --cn-line-focus: var(--line-focus);
+  --cn-border: var(--border);
+  --cn-fg: var(--fg);
+  --cn-fg-muted: var(--fg-muted);
+  --cn-fg-faint: var(--fg-faint);
+  --cn-accent: var(--accent);
+  --cn-accent-fg: var(--accent-fg);
+  --cn-danger: var(--danger);
+  --cn-warning: var(--warning);
+  --cn-success: var(--success);
+  --cn-media-bg: var(--bg-app);
+  --cn-radius-card: var(--radius-card);
+  --cn-radius-ctl: var(--radius-ctl);
+  --cn-radius-chip: var(--radius-chip);
+  --cn-gap: var(--gap);
+  --cn-row-h: var(--row-h);
+  --cn-ease: var(--ease);
+  --cn-shadow-pop: var(--shadow-pop);
+}
+
 html, body, #app { margin: 0; height: 100%; }
 
 /* Thin overlay-like scrollbars: nearly invisible at rest, visible while hovering the scroller. */

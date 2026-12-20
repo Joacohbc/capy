@@ -1,4 +1,4 @@
-// Pure width math for resizable table columns, shared by Markdown tables and note tables.
+// Pure width math for resizable Markdown table columns.
 
 export const MIN_COL_WIDTH = 48;
 export const MIN_COLUMN_WIDTH = MIN_COL_WIDTH;
