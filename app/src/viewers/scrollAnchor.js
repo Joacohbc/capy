@@ -143,17 +143,58 @@ export function createRestorer(scrollEl, apply, { observe = null, settleMs = RES
   };
 }
 
+/** PDF zoom range of the viewer's −/+ buttons; 0 means "fit width". */
+export const PDF_ZOOM_MIN = 0.25;
+export const PDF_ZOOM_MAX = 5;
+/** Open JSON branches kept in the panel state: beyond either cap (e.g. "expand all") they are not saved. */
+export const MAX_SAVED_EXPANDED = 500;
+export const MAX_SAVED_EXPANDED_CHARS = 32 * 1024;
+
+const expandedFits = (list) =>
+  list.length <= MAX_SAVED_EXPANDED && list.every((p) => typeof p === "string") && list.reduce((n, p) => n + p.length, 0) <= MAX_SAVED_EXPANDED_CHARS;
+
 /** Plain scroll state of the virtualized/PDF viewers, validated; unknown fields are dropped. */
-export function normalizeScrollView(value, { maxExpanded = 0 } = {}) {
+export function normalizeScrollView(value) {
   const out = { top: 0 };
   if (!value || typeof value !== "object") return out;
   if (finite(value.top)) out.top = Math.max(0, Math.round(value.top));
   if (finite(value.page) && value.page >= 1) out.page = Math.floor(value.page);
-  if (finite(value.zoom) && value.zoom >= 0) out.zoom = value.zoom;
-  if (maxExpanded && Array.isArray(value.expanded) && value.expanded.length <= maxExpanded && value.expanded.every((p) => typeof p === "string")) {
-    out.expanded = value.expanded;
-  }
+  if (finite(value.zoom) && value.zoom > 0) out.zoom = clamp(value.zoom, PDF_ZOOM_MIN, PDF_ZOOM_MAX);
+  if (Array.isArray(value.expanded) && expandedFits(value.expanded)) out.expanded = value.expanded;
   return out;
+}
+
+/** JSON branches worth saving: null when they are the default (`initial`) or exceed the caps. */
+export function expandedToSave(expanded, initial) {
+  const list = [...expanded];
+  return expandedFits(list) && !sameView(list, [...initial]) ? list : null;
+}
+
+/** Puts a saved offset back and returns the one the browser kept (clamped when the content shrank). */
+export function restoreScrollTop(el, top) {
+  if (!el) return 0;
+  if (top) el.scrollTop = top;
+  return el.scrollTop;
+}
+
+/**
+ * View to store when a viewer is destroyed, or null to write nothing: before its first load finished
+ * (`ready` false) the defaults on screen must not overwrite the saved position, and unchanged views are skipped.
+ */
+export const viewToSave = (view, saved, ready) => (ready && !sameView(view, saved) ? view : null);
+
+/**
+ * Last scrollTop of `el`, read on every scroll: Svelte removes the DOM before `onDestroy`, when a detached
+ * element reports 0, so the value must already be known by then.
+ */
+export function createScrollTopTracker(el, initial = 0) {
+  let top = initial;
+  const onScroll = () => (top = el.scrollTop);
+  el.addEventListener("scroll", onScroll, { passive: true });
+  return {
+    get top() { return top; },
+    stop() { el.removeEventListener("scroll", onScroll); },
+  };
 }
 
 const canonical = (v) =>

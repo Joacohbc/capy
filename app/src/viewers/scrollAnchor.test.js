@@ -7,13 +7,19 @@ import {
   captureAnchor,
   createAnchorTracker,
   createRestorer,
+  createScrollTopTracker,
+  expandedToSave,
+  MAX_SAVED_EXPANDED,
+  MAX_SAVED_EXPANDED_CHARS,
   headingKeys,
   normalizeAnchor,
   normalizeScrollView,
   readAnchor,
   resolveAnchor,
   RESTORE_SETTLE_MS,
+  restoreScrollTop,
   sameView,
+  viewToSave,
 } from "@/viewers/scrollAnchor.js";
 
 const VIEW = { scrollHeight: 5000, clientHeight: 500 };
@@ -66,24 +72,78 @@ describe("captureAnchor / resolveAnchor", () => {
       expect(normalizeAnchor(bad)).toBe(null);
       expect(resolveAnchor(bad, { ...VIEW, headings: HEADINGS })).toBe(0);
     }
-    expect(normalizeAnchor({ heading: "a", top: -5, ratio: 3, github: true })).toEqual({ heading: "a", offset: 0, top: 0, ratio: 1 });
+    expect(normalizeAnchor({ heading: "a", top: -5, ratio: 3, extra: true })).toEqual({ heading: "a", offset: 0, top: 0, ratio: 1 });
   });
 });
 
 describe("normalizeScrollView / sameView", () => {
-  it("keeps only valid fields and caps the saved expanded set", () => {
+  it("keeps only valid fields, clamps the PDF zoom and caps the saved expanded set", () => {
     expect(normalizeScrollView(null)).toEqual({ top: 0 });
     expect(normalizeScrollView({ top: 12.6, page: 3.2, zoom: 1.5, junk: 1 })).toEqual({ top: 13, page: 3, zoom: 1.5 });
-    expect(normalizeScrollView({ top: 1, page: 0, zoom: -1, expanded: ["$"] })).toEqual({ top: 1 });
-    expect(normalizeScrollView({ expanded: ["$", "$.a"] }, { maxExpanded: 5 })).toEqual({ top: 0, expanded: ["$", "$.a"] });
-    expect(normalizeScrollView({ expanded: ["$", "$.a"] }, { maxExpanded: 1 })).toEqual({ top: 0 });
-    expect(normalizeScrollView({ expanded: ["$", 4] }, { maxExpanded: 5 })).toEqual({ top: 0 });
+    expect(normalizeScrollView({ top: 1, page: 0, zoom: -1 })).toEqual({ top: 1 });
+    expect(normalizeScrollView({ zoom: 0 })).toEqual({ top: 0 }); // 0 = fit width, the default.
+    expect(normalizeScrollView({ zoom: 0.01 }).zoom).toBe(0.25);
+    expect(normalizeScrollView({ zoom: 1e9 }).zoom).toBe(5);
+    expect(normalizeScrollView({ expanded: ["$", "$.a"] })).toEqual({ top: 0, expanded: ["$", "$.a"] });
+    expect(normalizeScrollView({ expanded: ["$", 4] })).toEqual({ top: 0 });
+    expect(normalizeScrollView({ expanded: Array.from({ length: MAX_SAVED_EXPANDED + 1 }, (_, i) => `$.${i}`) })).toEqual({ top: 0 });
+    expect(normalizeScrollView({ expanded: ["$", "x".repeat(MAX_SAVED_EXPANDED_CHARS)] })).toEqual({ top: 0 });
   });
 
   it("compares views regardless of key order", () => {
     expect(sameView({ top: 1, page: 2 }, { page: 2, top: 1 })).toBe(true);
     expect(sameView({ top: 1 }, { top: 2 })).toBe(false);
     expect(sameView(null, undefined)).toBe(true);
+  });
+});
+
+describe("virtualized viewer seams (csv, json, pdf)", () => {
+  /** A scroller whose browser clamps scrollTop to `height - 500`, like a real overflow element. */
+  function scroller(height) {
+    const el = document.createElement("div");
+    let top = 0;
+    Object.defineProperty(el, "scrollTop", { get: () => top, set: (v) => (top = Math.max(0, Math.min(v, height - 500))) });
+    return el;
+  }
+
+  it("restores the offset the browser kept, not the saved one, when the content shrank", () => {
+    expect(restoreScrollTop(scroller(10_000), 3000)).toBe(3000);
+    expect(restoreScrollTop(scroller(1500), 3000)).toBe(1000); // Fewer rows now: no blank grid, no bad re-save.
+    expect(restoreScrollTop(scroller(1500), 0)).toBe(0);
+    expect(restoreScrollTop(null, 3000)).toBe(0);
+  });
+
+  it("writes nothing before the first load finished or when the view did not change", () => {
+    const saved = normalizeScrollView({ top: 3000, expanded: ["$", "$.a"] });
+    expect(viewToSave({ top: 0 }, saved, false)).toBe(null); // Unmounted while loading: keep the saved position.
+    expect(viewToSave({ expanded: ["$", "$.a"], top: 3000 }, saved, true)).toBe(null);
+    expect(viewToSave({ top: 10 }, saved, true)).toEqual({ top: 10 });
+  });
+
+  it("saves JSON branches only when they differ from the default and fit the caps", () => {
+    const initial = new Set(["$"]);
+    expect(expandedToSave(new Set(["$"]), initial)).toBe(null);
+    expect(expandedToSave(new Set(["$", "$.a"]), initial)).toEqual(["$", "$.a"]);
+    expect(expandedToSave(new Set(Array.from({ length: MAX_SAVED_EXPANDED + 1 }, (_, i) => `$.${i}`)), initial)).toBe(null);
+    expect(expandedToSave(new Set(["$", "$." + "k".repeat(MAX_SAVED_EXPANDED_CHARS)]), initial)).toBe(null);
+  });
+});
+
+describe("editor scroll across a remount", () => {
+  it("keeps the last scrollTop although the detached DOM reads 0 in onDestroy", () => {
+    // Reproduces the editor always coming back at the top: it read view.scrollDOM.scrollTop in onDestroy.
+    const el = document.createElement("div");
+    document.body.append(el);
+    let top = 0;
+    Object.defineProperty(el, "scrollTop", { get: () => (el.isConnected ? top : 0), set: (v) => (top = v) });
+    const tracker = createScrollTopTracker(el, 0);
+    el.scrollTop = 1800;
+    el.dispatchEvent(new Event("scroll"));
+    el.remove();
+    expect(el.scrollTop).toBe(0);
+    expect(tracker.top).toBe(1800);
+    tracker.stop();
+    expect(createScrollTopTracker(el, 250).top).toBe(250); // Starts from the restored value until a scroll.
   });
 });
 
@@ -187,13 +247,5 @@ describe("viewer wiring", () => {
     const viewer = app.slice(app.indexOf("<Viewer\n"), app.indexOf("</Viewer>"));
     expect(viewer).toContain("viewState={p.state.view ?? null}");
     expect(viewer).toMatch(/onViewState=\{\(view\) => patchPanelState\(p\.id, \{ view: view \?\? undefined \}\)\}/);
-  });
-
-  it("markdown, csv, json and pdf viewers save their view when destroyed", () => {
-    for (const file of ["MarkdownViewer.svelte", "CsvViewer.svelte", "JsonViewer.svelte", "PdfViewer.svelte"]) {
-      const src = readFileSync(join(dir, file), "utf8");
-      expect(src, file).toContain("onViewState = () => {}");
-      expect(src.slice(src.indexOf("onDestroy(")), file).toMatch(/onViewState\(view\)|saveView\(\)/);
-    }
   });
 });

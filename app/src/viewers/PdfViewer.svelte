@@ -4,7 +4,7 @@
   import { invoke } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { t } from "@/lib/i18n.js";
-  import { normalizeScrollView, sameView } from "@/viewers/scrollAnchor.js";
+  import { normalizeScrollView, PDF_ZOOM_MAX, PDF_ZOOM_MIN, restoreScrollTop, viewToSave } from "@/viewers/scrollAnchor.js";
 
   let { path, remoteHost = null, focused = false, relativePath, controls = null, onOpenExternal, onFocusRequest, viewState = null, onViewState = () => {} } = $props();
 
@@ -50,7 +50,7 @@
       // Only after the first load: a reload after an external change keeps the current scroll.
       if (!restored) {
         restored = true;
-        if (stage && savedView.top) scrollTop = stage.scrollTop = savedView.top;
+        scrollTop = restoreScrollTop(stage, savedView.top);
       }
       return true;
     } catch (e) {
@@ -104,8 +104,8 @@
 
   onDestroy(() => {
     destroyed = true;
-    const view = { ...(page > 1 ? { page } : {}), ...(zoom ? { zoom } : {}), top: Math.round(scrollTop) };
-    if (!sameView(view, savedView)) onViewState(view);
+    const view = viewToSave({ ...(page > 1 ? { page } : {}), ...(zoom ? { zoom } : {}), top: Math.round(scrollTop) }, savedView, restored);
+    if (view) onViewState(view);
     task?.cancel();
     doc?.destroy();
     doc = null;
@@ -117,8 +117,8 @@
     <button disabled={page <= 1} onclick={() => go(-1)}>◀</button>
     <button disabled={page >= pages} onclick={() => go(1)}>▶</button>
     <button class:on={!zoom} onclick={() => setZoom(0)}>{t("Ancho")}</button>
-    <button onclick={() => setZoom(Math.max(0.25, (zoom || 1) / 1.25))}>−</button>
-    <button onclick={() => setZoom(Math.min(5, (zoom || 1) * 1.25))}>+</button>
+    <button onclick={() => setZoom(Math.max(PDF_ZOOM_MIN, (zoom || 1) / 1.25))}>−</button>
+    <button onclick={() => setZoom(Math.min(PDF_ZOOM_MAX, (zoom || 1) * 1.25))}>+</button>
     {#if hasFeature("desktopApps")}<button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>{/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

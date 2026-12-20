@@ -4,7 +4,7 @@
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { columnWidths, detectDelimiter, MAX_COLS, MAX_ROWS, parseDelimited } from "@/viewers/csv.js";
   import { t } from "@/lib/i18n.js";
-  import { normalizeScrollView, sameView } from "@/viewers/scrollAnchor.js";
+  import { normalizeScrollView, restoreScrollTop, viewToSave } from "@/viewers/scrollAnchor.js";
 
   const ROW = 24;
   const GUTTER = 52;
@@ -38,7 +38,7 @@
       if (!restored) {
         restored = true;
         await tick();
-        if (host && savedView.top) scrollTop = host.scrollTop = savedView.top;
+        scrollTop = restoreScrollTop(host, savedView.top);
       }
       return true;
     } catch (e) {
@@ -50,8 +50,8 @@
   }
 
   onDestroy(() => {
-    const view = { top: Math.round(scrollTop) };
-    if (!sameView(view, savedView)) onViewState(view);
+    const view = viewToSave({ top: Math.round(scrollTop) }, savedView, restored);
+    if (view) onViewState(view);
   });
 </script>
 

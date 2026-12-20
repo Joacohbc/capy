@@ -78,8 +78,9 @@
   let html = $state("");
   let error = $state("");
   // Saved reading position (panel `state.view`): read once, the panel remounts on every tab switch.
+  // GitHub mode is not restored: it would call the GitHub API (uncached) on every tab switch.
   const savedView = untrack(() => viewState);
-  let mode = $state(savedView?.github ? "github" : "local");
+  let mode = $state("local");
   let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
@@ -450,9 +451,8 @@
   }
 
   function saveView() {
-    const anchor = tracker?.anchor ?? null;
-    const view = anchor || mode === "github" ? { ...anchor, ...(mode === "github" ? { github: true } : {}) } : null;
-    if (!sameView(view, savedView)) onViewState(view);
+    const view = tracker?.anchor ?? null;
+    if (view && !sameView(view, savedView)) onViewState(view);
   }
 
   function toggleGithub() {
@@ -490,6 +490,7 @@
   }
 
   function scrollToAnchor(rawId) {
+    restorer?.stop();
     const id = decodeURIComponent(rawId);
     const lower = id.toLowerCase();
     const byId = article.querySelector(`[id="${CSS.escape(id)}"], [id="${CSS.escape(lower)}"]`);
@@ -537,6 +538,7 @@
       return;
     }
     findIndex = preserveIndex && findIndex >= 0 ? Math.min(findIndex, res.total - 1) : 0;
+    if (scroll) restorer?.stop(); // A jump to a match is the user's position now.
     activateMatch(findGroups, -1, findIndex, { scroll });
   }
 
@@ -561,12 +563,14 @@
       return;
     }
     if (!findTotal) return;
+    restorer?.stop();
     const next = stepMatchIndex(findIndex, findTotal, delta);
     activateMatch(findGroups, findIndex, next);
     findIndex = next;
   }
 
   async function openFind() {
+    restorer?.stop();
     const wasOpen = findOpen;
     const selected = extractSelectionQuery(window.getSelection(), article);
     if (selected) findQuery = selected;

@@ -6,18 +6,16 @@
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { MAX_JSON_ROWS, expandedTo, flatten, formatJson, initialExpanded, parseJson, scalarText } from "@/viewers/json.js";
   import { t } from "@/lib/i18n.js";
-  import { normalizeScrollView, sameView } from "@/viewers/scrollAnchor.js";
+  import { expandedToSave, normalizeScrollView, restoreScrollTop, viewToSave } from "@/viewers/scrollAnchor.js";
 
   const ROW = 22;
   const INDENT = 14;
   const EXPAND_ALL_DEPTH = 64;
-  /** Open branches kept in the panel state; a larger set (e.g. "expand all" on a big file) is not saved. */
-  const MAX_SAVED_EXPANDED = 500;
 
   let { path, remoteHost = null, focused = false, relativePath, controls = null, onFocusRequest, onNotice = () => {}, viewState = null, onViewState = () => {} } = $props();
 
   // Saved scroll + open branches (panel `state.view`): the panel remounts on every tab switch.
-  const savedView = normalizeScrollView(untrack(() => viewState), { maxExpanded: MAX_SAVED_EXPANDED });
+  const savedView = normalizeScrollView(untrack(() => viewState));
   let restored = false;
 
   let root = $state.raw(undefined);
@@ -41,7 +39,7 @@
       if (!restored && root !== undefined) {
         restored = true;
         await tick();
-        if (host && savedView.top) scrollTop = host.scrollTop = savedView.top;
+        scrollTop = restoreScrollTop(host, savedView.top);
       }
       return true;
     } catch (e) {
@@ -54,8 +52,9 @@
   }
 
   onDestroy(() => {
-    const view = { top: Math.round(scrollTop), ...(expanded.size <= MAX_SAVED_EXPANDED && !sameView([...expanded], [...initialExpanded()]) ? { expanded: [...expanded] } : {}) };
-    if (!sameView(view, savedView)) onViewState(view);
+    const open = expandedToSave(expanded, initialExpanded());
+    const view = viewToSave({ top: Math.round(scrollTop), ...(open ? { expanded: open } : {}) }, savedView, restored);
+    if (view) onViewState(view);
   });
 
   function toggle(row) {
