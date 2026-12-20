@@ -50,20 +50,94 @@ function webToken() {
   if (otk) pendingOtk = otk;
   if (fromUrl || otk) globalThis.history?.replaceState(null, "", globalThis.location.pathname + globalThis.location.search);
   // A one-time code (the desktop's "Abrir") signs in once; the hello then brings the token.
-  if (pendingOtk) return { otk: pendingOtk };
-  return globalThis.localStorage?.getItem(TOKEN_KEY) ?? null;
+  if (pendingOtk) return (sentCredential = { otk: pendingOtk });
+  return (sentCredential = globalThis.localStorage?.getItem(TOKEN_KEY) ?? null);
 }
 
 let pendingOtk = null;
+let sentCredential = null;
 
+/**
+ * What the page says when capy-web turns it away. Without any token the URL lost its
+ * `#token=…` on the way: a Cloudflare login (Access or a quick tunnel's emailed code) returns to
+ * the page without the fragment, so opening the full URL again, now signed in, works.
+ */
+export function deniedText(hadCredential) {
+  return hadCredential
+    ? t("capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.")
+    : t("Falta el token: el inicio de sesión de Cloudflare lo quita de la URL. Pégalo abajo; la sesión de Cloudflare ya quedó iniciada.");
+}
+
+/**
+ * The token in what the user pastes: the whole URL (`…/#token=…`, also `?token=`) or the bare
+ * token. Null when there is none.
+ */
+export function tokenFromInput(text) {
+  const raw = String(text ?? "").trim();
+  const found = raw.match(/[#?&]token=([^&\s#]+)/);
+  let token = raw;
+  try {
+    if (found) token = decodeURIComponent(found[1]);
+  } catch {
+    return null;
+  }
+  return token && token.length <= 512 && !/[\s#?&=/]/.test(token) ? token : null;
+}
+
+/**
+ * Turned away: says why and offers a field to paste the URL or the token, which is the way in
+ * when a sign-in in front of capy-web (Cloudflare) dropped the `#token=…` from the URL. The
+ * pasted token is tried on a new WebSocket from this same page, never by reloading it: the
+ * reload would go through Cloudflare's sign-in again, while this page's requests already carry
+ * its session.
+ */
 function onDenied() {
   globalThis.localStorage?.removeItem(TOKEN_KEY);
-  const body = globalThis.document?.body;
-  if (body) body.textContent = t("capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.");
+  const doc = globalThis.document;
+  if (!doc?.body) return;
+  doc.querySelector(".token-gate")?.remove();
+  const el = (tag, cls, text) => Object.assign(doc.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
+  const form = el("form", "token-gate");
+  const input = Object.assign(el("input"), { type: "password", autocomplete: "off", spellcheck: false, placeholder: t("URL con #token=… o el token") });
+  const error = el("p", "token-gate-error");
+  const row = el("div", "token-gate-row");
+  row.append(input, Object.assign(el("button", "token-gate-go", t("Entrar")), { type: "submit" }));
+  form.append(el("h1", "", t("Abrir capy")), el("p", "", deniedText(!!sentCredential)), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const token = tokenFromInput(input.value);
+    if (!token) {
+      error.textContent = t("No se encontró un token en lo pegado.");
+      return;
+    }
+    globalThis.localStorage?.setItem(TOKEN_KEY, token);
+    form.remove();
+    getWebTransport().retry();
+  });
+  doc.body.append(form);
+  input.focus();
+}
+
+/** A message over the page, with a button; replaces any earlier one. */
+export function showNotice(text, button, onClick) {
+  const doc = globalThis.document;
+  if (!doc?.body) return;
+  doc.querySelector(".token-gate")?.remove();
+  const box = Object.assign(doc.createElement("div"), { className: "token-gate" });
+  const p = Object.assign(doc.createElement("p"), { textContent: text });
+  const go = Object.assign(doc.createElement("button"), { className: "token-gate-go", type: "button", textContent: button });
+  go.addEventListener("click", onClick);
+  box.append(Object.assign(doc.createElement("h1"), { textContent: t("Abrir capy") }), p, go);
+  doc.body.append(box);
+}
+
+/** The WebSocket never got through (a proxy's sign-in in front of it, capy-web stopped). */
+function onUnreachable() {
+  showNotice(t("No se pudo conectar con capy-web. Si entraste por Cloudflare, puede que su sesión no llegue al WebSocket o haya vencido: recarga e inicia sesión otra vez. Si no, revisa que capy-web siga activo."), t("Recargar"), () => globalThis.location?.reload());
 }
 
 function getWebTransport() {
-  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, token: webToken });
+  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, token: webToken });
   return webTransport;
 }
 

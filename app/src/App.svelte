@@ -79,6 +79,8 @@
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
+  // A dev port from the Ports section, exposed through the same dialog ({ port, bind, addr, name }).
+  let exposeTarget = $state(null);
   // Whether this desktop's capy-web is running (lights the globe in the tab bar).
   let webServing = $state(false);
   // capy-web: the terminal that should open its file picker, and a counter so asking twice works.
@@ -1239,6 +1241,10 @@
     confirm: ({ message, detail = "", action = "Aceptar" }) => new Promise((resolve) => askConfirm({ message, detail, action, run: () => resolve(true), cancel: () => resolve(false) })),
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
     openWebLauncher: (url) => (webLauncher = { url }),
+    // Desktop only (asked when used: in capy-web the features arrive with the hello).
+    canExpose: () => hasFeature("desktopApps"),
+    openExpose: (target) => hasFeature("desktopApps") && (exposeTarget = target),
+    exposedPorts: () => invoke("port_expose_list").catch(() => []),
   };
   const openInCode = (path) => invoke("open_in_vscode", { path }).catch((e) => (notice = String(e)));
   function headerFor(key) {
@@ -2168,8 +2174,13 @@
       {#if webLauncher}
         <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
       {/if}
+      {#if exposeTarget}
+        {#key exposeTarget.port}
+          <WebServeModal {settings} target={exposeTarget} onClose={() => { exposeTarget = null; focusTick++; }} />
+        {/key}
+      {/if}
       {#if webServeOpen}
-        <WebServeModal onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
+        <WebServeModal {settings} onSetSetting={setSetting} onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
       {/if}
       {#if handoff}
         <HandoffModal

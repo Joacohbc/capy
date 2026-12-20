@@ -57,6 +57,23 @@ pub fn origin_allowed(origin: Option<&str>, host: Option<&str>) -> bool {
     rest.is_some_and(|h| h.eq_ignore_ascii_case(host))
 }
 
+/// `origin_allowed`, and when the desktop pinned an origin (`allowed`), the request must come
+/// from exactly that one: the medium the user chose (loopback, Tailscale or Cloudflare).
+pub fn origin_pinned(origin: Option<&str>, host: Option<&str>, allowed: Option<&str>) -> bool {
+    origin_allowed(origin, host)
+        && allowed.is_none_or(|allowed| origin.and_then(capy_core::tunnel::origin_of).is_some_and(|o| o.eq_ignore_ascii_case(allowed)))
+}
+
+/// With a pinned origin, any request (the page too) must name its host: a request through
+/// another medium (the loopback URL while a tunnel is chosen, another hostname routed to the
+/// tunnel) gets nothing.
+pub fn host_pinned(host: Option<&str>, allowed: Option<&str>) -> bool {
+    match allowed {
+        None => true,
+        Some(allowed) => host.zip(capy_core::tunnel::host_of_origin(allowed)).is_some_and(|(h, a)| h.trim().eq_ignore_ascii_case(a)),
+    }
+}
+
 /// Resolves a URL path inside `dist_dir`, rejecting traversal or escapes outside `dist_dir`.
 pub fn resolve_static_path(dist_dir: &Path, target: &str) -> Option<PathBuf> {
     let raw_path = target.split('?').next().unwrap_or("/");
@@ -166,6 +183,34 @@ mod tests {
         assert!(!origin_allowed(Some("http://evil.example"), Some("127.0.0.1:7474")));
         assert!(!origin_allowed(None, Some("127.0.0.1:7474")));
         assert!(!origin_allowed(Some("http://127.0.0.1:7474"), None));
+    }
+
+    #[test]
+    fn a_pinned_origin_admits_that_medium_only() {
+        let local = Some("http://127.0.0.1:7474");
+        assert!(origin_pinned(local, Some("127.0.0.1:7474"), local));
+        let tunnel = Some("https://abc.trycloudflare.com");
+        assert!(origin_pinned(tunnel, Some("abc.trycloudflare.com"), tunnel));
+        assert!(!origin_pinned(local, Some("127.0.0.1:7474"), tunnel), "the loopback page once a tunnel is chosen");
+        assert!(!origin_pinned(Some("https://other.trycloudflare.com"), Some("other.trycloudflare.com"), tunnel));
+        assert!(!origin_pinned(Some("http://abc.trycloudflare.com"), Some("abc.trycloudflare.com"), tunnel), "scheme counts");
+        assert!(origin_pinned(Some("http://x:1"), Some("x:1"), None), "standalone capy-web keeps Origin == Host");
+        assert!(host_pinned(Some("abc.trycloudflare.com"), tunnel));
+        assert!(host_pinned(Some("ABC.trycloudflare.com "), tunnel));
+        assert!(!host_pinned(Some("127.0.0.1:7474"), tunnel));
+        assert!(!host_pinned(None, tunnel));
+        assert!(host_pinned(Some("anything"), None));
+    }
+
+    #[test]
+    fn origin_matches_behind_the_remote_access_proxies() {
+        // tailscale serve and cloudflared keep the browser's Host (D47).
+        assert!(origin_allowed(Some("https://pc.tail1234.ts.net:7474"), Some("pc.tail1234.ts.net:7474")));
+        assert!(origin_allowed(Some("https://capy.example.com"), Some("capy.example.com")));
+        assert!(origin_allowed(Some("http://100.101.102.103:7474"), Some("100.101.102.103:7474")));
+        assert!(!origin_allowed(Some("https://evil.example.com"), Some("capy.example.com")));
+        assert!(!origin_allowed(Some("https://capy.example.com.evil.com"), Some("capy.example.com")));
+        assert!(!origin_allowed(Some("https://capy.example.com:8443"), Some("capy.example.com")));
     }
 
     #[test]

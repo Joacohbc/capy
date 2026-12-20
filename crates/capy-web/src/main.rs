@@ -26,6 +26,8 @@ options:
   --dist <dir>     folder with the built UI (default: ./app/dist, <bin>/dist, <bin>/../share/capy/dist
                    or $XDG_DATA_HOME/capy/dist)
   --socket <path>  capyd socket (default: $XDG_RUNTIME_DIR/capy/capyd.sock)
+  --origin <url>   serve only requests from this origin (scheme://host[:port]); the desktop
+                   sets it, and changes it through stdin (`origin <url>`) when a tunnel is up
   --version        print the version
   --help, -h       show this help
 
@@ -72,6 +74,7 @@ fn main() {
     let mut token_from_argv = false;
     let mut dist: Option<PathBuf> = None;
     let mut socket = capy_proto::default_socket_path();
+    let mut origin: Option<String> = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -86,6 +89,7 @@ fn main() {
                 token_from_argv = true;
             }
             "--dist" => dist = Some(PathBuf::from(args.next().unwrap_or_else(|| die("--dist requiere una ruta")))),
+            "--origin" => origin = Some(args.next().unwrap_or_else(|| die("--origin requiere una URL"))),
             "--socket" => socket = PathBuf::from(args.next().unwrap_or_else(|| die("--socket requiere una ruta"))),
             "--version" | "-V" => return println!("capy-web {}", env!("CARGO_PKG_VERSION")),
             "--help" | "-h" => return println!("{USAGE}"),
@@ -114,6 +118,11 @@ fn main() {
     // that cleans up first; blocked here, before any thread starts, so every thread inherits it.
     let signals = block_stop_signals();
     let state = WebState::new(socket, config_dir(), state_dir());
+    if let Some(origin) = origin.as_deref() {
+        if !state.pin_origin(origin) {
+            die(&format!("origen inválido: {origin}"));
+        }
+    }
     let cleanup_state = state.clone();
     let bind_addr = format!("{bind}:{port}");
 
@@ -140,6 +149,11 @@ fn main() {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             if let Some(code) = line.trim().strip_prefix("otk ") {
                 otk_state.add_otk(code.trim());
+            } else if let Some(url) = line.trim().strip_prefix("origin ") {
+                // The medium changed (a tunnel came up): only its origin is served from now on.
+                if !otk_state.pin_origin(url.trim()) {
+                    eprintln!("capy-web: origen inválido: {}", url.trim());
+                }
             }
         }
     });

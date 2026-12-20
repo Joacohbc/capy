@@ -28,6 +28,16 @@ describe("settings", () => {
     expect(parseSettings('{"git.scanDepth": "3"}')["git.scanDepth"]).toBe(3);
   });
 
+  it("reads capy-web remote access only from known modes; Cloudflare's config is not a setting", () => {
+    expect(DEFAULT_SETTINGS["web.access"]).toBe(null);
+    expect(parseSettings('{"web.access": "cloudflare"}')["web.access"]).toBe("cloudflare");
+    expect(parseSettings('{"web.access": "funnel"}')["web.access"]).toBe(null);
+    expect(parseSettings('{"web.access": 3}')["web.access"]).toBe(null);
+    // The tunnel, its hostname and the allowed emails live in the system keyring (D47).
+    expect(Object.keys(DEFAULT_SETTINGS).some((k) => k.startsWith("web.cloudflare."))).toBe(false);
+    expect(settingsSchema().some((s) => s.key.startsWith("web.cloudflare."))).toBe(false);
+  });
+
   it("keeps pets off by default and accepts only booleans", () => {
     expect(DEFAULT_SETTINGS["pets.enabled"]).toBe(false);
     expect(parseSettings('{"pets.enabled": "yes"}')["pets.enabled"]).toBe(false);

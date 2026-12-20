@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWebTransport, decodeBinaryReply, WebChannel } from "@/lib/web-transport.js";
-import { Channel, unwrapInvokeArgs } from "@/lib/ipc.js";
+import { Channel, deniedText, tokenFromInput, unwrapInvokeArgs } from "@/lib/ipc.js";
 
 function makeFakeSocket() {
   const sent = [];
@@ -409,6 +409,77 @@ describe("authentication and lifecycle", () => {
     vi.advanceTimersByTime(10_000);
     expect(denied).toHaveBeenCalledOnce();
     expect(sockets).toHaveLength(1);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("tells a URL that lost its #token on a Cloudflare login apart from a wrong token", () => {
+    expect(deniedText(false)).toContain("Cloudflare");
+    expect(deniedText(true)).not.toContain("Cloudflare");
+  });
+
+  it("takes the token from a pasted URL or the bare token", () => {
+    const tok = "a".repeat(64);
+    expect(tokenFromInput(`https://x.trycloudflare.com/#token=${tok}`)).toBe(tok);
+    expect(tokenFromInput(`  http://127.0.0.1:7474/#token=${tok}\n`)).toBe(tok);
+    expect(tokenFromInput(`https://x.example.com/?token=${tok}&a=1`)).toBe(tok);
+    expect(tokenFromInput(tok)).toBe(tok);
+    for (const bad of ["", "   ", "https://x.example.com/", "two words", "https://x.example.com/#token=%E0%A4%A", null]) expect(tokenFromInput(bad), String(bad)).toBe(null);
+  });
+
+  it("tries again after a denial with the token it has now", () => {
+    let current = "wrong";
+    const denied = vi.fn();
+    const { sockets, transport } = setup({ token: () => current, onDenied: denied });
+    transport.invoke("term_list").catch(() => {});
+    sockets[0].emitOpen();
+    sockets[0].emitText({ type: "denied" });
+    sockets[0].close();
+    vi.advanceTimersByTime(10_000);
+    expect(sockets).toHaveLength(1);
+    current = "pasted";
+    transport.retry();
+    expect(sockets).toHaveLength(2);
+    sockets[1].emitOpen();
+    expect(JSON.parse(sockets[1].log[0])).toEqual({ type: "auth", token: "pasted" });
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("drops a connection left pending without a hello and reports it unreachable", () => {
+    const unreachable = vi.fn();
+    const { sockets, transport } = setup({ token: () => "t", onUnreachable: unreachable });
+    transport.invoke("term_list").catch(() => {});
+    expect(sockets).toHaveLength(1);
+    for (let i = 0; i < 6; i++) vi.advanceTimersByTime(60_000);
+    expect(sockets.length).toBeGreaterThan(1);
+    expect(sockets[0].readyState).toBe(3);
+    expect(unreachable).toHaveBeenCalledOnce();
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("keeps a connection that got its hello past the timeout", () => {
+    const { sockets, transport } = setup({ token: () => "t" });
+    transport.invoke("term_list").catch(() => {});
+    sockets[0].emitOpen();
+    sockets[0].emitText({ type: "hello", features: [] });
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].readyState).toBe(1);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("says capy-web is unreachable after repeated failed first connections, once", () => {
+    const unreachable = vi.fn();
+    const { sockets, transport } = setup({ token: () => "t", onUnreachable: unreachable });
+    transport.invoke("term_list").catch(() => {});
+    for (let i = 0; i < 5; i++) {
+      sockets.at(-1).close();
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(unreachable).toHaveBeenCalledOnce();
     transport.dispose();
     vi.useRealTimers();
   });

@@ -64,13 +64,18 @@ export function meter({ label, value, text = "", tone = null, title = null, icon
   );
 }
 
-export function row({ icon: iconEl = null, label, count = null, cells = [], onClick = null, title = null, dim = false, indent = 0, mono = false, active = false }) {
+/**
+ * A list row. `actions`: small buttons at its end (`{ glyph, title, run }`), shown on hover or
+ * focus; a click on one does not trigger the row's own `onClick`.
+ */
+export function row({ icon: iconEl = null, label, count = null, cells = [], onClick = null, title = null, dim = false, indent = 0, mono = false, active = false, actions = [] }) {
   return h("div", { class: `ck-row${onClick ? " clickable" : ""}${dim ? " dim" : ""}${active ? " active" : ""}`, title, onclick: onClick, style: indent ? { paddingLeft: `${8 + indent * 12}px` } : null },
     iconEl,
     h("span", { class: `ck-row-label${mono ? " mono" : ""}` }, label),
     count != null && h("span", { class: "ck-row-count" }, count),
     h("span", { class: "ck-row-fill" }),
     ...cells.map((c) => h("span", { class: `ck-row-cell${c.strong ? " strong" : ""}${c.tone ? ` ${c.tone}` : ""}`, style: c.width ? { width: `${c.width}px` } : null }, c.text)),
+    ...actions.map((a) => h("button", { class: "ck-row-act", type: "button", title: a.title, "aria-label": a.title, onclick: (e) => { e.stopPropagation(); a.run(); } }, glyph(a.glyph, 13))),
   );
 }
 
@@ -145,6 +150,7 @@ const GLYPHS = {
   gauge: "M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
   calendar: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
+  share: "M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5",
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z",
 };
 

@@ -30,6 +30,16 @@
     onSet(item.key, Math.min(item.max, Math.max(item.min, value)));
   }
 
+  let invalid = $state({});
+
+  /** Saves a text setting only if it passes the item's check; otherwise marks the field. */
+  function setText(item, raw) {
+    const value = raw.trim() || null;
+    const ok = value === null || !item.validate || item.validate(value);
+    invalid = { ...invalid, [item.key]: !ok };
+    if (ok) onSet(item.key, value);
+  }
+
   function setList(item, text) {
     const list = text.split("\n").map((l) => l.trim()).filter(Boolean);
     if (JSON.stringify(list) !== JSON.stringify(settings[item.key])) onSet(item.key, list);
@@ -107,6 +117,8 @@
                   /></div>
                 {:else if item.type === "choice"}
                   <div class="wide"><Combo id="set-{item.key}" wide value={settings[item.key] ?? ""} options={item.options} onChange={(v) => onSet(item.key, v || null)} /></div>
+                {:else if item.type === "text"}
+                  <input id="set-{item.key}" class="wide" class:invalid={invalid[item.key]} type="text" spellcheck="false" placeholder={item.placeholder ?? ""} value={settings[item.key] ?? ""} title={invalid[item.key] ? t("Valor no válido: no se guardó") : ""} onchange={(e) => setText(item, e.currentTarget.value)} />
                 {:else if item.type === "list"}
                   <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder={t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}
@@ -140,6 +152,8 @@
   .search { flex: 1 1 160px; max-width: 420px; min-width: 0; }
   input, select, textarea { background: var(--bg-input, var(--bg-panel)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 4px 8px; font: inherit; outline: none; }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input.invalid { border-color: var(--danger); }
+  input::placeholder { color: var(--fg-faint); }
   .switch { display: flex; margin-left: auto; border: 1px solid var(--border); border-radius: var(--radius-ctl); overflow: hidden; }
   .switch button { background: none; border: 0; color: var(--fg-muted); padding: 4px 12px; font: inherit; cursor: pointer; }
   .switch button.on { background: var(--bg-selected); color: var(--fg); }

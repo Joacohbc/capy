@@ -365,6 +365,7 @@ dependencies = [
  "capy-note",
  "capy-proto",
  "capy-rpc",
+ "dbus",
  "libc",
  "notify",
  "notify-rust",

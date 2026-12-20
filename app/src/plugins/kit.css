@@ -18,6 +18,9 @@
 .ck-row-cell { color: var(--fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .ck-row-cell.strong { color: var(--fg); font-weight: 600; }
 .ck-row-cell.warn { color: var(--warning); }
+.ck-row-act { display: inline-flex; align-items: center; padding: 2px; border: 0; border-radius: var(--radius-ctl); background: transparent; color: var(--fg-muted); cursor: pointer; opacity: 0; flex-shrink: 0; transition: opacity var(--ease), background var(--ease), color var(--ease); }
+.ck-row:hover .ck-row-act, .ck-row-act:focus-visible { opacity: 1; }
+.ck-row-act:hover { background: var(--bg-selected); color: var(--fg); }
 .ck-row-cell.danger { color: var(--danger); }
 .ck-row-cell.ok { color: var(--success); }
 .ck-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 14px 6px; }
@@ -54,6 +57,7 @@
 .ck-tag { font-size: 9.5px; font-weight: 700; padding: 0 5px; border-radius: var(--radius-chip); border: 1px solid var(--line); color: var(--fg-muted); flex-shrink: 0; }
 .ck-tag.accent { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .ck-tag.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 50%, transparent); }
+.ck-tag.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 50%, transparent); }
 .ck-tabs { display: flex; gap: 2px; padding: 2px 12px 6px; }
 .ck-tabs button { background: none; border: 0; height: 22px; padding: 0 8px; border-radius: var(--radius-ctl); font: inherit; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
 .ck-tabs button:hover { color: var(--fg); background: var(--bg-hover); }

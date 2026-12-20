@@ -41,6 +41,9 @@
   --row-h: 28px;
   --ease: 120ms ease-out;
   --shadow-pop: 0 8px 24px #0006;
+  /* QR codes stay dark on light in every theme: phone scanners expect it (ISO 18004). */
+  --qr-bg: #ffffff;
+  --qr-fg: #000000;
 
   /* Legacy names still used by components; they alias the tokens above. */
   --bg: var(--bg-card);
@@ -124,6 +127,16 @@ html, body, #app { margin: 0; height: 100%; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--line-focus); }
 ::-webkit-scrollbar-button { display: none; }
 body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
+/* capy-web turned the page away (lib/ipc.js): paste the URL or the token. */
+.token-gate { position: fixed; inset: 0; z-index: 2000; background: var(--bg-app); padding: 15vh max(16px, calc(50vw - 230px)) 16px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
+.token-gate h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.token-gate p { margin: 0; color: var(--fg-muted); line-height: 1.4; }
+.token-gate-row { display: flex; gap: 8px; }
+.token-gate input { flex: 1; min-width: 0; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 8px; font: inherit; outline: none; }
+.token-gate input:focus { border-color: var(--accent); }
+.token-gate input::placeholder { color: var(--fg-faint); }
+.token-gate-go { background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+.token-gate .token-gate-error { color: var(--danger); }
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; }
 

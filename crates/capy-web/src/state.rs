@@ -59,6 +59,11 @@ pub struct WebState {
     /// One-time codes the desktop hands out to open a browser without the token on a command
     /// line (`#otk=…`): each works once, within OTK_TTL.
     otks: Mutex<Vec<(String, std::time::Instant)>>,
+    /// The one origin requests may come from, pinned by the desktop for the medium the user
+    /// chose (`--origin`, then `origin <url>` on stdin); None for a standalone capy-web.
+    origin: Mutex<Option<String>>,
+    /// Bumped on every change of `origin`: connections from before it close.
+    origin_generation: std::sync::atomic::AtomicU64,
     /// Shared lock on `web_dir/.lock` for this run, so cleanup can tell whether it is alone.
     instance_lock: Option<std::fs::File>,
     _config_watcher: Option<notify::RecommendedWatcher>,
@@ -111,7 +116,7 @@ impl WebState {
             config: Arc::new(config),
             home,
         };
-        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), web_dir: state_dir.clone(), uploads: Mutex::default(), otks: Mutex::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
+        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), web_dir: state_dir.clone(), uploads: Mutex::default(), otks: Mutex::default(), origin: Mutex::default(), origin_generation: Default::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
     }
 
     /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
@@ -142,6 +147,32 @@ impl WebState {
         host.open_files.forget(&host.client);
         host.repo_watcher.forget(&host.client);
         host.polls.forget(&host.workspaces, &host.client);
+    }
+
+    /// The pinned origin, if any.
+    pub fn origin(&self) -> Option<String> {
+        lock(&self.origin).clone()
+    }
+
+    pub fn origin_generation(&self) -> u64 {
+        self.origin_generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Pins the origin requests must come from (`scheme://host[:port]`). Every open connection
+    /// is woken and closes, so a browser on the medium left behind keeps nothing.
+    pub fn pin_origin(&self, url: &str) -> bool {
+        let Some(origin) = capy_core::tunnel::origin_of(url) else { return false };
+        let mut current = lock(&self.origin);
+        if current.as_deref() == Some(origin.as_str()) {
+            return true;
+        }
+        *current = Some(origin);
+        drop(current);
+        self.origin_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        for tx in lock(&self.clients).values() {
+            let _ = tx.send(WsOut::Text(json!({ "type": "bye" }).to_string()));
+        }
+        true
     }
 
     /// A plugin file or app icon (`/capy-plugin/<key>/<id>/<path>`), if `key` is this run's.

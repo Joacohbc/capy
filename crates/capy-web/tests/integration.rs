@@ -407,3 +407,52 @@ fn each_browser_keeps_its_own_watch_set() {
     assert!(seen, "the first browser stopped getting changes of its own folder");
     srv.stop();
 }
+
+#[test]
+fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
+    let tmp = TempDir::new("capy-web-origin");
+    let token = "origin-secret-token-0000";
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state: state.clone() }).unwrap();
+    let host = srv.addr.to_string();
+    assert!(state.pin_origin(&format!("http://{host}")));
+
+    // The loopback medium: page and WebSocket work.
+    assert!(http_raw(srv.addr, &format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n")).starts_with("HTTP/1.1 200"));
+    let mut local = connect_ws(srv.addr, token);
+    assert_eq!(next_json(&mut local)["type"], "hello");
+
+    // A tunnel comes up: the loopback page and its open connection are gone, only the tunnel's
+    // origin is served (as cloudflared forwards it: Host and Origin of the public hostname).
+    assert!(state.pin_origin("https://abc.trycloudflare.com/#token=x"));
+    if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = local.get_mut() {
+        tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    }
+    let dropped = (0..50).any(|_| match local.read() {
+        Ok(Message::Close(_)) | Err(_) => true,
+        Ok(_) => false,
+    });
+    assert!(dropped, "the connection from the medium left behind closes");
+    let misdirected = http_raw(srv.addr, &format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    assert!(misdirected.starts_with("HTTP/1.1 421"));
+    assert!(misdirected.contains("X-Capy-Web: 1"), "the tunnel check must see capy-web answered: {misdirected}");
+    let page = http_raw(srv.addr, "GET / HTTP/1.1\r\nHost: abc.trycloudflare.com\r\n\r\n");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(http_raw(srv.addr, "GET / HTTP/1.1\r\nHost: other.trycloudflare.com\r\n\r\n").starts_with("HTTP/1.1 421"));
+    let upgrade = |origin: &str, host: &str| {
+        http_raw(
+            srv.addr,
+            &format!(
+                "GET /ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\n\r\n"
+            ),
+        )
+    };
+    assert!(upgrade(&format!("http://{host}"), &host).starts_with("HTTP/1.1 421"));
+    assert!(upgrade("http://abc.trycloudflare.com", "abc.trycloudflare.com").starts_with("HTTP/1.1 403"), "scheme counts");
+    assert!(upgrade("https://abc.trycloudflare.com", "abc.trycloudflare.com").starts_with("HTTP/1.1 101"));
+    srv.stop();
+}

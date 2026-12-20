@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   "plugins.disabled": [],
   "pets.enabled": false,
   "pets.size": 1,
+  "web.access": null,
 };
 
 const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8], "git.scanDepth": [1, 8], "pets.size": [0.5, 3] };
@@ -53,6 +54,11 @@ const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal
 /** Parses settings text (JSON with optional comments already stripped server-side is not assumed). */
 /** Explicit values that name the default, read as null so the settings panel shows the default. */
 const DEFAULT_NAMES = { "ui.appIcon": "peek" };
+
+/** Strings that must be one of a list, or pass a check; anything else falls back to the default. */
+const STRING_CHECKS = {
+  "web.access": (v) => ["tailscale", "tailscale-ip", "cloudflare"].includes(v),
+};
 
 export function parseSettings(text) {
   if (!text) return { ...DEFAULT_SETTINGS };
@@ -68,6 +74,8 @@ export function parseSettings(text) {
       if (typeof value === "boolean") out[key] = value;
     } else if (Array.isArray(fallback)) {
       if (Array.isArray(value)) out[key] = value.filter((v) => typeof v === "string" && v).slice(0, 200);
+    } else if (typeof value === "string" && STRING_CHECKS[key]) {
+      if (STRING_CHECKS[key](value)) out[key] = value;
     } else if (typeof value === "string" || value === null) {
       out[key] = value;
     }
@@ -115,7 +123,7 @@ export function applySettings(settings, root = document.documentElement) {
 
 /**
  * Describes every setting for the visual settings panel; settings.json stays the source of truth.
- * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings),
+ * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings), text (one string, placeholder, optional validate(value) → bool),
  * choice (options: [{value, label}], "" = null).
  */
 /** Built on demand so the labels use the language chosen at startup. */
@@ -144,6 +152,7 @@ export const settingsSchema = () => [
   { section: t("Mascotas"), key: "pets.enabled", label: t("Mostrar mascotas"), type: "boolean", description: t("Mascotas que pasean sobre los paneles. Agrégalas desde la paleta («Mascotas: agregar…»), arrástralas o lánzalas con el mouse y haz clic para que salten. Animan a 30 fps mientras se mueven y nunca con la ventana oculta.") },
   { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
+  { section: "capy-web", key: "web.access", label: t("Acceso desde otro equipo"), type: "choice", options: [{ value: "", label: t("Local (túnel SSH)") }, { value: "tailscale", label: "Tailscale (HTTPS)" }, { value: "tailscale-ip", label: t("Tailscale (IP)") }, { value: "cloudflare", label: "Cloudflare Tunnel" }], description: t("Cómo se abre capy-web desde otro equipo. Se usa al iniciarlo desde el globo de la barra; también se cambia en ese diálogo.") },
   { section: "Git", key: "git.scanDepth", label: t("Profundidad al buscar repositorios"), type: "number", min: 1, max: 8, step: 1, description: t("Niveles de subcarpetas que se recorren al buscar repositorios git desde el panel de Cambios.") },
 ];
 
