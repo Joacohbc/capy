@@ -45,6 +45,16 @@ export function mount(_section, el, capy) {
   const matches = (p) => filter === "all" || (filter === "http" ? p.http : filter === "db" ? isDb(p) : p.proto === filter);
   const open = (p) => (p.http ? () => capy.openUrl(`http://localhost:${p.port}`) : null);
   const iconOf = (p, size) => (p.http && !p.program ? icon("http", size) : appIcon(p.program, p.http ? "http" : isDb(p) ? "database" : FALLBACK_ICONS[p.name] ?? "console", size, p.name));
+  // A TCP server of this machine reachable on loopback can go out through Tailscale or Cloudflare.
+  // Only what a tunnel reaches on loopback: 127.0.0.1, ::1 or every interface.
+  const LOOPBACK = new Set(["127.0.0.1", "::1", "0.0.0.0", "::"]);
+  const exposable = (p) => p.proto === "tcp" && p.pid && (p.bind === "any" || LOOPBACK.has(p.addr)) && capy.canExpose?.();
+  let exposed = new Map();
+  const exposedTag = (p) => {
+    const e = exposed.get(p.port);
+    return e ? [{ text: tag(L("expuesto", "exposed"), e.protected === false ? "warn" : "accent") }] : [];
+  };
+  const exposeAction = (p) => ({ glyph: "share", title: L("Exponer el puerto (Tailscale, Cloudflare)…", "Expose the port (Tailscale, Cloudflare)…"), run: () => capy.openExpose({ port: p.port, bind: p.bind, addr: p.addr, name: p.name }) });
   const describe = (p) => `${p.proto.toUpperCase()} :${p.port} · ${bindLabel(p)} (${BIND_HELP[p.bind] ?? p.bind})\n${p.name || L("proceso del sistema", "system process")}${p.pid ? ` (pid ${p.pid})` : ""}${p.http ? `\n${L("Clic: abrir", "Click: open")} http://localhost:${p.port}` : ""}`;
 
   function render() {
@@ -71,7 +81,9 @@ export function mount(_section, el, capy) {
           title: describe(p),
           dim: !p.pid,
           onClick: open(p),
+          actions: exposable(p) ? [exposeAction(p)] : [],
           cells: [
+            ...exposedTag(p),
             { text: p.name || L("sistema", "system") },
             { text: p.http ? tag("HTTP", "accent") : isDb(p) ? tag("DB", "ok") : tag(p.proto.toUpperCase()) },
             { text: tag(bindLabel(p)) },
@@ -88,6 +100,8 @@ export function mount(_section, el, capy) {
     if (error) return console.warn(`[${capy.id}]`, error);
     ports = value;
     render();
+    // Which of them go out through a tunnel (that call also closes tunnels whose server stopped).
+    if (capy.canExpose?.()) capy.exposedPorts().then((list) => { exposed = new Map(list.map((e) => [e.port, e])); render(); }).catch(() => {});
   });
   return () => { offMode(); stop(); };
 }

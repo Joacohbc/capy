@@ -111,6 +111,28 @@ export function quickTunnelRequest(mail) {
   return validAllowedMail(list) ? { allowedMail: list, allowOpen: false } : null;
 }
 
+/** Subdomain proposed for an exposed dev port (`dev-5173`): one Access app for `*.<zone>` covers them all. */
+export const devSubdomain = (port) => `dev-${port}`;
+
+/** A local address a tunnel can reach on loopback: v4 any/loopback, or v6 any/loopback (`v6` only for `::1`). */
+export function loopbackTarget(target) {
+  const addr = target?.addr ?? "";
+  if (target?.bind === "any" || addr === "127.0.0.1" || addr === "0.0.0.0" || addr === "::") return { v6: false };
+  if (addr === "::1") return { v6: true };
+  return null;
+}
+
+/**
+ * The URL of a dev port over the Tailscale IP, or null when the server does not listen there:
+ * on every interface (`bind` any) or on that very address. A loopback-only server is out of
+ * reach without a tunnel.
+ */
+export function devTailscaleUrl(target, ipv4) {
+  if (!target || !ipv4 || !Number.isInteger(target.port)) return null;
+  const reachable = target.bind === "any" || (target.bind === "ip" && target.addr === ipv4);
+  return reachable ? `http://${ipv4}:${target.port}` : null;
+}
+
 /** A DNS label: what goes before the zone in the hostname (`capy` in capy.example.com). */
 export function validSubdomain(label) {
   return typeof label === "string" && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(label);
@@ -120,12 +142,12 @@ export function validSubdomain(label) {
  * `{ sub, zone }` of a hostname under one of the login's zones (the longest that matches), or
  * the default `capy` in the first zone when it is under none of them.
  */
-export function splitHostname(hostname, zones = []) {
+export function splitHostname(hostname, zones = [], fallbackSub = DEFAULT_TUNNEL) {
   const host = typeof hostname === "string" ? hostname.toLowerCase() : "";
   const zone = zones.filter((z) => host.endsWith(`.${z}`)).sort((a, b) => b.length - a.length)[0];
   const sub = zone ? host.slice(0, -zone.length - 1) : "";
   if (zone && sub.split(".").every(validSubdomain)) return { sub, zone };
-  return { sub: DEFAULT_TUNNEL, zone: zones[0] ?? "" };
+  return { sub: fallbackSub, zone: zones[0] ?? "" };
 }
 
 /** The hostname for `sub` (one or more labels) under `zone`, or null when either is not valid. */

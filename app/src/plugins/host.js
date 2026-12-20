@@ -170,6 +170,17 @@ export function pluginStructures(loaded, onError = () => {}) {
 export const pluginSections = (loaded) =>
   [...loaded].sort((a, b) => (a.info.order ?? 100) - (b.info.order ?? 100) || a.info.id.localeCompare(b.info.id)).flatMap(({ info, module }) => (info.contributes?.sidebar ?? []).map((s) => ({ key: `${info.id}/${s.id}`, id: s.id, title: s.title, plugin: info, module })));
 
+const BINDS = new Set(["local", "any", "ip"]);
+
+/** What a plugin may ask the expose dialog for: a valid port and its bind, or null. */
+export function exposeTarget(raw) {
+  const port = raw?.port;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  const bind = BINDS.has(raw.bind) ? raw.bind : null;
+  const addr = typeof raw.addr === "string" && /^[0-9a-f.:]{2,45}$/i.test(raw.addr) ? raw.addr : null;
+  return { port, bind, addr, name: typeof raw.name === "string" ? raw.name.slice(0, 64) : "" };
+}
+
 /**
  * Builds the API for one mounted section. `hooks` connects it to the app; `section` receives
  * header changes (badge, actions). Returns `{ api, dispose }`.
@@ -245,6 +256,20 @@ export function createApi(info, hooks, section) {
     openUrl: (url) => openUrl(url).catch((e) => hooks.notice(String(e))),
     /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */
     openWebLauncher: (url = "") => hooks.openWebLauncher?.(url),
+    /**
+     * Ports of this machine can be exposed (Tailscale, Cloudflare): only on the desktop, and only
+     * when the plugin's samples come from here, not from a remote space's machine.
+     */
+    canExpose: () => !!hooks.canExpose?.() && !pluginTargetHost(info, hooks.activeHost?.()),
+    /** The local ports exposed now (`[{ port, kind, url, protected }]`); empty where it cannot. */
+    exposedPorts: () => (api.canExpose() ? hooks.exposedPorts() : Promise.resolve([])),
+    /** Opens the expose dialog for a local port: `{ port, bind?, addr?, name? }`. */
+    openExpose: (raw) => {
+      const target = exposeTarget(raw);
+      if (!target || !api.canExpose()) return false;
+      hooks.openExpose(target);
+      return true;
+    },
     terminal: {
       open: ({ argv, cwd = null, name = info.id }) => {
         if (!has("terminal")) throw new Error(t("el plugin {id} no declaró el permiso «terminal»", { id: info.id }));

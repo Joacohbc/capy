@@ -3,16 +3,23 @@
   // when the machine has them, exposes it through Tailscale or a Cloudflare Tunnel (D47): the
   // user's named tunnel once cloudflared is logged in (capy creates it and points the domain at
   // it), else a quick tunnel open only to the emails the user lists. That config lives in the
-  // system keyring, not settings.json.
+  // system keyring, not settings.json. With a `target` ({ port, bind, addr, name }, from the Ports
+  // section) the same dialog exposes that dev port instead: no token, no capy-web to start, and
+  // the own domain goes through the separate `capy-ports` tunnel (one Access app for *.<zone>).
   import { onMount, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { QUICK_TUNNEL_LIMITS, accessOptions, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+  import { QUICK_TUNNEL_LIMITS, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
   import { qrPath } from "@/lib/qr.js";
 
-  let { settings = {}, onSetSetting = () => {}, onClose = () => {}, onChange = () => {} } = $props();
+  let { settings = {}, target = null, onSetSetting = () => {}, onClose = () => {}, onChange = () => {} } = $props();
+
+  // A dev port instead of capy-web (fixed for the dialog's life).
+  // svelte-ignore state_referenced_locally
+  const port = target?.port ?? null;
+  const PORTS_TUNNEL = "capy-ports";
 
   let info = $state(null);
   let phase = $state("starting"); // starting | running | stopped | error
@@ -28,8 +35,8 @@
   let showQr = $state(null); // null | "url" | "token"
   let showGuide = $state(false);
   // Seeded from the keyring; the inputs then own the value until "Conectar" saves it back.
-  let cfTunnel = $state("capy");
-  let cfSub = $state("capy");
+  let cfTunnel = $state(port ? PORTS_TUNNEL : "capy");
+  let cfSub = $state(port ? devSubdomain(port) : "capy");
   let cfZone = $state("");
   let cfHostTyped = $state(""); // the whole hostname, when the login's zones could not be read
   let cfMail = $state("");
@@ -55,14 +62,15 @@
   const tunnelKind = $derived(quick ? "cloudflare-quick" : mode);
   const tunnelReady = $derived(tunnel?.state === "ready" && tunnel.kind === tunnelKind);
   const unprotected = $derived(tunnelReady && tunnel.protected === false);
-  // capy-web listens on the Tailscale IP (that mode is up).
-  const ipLive = $derived(!!info && info.host !== "127.0.0.1");
+  // capy-web listens on the Tailscale IP (that mode is up). For a dev port: where it listens.
+  const devIpUrl = $derived(port ? devTailscaleUrl(target, detect?.tailscale?.ipv4) : null);
+  const ipLive = $derived(!port && !!info && info.host !== "127.0.0.1");
   // Something reachable from outside this machine is up, whichever tab is selected.
   const remoteLive = $derived(ipLive || tunnel?.state === "ready");
   // Only the URL of the medium that is up in the selected tab: picking a tab connects nothing.
-  const url = $derived(!info ? null : mode === "local" ? (ipLive ? null : info.url) : mode === "tailscale-ip" ? (ipLive ? info.url : null) : tunnelReady ? tunnel.url : null);
+  const url = $derived(!info ? null : mode === "local" ? (ipLive ? null : info.url) : mode === "tailscale-ip" ? (port ? devIpUrl : ipLive ? info.url : null) : tunnelReady ? tunnel.url : null);
   // Cloudflare's sign-in drops the URL's #token, so the token is also given on its own.
-  const token = $derived(mode === "cloudflare" && tunnelReady && url ? (url.split("#token=")[1] ?? null) : null);
+  const token = $derived(!port && mode === "cloudflare" && tunnelReady && url ? (url.split("#token=")[1] ?? null) : null);
   const qr = $derived(showQr === "token" && token ? qrPath(token) : showQr === "url" && url ? qrPath(url) : null);
   const zones = $derived(detect?.cloudflared?.zones ?? []);
   const cfHost = $derived(zones.length ? joinHostname(cfSub, cfZone) : validHostname(cfHostTyped.trim().toLowerCase()) ? cfHostTyped.trim().toLowerCase() : null);
@@ -73,6 +81,7 @@
   let settingUp = $state(false);
 
   async function start({ tailscaleIp = false, fresh = false } = {}) {
+    if (port) return;
     phase = "starting";
     error = "";
     try {
@@ -101,7 +110,8 @@
     tunnel = null;
     try {
       const q = quick ? quickRequest : null;
-      tunnel = await invoke("web_tunnel_start", { kind: tunnelKind, tunnelName: cfTunnel || null, hostname: cfHost || null, allowedMail: q?.allowedMail ?? null, allowOpen: q ? q.allowOpen : allowOpen });
+      const args = { kind: tunnelKind, hostname: cfHost || null, allowedMail: q?.allowedMail ?? null, allowOpen: q ? q.allowOpen : allowOpen };
+      tunnel = port ? await invoke("port_expose_start", { port, v6: !!loopbackTarget(target)?.v6, ...args }) : await invoke("web_tunnel_start", { ...args, tunnelName: cfTunnel || null });
     } catch (e) {
       tunnelError = String(e);
     } finally {
@@ -116,6 +126,7 @@
   async function disconnect() {
     tunnel = null;
     tunnelError = "";
+    if (port) return invoke("port_expose_stop", { port }).catch((e) => (tunnelError = String(e)));
     await invoke("web_tunnel_stop").catch(() => {});
     await start({ fresh: true });
   }
@@ -126,7 +137,7 @@
    */
   async function choose(next) {
     if (next === mode || tunnelBusy || phase === "starting") return;
-    onSetSetting("web.access", next === "local" ? null : next);
+    if (!port) onSetSetting("web.access", next === "local" ? null : next);
     const wasLive = remoteLive;
     mode = next;
     tunnel = null;
@@ -162,11 +173,15 @@
       return;
     }
     if (cfZone && zones.includes(cfZone)) return;
+    // A dev port keeps its dev-<port> label; only the zone is picked.
+    if (port) return void (cfZone = splitHostname(null, zones, devSubdomain(port)).zone);
     ({ sub: cfSub, zone: cfZone } = splitHostname(savedHost, zones));
   }
 
   /** Keeps the Cloudflare config, encrypted at rest by the keyring; a failure only warns. */
   async function saveConfig() {
+    // The keyring holds capy-web's config; a dev port's hostname is derived from the port.
+    if (port) return;
     const config = { tunnel: quick ? null : cfTunnel, hostname: quick ? null : cfHost, allowedMail: validAllowedMail(cfMail) ? cfMail.trim() : null, quick: cfFlavor === "named" && quick };
     const old = await invoke("web_cloudflare_config_get").catch(() => ({}));
     if (quick) Object.assign(config, { tunnel: old?.tunnel ?? null, hostname: old?.hostname ?? null });
@@ -214,9 +229,27 @@
   const ACCESS_DASHBOARD = "https://one.dash.cloudflare.com/";
   const openLink = (link) => invoke("open_url", { url: link }).catch((e) => (error = String(e)));
 
+  /** A dev port: loopback is up already; the tunnel that exposes it now, if any, is shown. */
+  async function mountPort() {
+    info = { url: `http://localhost:${port}`, port, host: "127.0.0.1" };
+    phase = "running";
+    const [exposed, detected] = await Promise.all([invoke("port_expose_list").catch(() => []), invoke("web_access_detect").catch(() => ({ tailscale: null, cloudflared: null }))]);
+    detect = detected;
+    detecting = false;
+    seedHost();
+    const current = exposed.find((e) => e.port === port);
+    if (current) {
+      tunnel = { state: "ready", ...current };
+      mode = current.kind === "cloudflare-quick" ? "cloudflare" : current.kind;
+      cfChoice = current.kind === "cloudflare-quick" ? "quick" : "named";
+    }
+    invoke("web_cloudflare_config_get").then((c) => (cfMail = c?.allowedMail || cfMail)).catch(() => {});
+  }
+
   onMount(async () => {
     await tick();
     setTimeout(() => cardEl?.focus());
+    if (port) return mountPort();
     const saved = settings["web.access"] ?? "local";
     const [running, current] = await Promise.all([invoke("web_serve_status").catch(() => null), invoke("web_tunnel_status").catch(() => null)]);
     const detected = invoke("web_access_detect").catch(() => ({ tailscale: null, cloudflared: null }));
@@ -261,7 +294,7 @@
 <div class="backdrop" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onClose()}>
   <div class="card" role="dialog" aria-modal="true" tabindex="-1" bind:this={cardEl} onkeydown={onKeyDown}>
     <header>
-      <h3>{t("Abrir esta máquina en un navegador")}</h3>
+      <h3>{port ? t("Exponer el puerto {port}", { port }) : t("Abrir esta máquina en un navegador")}{#if target?.name}<span class="sub-title">{target.name}</span>{/if}</h3>
       <button class="icon-btn" title={t("Cerrar")} onclick={onClose}><Icon name="close" size={14} /></button>
     </header>
 
@@ -295,33 +328,40 @@
     {#if phase === "starting"}
       <p class="hint">{t("Iniciando capy-web…")}</p>
     {:else if phase === "running" && info}
-      {#if mode === "local"}
+      {#if mode === "local" && port}
+        <p class="hint">{t("Solo en esta máquina. Desde otra, con un túnel: ssh -L {port}:127.0.0.1:{port} <esta máquina>, o exponlo con Tailscale o Cloudflare.", { port })}</p>
+      {:else if mode === "tailscale-ip" && port}
+        <p class={devIpUrl ? "hint" : "warn"}>{devIpUrl ? t("HTTP sobre la IP de Tailscale, solo desde tu tailnet: el servidor ya escucha en esa interfaz.") : t("El servidor escucha solo en localhost, así que la IP de Tailscale no llega. Arráncalo escuchando en todas las interfaces (por ejemplo --host 0.0.0.0) o usa Tailscale HTTPS.")}</p>
+      {:else if mode === "local"}
         <p class="hint">{t("capy-web está activo. Abre esta URL en un navegador de esta máquina, o desde otra con un túnel: ssh -L {port}:127.0.0.1:{port} <esta máquina>. Quien tenga la URL controla tus terminales: no la compartas.", { port: info.port })}</p>
       {:else if mode === "tailscale-ip"}
         <p class="hint">{t("HTTP sobre la IP de Tailscale: cifrado por WireGuard y solo desde tu tailnet, pero el navegador no lo trata como seguro, así que no funcionan Alt+V ni las notificaciones. Prefiere Tailscale (HTTPS).")}</p>
       {:else if settingUp}
         <p class="hint">{t("Creando el túnel {name} y apuntando {host}…", { name: cfTunnel, host: cfHost })}</p>
       {:else if tunnelBusy}
-        <p class="hint">{mode === "tailscale" ? t("Iniciando tailscale serve…") : quick ? t("Creando el túnel rápido y comprobando que pida el código por correo…") : t("Conectando el túnel y comprobando Cloudflare Access…")}</p>
+        <p class="hint">{mode === "tailscale" ? t("Iniciando tailscale serve…") : quick ? (quickRequest?.allowOpen ? t("Creando el túnel rápido…") : t("Creando el túnel rápido y comprobando que pida el código por correo…")) : t("Conectando el túnel y comprobando Cloudflare Access…")}</p>
       {:else if mode === "tailscale" && !tunnelReady && !tunnel && !tunnelError}
-        <p class="hint">{t("Publica capy-web con HTTPS solo dentro de tu tailnet (tailscale serve). Nada se expone hasta que pulses Conectar.")}</p>
+        <p class="hint">{port ? t("Publica el puerto con HTTPS solo dentro de tu tailnet (tailscale serve). Nada se expone hasta que pulses Conectar.") : t("Publica capy-web con HTTPS solo dentro de tu tailnet (tailscale serve). Nada se expone hasta que pulses Conectar.")}</p>
       {:else if tunnelReady && mode === "tailscale"}
-        <p class="hint">{t("Abre esta URL desde cualquier equipo de tu tailnet (HTTPS de Tailscale). Quien tenga la URL y esté en tu tailnet controla tus terminales: no la compartas.")}</p>
+        <p class="hint">{port ? t("Abre esta URL desde cualquier equipo de tu tailnet (HTTPS de Tailscale).") : t("Abre esta URL desde cualquier equipo de tu tailnet (HTTPS de Tailscale). Quien tenga la URL y esté en tu tailnet controla tus terminales: no la compartas.")}</p>
       {:else if tunnelReady && quick && unprotected}
-        <p class="error">{t("Túnel público: cualquiera con la URL llega a capy-web y solo el token lo protege. Ciérralo en cuanto termines.")}</p>
+        <p class="error">{port ? t("Túnel público: cualquiera con la URL ve este servidor. Ciérralo en cuanto termines.") : t("Túnel público: cualquiera con la URL llega a capy-web y solo el token lo protege. Ciérralo en cuanto termines.")}</p>
       {:else if tunnelReady && quick}
-        <p class="hint ok">{t("Protegido por correo: antes de capy, Cloudflare envía un código de un solo uso y solo deja entrar a los correos permitidos. La URL cambia cada vez que se abre el túnel; igual no la compartas: lleva el token.")}</p>
+        <p class="hint ok">{port ? t("Protegido por correo: Cloudflare envía un código de un solo uso y solo deja entrar a los correos permitidos.") : t("Protegido por correo: antes de capy, Cloudflare envía un código de un solo uso y solo deja entrar a los correos permitidos. La URL cambia cada vez que se abre el túnel; igual no la compartas: lleva el token.")}</p>
       {:else if tunnelReady && !unprotected}
-        <p class="hint ok">{t("Protegido con Cloudflare Access: antes de capy, Cloudflare pide iniciar sesión. Igual no compartas la URL: lleva el token.")}</p>
+        <p class="hint ok">{port ? t("Protegido con Cloudflare Access: Cloudflare pide iniciar sesión antes de llegar al servidor.") : t("Protegido con Cloudflare Access: antes de capy, Cloudflare pide iniciar sesión. Igual no compartas la URL: lleva el token.")}</p>
       {:else if unprotected}
-        <p class="error">{t("Sin Cloudflare Access: cualquiera en internet llega a capy-web y solo el token lo protege. Detén el túnel en cuanto termines.")}</p>
+        <p class="error">{port ? t("Sin Cloudflare Access: cualquiera en internet ve este servidor. Cierra el túnel en cuanto termines.") : t("Sin Cloudflare Access: cualquiera en internet llega a capy-web y solo el token lo protege. Detén el túnel en cuanto termines.")}</p>
       {/if}
-      {#if (mode === "tailscale" || mode === "tailscale-ip") && !tunnelBusy && !tunnelReady && !(mode === "tailscale-ip" && ipLive) && !problem && !tunnelError}
+      {#if (mode === "tailscale" || (mode === "tailscale-ip" && !port)) && !tunnelBusy && !tunnelReady && !(mode === "tailscale-ip" && ipLive) && !problem && !tunnelError}
         <div class="row-end"><button class="primary" onclick={connect}>{t("Conectar")}</button></div>
       {/if}
       {#if detecting && mode === "local"}<p class="hint">{t("Buscando Tailscale y cloudflared…")}</p>{/if}
 
-      {#if mode === "cloudflare" && tunnelReady && !unprotected}
+      {#if port && tunnelReady && mode !== "local"}
+        <p class="hint faint">{t("Si el servidor rechaza el dominio (en Vite, server.allowedHosts), agrégalo en su configuración.")}</p>
+      {/if}
+      {#if !port && mode === "cloudflare" && tunnelReady && !unprotected}
         <p class="hint">{t("Al volver del inicio de sesión, Cloudflare descarta el #token de la URL: la página pide el token; pégalo o escanea su QR.")}</p>
       {/if}
       {#if mode === "cloudflare" && !tunnelBusy && !tunnelReady && quick}
@@ -329,13 +369,13 @@
         <div class="form">
           <label>{t("Correos permitidos (opcional)")}<input type="text" spellcheck="false" placeholder="alice@example.com, *@example.com" bind:value={cfMail} class:invalid={cfMail.trim() && !validAllowedMail(cfMail)} /></label>
           {#if quickRequest?.allowOpen}
-            <button class="danger" onclick={connectCloudflare}>{t("Conectar sin correo (solo el token)")}</button>
+            <button class="danger" onclick={connectCloudflare}>{port ? t("Conectar sin correo (público)") : t("Conectar sin correo (solo el token)")}</button>
           {:else}
             <button class="primary" disabled={!cfConfigured} onclick={connectCloudflare}>{t("Conectar")}</button>
           {/if}
         </div>
         {#if quickRequest?.allowOpen}
-          <p class="error">{t("Sin correos el túnel es público: cualquiera con la URL llega a capy-web y solo el token lo protege.")}</p>
+          <p class="error">{port ? t("Sin correos el túnel es público: cualquiera con la URL ve este servidor.") : t("Sin correos el túnel es público: cualquiera con la URL llega a capy-web y solo el token lo protege.")}</p>
         {:else}
           <p class="warn">{t("Experimental: hoy Cloudflare corta la sesión por correo a los pocos segundos, así que recargar o reconectar vuelve a pedir el código. Para uso continuo, usa un dominio propio con Access o deja los correos vacíos.")}</p>
         {/if}
@@ -355,7 +395,7 @@
           <button class="ghost" onclick={() => openLink(msg.link)}>{t("Cómo instalarlo")}</button>
         </div>
       {:else if mode === "cloudflare" && !tunnelBusy && !settingUp && !tunnelReady}
-        {#if !problem && !tunnelError}<p class="hint">{t("cloudflared tiene sesión iniciada: capy crea el túnel si falta, apunta el dominio y lo conecta. Muestra la URL solo si Cloudflare Access protege el dominio.")}</p>{/if}
+        {#if !problem && !tunnelError}<p class="hint">{port ? t("capy suma el dominio al túnel capy-ports (aparte del de capy-web), apunta el DNS y lo conecta. Muestra la URL solo si Cloudflare Access protege el dominio.") : t("cloudflared tiene sesión iniciada: capy crea el túnel si falta, apunta el dominio y lo conecta. Muestra la URL solo si Cloudflare Access protege el dominio.")}</p>{/if}
         <div class="form">
           {#if zones.length}
             <label class="grow">{t("Dominio")}
@@ -368,11 +408,11 @@
           {:else}
             <label class="grow">{t("Dominio")}<input type="text" spellcheck="false" placeholder="capy.example.com" bind:value={cfHostTyped} class:invalid={cfHostTyped && !cfHost} /></label>
           {/if}
-          <label class="narrow">{t("Túnel")}<input type="text" spellcheck="false" placeholder="capy" bind:value={cfTunnel} class:invalid={cfTunnel && !validTunnelName(cfTunnel)} /></label>
+          {#if !port}<label class="narrow">{t("Túnel")}<input type="text" spellcheck="false" placeholder="capy" bind:value={cfTunnel} class:invalid={cfTunnel && !validTunnelName(cfTunnel)} /></label>{/if}
           <button class="primary" disabled={!cfConfigured} onclick={connectCloudflare}>{t("Conectar")}</button>
         </div>
         {#if !zones.length && !detecting}<p class="hint faint">{t("No se pudieron leer tus zonas de Cloudflare: escribe el dominio completo, que debe estar en la zona que elegiste al iniciar sesión.")}</p>{/if}
-        <p class="hint faint">{t("Falta un paso que capy no puede hacer por ti: en Zero Trust, una aplicación de Access para el dominio con una política que solo te deje entrar a ti.")} <button class="link inline" onclick={() => openLink(ACCESS_DASHBOARD)}>{t("Abrir Zero Trust")}</button></p>
+        <p class="hint faint">{port ? t("Una sola vez: en Zero Trust, crea una aplicación de Access para *.{zone} con una política que solo te deje entrar a ti; cubre todos los puertos.", { zone: cfZone || "example.com" }) : t("Falta un paso que capy no puede hacer por ti: en Zero Trust, una aplicación de Access para el dominio con una política que solo te deje entrar a ti.")} <button class="link inline" onclick={() => openLink(ACCESS_DASHBOARD)}>{t("Abrir Zero Trust")}</button></p>
       {/if}
 
       {#if problem}
@@ -381,15 +421,15 @@
           {#if problem.cmd}<div class="cmd"><code>{problem.cmd}</code><button class="ghost" onclick={() => copy(problem.cmd, "problem")}>{copied === "problem" ? t("Copiado") : t("Copiar")}</button></div>{/if}
           {#if problem.link}<button class="ghost" onclick={() => openLink(problem.link)}>{tunnel?.state === "needsUpdate" ? t("Cómo instalarlo") : tunnel?.state === "unprotected" ? t("Abrir Zero Trust") : t("Abrir en el navegador")}</button>{/if}
           <div class="row">
-            {#if mode === "tailscale" || cfConfigured}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
-            {#if tunnel?.state === "unprotected" && !quick}<button class="danger" onclick={() => connectTunnel(true)}>{t("Usar igual (solo el token)")}</button>{/if}
+            {#if mode === "tailscale" || (cfConfigured && !(quick && quickRequest?.allowOpen))}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
+            {#if tunnel?.state === "unprotected" && !quick}<button class="danger" onclick={() => connectTunnel(true)}>{port ? t("Usar igual (público)") : t("Usar igual (solo el token)")}</button>{/if}
           </div>
         </div>
       {/if}
       {#if tunnelError}
         <div class="problem">
           <p class="error">{tunnelError}</p>
-          {#if mode === "tailscale" || cfConfigured}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
+          {#if mode === "tailscale" || (cfConfigured && !(quick && quickRequest?.allowOpen))}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
         </div>
       {/if}
 
@@ -435,10 +475,14 @@
       {/if}
       {#if error}<p class="error">{error}</p>{/if}
       <div class="actions">
-        <button class="ghost danger-text" onclick={stop}>{t("Detener")}</button>
+        {#if !port}<button class="ghost danger-text" onclick={stop}>{t("Detener")}</button>{/if}
         {#if remoteLive || tunnelBusy}<button class="ghost" onclick={disconnect}>{t("Cerrar el túnel")}</button>{/if}
         <span class="fill"></span>
-        <button class="primary" title={isTunnel ? t("Abre capy-web en un navegador de esta máquina") : ""} onclick={() => invoke("web_serve_open").catch((e) => (error = String(e)))}>{t("Abrir")}</button>
+        {#if port}
+          <button class="primary" disabled={!url} onclick={() => url && openLink(url)}>{t("Abrir")}</button>
+        {:else}
+          <button class="primary" title={isTunnel ? t("Abre capy-web en un navegador de esta máquina") : ""} onclick={() => invoke("web_serve_open").catch((e) => (error = String(e)))}>{t("Abrir")}</button>
+        {/if}
       </div>
     {:else if phase === "stopped"}
       <p class="hint">{t("capy-web está detenido. Se borraron las subidas de esta sesión y el estado propio del navegador; los Spaces y las terminales siguen igual.")}</p>
@@ -455,6 +499,7 @@
   .card { width: min(600px, 92vw); max-height: 90vh; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 12px; outline: none; }
   header { display: flex; align-items: center; justify-content: space-between; }
   h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
+  .sub-title { margin-left: 8px; font-weight: 400; color: var(--fg-muted); font-size: 12px; }
   .icon-btn { background: none; border: 0; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: var(--radius-ctl); transition: background var(--ease), color var(--ease); }
   .icon-btn:hover { background: var(--bg-hover); color: var(--fg); }
   .modes { display: flex; gap: 2px; padding: 2px; background: var(--bg-app); border: 1px solid var(--line); border-radius: var(--radius-ctl); }

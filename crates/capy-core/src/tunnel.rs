@@ -170,8 +170,18 @@ pub fn validate_tunnel_name(name: &str) -> Result<(), String> {
 
 /// `tailscale serve` in the foreground (no `--bg`): HTTPS on the tailnet only, removed when the
 /// process ends.
-pub fn tailscale_serve_args(port: u16) -> Vec<String> {
-    vec!["serve".into(), format!("--https={port}"), format!("http://127.0.0.1:{port}")]
+pub fn tailscale_serve_args(port: u16, v6: bool) -> Vec<String> {
+    vec!["serve".into(), format!("--https={port}"), loopback_origin(port, v6)]
+}
+
+/// Where a forwarded local server answers: `127.0.0.1`, or IPv6 loopback when it listens only
+/// there (`localhost` resolving to `::1`, as Vite does on recent Node). capy-web is always v4.
+pub fn loopback_origin(port: u16, v6: bool) -> String {
+    if v6 {
+        format!("http://[::1]:{port}")
+    } else {
+        format!("http://127.0.0.1:{port}")
+    }
 }
 
 /// Removes the `tailscale serve` config for `port` when the foreground process could not do it
@@ -184,8 +194,31 @@ pub fn tailscale_serve_off_args(port: u16) -> Vec<String> {
 /// routed to the same tunnel (older `route dns` records, a wildcard), which the Access check
 /// never sees. Also overrides any ingress in the user's `~/.cloudflared/config.yml`.
 pub fn cloudflared_config(host: &str, port: u16) -> Result<String, String> {
-    validate_hostname(host)?;
-    Ok(format!("ingress:\n  - hostname: {host}\n    service: http://127.0.0.1:{port}\n  - service: http_status:404\n"))
+    cloudflared_ingress(&[(host.to_owned(), port, false)])
+}
+
+/// The tunnel that serves exposed dev ports, apart from capy-web's: two connectors of one
+/// tunnel would share its traffic, each answering 404 for the other's hostnames.
+pub const PORTS_TUNNEL: &str = "capy-ports";
+
+/// Ingress with one rule per `(hostname, port, v6)` on loopback, then 404 for anything else.
+pub fn cloudflared_ingress(routes: &[(String, u16, bool)]) -> Result<String, String> {
+    if routes.is_empty() {
+        return Err("el túnel no tiene nada que servir".into());
+    }
+    let mut out = String::from("ingress:\n");
+    for (i, (host, port, v6)) in routes.iter().enumerate() {
+        validate_hostname(host)?;
+        if *port == 0 {
+            return Err("puerto no válido: 0".into());
+        }
+        if routes[..i].iter().any(|(h, _, _)| h.eq_ignore_ascii_case(host)) {
+            return Err(format!("{host} aparece dos veces"));
+        }
+        out.push_str(&format!("  - hostname: {host}\n    service: {}\n", loopback_origin(*port, *v6)));
+    }
+    out.push_str("  - service: http_status:404\n");
+    Ok(out)
 }
 
 /// The credentials `cloudflared tunnel login` leaves in `cert.pem`: an API token for the zone the
@@ -332,8 +365,9 @@ pub fn check_route_output(output: &str, host: &str) -> Result<(), String> {
                 Err(format!("cloudflared creó el registro {name} en lugar de {host}: bórralo en el panel de DNS de Cloudflare"))
             };
         }
-        if line.contains(host) && line.contains("already configured to route to your tunnel") {
-            return Ok(());
+        if let Some(before) = line.split(" is already configured to route to your tunnel").next().filter(|_| line.contains("already configured to route to your tunnel")) {
+            let name = before.split_whitespace().last().unwrap_or("");
+            return if name.eq_ignore_ascii_case(host) { Ok(()) } else { Err(format!("cloudflared usa el registro {name} en lugar de {host}: bórralo en el panel de DNS de Cloudflare")) };
         }
     }
     let last = output.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sin salida");
@@ -359,7 +393,7 @@ pub fn cloudflared_run_args(config: &str, tunnel: &str) -> Result<Vec<String>, S
 /// A quick tunnel (random `*.trycloudflare.com`, no account) to capy-web, open only to `mails`,
 /// which `cloudflared` checks after an emailed one-time PIN. `config` is an empty file, so the
 /// user's `~/.cloudflared/config.yml` does not change what is served.
-pub fn cloudflared_quick_args(config: &str, port: u16, mails: Option<&[String]>) -> Result<Vec<String>, String> {
+pub fn cloudflared_quick_args(config: &str, port: u16, v6: bool, mails: Option<&[String]>) -> Result<Vec<String>, String> {
     let mut argv: Vec<String> = vec![
         "tunnel".into(),
         "--no-autoupdate".into(),
@@ -368,7 +402,7 @@ pub fn cloudflared_quick_args(config: &str, port: u16, mails: Option<&[String]>)
         "--config".into(),
         config.into(),
         "--url".into(),
-        format!("http://127.0.0.1:{port}"),
+        loopback_origin(port, v6),
     ];
     if let Some(mails) = mails {
         argv.push("--allowed-mail".into());
@@ -550,6 +584,26 @@ pub fn classify_quick_access(output: &str, host: &str) -> AccessCheck {
 /// in front, whatever the status (its 421 for an origin not pinned yet included).
 pub const CAPY_WEB_MARKER: &str = "x-capy-web:";
 
+/// The probe of an exposed dev port behind Cloudflare Access (named tunnel) or the quick
+/// tunnel's login: whatever the dev server answers (a 404, a redirect to its own login, a 500)
+/// is the server itself, so open; only the login, a hostname not routed here or a dead origin
+/// (cloudflared's 502-504) are not.
+pub fn classify_dev(output: &str, host: &str, quick: bool) -> AccessCheck {
+    let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let status = lines.last().copied().unwrap_or("");
+    let mut parts = status.splitn(2, ' ');
+    let code: u16 = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+    let location = parts.next().unwrap_or("").trim();
+    let login = if quick { is_quick_login(location, host) } else { is_access_login(location, host) };
+    match code {
+        301 | 302 | 303 | 307 | 308 if login => AccessCheck::Protected,
+        530 | 1033 => AccessCheck::NotRouted,
+        502..=504 => AccessCheck::Unreachable,
+        100..=599 => AccessCheck::Open,
+        _ => AccessCheck::Unreachable,
+    }
+}
+
 fn classify(output: &str, is_login: impl Fn(&str) -> bool) -> AccessCheck {
     let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let (status, headers) = lines.split_last().map(|(s, h)| (*s, h)).unwrap_or(("", &[]));
@@ -666,7 +720,7 @@ mod tests {
     #[test]
     fn tunnels_always_point_at_loopback_and_never_publish() {
         assert_eq!(tailscale_serve_off_args(7474), vec!["serve", "--https=7474", "off"]);
-        let serve = tailscale_serve_args(7474);
+        let serve = tailscale_serve_args(7474, false);
         assert_eq!(serve, vec!["serve", "--https=7474", "http://127.0.0.1:7474"]);
         let cf = cloudflared_run_args("/run/capy/cf.yml", "capy").unwrap();
         assert_eq!(cf, vec!["tunnel", "--no-autoupdate", "--grace-period", "1s", "--config", "/run/capy/cf.yml", "run", "capy"]);
@@ -769,14 +823,14 @@ mod tests {
 
     #[test]
     fn a_quick_tunnel_is_restricted_to_its_mails_or_explicitly_public() {
-        let argv = cloudflared_quick_args("/run/capy/empty.yml", 7474, Some(&["alice@example.com".into(), "*@example.org".into()])).unwrap();
+        let argv = cloudflared_quick_args("/run/capy/empty.yml", 7474, false, Some(&["alice@example.com".into(), "*@example.org".into()])).unwrap();
         assert_eq!(
             argv,
             vec!["tunnel", "--no-autoupdate", "--grace-period", "1s", "--config", "/run/capy/empty.yml", "--url", "http://127.0.0.1:7474", "--allowed-mail", "alice@example.com,*@example.org"]
         );
-        assert!(cloudflared_quick_args("/x", 7474, Some(&[])).is_err(), "an empty list is not \"public\"");
-        assert!(cloudflared_quick_args("/x", 7474, Some(&["".into()])).is_err());
-        let public = cloudflared_quick_args("/x", 7474, None).unwrap();
+        assert!(cloudflared_quick_args("/x", 7474, false, Some(&[])).is_err(), "an empty list is not \"public\"");
+        assert!(cloudflared_quick_args("/x", 7474, false, Some(&["".into()])).is_err());
+        let public = cloudflared_quick_args("/x", 7474, false, None).unwrap();
         assert_eq!(public, vec!["tunnel", "--no-autoupdate", "--grace-period", "1s", "--config", "/x", "--url", "http://127.0.0.1:7474"]);
     }
 
@@ -834,6 +888,40 @@ mod tests {
         }
         assert_eq!(host_of_origin("https://pc.ts.net:7474"), Some("pc.ts.net:7474"));
         assert_eq!(host_of_origin("https://"), None);
+    }
+
+    #[test]
+    fn ingress_for_several_exposed_ports() {
+        let cfg = cloudflared_ingress(&[("dev-5173.example.net".into(), 5173, true), ("dev-3000.example.net".into(), 3000, false)]).unwrap();
+        assert_eq!(
+            cfg,
+            "ingress:\n  - hostname: dev-5173.example.net\n    service: http://[::1]:5173\n  - hostname: dev-3000.example.net\n    service: http://127.0.0.1:3000\n  - service: http_status:404\n"
+        );
+        assert_eq!(cloudflared_config("capy.example.net", 7474).unwrap(), cloudflared_ingress(&[("capy.example.net".into(), 7474, false)]).unwrap());
+        assert!(cloudflared_ingress(&[]).is_err());
+        assert!(cloudflared_ingress(&[("a.example.net".into(), 1, false), ("A.example.net".into(), 2, false)]).is_err(), "one rule per hostname");
+        assert!(cloudflared_ingress(&[("bad host\n  - service: x".into(), 1, false)]).is_err());
+        assert!(cloudflared_ingress(&[("a.example.net".into(), 0, false)]).is_err());
+        assert_eq!(tailscale_serve_args(5173, true), vec!["serve", "--https=5173", "http://[::1]:5173"]);
+        assert_eq!(cloudflared_quick_args("/x", 5173, true, None).unwrap()[7], "http://[::1]:5173");
+        assert_ne!(PORTS_TUNNEL, "capy");
+    }
+
+    #[test]
+    fn a_dev_server_answering_anything_is_open() {
+        let host = "dev-5173.example.net";
+        let access = format!("302 https://team.cloudflareaccess.com/cdn-cgi/access/login/{host}?kid=1");
+        assert_eq!(classify_dev(&access, host, false), AccessCheck::Protected);
+        for status in ["200 ", "404 ", "500 ", "302 https://dev-5173.example.net/login", "401 "] {
+            assert_eq!(classify_dev(status, host, false), AccessCheck::Open, "{status}");
+        }
+        assert_eq!(classify_dev("502 ", host, false), AccessCheck::Unreachable, "nothing listens on the port");
+        assert_eq!(classify_dev("530 ", host, false), AccessCheck::NotRouted);
+        assert_eq!(classify_dev("000 ", host, false), AccessCheck::Unreachable);
+        let quick = "brave-otter-sample-words.trycloudflare.com";
+        let login = format!("302 https://login.trycloudflare.com/authorize?hostname={quick}&state=x");
+        assert_eq!(classify_dev(&login, quick, true), AccessCheck::Protected);
+        assert_eq!(classify_dev(&login, quick, false), AccessCheck::Open, "a quick login is not Access");
     }
 
     #[test]
@@ -902,6 +990,7 @@ mod tests {
         let host = "capy.example.net";
         assert!(check_route_output("2026-12-20T00:36:30Z INF Added CNAME capy.example.net which will route to this tunnel tunnelID=c36", host).is_ok());
         assert!(check_route_output("INF capy.example.net is already configured to route to your tunnel tunnelID=c36", host).is_ok());
+        assert!(check_route_output("INF capy.other.com.example.net is already configured to route to your tunnel tunnelID=c36", "capy.other.com").is_err(), "the whole name, not a substring");
         let wrong = check_route_output("INF Added CNAME capy.example.com.example.net which will route to this tunnel", "capy.example.com").unwrap_err();
         assert!(wrong.contains("capy.example.com.example.net"));
         assert!(check_route_output("ERR Failed to add route: code: 1003, reason: An A, AAAA, or CNAME record with that host already exists.", host).unwrap_err().contains("1003"));

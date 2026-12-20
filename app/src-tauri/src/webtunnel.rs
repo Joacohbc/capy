@@ -64,7 +64,7 @@ pub enum TunnelStatus {
 
 /// A tunnel child: stopped with `signal` (SIGKILL if it does not exit within STOP_WAIT, then
 /// `cleanup` runs), and with this process (`PR_SET_PDEATHSIG`).
-struct Child {
+pub(crate) struct Child {
     pid: i32,
     exited: Arc<AtomicBool>,
     signal: i32,
@@ -74,9 +74,13 @@ struct Child {
 }
 
 impl Child {
+    pub(crate) fn has_exited(&self) -> bool {
+        self.exited.load(Ordering::SeqCst)
+    }
+
     /// Asks it to stop; a tunnel that ignores it is killed, so it never keeps forwarding a port
     /// the next capy-web may take.
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         if self.exited.load(Ordering::SeqCst) || self.stopping.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -99,7 +103,7 @@ impl Child {
     }
 
     /// Stops it and waits up to `wait` for it to exit.
-    fn stop_and_wait(&self, wait: Duration) {
+    pub(crate) fn stop_and_wait(&self, wait: Duration) {
         self.stop();
         let deadline = Instant::now() + wait;
         while !self.exited.load(Ordering::SeqCst) && Instant::now() < deadline {
@@ -191,19 +195,16 @@ impl WebTunnel {
 /// Spawns `program args` in a thread that lives exactly as long as the child (PR_SET_PDEATHSIG
 /// fires when the spawning thread ends) and sends every output line, stdout and stderr, to the
 /// returned channel; it closes when the child exits.
-fn spawn(program: PathBuf, args: Vec<String>, signal: i32, cleanup: Option<Vec<String>>) -> Result<(Child, mpsc::Receiver<String>), String> {
+pub(crate) fn spawn(program: PathBuf, args: Vec<String>, signal: i32, cleanup: Option<Vec<String>>) -> Result<(Child, mpsc::Receiver<String>), String> {
     let name = program.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut cmd = Command::new(&program);
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.current_dir(std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from("/")));
     capy_core::env::scrub_agent_markers(&mut cmd);
     // cloudflared reads flags from TUNNEL_* (TUNNEL_TOKEN would run another tunnel with its
-    // dashboard ingress instead of capy's): only the argv decides what is served.
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("TUNNEL_") {
-            cmd.env_remove(key);
-        }
-    }
+    // dashboard ingress instead of capy's): only the argv decides what is served. The same
+    // scrub runs for every `cloudflared` started through capy_core::exec (create, route dns).
+    capy_core::env::scrub_tool_flags(&program, &mut cmd);
     // SAFETY: prctl is async-signal-safe; it only asks the kernel to stop the tunnel with us.
     unsafe {
         cmd.pre_exec(move || {
@@ -399,15 +400,24 @@ pub async fn web_access_detect() -> Result<tunnel::AccessDetect, String> {
     .map_err(|e| e.to_string())
 }
 
-fn start_tailscale(port: u16, token: &str) -> Result<(Child, TunnelStatus), String> {
+/// The URL a tunnel gives out: capy-web's with its token, a dev port's as is.
+fn exposed_url(base: &str, token: Option<&str>) -> String {
+    match token {
+        Some(token) => tunnel::remote_url(base, token),
+        None => base.trim().trim_end_matches('/').to_owned(),
+    }
+}
+
+/// `tailscale serve` for `port`: capy-web's (with `token`) or a dev port's.
+pub(crate) fn start_tailscale(port: u16, token: Option<&str>, v6: bool) -> Result<(Child, TunnelStatus), String> {
     let info = detect_tailscale().ok_or("Tailscale no está instalado")?;
     let dns_name = info.dns_name.filter(|_| info.running).ok_or("Tailscale no está conectado (tailscale up)")?;
     let program = resolve_program("tailscale").ok_or("Tailscale no está instalado")?;
     // SIGINT, like Ctrl+C: tailscale serve removes its foreground config on the way out.
     let off = std::iter::once("tailscale".to_string()).chain(tunnel::tailscale_serve_off_args(port)).collect();
-    let (child, rx) = spawn(program, tunnel::tailscale_serve_args(port), libc::SIGINT, Some(off))?;
+    let (child, rx) = spawn(program, tunnel::tailscale_serve_args(port, v6), libc::SIGINT, Some(off))?;
     let found = wait_for(&rx, SERVE_TIMEOUT, |line| match tunnel::parse_serve_line(line, &dns_name) {
-        ServeLine::Ready(url) => Some(TunnelStatus::Ready { kind: "tailscale".into(), url: tunnel::remote_url(&url, token), protected: None }),
+        ServeLine::Ready(url) => Some(TunnelStatus::Ready { kind: "tailscale".into(), url: exposed_url(&url, token), protected: None }),
         ServeLine::NeedsEnable(url) => Some(TunnelStatus::NeedsEnable { url }),
         ServeLine::NeedsOperator => Some(TunnelStatus::NeedsOperator),
         ServeLine::Other => None,
@@ -424,7 +434,7 @@ fn start_tailscale(port: u16, token: &str) -> Result<(Child, TunnelStatus), Stri
 /// How a tunnel's hostname is checked: the login that proves it is protected, and how long a
 /// new hostname may take to answer.
 #[derive(Clone, Copy)]
-enum Probe {
+pub(crate) enum Probe {
     /// Cloudflare Access in front of a named tunnel.
     Access,
     /// cloudflared's own one-time PIN login in front of a quick tunnel.
@@ -449,6 +459,28 @@ fn probe_path(host: &str, path: &str, probe: Probe) -> Result<AccessCheck, Strin
             Probe::Access => tunnel::classify_access(&out.stdout, host),
             Probe::Quick => tunnel::classify_quick_access(&out.stdout, host),
         };
+        if matches!(last, AccessCheck::Protected | AccessCheck::Open) {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+/// The same for a dev port: only `/`, and anything the server answers counts as open.
+pub(crate) fn probe_dev(host: &str, probe: Probe) -> Result<AccessCheck, String> {
+    let mut argv = vec!["curl".to_string()];
+    argv.extend(tunnel::access_probe_args(host, "/")?);
+    let tries = match probe {
+        Probe::Access => PROBE_TRIES,
+        Probe::Quick => QUICK_PROBE_TRIES,
+    };
+    let mut last = AccessCheck::Unreachable;
+    for attempt in 0..tries {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        let out = run(&argv, None, Duration::from_secs(15))?;
+        last = tunnel::classify_dev(&out.stdout, host, matches!(probe, Probe::Quick));
         if matches!(last, AccessCheck::Protected | AccessCheck::Open) {
             break;
         }
@@ -490,7 +522,7 @@ pub fn sweep_stale_configs() {
 }
 
 /// A private folder (0700) with the config file for `cloudflared`; removed once it has read it.
-fn write_config(contents: &str) -> Result<PathBuf, String> {
+pub(crate) fn write_config(contents: &str) -> Result<PathBuf, String> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let mut nonce = [0u8; 8];
@@ -511,12 +543,13 @@ fn write_config(contents: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn start_cloudflare(port: u16, token: &str, name: &str, host: &str, allow_open: bool) -> Result<(Child, TunnelStatus), String> {
+/// Runs the named tunnel `name` serving `routes`, up to its first edge connection. `Some` is
+/// why it cannot run (no login, no such tunnel); the child is then still returned, to stop.
+pub(crate) fn run_named(name: &str, routes: &[(String, u16, bool)]) -> Result<(Child, Option<TunnelStatus>), String> {
     tunnel::validate_tunnel_name(name)?;
-    tunnel::validate_hostname(host)?;
     let program = resolve_program("cloudflared").ok_or("cloudflared no está instalado")?;
-    let config = write_config(&tunnel::cloudflared_config(host, port)?)?;
-    let spawned = spawn(program, tunnel::cloudflared_run_args(&config.to_string_lossy(), name)?, libc::SIGTERM, None);
+    let config = write_config(&tunnel::cloudflared_ingress(routes)?)?;
+    let spawned = tunnel::cloudflared_run_args(&config.to_string_lossy(), name).and_then(|args| spawn(program, args, libc::SIGTERM, None));
     let (child, rx) = match spawned {
         Ok(s) => s,
         Err(e) => {
@@ -532,9 +565,21 @@ fn start_cloudflare(port: u16, token: &str, name: &str, host: &str, allow_open: 
     });
     // Read at startup: it is not needed once cloudflared answered or gave up.
     let _ = std::fs::remove_dir_all(config.parent().unwrap_or(&config));
-    let status = match found {
-        Ok(Some(problem)) => problem,
-        Ok(None) => match probe_access(host, Probe::Access) {
+    match found {
+        Ok(problem) => Ok((child, problem)),
+        Err(why) => {
+            child.stop();
+            Err(format!("cloudflared: {why}"))
+        }
+    }
+}
+
+fn start_cloudflare(port: u16, token: &str, name: &str, host: &str, allow_open: bool) -> Result<(Child, TunnelStatus), String> {
+    tunnel::validate_hostname(host)?;
+    let (child, problem) = run_named(name, &[(host.to_owned(), port, false)])?;
+    let status = match problem {
+        Some(problem) => problem,
+        None => match probe_access(host, Probe::Access) {
             Ok(AccessCheck::Protected) => TunnelStatus::Ready { kind: "cloudflare".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(true) },
             Ok(AccessCheck::Open) if allow_open => {
                 TunnelStatus::Ready { kind: "cloudflare".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(false) }
@@ -547,19 +592,14 @@ fn start_cloudflare(port: u16, token: &str, name: &str, host: &str, allow_open: 
                 return Err(why);
             }
         },
-        Err(why) => {
-            child.stop();
-            return Err(format!("cloudflared: {why}"));
-        }
     };
     Ok((child, status))
 }
 
-/// A quick tunnel open only to `allowed_mail`, kept only once its hostname sends a visitor
-/// without a session to the one-time PIN login. Never `ready` without that login.
 /// A quick tunnel restricted to `allowed_mail` or, with none, public: then only with `allow_open`
-/// (the user's red confirm), and kept only if capy-web answers with nothing in front.
-fn start_cloudflare_quick(port: u16, token: &str, allowed_mail: Option<&str>, allow_open: bool) -> Result<(Child, TunnelStatus), String> {
+/// (the user's red confirm), and kept only if what it forwards answers with nothing in front:
+/// capy-web (with `token`, known by its marker) or a dev port (`None`, anything it answers).
+pub(crate) fn start_cloudflare_quick(port: u16, token: Option<&str>, allowed_mail: Option<&str>, allow_open: bool, v6: bool) -> Result<(Child, TunnelStatus), String> {
     let mails = match allowed_mail.map(str::trim).filter(|m| !m.is_empty()) {
         Some(list) => Some(tunnel::parse_allowed_mail(list)?),
         None if allow_open => None,
@@ -569,7 +609,7 @@ fn start_cloudflare_quick(port: u16, token: &str, allowed_mail: Option<&str>, al
     let program = resolve_program("cloudflared").ok_or("cloudflared no está instalado")?;
     // Empty: the user's ~/.cloudflared/config.yml must not add ingress rules or a tunnel name.
     let config = write_config("{}\n")?;
-    let spawned = tunnel::cloudflared_quick_args(&config.to_string_lossy(), port, mails.as_deref()).and_then(|args| spawn(program, args, libc::SIGTERM, None));
+    let spawned = tunnel::cloudflared_quick_args(&config.to_string_lossy(), port, v6, mails.as_deref()).and_then(|args| spawn(program, args, libc::SIGTERM, None));
     let (child, rx) = match spawned {
         Ok(s) => s,
         Err(e) => {
@@ -608,13 +648,13 @@ fn start_cloudflare_quick(port: u16, token: &str, allowed_mail: Option<&str>, al
                     return Err("cloudflared no dio la URL del túnel rápido".into());
                 }
             };
-            match probe_access(&host, Probe::Quick) {
-                Ok(AccessCheck::Protected) => {
-                    TunnelStatus::Ready { kind: "cloudflare-quick".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(true) }
-                }
+            let url = exposed_url(&format!("https://{host}"), token);
+            let checked = if token.is_some() { probe_access(&host, Probe::Quick) } else { probe_dev(&host, Probe::Quick) };
+            match checked {
+                Ok(AccessCheck::Protected) => TunnelStatus::Ready { kind: "cloudflare-quick".into(), url, protected: Some(true) },
                 // Never kept with a list: the emails are the whole point of that tunnel.
                 Ok(AccessCheck::Open) if want_protected => TunnelStatus::Unprotected,
-                Ok(AccessCheck::Open) => TunnelStatus::Ready { kind: "cloudflare-quick".into(), url: tunnel::remote_url(&format!("https://{host}"), token), protected: Some(false) },
+                Ok(AccessCheck::Open) => TunnelStatus::Ready { kind: "cloudflare-quick".into(), url, protected: Some(false) },
                 Ok(_) => TunnelStatus::Unreachable,
                 Err(why) => {
                     child.stop();
@@ -653,9 +693,9 @@ pub async fn web_tunnel_start(
     let started = tauri::async_runtime::spawn_blocking(move || {
         let generation = handle.begin();
         let started = match kind.as_str() {
-            "tailscale" => start_tailscale(port, &token),
+            "tailscale" => start_tailscale(port, Some(&token), false),
             "cloudflare" => start_cloudflare(port, &token, tunnel_name.as_deref().unwrap_or_default(), hostname.as_deref().unwrap_or_default(), allow_open == Some(true)),
-            "cloudflare-quick" => start_cloudflare_quick(port, &token, allowed_mail.as_deref(), allow_open == Some(true)),
+            "cloudflare-quick" => start_cloudflare_quick(port, Some(&token), allowed_mail.as_deref(), allow_open == Some(true), false),
             other => Err(format!("tipo de túnel desconocido: {other}")),
         };
         started.map(|(child, status)| (generation, child, status))

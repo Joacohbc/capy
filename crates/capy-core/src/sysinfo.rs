@@ -390,6 +390,15 @@ fn bind_kind(hex: &str) -> &'static str {
 
 /// `/proc/net/{tcp,udp}{,6}` → listening TCP sockets (state 0A) or bound, unconnected UDP
 /// sockets (state 07 with no remote port).
+/// TCP ports something listens on now (v4 or v6), without looking up their processes.
+pub fn listening_tcp_ports() -> std::collections::HashSet<u16> {
+    ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .flat_map(|text| parse_listening(&text, "tcp").into_iter().map(|l| l.port).collect::<Vec<_>>())
+        .collect()
+}
+
 pub fn parse_listening(text: &str, proto: &'static str) -> Vec<Listening> {
     text.lines()
         .skip(1)

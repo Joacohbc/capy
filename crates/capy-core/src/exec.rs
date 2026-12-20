@@ -70,6 +70,7 @@ pub fn command(program: &Path, args: &[String]) -> Command {
         cmd.env("PATH", joined);
     }
     crate::env::scrub_agent_markers(&mut cmd);
+    crate::env::scrub_tool_flags(program, &mut cmd);
     unsafe {
         cmd.pre_exec(|| {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {

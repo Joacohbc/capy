@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
 
 const TS = { running: true, dnsName: "pc.tail1234.ts.net", ipv4: "100.101.102.103", https: true };
 const CF = { loggedIn: true, tunnels: ["capy"] };
@@ -94,6 +94,31 @@ describe("cloudflare setup guide", () => {
     const steps = cloudflareSetup({ loggedIn: false, tunnels: [] }, "evil host");
     expect(steps[2].text).toContain("capy.example.com");
     expect(steps[0].done).toBe(false);
+  });
+});
+
+describe("exposed dev ports", () => {
+  it("reach the Tailscale IP only when the server listens there", () => {
+    expect(devTailscaleUrl({ port: 5173, bind: "any" }, "100.64.0.7")).toBe("http://100.64.0.7:5173");
+    expect(devTailscaleUrl({ port: 5173, bind: "ip", addr: "100.64.0.7" }, "100.64.0.7")).toBe("http://100.64.0.7:5173");
+    expect(devTailscaleUrl({ port: 5173, bind: "ip", addr: "192.168.1.4" }, "100.64.0.7")).toBe(null);
+    expect(devTailscaleUrl({ port: 5173, bind: "local" }, "100.64.0.7")).toBe(null);
+    expect(devTailscaleUrl({ port: 5173, bind: "any" }, null)).toBe(null);
+    expect(devTailscaleUrl(null, "100.64.0.7")).toBe(null);
+  });
+
+  it("forward to the loopback the server listens on, or refuse", () => {
+    expect(loopbackTarget({ bind: "local", addr: "127.0.0.1" })).toEqual({ v6: false });
+    expect(loopbackTarget({ bind: "local", addr: "::1" })).toEqual({ v6: true });
+    expect(loopbackTarget({ bind: "any", addr: "::" })).toEqual({ v6: false });
+    expect(loopbackTarget({ bind: "local", addr: "127.0.0.2" })).toBe(null);
+    expect(loopbackTarget({ bind: "ip", addr: "192.168.1.4" })).toBe(null);
+  });
+
+  it("propose dev-<port> as the subdomain, also when splitting over the zones", () => {
+    expect(splitHostname(null, ["example.net"], devSubdomain(5173))).toEqual({ sub: "dev-5173", zone: "example.net" });
+    expect(devSubdomain(5173)).toBe("dev-5173");
+    expect(validSubdomain(devSubdomain(65535))).toBe(true);
   });
 });
 

@@ -14,6 +14,7 @@ mod update;
 mod web;
 mod webserve;
 mod secrets;
+mod portexpose;
 mod webtunnel;
 mod workspace;
 
@@ -204,6 +205,7 @@ fn main() {
             app.manage(remotes);
             app.manage(webserve::WebServer::default());
             app.manage(webtunnel::WebTunnel::default());
+            app.manage(portexpose::PortTunnels::default());
             std::thread::spawn(webtunnel::sweep_stale_configs);
             app.manage(daemons);
             let _ = app_icon::apply_initial(app.handle());
@@ -243,6 +245,9 @@ fn main() {
             webtunnel::web_tunnel_start,
             webtunnel::web_tunnel_stop,
             webtunnel::web_tunnel_status,
+            portexpose::port_expose_list,
+            portexpose::port_expose_start,
+            portexpose::port_expose_stop,
             webtunnel::web_cloudflare_setup,
             webtunnel::web_cloudflare_config_get,
             webtunnel::web_cloudflare_config_set,

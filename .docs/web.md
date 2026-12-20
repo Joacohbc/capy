@@ -103,6 +103,24 @@ El diálogo del globo (`WebServeModal`) tiene un selector de acceso (D47) con tr
 
 Comandos (solo escritorio, en `DESKTOP_ONLY`): `web_access_detect` (con `cloudflared` con sesión, también `zones`), `web_tunnel_start` (`kind`: `tailscale` | `cloudflare` | `cloudflare-quick`; `allowOpen` opcional para `cloudflare` y `cloudflare-quick`, `allowedMail` opcional para `cloudflare-quick`; exige `capy-web` en `127.0.0.1`), `web_tunnel_stop`, `web_tunnel_status`, `web_cloudflare_setup` (`tunnelName`, `hostname`), `web_cloudflare_config_get`, `web_cloudflare_config_set` (`config`), y `web_serve_start` con `tailscaleIp` y `fresh` opcionales.
 
+### Exponer puertos de desarrollo (D48)
+
+La sección Ports (`plugins/ports-monitor`) ofrece, al pasar el mouse sobre la fila, el botón **Exponer el puerto (Tailscale, Cloudflare)…** (glifo `share`) en los puertos TCP con proceso conocido que escuchan en `127.0.0.1`, `::1` o todas las interfaces, solo en el escritorio y solo si la sección muestrea esta máquina (`capy.canExpose()`, [plugins.md §3](plugins.md#3-api-capy)). Abre el mismo `WebServeModal` con `target` (`{ port, bind, addr, name }`), titulado «Exponer el puerto <n>»: no hay token ni `capy-web` que iniciar, Local solo sugiere `ssh -L`, **Abrir** abre la URL del túnel y nada se guarda en `web.access` ni en el llavero.
+
+| Medio | Qué corre | Notas |
+| --- | --- | --- |
+| Tailscale (HTTPS) | `tailscale serve --https=<puerto> <origen>`, un hijo por puerto | Solo dentro del tailnet. |
+| Tailscale (IP) | Nada | Muestra `http://<IP de Tailscale>:<puerto>` solo si el servidor ya escucha en todas las interfaces o en esa IP (`devTailscaleUrl`); si escucha solo en localhost, lo avisa. |
+| Cloudflare → dominio propio | El túnel con nombre `capy-ports` (`PORTS_TUNNEL`), aparte del de `capy-web`, con una regla de ingress por puerto (`cloudflared_ingress`) | Subdominio propuesto `dev-<puerto>` (`devSubdomain`); `web_cloudflare_setup` crea `capy-ports` si falta y enruta el dominio como en el resto de §5. Se recomienda una sola aplicación de Access para `*.<zona>`, que cubre todos los puertos. |
+| Cloudflare → túnel rápido (experimental) | `cloudflared tunnel … --url <origen> [--allowed-mail <lista>]`, un hijo por puerto | Correos opcionales; sin ellos, botón rojo «Conectar sin correo (público)». |
+
+- **Origen:** `loopback_origin` (`capy_core::tunnel`) da `http://127.0.0.1:<puerto>` o, si el servidor escucha solo en `::1` (`v6`, de `loopbackTarget`), `http://[::1]:<puerto>`. `capy-web` siempre usa IPv4.
+- **`capy-ports`:** agregar o quitar un puerto lo reinicia con la lista nueva (primero se detiene el proceso anterior, así un dominio quitado deja de responder enseguida). Un dominio nuevo se conserva solo si `/` redirige al login de Access de ese dominio (`probe_dev`, `classify_dev`); si el servidor responde directo, `capy-ports` vuelve a las rutas anteriores y el diálogo ofrece el botón rojo **Usar igual (público)** (`allowOpen`). Invariante (`PortTunnels` en `app/src-tauri/src/portexpose.rs`): las rutas guardadas son exactamente las que sirve el proceso en marcha; sin proceso no hay rutas, y un reinicio o una comprobación fallidos nunca dejan un dominio servido pero sin listar. Un dominio expone un solo puerto.
+- **Servidor que rechaza el dominio:** Vite y otros validan el `Host`; el diálogo recuerda agregarlo (en Vite, `server.allowedHosts`).
+- **Ciclo de vida:** cada exposición muere con capy (`PR_SET_PDEATHSIG`) y con **Cerrar el túnel**; exponer un puerto ya expuesto reemplaza lo anterior. `port_expose_list` cierra las exposiciones cuyo túnel murió o cuyo servidor dejó de escuchar (`listening_tcp_ports` en `capy_core::sysinfo`); la sección Ports lo llama con cada muestra y marca los puertos expuestos con la etiqueta «expuesto» (tono de advertencia si es público). El puerto del `capy-web` en curso se rechaza (tiene su propio diálogo) y hay como máximo `MAX_EXPOSED` = 16 puertos expuestos.
+
+Comandos (solo escritorio, en `DESKTOP_ONLY`): `port_expose_list` (`[{ port, kind, url, protected }]`), `port_expose_start` (`port`, `kind`: `tailscale` | `cloudflare` | `cloudflare-quick`, `hostname`, `allowedMail`, `allowOpen`, `v6`) y `port_expose_stop` (`port`).
+
 ## 6. Atajos del navegador
 
 El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`, `Ctrl+Shift+W`, `Ctrl+T`, `Ctrl+Shift+T`, `Ctrl+N`, `Ctrl+Shift+N`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+PgUp`/`PgDn` y `Ctrl+1…9` (`BROWSER_RESERVED` en `app/src/keymap/keymap.js`). En `capy-web` esos atajos no se asignan, así que la paleta no muestra un atajo que no funciona; sus acciones siguen en la paleta (`Ctrl+Shift+P`).
@@ -120,6 +138,7 @@ El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`
 | Estado compartido, un `HostState` por navegador, `hello` | `crates/capy-web/src/state.rs` |
 | Acceso remoto: parsers, argv y validación (Tailscale, Cloudflare) | `crates/capy-core/src/tunnel.rs` |
 | `capy-web` y su túnel lanzados desde el escritorio | `app/src-tauri/src/{webserve,webtunnel}.rs`, `app/src/lib/WebServeModal.svelte` |
+| Puertos de desarrollo expuestos (`capy-ports`) | `app/src-tauri/src/portexpose.rs` |
 | Configuración de Cloudflare en el llavero (Secret Service) | `app/src-tauri/src/secrets.rs` |
 | Modos de acceso, guía y mensajes; QR | `app/src/lib/{web-access,qr}.js` |
 | Transporte del navegador | `app/src/lib/{ipc,web-transport,platform,links,clipboard,window}.js` |

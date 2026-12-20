@@ -3,9 +3,18 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fmtBytes, fmtUntil } from "@/plugins/kit.js";
 import { setLang } from "@/lib/i18n.js";
-import { createPollRouter, MIN_WATCH_MS, needsModule, nonOverlapping, pluginMountKey, pollSlot, watchSpec, pluginPets, pluginSource, pluginStructures, pluginTargetHost, pluginTilesets, shellQuote } from "@/plugins/host.js";
+import { createPollRouter, exposeTarget, MIN_WATCH_MS, needsModule, nonOverlapping, pluginMountKey, pollSlot, watchSpec, pluginPets, pluginSource, pluginStructures, pluginTargetHost, pluginTilesets, shellQuote } from "@/plugins/host.js";
 import { DF_ARGV, MAX_DISKS, diskLabel, fullest, parseDf, pickDisks } from "@plugins/system-monitor/disks.js";
 import { PS_FIELDS, PS_FORMAT, groupContainers, parseLabels, parseLines, parsePorts, parseSize } from "@plugins/docker-monitor/parse.js";
+
+describe("expose target", () => {
+  it("passes a valid local port and drops anything else", () => {
+    expect(exposeTarget({ port: 5173, bind: "any", addr: "0.0.0.0", name: "node" })).toEqual({ port: 5173, bind: "any", addr: "0.0.0.0", name: "node" });
+    expect(exposeTarget({ port: 3000 })).toEqual({ port: 3000, bind: null, addr: null, name: "" });
+    expect(exposeTarget({ port: 3000, bind: "evil", addr: "x; rm", name: "n".repeat(100) })).toEqual({ port: 3000, bind: null, addr: null, name: "n".repeat(64) });
+    for (const bad of [null, {}, { port: 0 }, { port: 70000 }, { port: "80" }, { port: 1.5 }]) expect(exposeTarget(bad)).toBe(null);
+  });
+});
 
 describe("plugin kit", () => {
   it("formats bytes and countdowns", () => {
