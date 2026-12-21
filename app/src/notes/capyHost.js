@@ -7,6 +7,9 @@ import { readImage as capyReadImage, readText as capyReadText, writeText as capy
 import { openDialog, saveDialog } from "@/lib/window.js";
 import { openUrl as capyOpenUrl } from "@/lib/links.js";
 import { getLang as getUiLang, t as capyT } from "@/lib/i18n.js";
+import { draftTokenFor } from "@/notes/draftTokens.js";
+
+export { draftTokenFor, draftTokenForNotePanel, draftTokenToClear } from "@/notes/draftTokens.js";
 
 const { assetBytes, initCore, isCoreReady, open: coreOpen, serializeDocJson, serializeToMarkdown, setLang: setEditorLang } = capynote;
 
@@ -94,17 +97,25 @@ function stripOrdinal(name) {
   return String(name ?? "").replace(/^\d{2}-/, "");
 }
 
-/** Stable draft token per document path (`[A-Za-z0-9_-]`, never the path or a pid). */
-export function draftTokenFor(path) {
-  const key = path ? String(path) : "untitled";
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < key.length; i += 1) {
-    const code = key.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+const RESERVED_STEM = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])$/i;
+
+/** Mirrors capynote's `safeStagedComponent`: safe characters and no trailing dots or spaces. */
+function safeStagedComponent(name) {
+  const cleaned = String(name ?? "")
+    .replace(/[^A-Za-z0-9._-]/gu, "_")
+    .replace(/[. ]+$/g, "");
+  return cleaned || "asset";
+}
+
+/** A safe staged component that is also accepted by the backend's plain-name check. */
+function plainStagedName(name) {
+  let safe = safeStagedComponent(name).replace(/^\.+/, "");
+  const stem = safe.split(".")[0] ?? "";
+  if (!safe || safe.endsWith(".") || RESERVED_STEM.test(stem)) {
+    const tail = safe.replace(/\.+$/, "") || "asset";
+    safe = `asset-${tail}`;
   }
-  return `draft-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+  return safe;
 }
 
 function untitledDraftToken(sequence, panelToken) {
@@ -307,7 +318,7 @@ export function createCapyHost(options = {}) {
   let knownStaging = new Set();
   let suppressInspectConfirm = null;
   let untitledSequence = 0;
-  let draftToken = currentPath ? draftTokenFor(currentPath) : untitledDraftToken((untitledSequence += 1), token);
+  let draftToken = currentPath ? draftTokenFor(currentPath, remoteHost) : untitledDraftToken((untitledSequence += 1), token);
   let draftPersisted = new Set();
   let draftQueue = Promise.resolve();
   setEditorLang(getUiLang());
@@ -486,22 +497,40 @@ export function createCapyHost(options = {}) {
   async function restoreDraftAsset({ key, name } = {}) {
     if (!key) return null;
     const raw = await invoke("note_draft_asset_read", { token: draftToken, name: key });
-    const staged = await stageAsset({ name: name || key, bytes: toBytes(raw) });
+    const staged = await stageAsset({ name: plainStagedName(name ?? key), bytes: toBytes(raw) });
     return staged;
   }
 
+  function uniqueDraftAssetKey(stagedName, index, used) {
+    const base = plainStagedName(stagedName || `asset-${index}`);
+    let candidate = base;
+    let suffix = 1;
+    while (used.has(candidate)) {
+      candidate = `asset-${suffix}-${base}`;
+      suffix += 1;
+    }
+    used.add(candidate);
+    return candidate;
+  }
+
+  /**
+   * Migrates a legacy staging draft (round-1 snapshot with `docJson` or the older `doc` model) to
+   * the v2 draft persisted under `draftToken`, saving durable draft assets and clearing the stale
+   * staging draft once the snapshot is written. Returns the stored base archive bytes.
+   */
   async function restoreDraftArchive(draft) {
     let snapshot = draft;
-    let migratedFromOld = false;
     if (typeof draft?.docJson !== "string") {
       snapshot = oldDraftToSnapshot(draft);
-      migratedFromOld = true;
     } else if (!snapshot.capy || typeof snapshot.capy !== "object") {
       snapshot = {
         ...snapshot,
         version: snapshot.version ?? 1,
         path: currentPath,
-        capy: { saved: { docJson: "", markdown: "", meta: "" }, assets: [] },
+        capy: {
+          saved: { docJson: "", markdown: "", meta: "" },
+          assets: Array.isArray(draft.assets) ? draft.assets : [],
+        },
       };
     }
     const capy = snapshot.capy && typeof snapshot.capy === "object" ? snapshot.capy : {};
@@ -514,13 +543,29 @@ export function createCapyHost(options = {}) {
     if (snapshot.sourceVersion != null && Number.isFinite(Number(snapshot.sourceVersion))) {
       sourceVersion = Number(snapshot.sourceVersion) || sourceVersion;
     }
+    const legacyAssets = Array.isArray(capy.assets) && capy.assets.length
+      ? capy.assets
+      : (Array.isArray(draft?.assets) ? draft.assets : []);
     const entries = [];
-    for (const item of Array.isArray(capy.assets) ? capy.assets : []) {
+    const descriptors = [];
+    const savedKeys = [];
+    const usedKeys = new Set();
+    let migrationComplete = true;
+    for (const item of legacyAssets) {
       if (!item?.stagedName || !item?.name) continue;
       const raw = await invoke("note_asset_bytes", { token, name: item.stagedName }).catch(() => null);
       if (!raw) continue;
-      entries.push([`assets/${item.name}`, toBytes(raw)]);
+      const bytes = toBytes(raw);
+      entries.push([`assets/${item.name}`, bytes]);
       registerStaged(item.stagedName, { name: item.name, exportName: item.name });
+      const key = uniqueDraftAssetKey(item.stagedName, descriptors.length, usedKeys);
+      try {
+        await invoke("note_draft_asset_save", bytes, { headers: { token: draftToken, name: key } });
+      } catch {
+        migrationComplete = false;
+      }
+      descriptors.push({ exportName: item.name, kind: "host", assetName: item.name, key, sizeBytes: bytes.byteLength });
+      savedKeys.push(key);
     }
     const savedDoc = savedDocJson || minimalDocJson();
     const storedMeta = savedMeta || meta || "{}";
@@ -530,11 +575,23 @@ export function createCapyHost(options = {}) {
       ["meta.json", storedMeta],
       ...entries,
     ]);
-    const persisted = JSON.stringify({ ...snapshot, path: currentPath });
-    if (migratedFromOld) {
-      await enqueueDraft(async () => {
-        await invoke("note_draft", { token: draftToken, draft: persisted });
-      }).catch(() => {});
+    if (migrationComplete) {
+      const v2 = {
+        version: 2,
+        title: String(snapshot.title ?? ""),
+        docJson: snapshot.docJson,
+        meta: typeof snapshot.meta === "string" ? snapshot.meta : JSON.stringify(snapshot.meta ?? {}),
+        sourceVersion: Number(snapshot.sourceVersion) || sourceVersion,
+        fileVersion: null,
+        assets: descriptors,
+      };
+      try {
+        await enqueueDraft(async () => {
+          await invoke("note_draft", { token: draftToken, draft: JSON.stringify(v2) });
+        });
+        draftPersisted = new Set(savedKeys);
+        await invoke("note_clear_staging_draft", { token }).catch(() => {});
+      } catch {}
     }
     return bytes;
   }
@@ -598,7 +655,7 @@ export function createCapyHost(options = {}) {
       const previousDraftToken = draftToken;
       let target = requestedPath || currentPath;
       if (untitled || asNew) {
-        const suggestion = file?.suggestedName || requestedPath || basename(currentPath) || "sin-titulo.capynote";
+        const suggestion = file?.suggestedName || requestedPath || basename(currentPath) || t("sin-titulo.capynote");
         const defaultPath = defaultDir ? `${defaultDir.replace(/\/+$/, "")}/${suggestion}` : suggestion;
         const chosen = await saveDialog({
           title: t("Guardar nota"),
@@ -637,7 +694,7 @@ export function createCapyHost(options = {}) {
         currentPath = target;
         onPath(target);
       }
-      const nextDraftToken = draftTokenFor(currentPath);
+      const nextDraftToken = draftTokenFor(currentPath, remoteHost);
       if (nextDraftToken !== previousDraftToken) {
         await enqueueDraft(async () => {
           await invoke("note_draft", { token: previousDraftToken, draft: null }).catch(() => {});
@@ -667,7 +724,8 @@ export function createCapyHost(options = {}) {
     else if (bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes) || Array.isArray(bytes)) data = toBytes(bytes);
     else if (blob && typeof blob.arrayBuffer === "function") data = new Uint8Array(await blob.arrayBuffer());
     else data = new Uint8Array();
-    const res = await invoke("note_stage_bytes", data, { headers: { token, name } });
+    const stagingName = plainStagedName(name ?? "asset");
+    const res = await invoke("note_stage_bytes", data, { headers: { token, name: stagingName } });
     const stagedName = typeof res === "string" ? res : res?.stagedName;
     if (!stagedName) throw new Error(t("el backend no devolvió stagedName"));
     registerStaged(stagedName, { name });

@@ -7,6 +7,8 @@ use capynote_history::{CheckpointAsset, CheckpointFiles, Repository};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -55,20 +57,55 @@ fn sibling_bundle(repo: &Path) -> PathBuf {
     repo.parent().unwrap_or_else(|| Path::new(".")).join("history.bundle")
 }
 
-fn load_bundle_bytes(bytes: &[u8], memory: impl FnOnce() -> Result<(u64, u64), String>) -> Result<Repository, String> {
+fn read_bundle_checked(
+    bundle: &Path,
+    meta: fs::Metadata,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<(Vec<u8>, u64), String> {
+    if !meta.file_type().is_file() {
+        return Err("historial inválido: el bundle no es un archivo regular".into());
+    }
+    let max = capynote_history::MAX_HISTORY_UNCOMPRESSED_BYTES;
+    if meta.len() > max {
+        return Err(format!("el historial supera el tamaño máximo ({} MB)", max / (1024 * 1024)));
+    }
     let (total, available) = memory()?;
-    archive::check_free_memory_against(total, available, 0)?;
-    let budget = available.saturating_sub(archive::free_memory_margin(total));
+    archive::check_free_memory_against(total, available, meta.len())?;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(bundle)
+        .map_err(|error| format!("no se puede leer el historial: {error}"))?;
+    let opened = file.metadata().map_err(|error| format!("no se puede leer el historial: {error}"))?;
+    if !opened.is_file() {
+        return Err("historial inválido: el bundle no es un archivo regular".into());
+    }
+    let mut bytes = Vec::with_capacity(opened.len().min(max) as usize);
+    let mut limited = (&mut file).take(max.saturating_add(1));
+    limited.read_to_end(&mut bytes).map_err(|error| format!("no se puede leer el historial: {error}"))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("el historial supera el tamaño máximo ({} MB)", max / (1024 * 1024)));
+    }
+    if bytes.len() as u64 > meta.len() {
+        archive::check_free_memory_against(total, available, bytes.len() as u64)?;
+    }
+    let budget = available.saturating_sub(archive::free_memory_margin(total)).saturating_sub(bytes.len() as u64);
+    Ok((bytes, budget))
+}
+
+fn load_bundle_bytes(bytes: &[u8], budget: u64) -> Result<Repository, String> {
     capynote_history::import_bundle(bytes, budget)
 }
 
-fn load_sibling(repo: &Path) -> Result<Repository, String> {
+pub(crate) fn load_sibling(repo: &Path) -> Result<Repository, String> {
     let bundle = sibling_bundle(repo);
-    if !bundle.is_file() {
-        return Ok(Repository::new());
-    }
-    let bytes = fs::read(&bundle).map_err(|error| format!("no se puede leer el historial: {error}"))?;
-    load_bundle_bytes(&bytes, archive::default_open_memory)
+    let meta = match fs::symlink_metadata(&bundle) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Repository::new()),
+        Err(error) => return Err(format!("no se puede leer el historial: {error}")),
+    };
+    let (bytes, budget) = read_bundle_checked(&bundle, meta, archive::default_open_memory)?;
+    load_bundle_bytes(&bytes, budget)
 }
 
 fn ensure_cached(repo: &Path) -> Result<(), String> {
@@ -123,9 +160,10 @@ pub(crate) fn restore_with_memory(
     memory: impl FnOnce() -> Result<(u64, u64), String>,
 ) -> Result<(), String> {
     lock_repositories().remove(repo);
-    let loaded = fs::read(bundle)
-        .map_err(|error| format!("no se puede leer el historial: {error}"))
-        .and_then(|bytes| load_bundle_bytes(&bytes, memory));
+    let loaded = match fs::symlink_metadata(bundle) {
+        Ok(meta) => read_bundle_checked(bundle, meta, memory).and_then(|(bytes, budget)| load_bundle_bytes(&bytes, budget)),
+        Err(error) => Err(format!("no se puede leer el historial: {error}")),
+    };
     match loaded {
         Ok(repo_state) => {
             lock_repositories().insert(repo.to_path_buf(), CachedRepo::Loaded(repo_state));
@@ -219,15 +257,16 @@ pub(crate) fn jump_with_limits(
     let (mut candidate, cached_memory, clone_memory) = {
         let map = lock_repositories();
         let cached = cached_repositories_memory(&map);
-        let cloned = match map.get(repo) {
-            Some(CachedRepo::Loaded(loaded)) => loaded.clone(),
+        let loaded = match map.get(repo) {
+            Some(CachedRepo::Loaded(loaded)) => loaded,
             Some(CachedRepo::Failed(error)) => return Err(error.clone()),
             None => return Err("el historial no tiene main".to_string()),
         };
-        let clone = repository_memory(&cloned);
-        (cloned, cached, clone)
+        let clone_memory = repository_memory(loaded);
+        archive::check_free_memory_against(memory_total, memory_available, cached.saturating_add(clone_memory))?;
+        let cloned = loaded.clone();
+        (cloned, cached, clone_memory)
     };
-    archive::check_free_memory_against(memory_total, memory_available, cached_memory.saturating_add(clone_memory))?;
     let jumped = capynote_history::jump(&mut candidate, hash)?;
 
     let doc_stats = match &jumped.doc_json {

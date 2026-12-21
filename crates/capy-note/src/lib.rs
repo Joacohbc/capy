@@ -18,6 +18,9 @@ pub fn validate_token(token: &str) -> Result<(), String> {
 /// The staging folder of one note panel (`root/<token>`); tokens are panel ids.
 pub fn stage_dir(root: &Path, token: &str) -> Result<PathBuf, String> {
     validate_token(token)?;
+    if token == "drafts" {
+        return Err("token de nota inválido".into());
+    }
     Ok(root.join(token))
 }
 
@@ -43,7 +46,7 @@ pub fn remove_orphans(root: &Path, live: &[String]) -> usize {
         if name == "drafts" {
             continue;
         }
-        if !live.contains(&name) && entry.path().is_dir() {
+        if !live.contains(&name) && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             history::forget(&entry.path().join("repo"));
             if fs::remove_dir_all(entry.path()).is_ok() {
                 removed += 1;

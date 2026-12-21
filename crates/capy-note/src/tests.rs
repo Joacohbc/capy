@@ -176,6 +176,7 @@ fn stage_tokens_are_plain() {
     assert!(stage_dir(root, "p-12").is_ok());
     assert!(stage_dir(root, "../x").is_err());
     assert!(stage_dir(root, "").is_err());
+    assert!(stage_dir(root, "drafts").is_err());
 }
 
 #[test]
@@ -1025,6 +1026,48 @@ fn read_file_checked_checks_cap_and_memory_before_reading() {
     assert!(archive::read_file_checked_with_memory(&file, Some(10), || Ok((10 * 1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024))).unwrap_err().contains("grande"));
     assert!(archive::read_file_checked_with_memory(&file, Some(100), || Ok((10 * 1024 * 1024 * 1024, 1))).unwrap_err().contains("memoria"));
     assert_eq!(archive::read_file_checked_with_memory(&file, Some(100), || Ok((10 * 1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024))).unwrap().len(), 64);
+}
+
+#[test]
+fn history_bundle_rejects_symlinks_and_oversized_files_before_reading() {
+    use std::os::unix::fs::symlink;
+
+    let dir = temp("history-bundle-security");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    history::checkpoint(&repo, &stage, &payload("uno", vec![]), "first").unwrap();
+    let bundle = dir.join("h.bundle");
+    assert!(history::export(&repo, &bundle).unwrap());
+    let real = fs::read(&bundle).unwrap();
+
+    let link = dir.join("link.bundle");
+    symlink(&bundle, &link).unwrap();
+    let err = history::restore_with_memory(&dir.join("restored-link"), &link, || Ok((u64::MAX, u64::MAX))).unwrap_err();
+    assert!(err.contains("regular"), "{err}");
+    assert!(history::status(&dir.join("restored-link")).current.is_none());
+
+    let sibling_case = dir.join("sibling-case");
+    fs::create_dir_all(sibling_case.join("repo")).unwrap();
+    symlink(&bundle, sibling_case.join("history.bundle")).unwrap();
+    let err = history::load_sibling(&sibling_case.join("repo")).unwrap_err();
+    assert!(err.contains("regular"), "{err}");
+
+    let huge = dir.join("huge-case");
+    fs::create_dir_all(&huge).unwrap();
+    let huge_bundle = huge.join("history.bundle");
+    let handle = fs::File::create(&huge_bundle).unwrap();
+    handle.set_len(capynote_history::MAX_HISTORY_UNCOMPRESSED_BYTES + 1).unwrap();
+    let err = history::restore_with_memory(&dir.join("restored-huge"), &huge_bundle, || panic!("memory must not be checked after the size cap")).unwrap_err();
+    assert!(err.contains("tamaño"), "{err}");
+    let err = history::load_sibling(&huge.join("repo")).unwrap_err();
+    assert!(err.contains("tamaño"), "{err}");
+
+    let total = 10 * 1024 * 1024 * 1024u64;
+    let available = archive::free_memory_margin(total) + real.len() as u64;
+    let tight = dir.join("tight");
+    let err = history::restore_with_memory(&tight, &bundle, || Ok((total, available))).unwrap_err();
+    assert!(!err.is_empty());
+    assert!(history::status(&tight).current.is_none());
 }
 
 #[test]

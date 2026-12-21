@@ -90,8 +90,22 @@ fn font_list(monospace: bool) -> Result<Vec<String>, String> {
 /// Keeps the file watcher alive for the whole app lifetime.
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
+#[cfg(not(any(windows, target_os = "android")))]
 fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
-    url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+    url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.scheme() == "tauri"
+        && url.host_str() == Some("localhost")
+}
+
+#[cfg(any(windows, target_os = "android"))]
+fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
+    url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.scheme(), "http" | "https")
+        && url.host_str() == Some("tauri.localhost")
 }
 
 const USAGE: &str = "usage: capy [--focus] | capy pet <command>
@@ -242,6 +256,7 @@ fn main() {
             notes::note_draft_asset_read,
             notes::note_draft_asset_save,
             notes::note_draft_read,
+            notes::note_clear_staging_draft,
             notes::note_stage_bytes,
             notes::note_stage_file,
             notes::note_save,
@@ -287,7 +302,13 @@ mod tests {
 
     #[test]
     fn navigation_guard_allows_only_the_app_origin() {
-        for allowed in ["tauri://localhost/", "http://tauri.localhost/index.html", "https://tauri.localhost/"] {
+        #[cfg(not(any(windows, target_os = "android")))]
+        for allowed in ["tauri://localhost/"] {
+            let url: tauri::Url = allowed.parse().unwrap();
+            assert!(is_allowed_navigation_url(&url), "{allowed}");
+        }
+        #[cfg(any(windows, target_os = "android"))]
+        for allowed in ["http://tauri.localhost/index.html", "https://tauri.localhost/"] {
             let url: tauri::Url = allowed.parse().unwrap();
             assert!(is_allowed_navigation_url(&url), "{allowed}");
         }
@@ -298,9 +319,21 @@ mod tests {
             "javascript:alert(1)",
             "http://127.0.0.1:1420/",
             "http://localhost:1420/",
+            "file://tauri.localhost/etc/passwd",
+            "http://tauri.localhost:8080/",
+            "ftp://tauri.localhost/",
+            "tauri://other/",
+            "tauri://localhost:1234/",
+            "http://user@tauri.localhost/",
+            "http://user:pass@tauri.localhost/",
         ] {
             let url: tauri::Url = blocked.parse().unwrap();
             assert!(!is_allowed_navigation_url(&url), "{blocked}");
+        }
+        #[cfg(not(any(windows, target_os = "android")))]
+        {
+            let blocked: tauri::Url = "http://tauri.localhost/".parse().unwrap();
+            assert!(!is_allowed_navigation_url(&blocked));
         }
     }
 }

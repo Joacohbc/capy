@@ -63,6 +63,7 @@
   import { recordRecentRemote, sessionKey } from "@/remote/remote.js";
   import { onSshStatus } from "@/remote/status.js";
   import { getLang, resolveLang, t, tn } from "@/lib/i18n.js";
+  import { draftTokenToClear } from "@/notes/draftTokens.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -245,7 +246,8 @@
     if (space === local) return push;
     // Panels the other device closed leave like a normal close (its terminals are already gone).
     const kept = new Set((space?.tabs ?? []).flatMap((tab) => panels(tab.tree).map((p) => p.id)));
-    local.tabs.forEach((tab) => panels(tab.tree).filter((p) => !kept.has(p.id)).forEach(forgetEditor));
+    const closing = new Set(local.tabs.flatMap((tab) => panels(tab.tree)).filter((p) => !kept.has(p.id)).map((p) => p.id));
+    local.tabs.forEach((tab) => panels(tab.tree).filter((p) => !kept.has(p.id)).forEach((p) => forgetEditor(p, local.host ?? null, closing)));
     if (space) {
       setWs(W.updateSpace(latestWs, id, () => space));
       return push;
@@ -838,10 +840,19 @@
   const homeShort = (path) => (path && home !== "/" && path.startsWith(home) ? "~" + path.slice(home.length) : path ?? "");
   const dirOf = (path) => relativeTo(space.cwd, path.slice(0, path.lastIndexOf("/")) || "/");
 
-  function forgetEditor(p) {
+  function forgetEditor(p, host = null, closing = null) {
     if (p.kind === "diff") compareTexts.delete(p.id);
     if (p.kind === "note") {
-      editorRefs[p.id]?.discard();
+      const ref = editorRefs[p.id];
+      if (ref) {
+        ref.discard();
+      } else {
+        const live = allPanels()
+          .filter(({ panel }) => panel.id !== p.id && !closing?.has(panel.id))
+          .map(({ space: s, panel }) => ({ panel, remoteHost: s.host ?? null }));
+        const token = draftTokenToClear(p, host, live);
+        if (token) invoke("note_draft", { token, draft: null }).catch(() => {});
+      }
       invoke("note_close", { token: p.id }).catch(() => {});
       const { [p.id]: _, ...rest } = dirtyPanels;
       dirtyPanels = rest;
@@ -877,7 +888,7 @@
       return;
     }
     killPanels(p, space.host ?? null);
-    forgetEditor(p);
+    forgetEditor(p, space.host ?? null, new Set([p.id]));
     setWs(W.closePanel(ws, panelId).ws);
   }
 
@@ -890,7 +901,8 @@
       return;
     }
     killPanels(tb.tree, space.host ?? null);
-    panels(tb.tree).forEach(forgetEditor);
+    const closing = new Set(panels(tb.tree).map((p) => p.id));
+    panels(tb.tree).forEach((p) => forgetEditor(p, space.host ?? null, closing));
     setWs(W.closeTab(ws, tabId));
   }
 
@@ -946,7 +958,8 @@
         run: () => closeSpace(spaceId, true),
       });
     }
-    target.tabs.forEach((t) => { killPanels(t.tree, target.host ?? null); panels(t.tree).forEach(forgetEditor); });
+    const closing = new Set(all.map((p) => p.id));
+    target.tabs.forEach((t) => { killPanels(t.tree, target.host ?? null); panels(t.tree).forEach((p) => forgetEditor(p, target.host ?? null, closing)); });
     const nextWs = W.removeSpace(latestWs, spaceId, home);
     setWs(nextWs);
     delete gitModels[spaceId];

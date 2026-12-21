@@ -28,7 +28,7 @@ pub struct CommandInfo {
 /// the desktop clipboard (`term_paste_image`).
 pub const DESKTOP_ONLY: &[&str] = &[
     "app_icon_apply", "app_restart", "bench_config", "bench_mark", "font_list", "notify_desktop",
-    "note_archive_bytes", "note_asset_bytes", "note_checkpoint", "note_close", "note_create", "note_discard_cached", "note_discard_staged", "note_draft", "note_draft_asset_read", "note_draft_asset_save", "note_draft_read", "note_export_prompt", "note_gc",
+    "note_archive_bytes", "note_asset_bytes", "note_checkpoint", "note_clear_staging_draft", "note_close", "note_create", "note_discard_cached", "note_discard_staged", "note_draft", "note_draft_asset_read", "note_draft_asset_save", "note_draft_read", "note_export_prompt", "note_gc",
     "note_history", "note_inspect", "note_jump", "note_media_bytes", "note_open", "note_save", "note_stage_bytes", "note_stage_file",
     "open_in_vscode", "open_path", "open_url", "pet_control_reply", "ssh_askpass_reply", "ssh_config_hosts",
     "ssh_connect", "ssh_disconnect", "ssh_reconnect", "term_paste_image", "update_check", "update_install", "web_browsers", "web_launch", "web_serve_open", "web_serve_start", "web_serve_status", "web_serve_stop", "web_access_detect", "web_tunnel_start", "web_tunnel_status", "web_tunnel_stop", "web_cloudflare_setup", "web_cloudflare_config_get", "web_cloudflare_config_set", "port_expose_list", "port_expose_start", "port_expose_stop",

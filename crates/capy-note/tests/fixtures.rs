@@ -43,6 +43,7 @@ fn temp(tag: &str) -> PathBuf {
 
 #[test]
 fn fixtures_pack_byte_identically_and_unpack_back_to_their_inputs() {
+    archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
     let root = fixtures_root();
     for case in CASES {
         let dir = root.join(case);

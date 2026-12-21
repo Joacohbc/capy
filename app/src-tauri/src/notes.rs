@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use tauri::ipc::Response;
 use tauri::State;
@@ -497,6 +497,7 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
         let _ = fs::remove_dir_all(dir);
         return Err(error);
     }
+    drop(bytes);
     let mut history_error = None;
     let _ = fs::remove_file(dir.join(HISTORY_ERROR_FILE));
     if contents.has_history && history {
@@ -521,6 +522,38 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
     })
 }
 
+fn create_private_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700);
+    builder.create(dir).map_err(|e| e.to_string())?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
+}
+
+fn write_private_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let parent = target.parent().ok_or("ruta inválida")?;
+    let name = target.file_name().and_then(|n| n.to_str()).ok_or("ruta inválida")?;
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+    let written = (|| -> Result<(), String> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())
+    })();
+    if let Err(error) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&tmp, target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 /// Keeps (or drops, with `null`) the draft snapshot keyed by document token. Clearing a draft
 /// also removes the durable assets it owns.
 fn write_draft_at(root: &Path, token: &str, draft: Option<String>) -> Result<(), String> {
@@ -528,14 +561,14 @@ fn write_draft_at(root: &Path, token: &str, draft: Option<String>) -> Result<(),
     match draft {
         Some(text) => {
             let parent = file.parent().ok_or("ruta inválida")?;
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            create_private_dir(parent)?;
             archive::ensure_free_space(parent, text.len() as u64)?;
-            fs::write(&file, text).map_err(|e| e.to_string())
+            write_private_atomic(&file, text.as_bytes())
         }
         None => {
             let result = fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) });
             let assets = capy_note::draft_assets_dir(root, token)?;
-            if assets.is_dir() {
+            if fs::symlink_metadata(&assets).is_ok_and(|meta| meta.file_type().is_dir()) {
                 let _ = fs::remove_dir_all(&assets);
             }
             result
@@ -545,14 +578,22 @@ fn write_draft_at(root: &Path, token: &str, draft: Option<String>) -> Result<(),
 
 fn read_draft_at(root: &Path, token: &str) -> Result<Option<String>, String> {
     let file = capy_note::draft_file(root, token)?;
-    match fs::read_to_string(&file) {
-        Ok(text) => {
-            archive::ensure_draft_memory(&file)?;
-            Ok(Some(text))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
+    let meta = match fs::symlink_metadata(&file) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !meta.file_type().is_file() {
+        return Err("el borrador no es un archivo regular".into());
     }
+    archive::ensure_draft_memory(&file)?;
+    let mut handle = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&file).map_err(|e| e.to_string())?;
+    if !handle.metadata().map(|meta| meta.is_file()).unwrap_or(false) {
+        return Err("el borrador no es un archivo regular".into());
+    }
+    let mut text = String::new();
+    handle.read_to_string(&mut text).map_err(|e| e.to_string())?;
+    Ok(Some(text))
 }
 
 fn save_draft_asset_at(root: &Path, token: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -560,13 +601,13 @@ fn save_draft_asset_at(root: &Path, token: &str, name: &str, bytes: &[u8]) -> Re
         return Err("nombre de adjunto inválido".into());
     }
     let dir = capy_note::draft_assets_dir(root, token)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    create_private_dir(&dir)?;
     archive::ensure_free_space(&dir, bytes.len() as u64)?;
     let target = dir.join(name);
     if target.parent() != Some(dir.as_path()) {
         return Err("nombre de adjunto inválido".into());
     }
-    write_staged_0644(&target, bytes).map(|_| ())
+    write_private_atomic(&target, bytes)
 }
 
 fn read_draft_asset_at(root: &Path, token: &str, name: &str) -> Result<Vec<u8>, String> {
@@ -578,7 +619,18 @@ fn read_draft_asset_at(root: &Path, token: &str, name: &str) -> Result<Vec<u8>, 
     if target.parent() != Some(dir.as_path()) {
         return Err("nombre de adjunto inválido".into());
     }
-    archive::read_file_checked(&target, None)
+    let meta = fs::symlink_metadata(&target).map_err(|e| format!("no se puede leer el adjunto: {e}"))?;
+    if !meta.file_type().is_file() {
+        return Err("el adjunto no es un archivo regular".into());
+    }
+    archive::ensure_free_memory(meta.len())?;
+    let mut handle = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&target).map_err(|e| format!("no se puede leer el adjunto: {e}"))?;
+    if !handle.metadata().map(|meta| meta.is_file()).unwrap_or(false) {
+        return Err("el adjunto no es un archivo regular".into());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    handle.read_to_end(&mut bytes).map_err(|e| format!("no se puede leer el adjunto: {e}"))?;
+    Ok(bytes)
 }
 
 /// Keeps (or drops, with `null`) the unsaved state as opaque JSON text so it survives a UI restart.
@@ -590,6 +642,20 @@ pub async fn note_draft(token: String, draft: Option<String>) -> Result<(), Stri
 #[tauri::command]
 pub async fn note_draft_read(token: String) -> Result<Option<String>, String> {
     blocking(move || read_draft_at(&root(), &token)).await
+}
+
+/// Removes the legacy staging `draft.json` after CapyHost migrated it to `notes/drafts/`.
+#[tauri::command]
+pub async fn note_clear_staging_draft(token: String) -> Result<(), String> {
+    blocking(move || {
+        let file = stage(&token)?.join("draft.json");
+        match fs::remove_file(&file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
 }
 
 /// Persists one asset referenced by a draft so pasted images survive a UI restart.
@@ -878,10 +944,23 @@ fn copy_export_assets(staged: &Path, assets: &[&PayloadAsset], out: &Path) -> Re
     Ok(())
 }
 
-fn read_export_assets(staged: &Path, assets: &[&PayloadAsset]) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn read_export_assets(staged: &Path, assets: &[&PayloadAsset], markdown_bytes: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut total = markdown_bytes;
+    for asset in assets {
+        let path = staged.join(&asset.staged_name);
+        let meta = fs::symlink_metadata(&path).map_err(|e| format!("no se puede leer {}: {e}", asset.export_name))?;
+        if !meta.file_type().is_file() {
+            return Err(format!("{} no es un archivo regular", asset.export_name));
+        }
+        total = total.saturating_add(meta.len());
+    }
+    if total > capy_rpc::MAX_RPC_BYTES as u64 {
+        return Err(format!("los adjuntos de la exportación son demasiado grandes ({} MB)", total / (1024 * 1024)));
+    }
+    archive::ensure_free_memory(total)?;
     let mut bytes = Vec::with_capacity(assets.len());
     for asset in assets {
-        let data = fs::read(staged.join(&asset.staged_name))
+        let data = archive::read_file_checked(&staged.join(&asset.staged_name), None)
             .map_err(|e| format!("no se puede leer {}: {e}", asset.export_name))?;
         bytes.push((asset.export_name.clone(), data));
     }
@@ -907,7 +986,7 @@ pub async fn note_export_prompt(
             // Local media is copied file to file, never loaded whole.
             None => local.export_prompt_with(&slug, &markdown, |out| copy_export_assets(&staged, &assets, out)),
             Some(ws) => {
-                let bytes = read_export_assets(&staged, &assets)?;
+                let bytes = read_export_assets(&staged, &assets, markdown.len() as u64)?;
                 ws.export_prompt(slug, markdown, bytes)
             }
         }
@@ -1061,6 +1140,7 @@ mod tests {
 
     #[test]
     fn stage_bytes_accepts_associated_files_and_validates_names() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
         let dir = std::env::temp_dir().join(format!("capy-stage-associated-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -1147,6 +1227,7 @@ mod tests {
 
     #[test]
     fn drafts_are_keyed_per_document_and_clear_their_durable_assets() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
         let root = std::env::temp_dir().join(format!("capy-drafts-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
@@ -1213,6 +1294,76 @@ mod tests {
         assert!(!remote_cache_reusable(Some(&meta), "/note.capynote", Some(&Version { mtime_ms: 2, hash: Hash(2) })));
         assert!(!remote_cache_reusable(Some(&meta), "/note.capynote", None));
         assert!(!remote_cache_reusable(None, "/note.capynote", Some(&version)));
+    }
+
+    #[test]
+    fn draft_files_and_dirs_are_private_and_reject_symlinks() {
+        use std::os::unix::fs::symlink;
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
+
+        let root = std::env::temp_dir().join(format!("capy-draft-security-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let token = "draft-security";
+        write_draft_at(&root, token, Some(r#"{"version":2}"#.into())).unwrap();
+        save_draft_asset_at(&root, token, "a.png", b"png").unwrap();
+
+        let drafts = root.join("drafts");
+        let assets = capy_note::draft_assets_dir(&root, token).unwrap();
+        let file = capy_note::draft_file(&root, token).unwrap();
+        let asset = assets.join("a.png");
+        assert_eq!(fs::metadata(&drafts).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&assets).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&asset).unwrap().permissions().mode() & 0o777, 0o600);
+
+        let outside = root.join("outside.txt");
+        fs::write(&outside, "secreto").unwrap();
+        fs::remove_file(&file).unwrap();
+        symlink(&outside, &file).unwrap();
+        let err = read_draft_at(&root, token).unwrap_err();
+        assert!(err.contains("regular"), "{err}");
+        fs::remove_file(&file).unwrap();
+        write_draft_at(&root, token, Some("ok".into())).unwrap();
+        assert_eq!(read_draft_at(&root, token).unwrap().as_deref(), Some("ok"));
+
+        fs::remove_file(&asset).unwrap();
+        symlink(&outside, &asset).unwrap();
+        let err = read_draft_asset_at(&root, token, "a.png").unwrap_err();
+        assert!(err.contains("regular"), "{err}");
+
+        let other_assets = root.join("other-assets");
+        fs::create_dir_all(&other_assets).unwrap();
+        fs::write(other_assets.join("keep.png"), b"keep").unwrap();
+        let linked_assets = capy_note::draft_assets_dir(&root, "draft-linked").unwrap();
+        symlink(&other_assets, &linked_assets).unwrap();
+        write_draft_at(&root, "draft-linked", None).unwrap();
+        assert!(other_assets.join("keep.png").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_assets_are_capped_before_reading() {
+        let dir = std::env::temp_dir().join(format!("capy-export-assets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let staged = dir.join("staged");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("a.png"), [1u8, 2, 3]).unwrap();
+        let asset = PayloadAsset { staged_name: "a.png".into(), export_name: "01-a.png".into() };
+        assert_eq!(read_export_assets(&staged, &[&asset], 4).unwrap(), vec![("01-a.png".into(), vec![1, 2, 3])]);
+
+        let err = read_export_assets(&staged, &[&asset], capy_rpc::MAX_RPC_BYTES as u64).unwrap_err();
+        assert!(err.contains("grande"), "{err}");
+
+        let huge = PayloadAsset { staged_name: "huge.bin".into(), export_name: "01-huge.bin".into() };
+        let handle = fs::File::create(staged.join("huge.bin")).unwrap();
+        handle.set_len(capy_rpc::MAX_RPC_BYTES as u64 + 1).unwrap();
+        let err = read_export_assets(&staged, &[&huge], 0).unwrap_err();
+        assert!(err.contains("grande"), "{err}");
+
+        let missing = PayloadAsset { staged_name: "missing.png".into(), export_name: "02-missing.png".into() };
+        let err = read_export_assets(&staged, &[&missing], 0).unwrap_err();
+        assert!(err.contains("no se puede leer"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -46,6 +46,29 @@ describe("i18n", () => {
     expect(missing).toEqual([]);
   });
 
+  it("translates the capynote editor strings routed through CapyHost", () => {
+    setLang("en");
+    for (const key of [
+      "No se pudo actualizar el historial",
+      "Guardar sin historial",
+      "La nota cambió en el disco",
+      "El borrador corresponde a otra versión de la nota.",
+      "Restaurar borrador",
+      "Descartar borrador",
+      "ya se está guardando",
+      "la nota todavía se está cargando",
+      "la nota está en solo lectura",
+      "la nota no está lista para guardar",
+      "Soltar",
+      "Este video no se puede reproducir en {webview}.",
+      "Este audio no se puede reproducir en {webview}.",
+      "Este video puede fallar en {webview} porque faltan códecs en el sistema.",
+      "Este audio puede fallar en {webview} porque faltan códecs en el sistema.",
+    ]) {
+      expect(t(key)).not.toBe(key);
+    }
+  });
+
   it("keeps the same placeholders in both languages", () => {
     const names = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
     const wrong = Object.entries(en).filter(([es, text]) => names(es) !== names(text)).map(([es]) => es);
