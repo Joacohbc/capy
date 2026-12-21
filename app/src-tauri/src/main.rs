@@ -90,6 +90,10 @@ fn font_list(monospace: bool) -> Result<Vec<String>, String> {
 /// Keeps the file watcher alive for the whole app lifetime.
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
+fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
+    url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+}
+
 const USAGE: &str = "usage: capy [--focus] | capy pet <command>
 
   (no flags)        open a new capy window
@@ -134,6 +138,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
+                .on_navigation(|_webview, url| is_allowed_navigation_url(url))
+                .build(),
+        )
         .register_uri_scheme_protocol("capy-plugin", |ctx, request| {
             use tauri::Manager;
             plugins::serve(&ctx.app_handle().state::<std::sync::Arc<capy_host::HostState>>().plugins, &request)
@@ -230,6 +239,8 @@ fn main() {
             notes::note_asset_bytes,
             notes::note_media_bytes,
             notes::note_draft,
+            notes::note_draft_asset_read,
+            notes::note_draft_asset_save,
             notes::note_draft_read,
             notes::note_stage_bytes,
             notes::note_stage_file,
@@ -268,4 +279,28 @@ fn main() {
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run capy");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_guard_allows_only_the_app_origin() {
+        for allowed in ["tauri://localhost/", "http://tauri.localhost/index.html", "https://tauri.localhost/"] {
+            let url: tauri::Url = allowed.parse().unwrap();
+            assert!(is_allowed_navigation_url(&url), "{allowed}");
+        }
+        for blocked in [
+            "https://example.com/",
+            "http://example.com/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://127.0.0.1:1420/",
+            "http://localhost:1420/",
+        ] {
+            let url: tauri::Url = blocked.parse().unwrap();
+            assert!(!is_allowed_navigation_url(&url), "{blocked}");
+        }
+    }
 }

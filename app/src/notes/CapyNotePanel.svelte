@@ -28,6 +28,7 @@
   let rootEl = $state();
   let editorRef = $state();
   let dirty = $state(false);
+  let discarded = false;
   let stopDrop = null;
 
   function setDirty(value) {
@@ -50,6 +51,7 @@
   });
 
   export function isDirty() {
+    if (discarded) return false;
     return editorRef?.isDirty?.() ?? dirty;
   }
 
@@ -64,8 +66,10 @@
     }
   }
 
-  export function discard() {
+  export async function discard() {
+    discarded = true;
     setDirty(false);
+    await editorRef?.discard?.();
   }
 
   export function focusColumnResize() {

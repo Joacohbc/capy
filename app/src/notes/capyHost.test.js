@@ -30,7 +30,7 @@ vi.mock("@/lib/clipboard.js", () => ({
 }));
 
 import { assetBytes, hydrateDocJson, initCore, open as coreOpen, pack } from "capynote-editor";
-import { createCapyHost } from "@/notes/capyHost.js";
+import { createCapyHost, draftTokenFor } from "@/notes/capyHost.js";
 import { setLang, t } from "@/lib/i18n.js";
 
 const wasmBytes = readFileSync(join(import.meta.dirname, "../../../../capynote/packages/core-wasm/pkg/capynote_core_wasm_bg.wasm"));
@@ -368,7 +368,7 @@ describe("capyHost save", () => {
     expect(JSON.parse(saveCall.payload.docJson).version).toBe(3);
     expect(saveCall.payload.assets).toEqual([{ stagedName: "staged-1-01-foto.png", exportName: "01-foto.png" }]);
     expect(callsOf("note_discard_staged")[0].args).toEqual({ token: TOKEN, names: ["staged-1-01-foto.png"] });
-    expect(callsOf("note_draft").at(-1).args).toEqual({ token: TOKEN, draft: null });
+    expect(callsOf("note_draft")).toHaveLength(0);
   });
 
   it("saves a v4 note with associated files through note_stage_bytes without media-format rejection", async () => {
@@ -396,7 +396,7 @@ describe("capyHost save", () => {
     ]);
   });
 
-  it("asks where to save an untitled note and updates the panel path", async () => {
+  it("asks where to save an untitled note, updates the panel path and moves the draft token", async () => {
     const archive = makeArchive({ title: "Nueva" });
     mocks.saveDialog.mockResolvedValue("/ws/nueva");
     mockInvoke({
@@ -407,6 +407,9 @@ describe("capyHost save", () => {
     const onDirty = vi.fn();
     const onSaveSettled = vi.fn();
     const host = createCapyHost({ token: TOKEN, path: "", defaultDir: "/ws", onPath, onDirty, onSaveSettled });
+    await host.drafts.write(JSON.stringify({ version: 2, title: "Nueva", docJson: "{}", meta: "{}", sourceVersion: 3 }));
+    const untitledToken = callsOf("note_draft")[0].args.token;
+    expect(untitledToken).toMatch(/^draft-u-/);
     const saved = await host.bytes.saveFile({ path: "nueva.capynote", bytes: archive });
     expect(mocks.saveDialog).toHaveBeenCalledWith({
       title: t("Guardar nota"),
@@ -418,6 +421,9 @@ describe("capyHost save", () => {
     expect(onPath).toHaveBeenCalledWith("/ws/nueva.capynote");
     expect(onDirty).toHaveBeenCalledWith(false);
     expect(onSaveSettled).toHaveBeenCalledWith(true);
+    expect(callsOf("note_draft").at(-1).args).toEqual({ token: untitledToken, draft: null });
+    await host.drafts.write(JSON.stringify({ version: 2, title: "Nueva", docJson: "{}", meta: "{}", sourceVersion: 3 }));
+    expect(callsOf("note_draft").at(-1).args.token).toBe(draftTokenFor("/ws/nueva.capynote"));
   });
 
   it("returns cancelled from saveFile when the dialog is cancelled", async () => {
@@ -444,36 +450,38 @@ describe("capyHost save", () => {
     expect(onDirty).not.toHaveBeenCalledWith(false);
   });
 
-  it("does not re-create a stale draft after a successful save", async () => {
+  it("does not re-create a stale draft for the old token when saving as another path", async () => {
     const archive = makeArchive({ title: "Limpia" });
     const writes = [];
     let releaseFirst = null;
+    mocks.saveDialog.mockResolvedValue("/notes/limpia.capynote");
     mockInvoke({
       note_stage_bytes: () => ({ stagedName: "staged-1", sizeBytes: 1 }),
       note_save: () => rustStatus(),
       note_discard_staged: () => undefined,
-      note_draft: async ({ draft }) => {
-        writes.push(draft);
+      note_draft: async ({ token, draft }) => {
+        writes.push({ token, draft });
         if (writes.length === 1 && draft) {
           await new Promise((resolve) => { releaseFirst = resolve; });
         }
       },
     });
-    mocks.isTauriRuntime.mockReturnValue(false);
-    const host = createCapyHost({ token: TOKEN, path: "/notes/limpia.capynote" });
+    const host = createCapyHost({ token: TOKEN, path: "" });
     const draftPromise = host.drafts.write(JSON.stringify({
-      version: 1,
+      version: 2,
       title: "Limpia",
       docJson: JSON.stringify({ version: 3, title: "Limpia", blocks: [{ id: "b1", type: "paragraph", children: [] }] }),
       meta: "{}",
       sourceVersion: 3,
     }));
-    const savePromise = host.bytes.saveFile({ path: "/notes/limpia.capynote", bytes: archive });
+    const savePromise = host.bytes.saveFile({ path: "limpia.capynote", bytes: archive });
     while (!releaseFirst) await new Promise((resolve) => setTimeout(resolve, 0));
     releaseFirst();
     await Promise.all([draftPromise, savePromise]);
-    expect(writes.at(-1)).toBeNull();
-    expect(writes.indexOf(null)).toBe(writes.length - 1);
+    const untitledToken = writes[0].token;
+    expect(writes.at(-1)).toEqual({ token: untitledToken, draft: null });
+    await host.drafts.write(JSON.stringify({ version: 2, title: "Nueva", docJson: "{}", meta: "{}", sourceVersion: 3 }));
+    expect(writes.at(-1).token).toBe(draftTokenFor("/notes/limpia.capynote"));
   });
 });
 
@@ -532,7 +540,7 @@ describe("capyHost staging and drafts", () => {
     expect(await host.bytes.pickFile(options)).toEqual([]);
   });
 
-  it("writes drafts through capy's note_draft with a stable panel token, enriches them, and reads with note_draft_read", async () => {
+  it("writes raw version 2 drafts keyed per document path and reads them with the same token", async () => {
     const archive = makeArchive({ title: "Draft" });
     mockInvoke({
       note_inspect: () => ({ warnings: [] }),
@@ -544,12 +552,12 @@ describe("capyHost staging and drafts", () => {
       }),
       note_archive_bytes: () => arrayBufferOf(archive),
       note_draft: () => undefined,
-      note_draft_read: () => JSON.stringify({ version: 1, docJson: "{}" }),
+      note_draft_read: () => JSON.stringify({ version: 2, docJson: "{}" }),
     });
     const host = createCapyHost({ token: TOKEN, path: "/notes/draft.capynote" });
     await host.bytes.openFile();
     const snapshot = JSON.stringify({
-      version: 1,
+      version: 2,
       title: "Draft",
       docJson: JSON.stringify({
         version: 3,
@@ -558,21 +566,72 @@ describe("capyHost staging and drafts", () => {
       }),
       meta: "{}",
       sourceVersion: 3,
+      fileVersion: null,
+      assets: [{ exportName: "01-foto.png", kind: "archive", assetName: "01-foto.png", archivePath: "assets/01-foto.png", index: 2, sizeBytes: 4 }],
     });
     await host.drafts.write(snapshot);
     const call = callsOf("note_draft")[0].args;
-    expect(call.token).toBe(TOKEN);
-    const stored = JSON.parse(call.draft);
-    expect(stored.path).toBe("/notes/draft.capynote");
-    expect(stored.docJson).toContain("01-foto.png");
-    expect(stored.capy.saved).toEqual({
-      docJson: JSON.stringify({ version: 3, title: "Draft", blocks: [] }),
-      markdown: "Guardado\n",
-      meta: JSON.stringify({ version: 3, title: "Nota", custom: 1 }),
+    const token = draftTokenFor("/notes/draft.capynote");
+    expect(token).toMatch(/^draft-[0-9a-f]{16}$/);
+    expect(token).not.toContain(TOKEN);
+    expect(call).toEqual({ token, draft: snapshot });
+    await expect(host.drafts.read()).resolves.toBe('{"version":2,"docJson":"{}"}');
+    expect(callsOf("note_draft_read")[0].args).toEqual({ token });
+
+    const other = createCapyHost({ token: TOKEN, path: "/notes/otra.capynote" });
+    mockInvoke({ note_draft: () => undefined });
+    await other.drafts.write("{}");
+    expect(callsOf("note_draft").at(-1).args.token).not.toBe(token);
+  });
+
+  it("persists referenced host draft assets before the snapshot and restores them by key", async () => {
+    mockInvoke({
+      note_asset_bytes: () => arrayBufferOf(new Uint8Array([4, 5])),
+      note_stage_bytes: (_body, options) => ({ stagedName: `restored-${options.headers.name}`, sizeBytes: _body.byteLength }),
+      note_draft_asset_save: () => undefined,
+      note_draft_asset_read: () => arrayBufferOf(new Uint8Array([4, 5])),
+      note_draft: () => undefined,
     });
-    expect(stored.capy.assets).toEqual([{ name: "01-foto.png", stagedName: "load-2-01-foto.png" }]);
-    await expect(host.drafts.read()).resolves.toBe('{"version":1,"docJson":"{}"}');
-    expect(callsOf("note_draft_read")[0].args).toEqual({ token: TOKEN });
+    const host = createCapyHost({ token: TOKEN, path: "/notes/assets.capynote" });
+    await host.drafts.write("{\"version\":2}", [
+      { key: "00000001-foto.png", name: "foto.png", stagedName: "00000001-foto.png" },
+      { key: "jump-1-foto.png", name: "pegada.png", bytes: new Uint8Array([9]) },
+    ]);
+    const assetSaves = callsOf("note_draft_asset_save");
+    expect(assetSaves).toHaveLength(2);
+    expect(Array.from(assetSaves[0].args)).toEqual([4, 5]);
+    expect(assetSaves[0].options).toEqual({ headers: { token: draftTokenFor("/notes/assets.capynote"), name: "00000001-foto.png" } });
+    expect(Array.from(assetSaves[1].args)).toEqual([9]);
+    expect(assetSaves[1].options.headers.name).toBe("jump-1-foto.png");
+    const saveIndex = mocks.invoke.mock.calls.findIndex(([cmd]) => cmd === "note_draft_asset_save");
+    const snapshotIndex = mocks.invoke.mock.calls.findIndex(([cmd]) => cmd === "note_draft");
+    expect(saveIndex).toBeLessThan(snapshotIndex);
+
+    const restored = await host.drafts.restoreAsset({ key: "00000001-foto.png", name: "foto.png" });
+    expect(restored).toEqual({ stagedName: "restored-foto.png", sizeBytes: 2 });
+    expect(callsOf("note_draft_asset_read")[0].args).toEqual({ token: draftTokenFor("/notes/assets.capynote"), name: "00000001-foto.png" });
+    expect(callsOf("note_stage_bytes")[0].options).toEqual({ headers: { token: TOKEN, name: "foto.png" } });
+  });
+
+  it("clears the old path draft and switches tokens when Save As changes the document path", async () => {
+    const archive = makeArchive({ title: "Otra" });
+    mocks.saveDialog.mockResolvedValue("/notes/otra.capynote");
+    mockInvoke({
+      note_stage_bytes: () => ({ stagedName: "staged-1", sizeBytes: 1 }),
+      note_save: () => rustStatus(),
+      note_discard_staged: () => undefined,
+      note_draft: () => undefined,
+    });
+    const host = createCapyHost({ token: TOKEN, path: "/notes/una.capynote", defaultDir: "/notes" });
+    await host.bytes.saveFile({ suggestedName: "otra.capynote", bytes: archive });
+    expect(mocks.saveDialog).toHaveBeenCalledWith({
+      title: t("Guardar nota"),
+      defaultPath: "/notes/otra.capynote",
+      filters: [{ name: t("Nota de capy"), extensions: ["capynote"] }],
+    });
+    expect(callsOf("note_draft")[0].args).toEqual({ token: draftTokenFor("/notes/una.capynote"), draft: null });
+    await host.drafts.write("{}");
+    expect(callsOf("note_draft").at(-1).args.token).toBe(draftTokenFor("/notes/otra.capynote"));
   });
 });
 
@@ -680,7 +739,7 @@ describe("capyHost history", () => {
     expect(jumped.markdown).toBe("Vieja\n");
     expect(jumped.title).toBe("Vieja");
     expect(jumped.sourceVersion).toBe(3);
-    expect(jumped.assets).toEqual([{ name: "01-a.png", bytes: new Uint8Array([7, 7]) }]);
+    expect(jumped.assets).toEqual([{ name: "01-a.png", stagedName: "hist-abc-01-a.png", bytes: new Uint8Array([7, 7]) }]);
     expect(onDirty).toHaveBeenCalledWith(true);
   });
 
@@ -764,6 +823,45 @@ describe("capyHost actions and system", () => {
     expect(copied).toBe(`Hola ![cap](${STAGE_DIR}/assets/load-4-01-a.png)`);
   });
 
+  it("maps accepted archive names to safe staging identities for export and selection", async () => {
+    const archive = makeArchive({ title: "Rara" });
+    const rawDoc = {
+      version: 3,
+      title: "Rara",
+      blocks: [{
+        id: "b1",
+        type: "paragraph",
+        children: [
+          { type: "chip", id: "c1", archivePath: "assets/a:b.png", assetName: "a:b.png", caption: "rara", width: 10, height: 10, sizeBytes: 1 },
+        ],
+      }],
+    };
+    const doc = hydrateDocJson(rawDoc, new Map([
+      ["assets/a:b.png", { assetName: "a:b.png", stagedName: "load-1-a_b.png", relPath: "load-1-a_b.png", width: 10, height: 10, sizeBytes: 1 }],
+    ]));
+    mockInvoke({
+      note_inspect: () => ({ warnings: [] }),
+      note_open: () => openedContents({
+        title: "Rara",
+        docJson: JSON.stringify(rawDoc),
+        assets: [{ archivePath: "assets/a:b.png", assetName: "a:b.png", stagedName: "load-1-a_b.png", sizeBytes: 1 }],
+      }),
+      note_archive_bytes: () => arrayBufferOf(archive),
+      note_export_prompt: () => ({ mdPath: "/tmp/prompt.md", markdown: "MD", dir: "/tmp" }),
+    });
+    const host = createCapyHost({ token: TOKEN, path: "/notes/rara.capynote" });
+    await host.bytes.openFile();
+    const context = { host, getDoc: () => doc, getMarkdown: () => "", save: vi.fn(), notice: vi.fn() };
+    await host.actions[0].run(context);
+    const exportCall = callsOf("note_export_prompt")[0].args;
+    expect(exportCall.assets).toEqual([{ stagedName: "load-1-a_b.png", exportName: "01-a-b.png" }]);
+    expect(exportCall.markdown).toContain("/01-a-b.png");
+    const copied = host.system.exportSelection("![rara](assets/01-a-b.png)", [
+      { name: "01-a-b.png", assetName: "a:b.png", stagedName: "load-1-a_b.png" },
+    ]);
+    expect(copied).toBe(`![rara](${STAGE_DIR}/assets/load-1-a_b.png)`);
+  });
+
   it("reports export errors and missing agent terminals", async () => {
     const onNotice = vi.fn();
     mockInvoke({ note_export_prompt: () => Promise.reject(new Error("sin espacio")) });
@@ -801,9 +899,20 @@ describe("capyHost actions and system", () => {
     expect(desktop.lang).toBe("en");
     expect(desktop.system.lang).toBe("en");
     await expect(desktop.system.clipboard.readImage()).resolves.toBeNull();
-    mockInvoke({ open_url: () => undefined });
+    mockInvoke({ open_url: () => undefined, note_discard_cached: () => undefined });
     await desktop.system.openUrl("https://example.com");
-    expect(callsOf("open_url")[0].args).toEqual({ url: "https://example.com" });
+    await desktop.system.openUrl("http://example.com/a");
+    await desktop.system.openUrl("mailto:alice@example.com");
+    for (const blocked of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "cmd:/c calc", "/relative"]) {
+      await desktop.system.openUrl(blocked);
+    }
+    expect(callsOf("open_url").map((call) => call.args.url)).toEqual([
+      "https://example.com",
+      "http://example.com/a",
+      "mailto:alice@example.com",
+    ]);
+    await desktop.bytes.openCancelled();
+    expect(callsOf("note_discard_cached")[0].args).toEqual({ token: TOKEN });
   });
 
   it("maps capy theme tokens to the editor's --cn-* variables", () => {

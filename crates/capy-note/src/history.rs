@@ -2,7 +2,7 @@
 //! panel is open; `history.bundle` travels inside the archive. The host only stages assets and
 //! checks disk and memory budgets around the core operations.
 
-use crate::archive::{self, is_plain_name, Asset, Contents, JsonStats, Payload};
+use crate::archive::{self, Asset, Contents, JsonStats, Payload};
 use capynote_history::{CheckpointAsset, CheckpointFiles, Repository};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -261,12 +261,15 @@ pub(crate) fn jump_with_limits(
         source_version: jumped.source_version,
         has_history: false,
     };
+    let mut used = std::collections::HashSet::new();
     for asset in jumped.assets {
-        if !is_plain_name(&asset.name) {
-            eprintln!("capy: note history asset skipped (not a plain name): {}", asset.name);
-            continue;
+        let safe = archive::safe_staged_component(&asset.name);
+        let mut staged_name = format!("hist-{short}-{safe}");
+        let mut suffix = 1;
+        while !used.insert(staged_name.clone()) {
+            staged_name = format!("hist-{short}-{safe}-{suffix}");
+            suffix += 1;
         }
-        let staged_name = format!("hist-{short}-{}", asset.name);
         let dest = stage_assets.join(&staged_name);
         let size_bytes = archive::write_0644(&dest, &asset.bytes)?;
         contents.assets.push(Asset { archive_path: format!("assets/{}", asset.name), asset_name: asset.name, staged_name, size_bytes });

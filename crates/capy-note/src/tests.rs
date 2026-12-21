@@ -183,9 +183,12 @@ fn orphans_are_removed() {
     let dir = temp("orphans");
     fs::create_dir_all(dir.join("root/keep")).unwrap();
     fs::create_dir_all(dir.join("root/gone")).unwrap();
+    fs::create_dir_all(dir.join("root/drafts")).unwrap();
+    fs::write(dir.join("root/drafts/draft-abc.json"), "{}").unwrap();
     assert_eq!(remove_orphans(&dir.join("root"), &["keep".into()]), 1);
     assert!(dir.join("root/keep").exists());
     assert!(!dir.join("root/gone").exists());
+    assert!(dir.join("root/drafts/draft-abc.json").is_file());
 }
 
 #[test]
@@ -905,6 +908,74 @@ fn unpack_names_assets_with_the_zip_entry_index() {
     let contents = archive::unpack(&target, &dir.join("out")).unwrap();
     assert_eq!(contents.assets[0].staged_name, "load-2-01-a.png");
     assert_eq!(fs::read(dir.join("out/assets/load-2-01-a.png")).unwrap(), b"png");
+}
+
+#[test]
+fn safe_staged_names_match_capynote_and_unpack_accepts_capy_archive_names() {
+    assert_eq!(archive::safe_staged_component("aux.png"), "aux.png");
+    assert_eq!(archive::safe_staged_component("a:b?.png"), "a_b_.png");
+    assert_eq!(archive::safe_staged_component("trailing. "), "trailing._");
+    assert_eq!(archive::safe_staged_component("..."), "asset");
+    assert_eq!(archive::archive_staged_name(4, "a:b.png"), "load-4-a_b.png");
+
+    let dir = temp("archive-safe-names");
+    let target = dir.join("unusual.capynote");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&target).unwrap());
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("meta.json", opts).unwrap();
+    zip.write_all(br#"{"version":3,"title":"Unusual"}"#).unwrap();
+    zip.start_file("assets/aux.png", opts).unwrap();
+    zip.write_all(b"aux").unwrap();
+    zip.start_file("assets/a:b.png", opts).unwrap();
+    zip.write_all(b"colon").unwrap();
+    zip.finish().unwrap();
+
+    let contents = archive::unpack(&target, &dir.join("out")).unwrap();
+    assert_eq!(contents.assets.len(), 2);
+    assert_eq!(contents.assets[0].asset_name, "aux.png");
+    assert_eq!(contents.assets[0].archive_path, "assets/aux.png");
+    assert_eq!(contents.assets[0].staged_name, "load-1-aux.png");
+    assert_eq!(contents.assets[1].asset_name, "a:b.png");
+    assert_eq!(contents.assets[1].archive_path, "assets/a:b.png");
+    assert_eq!(contents.assets[1].staged_name, "load-2-a_b.png");
+    assert_eq!(fs::read(dir.join("out/assets/load-2-a_b.png")).unwrap(), b"colon");
+}
+
+#[test]
+fn history_jump_maps_capy_archive_names_to_safe_staged_names() {
+    use capynote_history::{CheckpointAsset, CheckpointFiles, Repository};
+
+    let dir = temp("jump-safe-names");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    let mut history_repo = Repository::new();
+    let files = CheckpointFiles {
+        markdown: "uno\n".into(),
+        doc_json: r#"{"version":3,"title":"Uno","blocks":[]}"#.into(),
+        title: "Uno".into(),
+        assets: vec![
+            CheckpointAsset { name: "aux.png".into(), bytes: b"aux".to_vec() },
+            CheckpointAsset { name: "a:b.png".into(), bytes: b"colon".to_vec() },
+            CheckpointAsset { name: "a_b.png".into(), bytes: b"plain".to_vec() },
+        ],
+    };
+    let first = capynote_history::checkpoint(&mut history_repo, &files, "first", 1_000).unwrap().unwrap();
+    let bundle = capynote_history::export_bundle(&history_repo).unwrap().unwrap();
+    fs::write(stage.join("history.bundle"), bundle).unwrap();
+
+    let jumped = history::jump(&repo, &stage, &first).unwrap();
+    assert_eq!(jumped.assets.len(), 3);
+    let aux = jumped.assets.iter().find(|asset| asset.asset_name == "aux.png").unwrap();
+    assert_eq!(aux.archive_path, "assets/aux.png");
+    assert_eq!(aux.staged_name, format!("hist-{}-aux.png", &first[..7]));
+    let colon = jumped.assets.iter().find(|asset| asset.asset_name == "a:b.png").unwrap();
+    assert!(colon.staged_name.ends_with("-a_b.png") || colon.staged_name.ends_with("-a_b.png-1"));
+    let plain = jumped.assets.iter().find(|asset| asset.asset_name == "a_b.png").unwrap();
+    assert_ne!(colon.staged_name, plain.staged_name);
+    for asset in &jumped.assets {
+        assert_eq!(fs::read(stage.join("assets").join(&asset.staged_name)).unwrap().len(), asset.size_bytes as usize);
+    }
+    history::forget(&repo);
 }
 
 #[test]

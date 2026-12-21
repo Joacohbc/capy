@@ -12,7 +12,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub use capynote_core::{
-    asset_limit, check_version, estimated_doc_memory, estimated_draft_memory, estimated_json_memory, estimated_open_memory, extension, is_plain_name, media_limit,
+    asset_limit, check_version, estimated_doc_memory, estimated_draft_memory, estimated_json_memory, estimated_open_memory, extension, is_archive_asset_name, is_plain_name, media_limit,
     merged_meta, scan_json_bytes, threshold_warnings, version_of, Inspection, JsonHeader, JsonStats, LargestAsset, ThresholdFile, ThresholdSnapshot, ThresholdWarning,
     AUDIO_EXTS, BR_COST, DOM_NODE_COST, FORMAT_VERSION, IMAGE_EXTS, JSON_BYTE_COST, JSON_VALUE_COST, MAX_ARCHIVE_BYTES, MAX_ASSETS, MAX_ASSET_BYTES, MAX_AUDIO_BYTES,
     MAX_COMPRESSION_RATIO, MAX_DOC_VERSION, MAX_IMAGE_BYTES, MAX_UNCOMPRESSED_BYTES, VIDEO_EXTS,
@@ -21,6 +21,23 @@ pub use capynote_core::{
 pub const SOURCE_VERSION_FILE: &str = "source-version";
 
 const MIB: u64 = 1024 * 1024;
+
+/// Maps a note asset name capy accepts (for example `aux.png` or `a:b.png`) to a component that
+/// is safe as a plain file name on every platform. Mirrors `safeStagedComponent` in capynote's
+/// editor so archive assets keep the same identity on both sides.
+pub fn safe_staged_component(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() { "asset".into() } else { trimmed.into() }
+}
+
+/// Immutable staging name for an archive asset opened at `entry_index`.
+pub fn archive_staged_name(entry_index: usize, name: &str) -> String {
+    format!("load-{entry_index}-{}", safe_staged_component(name))
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -536,8 +553,8 @@ fn declared_assets_bytes(bytes: &[u8]) -> Result<u64, String> {
     Ok(total)
 }
 
-/// Extracts `archive` into `stage`: assets to `stage/assets/load-<index>-<name>`, the history to
-/// `stage/history.bundle`. Rejects unsafe paths, lying headers and insufficient resources.
+/// Extracts `archive` into `stage`: assets to `stage/assets/load-<index>-<safe-name>`, the history
+/// to `stage/history.bundle`. Rejects unsafe paths, lying headers and insufficient resources.
 pub fn unpack(archive: &Path, stage: &Path) -> Result<Contents, String> {
     unpack_with_memory(archive, stage, default_open_memory)
 }
@@ -611,7 +628,7 @@ fn unpack_bytes_with_budget(
         has_history: opened.has_history,
     };
     for asset in opened.assets {
-        let staged_name = format!("load-{}-{}", asset.entry_index, asset.asset_name);
+        let staged_name = archive_staged_name(asset.entry_index, &asset.asset_name);
         let size_bytes = stream_zip_entry(bytes, asset.entry_index, &assets_dir.join(&staged_name), &asset.asset_name)?;
         contents.assets.push(Asset { archive_path: asset.archive_path, asset_name: asset.asset_name, staged_name, size_bytes });
     }

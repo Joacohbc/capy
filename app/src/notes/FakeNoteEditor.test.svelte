@@ -10,6 +10,9 @@
   export function isDirty() {
     return globalThis.__capyFakeIsDirty ? globalThis.__capyFakeIsDirty() : false;
   }
+  export function discard() {
+    return globalThis.__capyFakeDiscard ? globalThis.__capyFakeDiscard() : Promise.resolve();
+  }
 </script>
 
 <div class="fake-note-editor"></div>

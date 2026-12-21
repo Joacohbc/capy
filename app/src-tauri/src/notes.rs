@@ -521,33 +521,89 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
     })
 }
 
+/// Keeps (or drops, with `null`) the draft snapshot keyed by document token. Clearing a draft
+/// also removes the durable assets it owns.
+fn write_draft_at(root: &Path, token: &str, draft: Option<String>) -> Result<(), String> {
+    let file = capy_note::draft_file(root, token)?;
+    match draft {
+        Some(text) => {
+            let parent = file.parent().ok_or("ruta inválida")?;
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            archive::ensure_free_space(parent, text.len() as u64)?;
+            fs::write(&file, text).map_err(|e| e.to_string())
+        }
+        None => {
+            let result = fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) });
+            let assets = capy_note::draft_assets_dir(root, token)?;
+            if assets.is_dir() {
+                let _ = fs::remove_dir_all(&assets);
+            }
+            result
+        }
+    }
+}
+
+fn read_draft_at(root: &Path, token: &str) -> Result<Option<String>, String> {
+    let file = capy_note::draft_file(root, token)?;
+    match fs::read_to_string(&file) {
+        Ok(text) => {
+            archive::ensure_draft_memory(&file)?;
+            Ok(Some(text))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn save_draft_asset_at(root: &Path, token: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !archive::is_plain_name(name) {
+        return Err("nombre de adjunto inválido".into());
+    }
+    let dir = capy_note::draft_assets_dir(root, token)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    archive::ensure_free_space(&dir, bytes.len() as u64)?;
+    let target = dir.join(name);
+    if target.parent() != Some(dir.as_path()) {
+        return Err("nombre de adjunto inválido".into());
+    }
+    write_staged_0644(&target, bytes).map(|_| ())
+}
+
+fn read_draft_asset_at(root: &Path, token: &str, name: &str) -> Result<Vec<u8>, String> {
+    if !archive::is_plain_name(name) {
+        return Err("nombre de adjunto inválido".into());
+    }
+    let dir = capy_note::draft_assets_dir(root, token)?;
+    let target = dir.join(name);
+    if target.parent() != Some(dir.as_path()) {
+        return Err("nombre de adjunto inválido".into());
+    }
+    archive::read_file_checked(&target, None)
+}
+
 /// Keeps (or drops, with `null`) the unsaved state as opaque JSON text so it survives a UI restart.
 #[tauri::command]
 pub async fn note_draft(token: String, draft: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        let file = stage(&token)?.join("draft.json");
-        match draft {
-            Some(d) => fs::write(&file, d).map_err(|e| e.to_string()),
-            None => fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) }),
-        }
-    })
-    .await
+    blocking(move || write_draft_at(&root(), &token, draft)).await
 }
 
 #[tauri::command]
 pub async fn note_draft_read(token: String) -> Result<Option<String>, String> {
-    blocking(move || {
-        let file = stage(&token)?.join("draft.json");
-        match fs::read_to_string(&file) {
-            Ok(text) => {
-                archive::ensure_draft_memory(&file)?;
-                Ok(Some(text))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.to_string()),
-        }
-    })
-    .await
+    blocking(move || read_draft_at(&root(), &token)).await
+}
+
+/// Persists one asset referenced by a draft so pasted images survive a UI restart.
+#[tauri::command]
+pub async fn note_draft_asset_save(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("se esperaban bytes".into()) };
+    let header = |key: &str| request.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string).ok_or(format!("falta el encabezado {key}"));
+    let (token, name, bytes) = (header("token")?, header("name")?, bytes.clone());
+    blocking(move || save_draft_asset_at(&root(), &token, &name, bytes.as_slice())).await
+}
+
+#[tauri::command]
+pub async fn note_draft_asset_read(token: String, name: String) -> Result<Response, String> {
+    blocking(move || read_draft_asset_at(&root(), &token, &name).map(Response::new)).await
 }
 
 fn unique_name(dir: &Path, name: &str) -> String {
@@ -1087,6 +1143,34 @@ mod tests {
         let err = copy_export_assets(&staged, &[&missing], &out).unwrap_err();
         assert!(err.contains("no se puede copiar"), "{err}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drafts_are_keyed_per_document_and_clear_their_durable_assets() {
+        let root = std::env::temp_dir().join(format!("capy-drafts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let token = "draft-0123456789abcdef";
+        assert_eq!(read_draft_at(&root, token).unwrap(), None);
+        write_draft_at(&root, token, Some(r#"{"version":2,"docJson":"{}"}"#.into())).unwrap();
+        save_draft_asset_at(&root, token, "00000001-foto.png", b"png").unwrap();
+        let file = capy_note::draft_file(&root, token).unwrap();
+        let asset = capy_note::draft_assets_dir(&root, token).unwrap().join("00000001-foto.png");
+        assert!(file.is_file() && asset.is_file());
+        assert_eq!(read_draft_at(&root, token).unwrap().as_deref(), Some(r#"{"version":2,"docJson":"{}"}"#));
+        assert_eq!(read_draft_asset_at(&root, token, "00000001-foto.png").unwrap(), b"png");
+        assert!(save_draft_asset_at(&root, token, "../escape.png", b"x").is_err());
+        assert!(read_draft_asset_at(&root, token, "../escape.png").is_err());
+        assert!(write_draft_at(&root, "../escape", Some("x".into())).is_err());
+        assert!(save_draft_asset_at(&root, "../escape", "a.png", b"x").is_err());
+
+        write_draft_at(&root, token, None).unwrap();
+        assert!(!file.exists());
+        assert!(!asset.exists());
+        assert_eq!(read_draft_at(&root, token).unwrap(), None);
+        write_draft_at(&root, "draft-other", Some("{}".into())).unwrap();
+        assert!(capy_note::draft_file(&root, "draft-other").unwrap().is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

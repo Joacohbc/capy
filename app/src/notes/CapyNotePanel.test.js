@@ -74,6 +74,7 @@ beforeEach(() => {
   globalThis.__capyFakeSaveNow = null;
   globalThis.__capyFakeInsertFiles = null;
   globalThis.__capyFakeIsDirty = null;
+  globalThis.__capyFakeDiscard = null;
   mocks.dragHandler = null;
   mocks.invoke.mockImplementation(async (cmd) => {
     if (cmd === "note_media_bytes") return new Uint8Array([1, 2, 3]).buffer;
@@ -123,6 +124,20 @@ describe("CapyNotePanel", () => {
 
     globalThis.__capyFakeSaveNow = vi.fn(async () => ({ cancelled: true }));
     await expect(component.saveNow()).resolves.toBe(false);
+  });
+
+  it("discard calls the editor discard so the draft is removed", async () => {
+    const discarded = vi.fn(async () => {});
+    globalThis.__capyFakeDiscard = discarded;
+    globalThis.__capyFakeIsDirty = () => true;
+    const onDirty = vi.fn();
+    const { component } = mountPanel({ onDirty });
+    await settle();
+    globalThis.__capyFakeNoteEditor.onDirtyChange(true);
+    await component.discard();
+    expect(discarded).toHaveBeenCalledTimes(1);
+    expect(component.isDirty()).toBe(false);
+    expect(onDirty).toHaveBeenLastCalledWith(false);
   });
 
   it("inserts explorer path drops and native OS drops through NoteEditor.insertFiles", async () => {

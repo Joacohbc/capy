@@ -94,6 +94,32 @@ function stripOrdinal(name) {
   return String(name ?? "").replace(/^\d{2}-/, "");
 }
 
+/** Stable draft token per document path (`[A-Za-z0-9_-]`, never the path or a pid). */
+export function draftTokenFor(path) {
+  const key = path ? String(path) : "untitled";
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < key.length; i += 1) {
+    const code = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return `draft-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+function untitledDraftToken(sequence, panelToken) {
+  const suffix = String(panelToken ?? "session").replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 80);
+  return `draft-u-${sequence}-${suffix}`;
+}
+
+function isAllowedUrl(url) {
+  try {
+    return ["http:", "https:", "mailto:"].includes(new URL(String(url)).protocol);
+  } catch {
+    return false;
+  }
+}
+
 function slugifyTitle(title) {
   return String(title ?? "")
     .normalize("NFKD")
@@ -280,7 +306,9 @@ export function createCapyHost(options = {}) {
   let aliases = new Map();
   let knownStaging = new Set();
   let suppressInspectConfirm = null;
-  let draftEpoch = 0;
+  let untitledSequence = 0;
+  let draftToken = currentPath ? draftTokenFor(currentPath) : untitledDraftToken((untitledSequence += 1), token);
+  let draftPersisted = new Set();
   let draftQueue = Promise.resolve();
   setEditorLang(getUiLang());
 
@@ -317,20 +345,6 @@ export function createCapyHost(options = {}) {
       if (aliases.has(candidate)) return aliases.get(candidate);
     }
     return "";
-  }
-
-  function resolveDraftAssets(docJson) {
-    const assets = [];
-    const seen = new Set();
-    for (const entry of docChipAssets(docJson)) {
-      const exportName = basename(entry.archivePath);
-      if (!exportName || seen.has(exportName)) continue;
-      const stagedName = resolveStagedName(exportName, entry.assetName);
-      if (!stagedName) continue;
-      seen.add(exportName);
-      assets.push({ name: exportName, stagedName });
-    }
-    return assets;
   }
 
   function readClipboardImage() {
@@ -437,53 +451,43 @@ export function createCapyHost(options = {}) {
     return snapshot;
   }
 
-  function enrichDraft(snapshot) {
-    const parsed = parseDraft(snapshot);
-    if (!parsed || typeof parsed !== "object" || typeof parsed.docJson !== "string") return String(snapshot);
-    return JSON.stringify({
-      ...parsed,
-      path: currentPath,
-      capy: {
-        saved: { docJson: savedDocJson || "", markdown: savedMarkdown || "", meta: savedMeta || "{}" },
-        assets: resolveDraftAssets(parsed.docJson),
-      },
-    });
-  }
-
-  function queueDraftWrite(snapshot) {
-    if (snapshot === null || snapshot === undefined) {
-      draftEpoch += 1;
-      return queueDraftTask(async () => {
-        await invoke("note_draft", { token, draft: null });
-      });
-    }
-    const epoch = draftEpoch;
-    let payload;
-    try { payload = enrichDraft(String(snapshot)); } catch { payload = String(snapshot); }
-    return queueDraftTask(async () => {
-      if (epoch !== draftEpoch) return;
-      await invoke("note_draft", { token, draft: payload });
-    });
-  }
-
-  let pendingDraftTasks = 0;
-  function queueDraftTask(task) {
-    pendingDraftTasks += 1;
-    let next;
-    if (pendingDraftTasks === 1) {
-      // Start the IPC call in the same tick as beforeunload/unmount so the write is not lost
-      // when the WebView tears down before a microtask runs.
-      try { next = Promise.resolve(task()); } catch (error) { next = Promise.reject(error); }
-    } else {
-      next = draftQueue.then(task, task);
-    }
+  function enqueueDraft(task) {
+    const next = draftQueue.then(task, task);
     draftQueue = next.catch(() => {});
-    const done = next.then(() => {}, () => {});
-    done.then(() => {
-      pendingDraftTasks -= 1;
-      if (pendingDraftTasks === 0) draftQueue = Promise.resolve();
-    });
     return next;
+  }
+
+  async function writeDraft(snapshot, assets = []) {
+    return enqueueDraft(async () => {
+      const targetToken = draftToken;
+      if (snapshot === null || snapshot === undefined) {
+        await invoke("note_draft", { token: targetToken, draft: null });
+        draftPersisted = new Set();
+        return;
+      }
+      const persisted = draftPersisted;
+      for (const asset of Array.isArray(assets) ? assets : []) {
+        const key = asset?.key;
+        if (!key || persisted.has(key)) continue;
+        let bytes;
+        if (asset.bytes instanceof Uint8Array || ArrayBuffer.isView(asset.bytes) || asset.bytes instanceof ArrayBuffer) {
+          bytes = toBytes(asset.bytes);
+        } else {
+          const source = asset.stagedName ?? key;
+          bytes = toBytes(await invoke("note_asset_bytes", { token, name: source }));
+        }
+        await invoke("note_draft_asset_save", bytes, { headers: { token: targetToken, name: key } });
+        persisted.add(key);
+      }
+      await invoke("note_draft", { token: targetToken, draft: String(snapshot) });
+    });
+  }
+
+  async function restoreDraftAsset({ key, name } = {}) {
+    if (!key) return null;
+    const raw = await invoke("note_draft_asset_read", { token: draftToken, name: key });
+    const staged = await stageAsset({ name: name || key, bytes: toBytes(raw) });
+    return staged;
   }
 
   async function restoreDraftArchive(draft) {
@@ -527,7 +531,11 @@ export function createCapyHost(options = {}) {
       ...entries,
     ]);
     const persisted = JSON.stringify({ ...snapshot, path: currentPath });
-    if (migratedFromOld) await invoke("note_draft", { token, draft: persisted }).catch(() => {});
+    if (migratedFromOld) {
+      await enqueueDraft(async () => {
+        await invoke("note_draft", { token: draftToken, draft: persisted });
+      }).catch(() => {});
+    }
     return bytes;
   }
 
@@ -586,9 +594,12 @@ export function createCapyHost(options = {}) {
       const packed = toBytes(file?.bytes);
       const requestedPath = file?.path || "";
       const untitled = !currentPath;
+      const asNew = !untitled && !requestedPath;
+      const previousDraftToken = draftToken;
       let target = requestedPath || currentPath;
-      if (untitled) {
-        const defaultPath = defaultDir ? `${defaultDir.replace(/\/+$/, "")}/${requestedPath}` : requestedPath;
+      if (untitled || asNew) {
+        const suggestion = file?.suggestedName || requestedPath || basename(currentPath) || "sin-titulo.capynote";
+        const defaultPath = defaultDir ? `${defaultDir.replace(/\/+$/, "")}/${suggestion}` : suggestion;
         const chosen = await saveDialog({
           title: t("Guardar nota"),
           defaultPath,
@@ -622,9 +633,17 @@ export function createCapyHost(options = {}) {
           invoke("note_discard_staged", { token, names: staged.map((item) => item.stagedName) }).catch(() => {});
         }
       }
-      if (untitled) {
+      if (target !== currentPath) {
         currentPath = target;
         onPath(target);
+      }
+      const nextDraftToken = draftTokenFor(currentPath);
+      if (nextDraftToken !== previousDraftToken) {
+        await enqueueDraft(async () => {
+          await invoke("note_draft", { token: previousDraftToken, draft: null }).catch(() => {});
+          draftToken = nextDraftToken;
+          draftPersisted = new Set();
+        }).catch(() => {});
       }
       meta = opened.meta ?? "{}";
       sourceVersion = Number(opened.sourceVersion) || sourceVersion;
@@ -633,8 +652,6 @@ export function createCapyHost(options = {}) {
       savedMarkdown = opened.markdown ?? "";
       savedMeta = opened.meta ?? "{}";
       onDirty(false);
-      draftEpoch += 1;
-      await queueDraftWrite(null).catch(() => {});
       succeeded = true;
       const result = { path: target };
       if (statusRaw) result.history = normalizeStatus(statusRaw);
@@ -731,7 +748,7 @@ export function createCapyHost(options = {}) {
       const raw = await invoke("note_asset_bytes", { token, name: asset.stagedName });
       const name = asset.assetName || basename(asset.archivePath);
       registerStaged(asset.stagedName, { ...asset, name, assetName: name });
-      assets.push({ name, bytes: toBytes(raw) });
+      assets.push({ name, stagedName: asset.stagedName, bytes: toBytes(raw) });
     }
     if (typeof contents?.meta === "string") meta = contents.meta;
     if (Number(contents?.sourceVersion)) sourceVersion = Number(contents.sourceVersion);
@@ -825,12 +842,15 @@ export function createCapyHost(options = {}) {
   ];
 
   const drafts = {
-    write: (snapshot) => queueDraftWrite(snapshot),
-    read: () => invoke("note_draft_read", { token }),
+    write: (snapshot, assets = []) => writeDraft(snapshot, assets),
+    read: () => invoke("note_draft_read", { token: draftToken }),
+    restoreAsset: (descriptor) => restoreDraftAsset(descriptor),
   };
 
+  const openCancelled = () => invoke("note_discard_cached", { token }).catch(() => {});
+
   const host = {
-    bytes: { openFile, saveFile, stageAsset, readAsset, pickFile },
+    bytes: { openFile, saveFile, stageAsset, readAsset, pickFile, openCancelled },
     drafts,
     system: {
       clipboard: {
@@ -842,7 +862,8 @@ export function createCapyHost(options = {}) {
       lang: getUiLang(),
       notice,
       confirm: confirmRequest,
-      openUrl: (url) => capyOpenUrl(url),
+      openUrl: (url) => (isAllowedUrl(url) ? capyOpenUrl(url) : Promise.resolve()),
+      openCancelled,
       defaultFilename: (title) => `${slugifyTitle(title) || t("sin-titulo")}.capynote`,
       exportSelection,
     },
