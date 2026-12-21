@@ -1,0 +1,18 @@
+{
+  "assets": [
+    {
+      "exportName": "01-foto.png",
+      "file": "files/01-foto.png"
+    },
+    {
+      "exportName": "02-diagrama.jpg",
+      "file": "files/02-diagrama.jpg"
+    }
+  ],
+  "clockMs": 1700000000000,
+  "docJson": "{\n  \"blocks\": [\n    {\n      \"children\": [\n        {\n          \"text\": \"Dos imágenes: \",\n          \"type\": \"text\"\n        },\n        {\n          \"archivePath\": \"assets/01-foto.png\",\n          \"assetName\": \"foto.png\",\n          \"caption\": \"Foto\",\n          \"height\": 400,\n          \"id\": \"c1\",\n          \"sizeBytes\": 104,\n          \"type\": \"chip\",\n          \"width\": 640\n        },\n        {\n          \"archivePath\": \"assets/02-diagrama.jpg\",\n          \"assetName\": \"diagrama.jpg\",\n          \"caption\": \"Diagrama\",\n          \"height\": 600,\n          \"id\": \"c2\",\n          \"sizeBytes\": 93,\n          \"type\": \"chip\",\n          \"width\": 800\n        }\n      ],\n      \"id\": \"b1\",\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"title\": \"Con dos imágenes\",\n  \"version\": 3\n}",
+  "markdown": "Dos imágenes:\n\n![Foto](assets/01-foto.png)\n\n![Diagrama](assets/02-diagrama.jpg)\n",
+  "meta": "{\"version\":3,\"title\":\"Con dos imágenes\"}",
+  "sourceVersion": 3,
+  "title": "Con dos imágenes"
+}

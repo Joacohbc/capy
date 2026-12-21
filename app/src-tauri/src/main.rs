@@ -90,6 +90,24 @@ fn font_list(monospace: bool) -> Result<Vec<String>, String> {
 /// Keeps the file watcher alive for the whole app lifetime.
 struct ConfigWatcher(#[allow(dead_code)] Option<notify::RecommendedWatcher>);
 
+#[cfg(not(any(windows, target_os = "android")))]
+fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
+    url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.scheme() == "tauri"
+        && url.host_str() == Some("localhost")
+}
+
+#[cfg(any(windows, target_os = "android"))]
+fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
+    url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.scheme(), "http" | "https")
+        && url.host_str() == Some("tauri.localhost")
+}
+
 const USAGE: &str = "usage: capy [--focus] | capy pet <command>
 
   (no flags)        open a new capy window
@@ -134,6 +152,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
+                .on_navigation(|_webview, url| is_allowed_navigation_url(url))
+                .build(),
+        )
         .register_uri_scheme_protocol("capy-plugin", |ctx, request| {
             use tauri::Manager;
             plugins::serve(&ctx.app_handle().state::<std::sync::Arc<capy_host::HostState>>().plugins, &request)
@@ -222,8 +245,18 @@ fn main() {
             font_list,
             files::open_path,
             notes::note_create,
+            notes::note_discard_cached,
+            notes::note_discard_staged,
+            notes::note_inspect,
             notes::note_open,
+            notes::note_archive_bytes,
+            notes::note_asset_bytes,
+            notes::note_media_bytes,
             notes::note_draft,
+            notes::note_draft_asset_read,
+            notes::note_draft_asset_save,
+            notes::note_draft_read,
+            notes::note_clear_staging_draft,
             notes::note_stage_bytes,
             notes::note_stage_file,
             notes::note_save,
@@ -261,4 +294,46 @@ fn main() {
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run capy");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_guard_allows_only_the_app_origin() {
+        #[cfg(not(any(windows, target_os = "android")))]
+        for allowed in ["tauri://localhost/"] {
+            let url: tauri::Url = allowed.parse().unwrap();
+            assert!(is_allowed_navigation_url(&url), "{allowed}");
+        }
+        #[cfg(any(windows, target_os = "android"))]
+        for allowed in ["http://tauri.localhost/index.html", "https://tauri.localhost/"] {
+            let url: tauri::Url = allowed.parse().unwrap();
+            assert!(is_allowed_navigation_url(&url), "{allowed}");
+        }
+        for blocked in [
+            "https://example.com/",
+            "http://example.com/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://127.0.0.1:1420/",
+            "http://localhost:1420/",
+            "file://tauri.localhost/etc/passwd",
+            "http://tauri.localhost:8080/",
+            "ftp://tauri.localhost/",
+            "tauri://other/",
+            "tauri://localhost:1234/",
+            "http://user@tauri.localhost/",
+            "http://user:pass@tauri.localhost/",
+        ] {
+            let url: tauri::Url = blocked.parse().unwrap();
+            assert!(!is_allowed_navigation_url(&url), "{blocked}");
+        }
+        #[cfg(not(any(windows, target_os = "android")))]
+        {
+            let blocked: tauri::Url = "http://tauri.localhost/".parse().unwrap();
+            assert!(!is_allowed_navigation_url(&blocked));
+        }
+    }
 }

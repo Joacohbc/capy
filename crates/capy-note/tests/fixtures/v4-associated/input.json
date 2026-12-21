@@ -1,0 +1,22 @@
+{
+  "assets": [
+    {
+      "exportName": "01-diagrama.svg",
+      "file": "files/01-diagrama.svg"
+    },
+    {
+      "exportName": "01-diagrama.excalidraw",
+      "file": "files/01-diagrama.excalidraw"
+    },
+    {
+      "exportName": "01-original.png",
+      "file": "files/01-original.png"
+    }
+  ],
+  "clockMs": 1700000000000,
+  "docJson": "{\n  \"blocks\": [\n    {\n      \"children\": [\n        {\n          \"text\": \"Diagrama: \",\n          \"type\": \"text\"\n        },\n        {\n          \"annotation\": {\n            \"layers\": [\n              \"base\"\n            ],\n            \"version\": 1\n          },\n          \"archivePath\": \"assets/01-diagrama.svg\",\n          \"assetName\": \"diagrama.svg\",\n          \"caption\": \"Diagrama\",\n          \"files\": [\n            {\n              \"archivePath\": \"assets/01-diagrama.excalidraw\",\n              \"assetName\": \"diagrama.excalidraw\"\n            },\n            {\n              \"archivePath\": \"assets/01-original.png\",\n              \"assetName\": \"original.png\"\n            }\n          ],\n          \"height\": 80,\n          \"id\": \"c1\",\n          \"sizeBytes\": 116,\n          \"type\": \"chip\",\n          \"width\": 120\n        }\n      ],\n      \"futureBlockField\": {\n        \"keep\": true\n      },\n      \"id\": \"b1\",\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"futureTopLevel\": {\n    \"keep\": [\n      true,\n      null,\n      \"x\"\n    ]\n  },\n  \"title\": \"Chip con archivos asociados\",\n  \"version\": 4\n}",
+  "markdown": "Diagrama: ![Diagrama](assets/01-diagrama.svg)\n",
+  "meta": "{\"version\":4,\"title\":\"Chip con archivos asociados\",\"future\":{\"nested\":[1,2]},\"custom\":\"x\"}",
+  "sourceVersion": 4,
+  "title": "Chip con archivos asociados"
+}

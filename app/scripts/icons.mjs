@@ -32,9 +32,8 @@ for (const [ext, lang] of Object.entries(LANGUAGE_BY_EXTENSION)) {
   if (id && !fileExtensions[ext]) fileExtensions[ext] = iconFile(id);
 }
 
-// capy's notes (and Herdr's, same format) have no Material icon.
+// capy's notes have no Material icon.
 fileExtensions.capynote = "capynote";
-fileExtensions.hnote = "capynote";
 
 const manifest = {
   file: iconFile(theme.file),

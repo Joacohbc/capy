@@ -119,6 +119,9 @@ fn connect_ws(addr: std::net::SocketAddr, token: &str) -> tungstenite::WebSocket
         .body(())
         .unwrap();
     let (mut ws, _) = tungstenite::connect(req).expect("WS connect failed");
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = ws.get_mut() {
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    }
     // An empty token leaves the first message to the caller (one-time codes).
     if !token.is_empty() {
         ws.send(Message::Text(json!({ "type": "auth", "token": token }).to_string())).unwrap();

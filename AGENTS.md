@@ -13,7 +13,7 @@ This file holds the rules an agent must follow. Detailed documentation lives in 
 | Processes, crates, persistence paths, decisions D1–Dn | `.docs/architecture.md` |
 | Workspace tree, editor buffer, agent state machine, git rules | `.docs/domain-model.md` |
 | `capyd` lifecycle, `capy-proto` messages, `PROTOCOL_VERSION` | `.docs/daemon.md` |
-| `.capynote` format, limits, staging, history, Herdr compatibility | `.docs/notes.md` |
+| `.capynote` format, limits, staging, history | `.docs/notes.md` |
 | Plugin manifest, permissions, `capy` API, built-in plugins | `.docs/plugins.md` |
 | Design tokens, fonts, components, icons | `.docs/design.md` |
 | UI languages (`t()` with Spanish keys) | `.docs/i18n.md` |
@@ -61,7 +61,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 - **Frames:** `capy-term`'s frame format and `app/src/terminal/frame.js` change together, with tests on both sides.
 - **Workspace:** layout operations are pure functions in `app/src/layout/{model,workspace}.js`; moving a panel keeps its `id` and `state`.
 - **Files:** user files are written with the expected version (`mtime + hash`) and atomically; deletes go to the trash. A modified buffer never hibernates or gets dropped silently.
-- **Notes:** limits live in both `app/src/notes/doc.js` and `crates/capy-note/src/archive.rs`; unknown block and `meta.json` fields are preserved; v3 output stays byte-identical to Herdr's. Skill `change-note-format`.
+- **Notes:** the `.capynote` format, limits, serializers and editor come from capynote (`../capynote`: `capynote-core`, `capynote-history`, `packages/core-wasm`, `packages/editor`) linked temporarily by relative path (D51); warning thresholds live only in `capynote-core` (format changes happen in capynote); limits warn, only device-safety checks (unsafe paths, free disk space, insufficient free memory, lying zip headers, newer versions) block; unknown block, chip and `meta.json` fields are preserved; v3 output stays byte-stable (golden tests in capynote). Capy keeps only the thin `CapyHost`/`CapyNotePanel` shell. Skill `change-note-format`.
 - **Destructive git actions** (discard, delete untracked, revert hunk, drop/clear stash, amend a pushed HEAD) ask for a red confirmation.
 - **Processes:** spawn with `argv` via `Command`, never a shell string; scrub inherited agent markers.
 - **i18n:** every visible string goes through `t("Spanish literal")` / `tn(...)` with its entry in `app/src/lib/locales/en.js` in the same change.

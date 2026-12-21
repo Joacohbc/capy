@@ -114,8 +114,10 @@ workspace_ops! {
     /// Writes only if the file is still at `expected` (unless `force`), atomically.
     FileWrite => fn file_write(path: String, text: String, expected: Option<Version>, force: bool) -> RpcWriteOutcome;
     FileVersion => fn file_version(path: String) -> Option<Version>;
-    /// Raw bytes for viewers and note archives, capped at `MAX_BINARY_BYTES`.
+    /// Raw bytes for viewers, capped at `MAX_BINARY_BYTES`.
     FileBytes => fn file_bytes(path: String) -> Vec<u8>;
+    /// Note archives and picked media, served with the note archive cap instead of the viewer cap.
+    NoteFileBytes => fn note_file_bytes(path: String) -> Vec<u8>;
     WriteBytesAtomic => fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> ();
     IndexSearch => fn index_search(root: String, query: String) -> IndexResults;
     IndexInvalidate => fn index_invalidate() -> ();

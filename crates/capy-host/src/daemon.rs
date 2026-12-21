@@ -2,7 +2,7 @@
 //! daemons: request/response, event routing, agent aggregation and fail2ban-safe auto-reconnect.
 //! How a remote daemon is reached (ssh, askpass) belongs to the transport: see [`DaemonEndpoint`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -69,6 +69,18 @@ enum Endpoint {
     Remote(Box<dyn DaemonEndpoint>),
 }
 
+const MAX_EARLY_EVENTS: usize = 64;
+const MAX_EARLY_SESSIONS: usize = 64;
+
+/// Session channels plus events that arrived before `listen` (for example the first `Dirty`
+/// emitted between `Spawned` and the caller registering its listener).
+#[derive(Default)]
+struct ListenerState {
+    channels: HashMap<SessionId, Channel>,
+    early: HashMap<SessionId, Vec<Value>>,
+    early_order: VecDeque<SessionId>,
+}
+
 pub struct DaemonClient {
     endpoint: Endpoint,
     out: Mutex<Option<ActiveTransport>>,
@@ -76,7 +88,7 @@ pub struct DaemonClient {
     /// of each opening one (and closing the other's).
     connecting: Mutex<()>,
     pending: Mutex<HashMap<RequestId, Sender<DaemonMsg>>>,
-    listeners: Mutex<HashMap<SessionId, Channel>>,
+    listeners: Mutex<ListenerState>,
     next_req: AtomicU64,
     reconnecting: Mutex<bool>,
     closed: AtomicBool,
@@ -93,7 +105,7 @@ impl DaemonClient {
             out: Mutex::new(None),
             connecting: Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
-            listeners: Mutex::new(HashMap::new()),
+            listeners: Mutex::new(ListenerState::default()),
             next_req: AtomicU64::new(1),
             reconnecting: Mutex::new(false),
             closed: AtomicBool::new(false),
@@ -108,7 +120,7 @@ impl DaemonClient {
             out: Mutex::new(None),
             connecting: Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
-            listeners: Mutex::new(HashMap::new()),
+            listeners: Mutex::new(ListenerState::default()),
             next_req: AtomicU64::new(1),
             reconnecting: Mutex::new(false),
             closed: AtomicBool::new(false),
@@ -128,6 +140,9 @@ impl DaemonClient {
         self.closed.store(true, Ordering::SeqCst);
         *lock(&self.out) = None;
         lock(&self.pending).clear();
+        let mut listeners = lock(&self.listeners);
+        listeners.early.clear();
+        listeners.early_order.clear();
     }
 
     fn emit_remote_status(&self, status: &str, message: Option<&str>) {
@@ -233,6 +248,11 @@ impl DaemonClient {
         }
         *lock(&self.out) = None;
         lock(&self.pending).clear();
+        {
+            let mut listeners = lock(&self.listeners);
+            listeners.early.clear();
+            listeners.early_order.clear();
+        }
         if self.closed.load(Ordering::Acquire) {
             return;
         }
@@ -243,6 +263,20 @@ impl DaemonClient {
 
     fn dispatch(&self, msg: DaemonMsg) {
         let host = self.host_name();
+        // Only Spawned/Attached open an early slot: unrelated Agent broadcasts or late events
+        // after unlisten must not fill the bounded table and starve new sessions.
+        if let DaemonMsg::Spawned { info, .. } | DaemonMsg::Attached { info, .. } = &msg {
+            let id = info.id;
+            let mut listeners = lock(&self.listeners);
+            if !listeners.channels.contains_key(&id) && !listeners.early.contains_key(&id) {
+                while listeners.early.len() >= MAX_EARLY_SESSIONS {
+                    let Some(oldest) = listeners.early_order.pop_front() else { break };
+                    listeners.early.remove(&oldest);
+                }
+                listeners.early.insert(id, Vec::new());
+                listeners.early_order.push_back(id);
+            }
+        }
         let (session, event) = match &msg {
             DaemonMsg::Dirty { id } => (*id, json!({ "kind": "dirty" })),
             DaemonMsg::Exited { id, code } => (*id, json!({ "kind": "exited", "code": code })),
@@ -264,13 +298,18 @@ impl DaemonClient {
                 return;
             }
         };
-        if let Some(channel) = lock(&self.listeners).get(&session) {
+        let mut listeners = lock(&self.listeners);
+        if let Some(channel) = listeners.channels.get(&session) {
             let _ = channel.send(event);
+        } else if let Some(queue) = listeners.early.get_mut(&session) {
+            if queue.len() < MAX_EARLY_EVENTS {
+                queue.push(event);
+            }
         }
     }
 
     fn broadcast(&self, event: Value) {
-        for channel in lock(&self.listeners).values() {
+        for channel in lock(&self.listeners).channels.values() {
             let _ = channel.send(event.clone());
         }
     }
@@ -304,13 +343,13 @@ impl DaemonClient {
                 }
             }
             *lock(&self.reconnecting) = false;
-            let ids: Vec<SessionId> = lock(&self.listeners).keys().copied().collect();
+            let ids: Vec<SessionId> = lock(&self.listeners).channels.keys().copied().collect();
             for id in ids {
                 let event = match self.request(|req| ClientMsg::Attach { req, id }) {
                     Ok(_) => json!({ "kind": "reconnected" }),
                     Err(_) => json!({ "kind": "gone" }),
                 };
-                if let Some(channel) = lock(&self.listeners).get(&id) {
+                if let Some(channel) = lock(&self.listeners).channels.get(&id) {
                     let _ = channel.send(event);
                 }
             }
@@ -318,11 +357,23 @@ impl DaemonClient {
     }
 
     pub fn listen(&self, id: SessionId, channel: Channel) {
-        lock(&self.listeners).insert(id, channel);
+        let mut listeners = lock(&self.listeners);
+        listeners.channels.insert(id, channel);
+        listeners.early_order.retain(|queued| *queued != id);
+        if let Some(events) = listeners.early.remove(&id) {
+            if let Some(channel) = listeners.channels.get(&id) {
+                for event in events {
+                    let _ = channel.send(event);
+                }
+            }
+        }
     }
 
     pub fn unlisten(&self, id: SessionId) {
-        lock(&self.listeners).remove(&id);
+        let mut listeners = lock(&self.listeners);
+        listeners.channels.remove(&id);
+        listeners.early.remove(&id);
+        listeners.early_order.retain(|queued| *queued != id);
     }
 
     pub fn send(self: &Arc<Self>, msg: ClientMsg) -> Result<(), String> {
@@ -486,4 +537,75 @@ fn spawn_daemon(socket: &PathBuf) -> Result<(), String> {
     let mut child = cmd.spawn().map_err(|e| format!("no se pudo iniciar capyd: {e}"))?;
     std::thread::Builder::new().name("capyd-reaper".into()).spawn(move || child.wait()).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use capy_proto::SessionInfo;
+
+    fn session_info(id: SessionId) -> SessionInfo {
+        SessionInfo {
+            id,
+            cwd: None,
+            argv: Vec::new(),
+            title: None,
+            cols: 80,
+            rows: 24,
+            exit_code: None,
+            alive: true,
+            started_unix: 0,
+            agent: None,
+            agent_state: Default::default(),
+        }
+    }
+
+    #[test]
+    fn early_session_events_are_delivered_when_the_listener_registers() {
+        let client = DaemonClient::local(PathBuf::from("/nonexistent/capyd.sock"), Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
+        // The daemon can emit Dirty between Spawned/Attached and this side calling listen.
+        client.dispatch(DaemonMsg::Spawned { req: 1, info: session_info(7) });
+        client.dispatch(DaemonMsg::Dirty { id: 7 });
+        client.dispatch(DaemonMsg::Title { id: 7, title: Some("listo".into()) });
+        let (tx, rx) = mpsc::channel();
+        client.listen(7, Channel::new(move |event| tx.send(event).is_ok()));
+        assert_eq!(rx.try_recv().unwrap()["kind"], "dirty");
+        assert_eq!(rx.try_recv().unwrap()["title"], "listo");
+        client.dispatch(DaemonMsg::Bell { id: 7 });
+        assert_eq!(rx.try_recv().unwrap()["kind"], "bell");
+        assert!(rx.try_recv().is_err());
+        client.unlisten(7);
+        client.dispatch(DaemonMsg::Dirty { id: 7 });
+        client.listen(8, Channel::new(|_| true));
+        assert!(rx.try_recv().is_err(), "other sessions do not leak into the closed one");
+    }
+
+    #[test]
+    fn unattached_agent_events_do_not_fill_early_slots_or_starve_new_sessions() {
+        let client = DaemonClient::local(PathBuf::from("/nonexistent/capyd.sock"), Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
+        for id in 0..(MAX_EARLY_SESSIONS as u64 * 2) {
+            client.dispatch(DaemonMsg::Agent { id, agent: Some("codex".into()), state: Default::default() });
+        }
+        {
+            let listeners = lock(&client.listeners);
+            assert!(listeners.early.is_empty());
+            assert!(listeners.early_order.is_empty());
+        }
+        let fresh = MAX_EARLY_SESSIONS as u64 + 100;
+        client.dispatch(DaemonMsg::Spawned { req: 1, info: session_info(fresh) });
+        client.dispatch(DaemonMsg::Dirty { id: fresh });
+        let (tx, rx) = mpsc::channel();
+        client.listen(fresh, Channel::new(move |event| tx.send(event).is_ok()));
+        assert_eq!(rx.try_recv().unwrap()["kind"], "dirty");
+
+        // Oldest sessions are evicted at the cap instead of starving new ones.
+        for offset in 0..=MAX_EARLY_SESSIONS as u64 {
+            client.dispatch(DaemonMsg::Spawned { req: 2 + offset, info: session_info(1000 + offset) });
+        }
+        let listeners = lock(&client.listeners);
+        assert_eq!(listeners.early.len(), MAX_EARLY_SESSIONS);
+        assert!(!listeners.early.contains_key(&1000));
+        assert!(listeners.early.contains_key(&(1000 + MAX_EARLY_SESSIONS as u64)));
+        assert_eq!(listeners.early_order.len(), MAX_EARLY_SESSIONS);
+    }
 }

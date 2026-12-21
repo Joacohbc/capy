@@ -11,6 +11,7 @@
   import StatusBar from "@/layout/StatusBar.svelte";
   import ResizeEdges from "@/layout/ResizeEdges.svelte";
   import { CommandRegistry } from "@/commands/registry.js";
+  import { tableResizePanel } from "@/commands/tableResize.js";
   import { chordFromEvent, Keymap, parseKeysJson, BROWSER_RESERVED } from "@/keymap/keymap.js";
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
@@ -62,6 +63,7 @@
   import { recordRecentRemote, sessionKey } from "@/remote/remote.js";
   import { onSshStatus } from "@/remote/status.js";
   import { getLang, resolveLang, t, tn } from "@/lib/i18n.js";
+  import { draftTokenToClear } from "@/notes/draftTokens.js";
 
   const SAVE_DEBOUNCE_MS = 400;
   const RESIZE_STEP = 0.05;
@@ -123,7 +125,9 @@
   const UPDATE_FIRST_CHECK_MS = 15_000;
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
+  let viewerRefs = {};
   let confirmDialog = $state(null);
+  let confirmQueue = [];
   let webLauncher = $state(null);
   let sshConnectOpen = $state(false);
   let askpassRequest = $state(null);
@@ -149,7 +153,7 @@
     json: () => import("@/viewers/JsonViewer.svelte"),
   }[kind]());
   let noteModule = null;
-  const loadNote = () => (noteModule ??= import("@/notes/NotePanel.svelte"));
+  const loadNote = () => (noteModule ??= import("@/notes/CapyNotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
   const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
@@ -242,7 +246,8 @@
     if (space === local) return push;
     // Panels the other device closed leave like a normal close (its terminals are already gone).
     const kept = new Set((space?.tabs ?? []).flatMap((tab) => panels(tab.tree).map((p) => p.id)));
-    local.tabs.forEach((tab) => panels(tab.tree).filter((p) => !kept.has(p.id)).forEach(forgetEditor));
+    const closing = new Set(local.tabs.flatMap((tab) => panels(tab.tree)).filter((p) => !kept.has(p.id)).map((p) => p.id));
+    local.tabs.forEach((tab) => panels(tab.tree).filter((p) => !kept.has(p.id)).forEach((p) => forgetEditor(p, local.host ?? null, closing)));
     if (space) {
       setWs(W.updateSpace(latestWs, id, () => space));
       return push;
@@ -768,8 +773,32 @@
     });
   }
 
+  function showNextConfirm() {
+    if (confirmDialog || !confirmQueue.length) return;
+    confirmDialog = confirmQueue.shift();
+  }
+
+  function settleConfirm(confirmed) {
+    const current = confirmDialog;
+    confirmDialog = null;
+    if (current) {
+      if (confirmed) current.run?.();
+      else current.cancel?.();
+    }
+    if (!confirmed) focusTick++;
+    showNextConfirm();
+  }
+
   function askConfirm(request) {
-    confirmDialog = { message: request.message, detail: request.detail ?? "", action: request.action, secondary: null, run: request.run, cancel: request.cancel ?? null };
+    confirmQueue.push({
+      message: request.message,
+      detail: request.detail ?? "",
+      action: request.action,
+      secondary: request.secondary ?? null,
+      run: request.run,
+      cancel: request.cancel ?? null,
+    });
+    showNextConfirm();
   }
 
   /** Swaps a file panel for another view of the same file (viewer ↔ editor). */
@@ -811,10 +840,19 @@
   const homeShort = (path) => (path && home !== "/" && path.startsWith(home) ? "~" + path.slice(home.length) : path ?? "");
   const dirOf = (path) => relativeTo(space.cwd, path.slice(0, path.lastIndexOf("/")) || "/");
 
-  function forgetEditor(p) {
+  function forgetEditor(p, host = null, closing = null) {
     if (p.kind === "diff") compareTexts.delete(p.id);
     if (p.kind === "note") {
-      editorRefs[p.id]?.discard();
+      const ref = editorRefs[p.id];
+      if (ref) {
+        ref.discard();
+      } else {
+        const live = allPanels()
+          .filter(({ panel }) => panel.id !== p.id && !closing?.has(panel.id))
+          .map(({ space: s, panel }) => ({ panel, remoteHost: s.host ?? null }));
+        const token = draftTokenToClear(p, host, live);
+        if (token) invoke("note_draft", { token, draft: null }).catch(() => {});
+      }
       invoke("note_close", { token: p.id }).catch(() => {});
       const { [p.id]: _, ...rest } = dirtyPanels;
       dirtyPanels = rest;
@@ -830,13 +868,13 @@
 
   function confirmDiscard(dirty, onDiscard, onSave = null) {
     const names = dirty.map(nameOf);
-    confirmDialog = {
+    askConfirm({
       message: dirty.length === 1 ? t("«{name}» tiene cambios sin guardar", { name: names[0] }) : t("{n} archivos tienen cambios sin guardar", { n: dirty.length }),
       detail: dirty.length > 1 ? names.join("\n") : "",
       action: t("Descartar cambios"),
-      secondary: onSave ? { label: t("Guardar"), run: () => { confirmDialog = null; onSave(); } } : null,
+      secondary: onSave ? { label: t("Guardar"), run: onSave } : null,
       run: onDiscard,
-    };
+    });
   }
 
   function closePanel(panelId, force = false) {
@@ -850,7 +888,7 @@
       return;
     }
     killPanels(p, space.host ?? null);
-    forgetEditor(p);
+    forgetEditor(p, space.host ?? null, new Set([p.id]));
     setWs(W.closePanel(ws, panelId).ws);
   }
 
@@ -863,7 +901,8 @@
       return;
     }
     killPanels(tb.tree, space.host ?? null);
-    panels(tb.tree).forEach(forgetEditor);
+    const closing = new Set(panels(tb.tree).map((p) => p.id));
+    panels(tb.tree).forEach((p) => forgetEditor(p, space.host ?? null, closing));
     setWs(W.closeTab(ws, tabId));
   }
 
@@ -919,7 +958,8 @@
         run: () => closeSpace(spaceId, true),
       });
     }
-    target.tabs.forEach((t) => { killPanels(t.tree, target.host ?? null); panels(t.tree).forEach(forgetEditor); });
+    const closing = new Set(all.map((p) => p.id));
+    target.tabs.forEach((t) => { killPanels(t.tree, target.host ?? null); panels(t.tree).forEach((p) => forgetEditor(p, target.host ?? null, closing)); });
     const nextWs = W.removeSpace(latestWs, spaceId, home);
     setWs(nextWs);
     delete gitModels[spaceId];
@@ -1488,6 +1528,12 @@
       setTimeout(() => searchView?.focus(), 0);
     });
     commands.register("note.new", t("Nueva nota"), newNote);
+    commands.register("table.resizeColumn", t("Tabla: redimensionar columna"), () => {
+      const panel = tableResizePanel(tab.tree, tab.focus);
+      if (!panel) return;
+      const component = panel.kind === "note" ? editorRefs[panel.id] : viewerRefs[panel.id];
+      component?.focusColumnResize?.();
+    });
     commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!spUi.filesOpen) setSpaceUi({ filesOpen: true }); explorer?.newFile(); });
     commands.register("explorer.collapseAll", t("Explorador: colapsar todo"), () => explorer?.collapseAll());
     commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
@@ -2017,6 +2063,7 @@
             {:else if VIEWER_KINDS.includes(p.kind)}
               {#await loadViewer(p.kind) then { default: Viewer }}
               <Viewer
+                bind:this={viewerRefs[p.id]}
                 path={p.state.path}
                 remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
@@ -2028,6 +2075,9 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 viewState={p.state.view ?? null}
                 onViewState={(view) => patchPanelState(p.id, { view: view ?? undefined })}
+                tableCells={settings["markdown.tableCells"]}
+                tableState={p.state.tables ?? null}
+                onTableState={(tables) => patchPanelState(p.id, { tables: tables && Object.keys(tables).length ? tables : undefined })}
                 onOpenText={() => reopenAs(p.id, "editor")}
                 onOpenPath={(path) => openFile(path)}
                 onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
@@ -2091,8 +2141,8 @@
               {/key}
               {/await}
             {:else if p.kind === "note"}
-              {#await loadNote() then { default: NotePanel }}
-              <NotePanel
+              {#await loadNote() then { default: CapyNotePanel }}
+              <CapyNotePanel
                 bind:this={editorRefs[p.id]}
                 panelId={p.id}
                 path={p.state.path}
@@ -2102,13 +2152,13 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
                 onNotice={(text) => (notice = text)}
-                onOpenPath={(path) => openFile(path, null, { as: "image", split: true })}
+                onConfirm={askConfirm}
                 onPath={(path) => patchPanelState(p.id, { path })}
                 onSendToAgent={(markdown) => sendToAgent(markdown)}
                 defaultDir={space.cwd}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </NotePanel>
+              </CapyNotePanel>
               {/await}
             {:else if p.kind === "settings"}
               <PanelFrame title={t("Ajustes")} iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
@@ -2168,9 +2218,9 @@
           message={confirmDialog.message}
           detail={confirmDialog.detail}
           action={confirmDialog.action}
-          secondary={confirmDialog.secondary}
-          onConfirm={() => { const c = confirmDialog; confirmDialog = null; c.run(); }}
-          onCancel={() => { const c = confirmDialog; confirmDialog = null; c?.cancel?.(); focusTick++; }}
+          secondary={confirmDialog.secondary ? { label: confirmDialog.secondary.label, run: () => { const c = confirmDialog; confirmDialog = null; c?.secondary?.run(); showNextConfirm(); } } : null}
+          onConfirm={() => settleConfirm(true)}
+          onCancel={() => settleConfirm(false)}
         />
       {/if}
       {#if webLauncher}

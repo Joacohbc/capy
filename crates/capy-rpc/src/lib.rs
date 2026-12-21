@@ -32,7 +32,8 @@ use serde::{Deserialize, Serialize};
 /// v8: `SpaceStateList`, `SpaceStateLoad`, `SpaceStateSave`, `SpaceStateDelete` (layout of a Space kept on its host, D41).
 /// v9: `HandoffSummary` (summary of an agent's repository before it resumes in another Space, D44).
 /// v10: `ProgramsInstalled` (agents offered by the new-tab menu).
-pub const WORKSPACE_RPC_VERSION: u32 = 10;
+/// v11: `NoteFileBytes` (note archives and media served with the note cap instead of the viewer cap).
+pub const WORKSPACE_RPC_VERSION: u32 = 11;
 pub const MAX_RPC_BYTES: usize = 260 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_NOTE_ARCHIVE_BYTES: usize = 250 * 1024 * 1024;

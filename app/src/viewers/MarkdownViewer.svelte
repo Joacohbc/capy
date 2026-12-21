@@ -28,9 +28,11 @@
     focusTrapTarget,
     frameTables,
     isExpandBlocked,
-    pointerMoved,
-    shouldExpandOnClick,
+    shouldExpandAfterPointer,
+    topLevelTables,
   } from "@/viewers/markdownExpand.js";
+  import { COLUMN_STEP, COLUMN_STEP_LARGE, fitTruncateWidths, hasFixedWidths, materializeColumnWidths, normalizeColumnWidths, resetColumn, resizeColumn } from "@/viewers/tableWidths.js";
+  import { applyTableColumnWidths, applyTableCellWrap, clearHoverTooltips, ensureColumnHandles, handleForColumn, handleTableTooltipHover, measureColumnWidths, measureNaturalColumnWidths, resolveTableColumnTarget } from "@/viewers/tableDom.js";
   import {
     activateMatch,
     applyHighlights,
@@ -83,6 +85,9 @@
     onFocusRequest,
     viewState = null,
     onViewState = () => {},
+    tableCells = "wrap",
+    tableState = null,
+    onTableState = () => {},
   } = $props();
 
   let html = $state("");
@@ -98,6 +103,14 @@
   let expandCloseBtn = $state(null);
   let downAt = null;
   let expandTimer = null;
+  let tableStates = $state(untrack(() => normalizeTableStates(tableState)));
+  let stopTableDrag = null;
+  let suppressTableClick = false;
+  let columnFocusReturn = null;
+  let lastTableCursor = null;
+  let resizeObserver = null;
+  let resizeFrame = 0;
+  const observedWidths = new WeakMap();
   const diagramData = new WeakMap();
   let findOpen = $state(false);
   let findQuery = $state("");
@@ -324,15 +337,383 @@
     clearTimeout(expandTimer);
     expandTimer = null;
     if (!expanded) return;
+    if (expanded.kind === "table" && tableHost) {
+      resizeObserver?.unobserve(tableHost);
+      observedWidths.delete(tableHost);
+    }
     expanded = null;
     scrollEl?.focus({ preventScroll: true });
   }
 
+  function normalizeTableStates(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    for (const [key, value] of Object.entries(raw)) {
+      if (!/^\d+$/.test(key) || !value || typeof value !== "object" || Array.isArray(value)) continue;
+      const entry = {};
+      if (Array.isArray(value.colWidths)) entry.colWidths = normalizeColumnWidths(value.colWidths);
+      if (value.cellWrap === "wrap" || value.cellWrap === "truncate") entry.cellWrap = value.cellWrap;
+      if (Object.keys(entry).length) out[key] = entry;
+    }
+    return out;
+  }
+
+  function getTableState(index) {
+    return tableStates[String(index)] ?? {};
+  }
+
+  function effectiveWrap(index) {
+    const stored = getTableState(index).cellWrap;
+    if (stored === "wrap" || stored === "truncate") return stored;
+    return tableCells === "truncate" ? "truncate" : "wrap";
+  }
+
+  function commitTableState(index, patch) {
+    const key = String(index);
+    const next = { ...tableStates, [key]: { ...(tableStates[key] ?? {}), ...patch } };
+    tableStates = next;
+    onTableState(next);
+  }
+
+  function tableCopies(index) {
+    const selector = `table[data-table-index="${String(index)}"]`;
+    const out = [];
+    if (article) for (const table of article.querySelectorAll(selector)) out.push(table);
+    if (tableHost) for (const table of tableHost.querySelectorAll(selector)) out.push(table);
+    return out;
+  }
+
+  function wrapLabel(mode) {
+    return mode === "truncate" ? t("Cortar") : t("Ajustar texto");
+  }
+
+  function wrapTitle(mode) {
+    return mode === "truncate"
+      ? t("Las celdas se cortan en una línea; clic para ajustar el texto")
+      : t("Las celdas se ajustan en varias líneas; clic para cortar en una línea");
+  }
+
+  function updateWrapButton(btn, mode) {
+    if (!btn) return;
+    btn.textContent = wrapLabel(mode);
+    btn.title = wrapTitle(mode);
+    btn.removeAttribute("aria-pressed");
+  }
+
+  function tableAvailableWidth(table) {
+    const host = table?.closest?.(".md-expand-body") ?? table?.closest?.(".table-wrap") ?? table?.parentElement;
+    const rect = host?.getBoundingClientRect?.();
+    const width = rect && rect.width > 0 ? rect.width : host?.clientWidth ?? 0;
+    if (!(width > 0)) return 0;
+    const style = host ? getComputedStyle(host) : null;
+    const pad = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
+    return Math.max(0, width - pad);
+  }
+
+  function fittedTruncateWidths(table) {
+    const { headers, contents } = measureNaturalColumnWidths(table);
+    return fitTruncateWidths(contents, headers, tableAvailableWidth(table));
+  }
+
+  function displayWidths(table, state, mode) {
+    if (hasFixedWidths(state.colWidths)) return state.colWidths;
+    if (mode === "truncate") return fittedTruncateWidths(table);
+    return state.colWidths ?? [];
+  }
+
+  function primaryTable(index) {
+    const selector = `table[data-table-index="${String(index)}"]`;
+    return tableHost?.querySelector?.(selector) ?? article?.querySelector?.(selector) ?? null;
+  }
+
+  function applyTableState(index) {
+    const state = getTableState(index);
+    const mode = effectiveWrap(index);
+    for (const table of tableCopies(index)) {
+      applyTableColumnWidths(table, displayWidths(table, state, mode));
+      applyTableCellWrap(table, mode);
+    }
+    const original = article ? topLevelTables(article)[index] : null;
+    updateWrapButton(original?.closest(".table-frame")?.querySelector("button.md-wrap-btn"), mode);
+  }
+
+  function syncTables(root) {
+    if (!root) return;
+    topLevelTables(root).forEach((table, index) => {
+      table.dataset.tableIndex = String(index);
+      ensureColumnHandles(table, { label: t("Redimensionar columna") });
+      const state = getTableState(index);
+      const mode = effectiveWrap(index);
+      applyTableColumnWidths(table, displayWidths(table, state, mode));
+      applyTableCellWrap(table, mode);
+      updateWrapButton(table.closest(".table-frame")?.querySelector("button.md-wrap-btn"), mode);
+    });
+  }
+
+  function toggleTableWrap(index) {
+    if (index < 0) return;
+    const next = effectiveWrap(index) === "truncate" ? "wrap" : "truncate";
+    commitTableState(index, { cellWrap: next });
+    applyTableState(index);
+  }
+
+  function clearTableTooltips() {
+    clearHoverTooltips(article);
+    clearHoverTooltips(tableHost);
+  }
+
+  function tableInfoFromHandle(handle) {
+    const table = handle?.closest?.("table");
+    const index = Number(table?.dataset.tableIndex ?? -1);
+    const col = Number(handle?.dataset.col);
+    if (!table || !Number.isInteger(index) || index < 0 || !Number.isInteger(col) || col < 0) return null;
+    return { table, index, col };
+  }
+
+  function startColumnDrag(e) {
+    if (e.button !== 0) return false;
+    const info = tableInfoFromHandle(e.target?.closest?.(".col-resize"));
+    if (!info) return false;
+    if (stopTableDrag) {
+      stopTableDrag();
+      stopTableDrag = null;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    downAt = { x: e.clientX, y: e.clientY };
+    const startX = e.clientX;
+    let last = { x: e.clientX, y: e.clientY };
+    const base = materializeColumnWidths(getTableState(info.index).colWidths, measureColumnWidths(info.table));
+    let moved = false;
+    let latest = null;
+    const move = (ev) => {
+      const dx = ev.clientX - startX;
+      if (!moved && dx === 0) return;
+      moved = true;
+      last = { x: ev.clientX, y: ev.clientY };
+      latest = resizeColumn(base, info.col, dx);
+      for (const table of tableCopies(info.index)) applyTableColumnWidths(table, latest);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      stopTableDrag = null;
+      if (!moved || !latest) return;
+      downAt = last;
+      suppressTableClick = true;
+      window.setTimeout(() => { suppressTableClick = false; }, 0);
+      commitTableState(info.index, { colWidths: latest });
+      applyTableState(info.index);
+    };
+    stopTableDrag = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    return true;
+  }
+
+  function resetTableColumn(index, col) {
+    const state = getTableState(index);
+    if (!hasFixedWidths(state.colWidths) || state.colWidths?.[col] == null) return;
+    const next = resetColumn(state.colWidths, col);
+    commitTableState(index, { colWidths: next });
+    applyTableState(index);
+  }
+
+  function stepTableColumn(index, col, delta) {
+    const target = primaryTable(index) ?? tableCopies(index)[0];
+    if (!target) return;
+    const base = materializeColumnWidths(getTableState(index).colWidths, measureColumnWidths(target));
+    const next = resizeColumn(base, col, delta);
+    commitTableState(index, { colWidths: next });
+    applyTableState(index);
+  }
+
+  function handleColumnResizeKey(e) {
+    const info = tableInfoFromHandle(e.target?.closest?.(".col-resize"));
+    if (!info) return false;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      restoreColumnFocus(e.target?.closest?.(".col-resize")?.closest("th, td") ?? null);
+      return true;
+    }
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.shiftKey ? COLUMN_STEP_LARGE : COLUMN_STEP;
+      stepTableColumn(info.index, info.col, e.key === "ArrowRight" ? step : -step);
+      return true;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      resetTableColumn(info.index, info.col);
+      return true;
+    }
+    return false;
+  }
+
+  function tableCellFromNode(node) {
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    const cell = el?.closest?.("td, th") ?? null;
+    if (!cell) return null;
+    if (article?.contains(cell) || tableHost?.contains(cell)) return cell;
+    return null;
+  }
+
+  function trackTableCursor() {
+    const sel = window.getSelection?.();
+    const node = sel?.anchorNode;
+    if (!node) return;
+    if (expanded?.kind === "table") {
+      if (!tableHost?.contains(node)) return;
+      const cell = tableCellFromNode(node);
+      lastTableCursor = cell ? { cell, range: sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : null } : null;
+      return;
+    }
+    if (!article?.contains(node) && !tableHost?.contains(node)) return;
+    const cell = tableCellFromNode(node);
+    lastTableCursor = cell ? { cell, range: sel?.rangeCount ? sel.getRangeAt(0).cloneRange() : null } : null;
+  }
+
+  function resolveTableTarget(node) {
+    const expandedHost = expanded?.kind === "table" ? tableHost ?? null : null;
+    return resolveTableColumnTarget({
+      node,
+      root: article ?? null,
+      expandedHost,
+      expandedIndex: expandedHost ? expanded.index : null,
+    });
+  }
+
+  function focusResizeHandle(handle) {
+    const clear = () => {
+      handle.classList.remove("kbd-focus");
+      handle.removeEventListener("blur", clear);
+    };
+    handle.classList.add("kbd-focus");
+    handle.addEventListener("blur", clear, { once: true });
+    handle.focus({ preventScroll: true });
+  }
+
+  function firstVisibleTableIn(scope, host) {
+    const bounds = host?.getBoundingClientRect?.();
+    const hasBounds = bounds && bounds.width > 0 && bounds.height > 0;
+    for (const table of topLevelTables(scope)) {
+      const rect = table.getBoundingClientRect?.();
+      if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+      if (hasBounds && !(rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right)) continue;
+      return table;
+    }
+    return null;
+  }
+
+  function firstVisibleTable() {
+    if (expanded) {
+      if (expanded.kind !== "table" || !tableHost?.isConnected) return null;
+      return firstVisibleTableIn(tableHost, tableHost.closest(".md-expand-body") ?? scrollEl);
+    }
+    return article ? firstVisibleTableIn(article, scrollEl) : null;
+  }
+
+  function restoreColumnFocus(fallbackCell = null) {
+    const ret = columnFocusReturn;
+    columnFocusReturn = null;
+    const cell = ret?.cell?.isConnected ? ret.cell : fallbackCell?.isConnected ? fallbackCell : null;
+    if (!cell) {
+      scrollEl?.focus({ preventScroll: true });
+      return;
+    }
+    if (!cell.hasAttribute("tabindex")) cell.setAttribute("tabindex", "-1");
+    cell.focus?.({ preventScroll: true });
+    if (ret?.range && cell.contains(ret.range.commonAncestorContainer)) {
+      const sel = window.getSelection?.();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(ret.range);
+      }
+    }
+  }
+
+  export function focusColumnResize() {
+    const active = document.activeElement;
+    const sel = window.getSelection?.();
+    let target = null;
+    if (active?.closest?.(".col-resize")) target = resolveTableTarget(active);
+    if (!target && sel?.anchorNode) target = resolveTableTarget(sel.anchorNode);
+    if (!target) {
+      const el = active?.nodeType === 1 ? active : active?.parentElement;
+      if (el) target = resolveTableTarget(el);
+    }
+    if (!target && lastTableCursor?.cell?.isConnected) {
+      const anchorInScope = sel?.anchorNode && (expanded?.kind === "table" ? tableHost?.contains(sel.anchorNode) : (article?.contains(sel.anchorNode) || tableHost?.contains(sel.anchorNode)));
+      if (!anchorInScope) target = resolveTableTarget(lastTableCursor.cell);
+    }
+    if (!target) {
+      const table = firstVisibleTable();
+      let handle = table?.querySelector(".col-resize") ?? null;
+      if (!handle && table) {
+        ensureColumnHandles(table, { label: t("Redimensionar columna") });
+        handle = table.querySelector(".col-resize");
+      }
+      if (!handle) {
+        onNotice?.(t("No hay tablas visibles"));
+        return false;
+      }
+      columnFocusReturn = { cell: handle.closest("th, td"), range: null };
+      focusResizeHandle(handle);
+      return true;
+    }
+    let handle = handleForColumn(target.table, target.col);
+    if (!handle) {
+      ensureColumnHandles(target.table, { label: t("Redimensionar columna") });
+      handle = handleForColumn(target.table, target.col);
+    }
+    if (!handle) return false;
+    const range = target.cell && sel?.rangeCount && target.cell.contains(sel.getRangeAt(0).commonAncestorContainer)
+      ? sel.getRangeAt(0).cloneRange()
+      : null;
+    columnFocusReturn = { cell: target.cell ?? handle.closest("th, td"), range };
+    focusResizeHandle(handle);
+    return true;
+  }
+
+  function onTableDoubleClick(e) {
+    const info = tableInfoFromHandle(e.target?.closest?.(".col-resize"));
+    if (!info) return;
+    e.preventDefault();
+    e.stopPropagation();
+    resetTableColumn(info.index, info.col);
+  }
+
+  function onExpandedMouseDown(e) {
+    startColumnDrag(e);
+  }
+
   function openTable(table) {
-    expanded = { kind: "table" };
+    const index = Number(table.dataset.tableIndex ?? -1);
+    expanded = { kind: "table", index };
     tick().then(() => {
       if (!tableHost || expanded?.kind !== "table") return;
-      tableHost.replaceChildren(cloneTableForExpand(table));
+      const clone = cloneTableForExpand(table);
+      tableHost.replaceChildren(clone);
+      resizeObserver?.observe(tableHost);
+      if (index >= 0) {
+        clone.dataset.tableIndex = String(index);
+        ensureColumnHandles(clone, { label: t("Redimensionar columna") });
+        const state = getTableState(index);
+        if (effectiveWrap(index) === "truncate" && !hasFixedWidths(state.colWidths)) {
+          applyTableColumnWidths(clone, []);
+          applyTableCellWrap(clone, "wrap");
+          const fitted = fittedTruncateWidths(clone);
+          applyTableColumnWidths(clone, fitted);
+          applyTableCellWrap(clone, "truncate");
+        }
+        applyTableState(index);
+      }
       expandCloseBtn?.focus({ preventScroll: true });
     });
   }
@@ -433,6 +814,7 @@
     const gen = ++renderGen;
     await tick();
     frameTables(article, { title: t("Expandir tabla") });
+    syncTables(article);
     loadImages();
     if (gen !== renderGen) return;
     enhanceCodeBlocks(gen);
@@ -513,10 +895,13 @@
   $effect(() => {
     void themeTick;
     void tokenColors;
+    void tableCells;
     if (mode === "github") ensureGithubCss();
     if (!html || !article) return;
     const gen = ++renderGen;
     frameTables(article, { title: t("Expandir tabla") });
+    untrack(() => syncTables(article));
+    if (expanded?.kind === "table" && expanded.index >= 0) untrack(() => applyTableState(expanded.index));
     loadImages();
     enhanceCodeBlocks(gen);
     renderMermaid(gen);
@@ -551,6 +936,7 @@
   }
 
   function onMouseDown(e) {
+    if (startColumnDrag(e)) return;
     downAt = { x: e.clientX, y: e.clientY };
     if (e.detail > 1) {
       clearTimeout(expandTimer);
@@ -559,10 +945,25 @@
   }
 
   function onClick(e) {
+    if (suppressTableClick) {
+      suppressTableClick = false;
+      e.preventDefault();
+      if (!e.target.closest("button, a[href]")) maybeExpand(e, true);
+      return;
+    }
     const copyBtn = e.target.closest("button.copy-btn");
     if (copyBtn) {
       e.preventDefault();
       copyCode(copyBtn);
+      return;
+    }
+    if (e.target.closest(".col-resize")) return;
+    const wrapBtn = e.target.closest("button.md-wrap-btn");
+    if (wrapBtn) {
+      e.preventDefault();
+      const table = wrapBtn.closest(".table-frame")?.querySelector(".table-wrap > table");
+      const index = Number(table?.dataset.tableIndex ?? -1);
+      if (index >= 0) toggleTableWrap(index);
       return;
     }
     const expandBtn = e.target.closest("button.md-expand-btn");
@@ -581,15 +982,17 @@
   }
 
   /** Plain click on a table or diagram opens it full window, after the double-click window. */
-  function maybeExpand(e) {
+  function maybeExpand(e, suppressed = false) {
     clearTimeout(expandTimer);
     expandTimer = null;
     const target = expandTargetOf(e.target, article);
     if (!target) return;
-    const ok = shouldExpandOnClick({
+    const ok = shouldExpandAfterPointer({
+      downAt,
+      upAt: { x: e.clientX, y: e.clientY },
+      suppressed,
       button: e.button,
       detail: e.detail,
-      moved: pointerMoved(downAt, { x: e.clientX, y: e.clientY }),
       selection: hasSelection(window.getSelection()),
       blocked: isExpandBlocked(e.target, article),
       modifier: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey,
@@ -604,6 +1007,11 @@
 
   /** Links inside the expanded table close it first, so what they open (or scroll to) is visible. */
   function onExpandedClick(e) {
+    if (suppressTableClick) {
+      suppressTableClick = false;
+      e.preventDefault();
+      return;
+    }
     const link = e.target.closest("a[href]");
     if (!link) return;
     closeExpanded();
@@ -769,6 +1177,7 @@
   }
 
   function onKeyDown(e) {
+    if (handleColumnResizeKey(e)) return;
     if (e.key === "Escape" && expanded) {
       e.preventDefault();
       e.stopPropagation();
@@ -781,19 +1190,67 @@
     }
   }
 
+  function refitFittedTables() {
+    if (!article) return;
+    const refit = (table) => {
+      const index = Number(table.dataset.tableIndex ?? -1);
+      if (index < 0) return;
+      const state = getTableState(index);
+      if (effectiveWrap(index) !== "truncate" || hasFixedWidths(state.colWidths)) return;
+      applyTableColumnWidths(table, fittedTruncateWidths(table));
+    };
+    for (const table of topLevelTables(article)) refit(table);
+    if (expanded?.kind === "table" && tableHost) {
+      for (const table of topLevelTables(tableHost)) refit(table);
+    }
+  }
+
+  function scheduleTableRefit() {
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      refitFittedTables();
+    });
+  }
+
+  function startResizeObserver() {
+    if (resizeObserver || typeof ResizeObserver === "undefined") return;
+    resizeObserver = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        const width = entry.contentRect?.width ?? entry.target?.getBoundingClientRect?.().width ?? 0;
+        const previous = observedWidths.get(entry.target);
+        if (previous != null && Math.abs(previous - width) < 0.5) continue;
+        observedWidths.set(entry.target, width);
+        changed = true;
+      }
+      if (changed) scheduleTableRefit();
+    });
+    if (scrollEl) resizeObserver.observe(scrollEl);
+  }
+
   onMount(() => {
     tracker = createAnchorTracker(scrollEl, article, pendingAnchor);
     scrollEl?.addEventListener("scroll", trackScroll, { passive: true });
+    document.addEventListener("selectionchange", trackTableCursor);
+    startResizeObserver();
   });
 
   onDestroy(() => {
     saveView();
     restorer?.stop();
     tracker?.stop();
+    document.removeEventListener("selectionchange", trackTableCursor);
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = 0;
     renderGen++;
     loadGen++;
     clearTimeout(findTimer);
     clearTimeout(expandTimer);
+    stopTableDrag?.();
+    stopTableDrag = null;
     releaseImages();
   });
 </script>
@@ -848,8 +1305,8 @@
       </button>
     {/if}
   {/snippet}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
-  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onmousedown={onMouseDown} onclick={onClick} onkeydown={onKeyDown}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions, a11y_mouse_events_have_key_events -->
+  <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onmousedown={onMouseDown} onclick={onClick} ondblclick={onTableDoubleClick} onkeydown={onKeyDown} onmouseover={handleTableTooltipHover} onmouseout={handleTableTooltipHover} oncopy={clearTableTooltips}>
     {#if error}<p class="error">{error}</p>{/if}
     <article class={mode === "github" ? "markdown-body" : "md"} bind:this={article}>{@html html}</article>
   </div>
@@ -901,7 +1358,7 @@
     </div>
   {/if}
   {#if expanded}
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_mouse_events_have_key_events -->
     <div
       class="md-expand"
       role="dialog"
@@ -909,7 +1366,12 @@
       aria-label={expanded.kind === "table" ? t("Tabla") : t("Diagrama")}
       tabindex="-1"
       use:portal
+      onmousedown={onExpandedMouseDown}
+      ondblclick={onTableDoubleClick}
       onkeydown={onExpandedKeyDown}
+      onmouseover={handleTableTooltipHover}
+      onmouseout={handleTableTooltipHover}
+      oncopy={clearTableTooltips}
     >
       <div class="md-expand-bar">
         {#if expanded.kind === "diagram"}
@@ -919,6 +1381,12 @@
           <button type="button" onclick={() => setExpandedScale(fitDiagramZoom(expanded.natW, Math.max(300, (lightboxHost?.clientWidth ?? 800) - 48)))}>{t("Ajustar")}</button>
         {:else}
           <span class="md-expand-title">{relativePath}</span>
+          <button
+            type="button"
+            class="md-wrap-btn"
+            title={wrapTitle(effectiveWrap(expanded.index))}
+            onclick={() => toggleTableWrap(expanded.index)}
+          >{wrapLabel(effectiveWrap(expanded.index))}</button>
         {/if}
         <span class="mmd-spacer"></span>
         <button type="button" bind:this={expandCloseBtn} title={t("Cerrar (Esc)")} aria-label={t("Cerrar (Esc)")} onclick={closeExpanded}>✕</button>
@@ -927,7 +1395,15 @@
         <div class="md-expand-body diagram" bind:this={lightboxHost} onwheel={onLightboxWheel}></div>
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="md-expand-body table" class:markdown-body={mode === "github"} style="--md-zoom:{zoom}" onwheel={onLightboxWheel} onclick={onExpandedClick}>
+        <div
+          class="md-expand-body table"
+          class:markdown-body={mode === "github"}
+          class:truncate={expanded.kind === "table" && effectiveWrap(expanded.index) === "truncate"}
+          class:wrap={expanded.kind === "table" && effectiveWrap(expanded.index) !== "truncate"}
+          style="--md-zoom:{zoom}"
+          onwheel={onLightboxWheel}
+          onclick={onExpandedClick}
+        >
           <div class="md-expanded" class:md={mode !== "github"} bind:this={tableHost}></div>
         </div>
       {/if}
@@ -1195,6 +1671,9 @@
     padding: 0;
   }
   .md-expand-body .md-expanded :global(table) { display: table; width: max-content; min-width: 100%; max-width: none; margin: 0; }
+  .md-expand-body.table.truncate .md-expanded,
+  .md-expand-body.table.wrap .md-expanded { width: 100%; min-width: 0; max-width: 100%; }
+  .md-expand-body.table.truncate .md-expanded :global(table.cells-truncate) { table-layout: fixed; width: 100%; min-width: 0; max-width: 100%; }
   .md-expand-body .md-expanded :global(thead th) { position: sticky; top: 0; z-index: 1; }
   .md-expand-body .md.md-expanded :global(thead th) { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); box-shadow: inset 0 -1px 0 var(--border); }
   .md-expand-body.markdown-body .md-expanded :global(thead th) { background-color: inherit; }
@@ -1212,7 +1691,7 @@
     margin: 1em calc(50% - 50cqw + 16px);
   }
   .scroll.gh-mode :global(.markdown-body .table-bleed) { margin-top: 0; margin-bottom: 1rem; }
-  .scroll :global(.table-frame) { position: relative; margin: 1em 0; }
+  .scroll :global(.table-frame) { position: relative; margin: 0 0 1em; padding-top: 24px; }
   .scroll.gh-mode :global(.markdown-body .table-frame) { margin: 0 0 1rem; }
   .scroll :global(.table-bleed > .table-frame) {
     flex: 0 1 auto;
@@ -1224,37 +1703,133 @@
   }
   .scroll :global(.table-wrap) { margin: 0; overflow-x: auto; }
   .scroll.gh-mode :global(.markdown-body .table-wrap table) { display: table; max-width: none; margin: 0; }
-  .scroll :global(.md-expand-btn) {
+  .scroll :global(.md-table-toolbar) {
     position: absolute;
-    top: 6px;
-    right: 6px;
+    top: 0;
+    right: 0;
     z-index: 2;
-    display: grid;
-    place-items: center;
-    min-width: 22px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity var(--ease);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .scroll :global(.table-frame:hover .md-table-toolbar),
+  .scroll :global(.md-table-toolbar:focus-within) { opacity: 1; }
+  .scroll :global(.md-table-toolbar button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: 22px;
-    padding: 0 4px;
+    padding: 0 6px;
     border: 1px solid var(--border);
     border-radius: var(--radius-ctl);
     background: var(--bg-raised);
     color: var(--fg-muted);
     box-shadow: var(--shadow-pop);
     font: inherit;
-    font-size: 12px;
+    font-size: 11px;
     line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
-    opacity: 0;
-    transition: opacity var(--ease), background var(--ease), color var(--ease);
-    user-select: none;
-    -webkit-user-select: none;
+    transition: background var(--ease), color var(--ease), border-color var(--ease);
   }
-  .scroll :global(.table-frame:hover .md-expand-btn),
-  .scroll :global(.md-expand-btn:focus-visible) { opacity: 1; }
-  .scroll :global(.md-expand-btn:hover) { background: var(--bg-hover); color: var(--fg); }
+  .scroll :global(.md-expand-btn) { min-width: 22px; padding: 0 4px; font-size: 12px; }
+  .scroll :global(.md-table-toolbar button:hover),
+  .scroll :global(.md-table-toolbar button:focus-visible) { background: var(--bg-hover); color: var(--fg); }
+  .scroll :global(.md-table-toolbar button:focus-visible) { border-color: var(--accent); outline: none; }
   .md :global(table) { border-collapse: collapse; width: max-content; min-width: 100%; }
   .md :global(th), .md :global(td) { border: 1px solid var(--border); padding: 6px 10px; }
   .md :global(thead th) { background: color-mix(in srgb, var(--fg) 6%, transparent); font-weight: 600; text-align: left; }
   .md :global(tbody tr:nth-child(2n)) { background: color-mix(in srgb, var(--fg) 2.5%, transparent); }
+
+  /* Resizable columns, truncation, wrapping and handles (viewers/tableDom.js) */
+  .scroll :global(table th), .scroll :global(table td),
+  .md-expand-body :global(table th), .md-expand-body :global(table td) { position: relative; }
+  .scroll :global(table.table-resized), .md-expand-body :global(table.table-resized) { min-width: 0; }
+  .md-expand-body .md-expanded :global(table.table-resized) { min-width: 0; width: auto; }
+  .scroll :global(table.cells-wrap:not(.table-resized)),
+  .md-expand-body :global(table.cells-wrap:not(.table-resized)) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .scroll :global(table.cells-wrap th), .scroll :global(table.cells-wrap td),
+  .md-expand-body :global(table.cells-wrap th), .md-expand-body :global(table.cells-wrap td) {
+    min-width: 5em;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+  .scroll :global(table.cells-truncate),
+  .md-expand-body :global(table.cells-truncate),
+  .md-expand-body.table.truncate .md-expanded :global(table.cells-truncate) {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .scroll :global(table.cells-truncate th), .scroll :global(table.cells-truncate td),
+  .md-expand-body :global(table.cells-truncate th), .md-expand-body :global(table.cells-truncate td) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .scroll :global(.col-resize), .md-expand-body :global(.col-resize) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    width: 10px;
+    height: 100%;
+    cursor: col-resize;
+    outline: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .scroll :global(.col-resize::after), .md-expand-body :global(.col-resize::after) {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 2px;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity var(--ease);
+  }
+  .scroll :global(th:hover > .col-resize::after), .scroll :global(td:hover > .col-resize::after),
+  .scroll :global(.col-resize:hover::after), .scroll :global(.col-resize:focus-visible::after),
+  .scroll :global(.col-resize.kbd-focus::after),
+  .scroll :global(.col-resize:active::after),
+  .md-expand-body :global(th:hover > .col-resize::after), .md-expand-body :global(td:hover > .col-resize::after),
+  .md-expand-body :global(.col-resize:hover::after), .md-expand-body :global(.col-resize:focus-visible::after),
+  .md-expand-body :global(.col-resize.kbd-focus::after),
+  .md-expand-body :global(.col-resize:active::after) { opacity: 1; }
+  .scroll :global(table.table-measure-clone),
+  .md-expand-body :global(table.table-measure-clone) {
+    position: absolute;
+    visibility: hidden;
+    left: -99999px;
+    top: 0;
+    pointer-events: none;
+    table-layout: auto;
+    width: max-content;
+    max-width: none;
+    min-width: 0;
+    margin: 0;
+  }
+  .scroll :global(table.table-measure-clone th), .scroll :global(table.table-measure-clone td),
+  .md-expand-body :global(table.table-measure-clone th), .md-expand-body :global(table.table-measure-clone td) {
+    white-space: nowrap;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    overflow: visible;
+    text-overflow: clip;
+  }
 
   /* Safe HTML elements (kbd, mark, details, images) */
   .md :global(kbd) {

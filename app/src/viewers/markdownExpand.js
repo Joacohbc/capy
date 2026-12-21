@@ -22,7 +22,9 @@ export const EXPAND_BLOCKERS = [
   '[contenteditable="true"]',
   ".code-toolbar",
   ".mmd-toolbar",
+  ".md-table-toolbar",
   ".md-expand-btn",
+  ".col-resize",
 ].join(", ");
 
 /** True when the pointer travelled far enough between `start` and `end` to not be a plain click. */
@@ -45,6 +47,22 @@ export function shouldExpandOnClick({
   defaultPrevented = false,
 } = {}) {
   return button === 0 && detail <= 1 && !moved && !selection && !blocked && !modifier && !defaultPrevented;
+}
+
+/**
+ * Whether a click that ended at `upAt` should open the expanded view: a resize drag swallows the
+ * trailing click (`suppressed`) and pointer travel since `downAt` is not a plain click.
+ */
+export function shouldExpandAfterPointer({
+  downAt = null,
+  upAt = null,
+  suppressed = false,
+  tolerance = CLICK_MOVE_TOLERANCE,
+  moved = false,
+  ...click
+} = {}) {
+  if (suppressed) return false;
+  return shouldExpandOnClick({ ...click, moved: moved || pointerMoved(downAt, upAt, tolerance) });
 }
 
 function elementOf(node) {
@@ -92,33 +110,51 @@ function wrapWith(doc, node, className) {
   return wrap;
 }
 
+/** Outermost `<table>` elements of a document, in DOM order (nested raw HTML tables stay inside). */
+export function topLevelTables(root) {
+  const out = [];
+  if (!root) return out;
+  for (const table of root.querySelectorAll("table")) {
+    const outer = table.parentElement?.closest("table");
+    if (outer && root.contains(outer)) continue;
+    out.push(table);
+  }
+  return out;
+}
+
 /**
  * Gives every top-level table a `.table-frame > .table-wrap > table` structure plus a hover
- * "expand" button, so wide tables can break out of the prose column (CSS) and be opened in the
- * expanded view. Idempotent; covers local tables (already in `.table-wrap`), raw HTML tables and
- * GitHub-rendered ones. Frames that are direct children of `root` also get a `.table-bleed`
- * parent, the only ones allowed to grow past the prose column. Returns the number of frames created.
+ * toolbar with a wrap toggle and an "expand" button, so wide tables can break out of the prose
+ * column (CSS) and be opened in the expanded view. Idempotent; covers local tables (already in
+ * `.table-wrap`), raw HTML tables and GitHub-rendered ones. Frames that are direct children of
+ * `root` also get a `.table-bleed` parent, the only ones allowed to grow past the prose column.
+ * Returns the number of frames created.
  */
 export function frameTables(root, { title = "", doc = root?.ownerDocument } = {}) {
   if (!root || !doc) return 0;
   let created = 0;
-  for (const table of root.querySelectorAll("table")) {
-    const outer = table.parentElement?.closest("table");
-    if (outer && root.contains(outer)) continue;
+  topLevelTables(root).forEach((table, index) => {
+    table.dataset.tableIndex = String(index);
     let wrap = table.parentElement;
     if (!wrap?.classList.contains("table-wrap")) wrap = wrapWith(doc, table, "table-wrap");
-    if (wrap.parentElement?.classList.contains("table-frame")) continue;
+    if (wrap.parentElement?.classList.contains("table-frame")) return;
     const frame = wrapWith(doc, wrap, "table-frame");
     if (frame.parentElement === root) wrapWith(doc, frame, "table-bleed");
+    const bar = doc.createElement("div");
+    bar.className = "md-table-toolbar";
+    const wrapBtn = doc.createElement("button");
+    wrapBtn.type = "button";
+    wrapBtn.className = "md-wrap-btn";
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "md-expand-btn";
     btn.textContent = "⛶";
     btn.title = title;
     btn.setAttribute("aria-label", title);
-    frame.appendChild(btn);
+    bar.append(wrapBtn, btn);
+    frame.appendChild(bar);
     created++;
-  }
+  });
   return created;
 }
 

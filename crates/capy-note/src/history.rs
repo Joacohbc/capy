@@ -1,17 +1,18 @@
-//! Persistent checkpoints (.docs/notes.md): a git repo in the note's staging folder, shipped inside
-//! the archive as `history.bundle`. `main` is the current position and `refs/capy/tip` the newest
-//! checkpoint, so jumping back keeps the way forward until the next edit.
+//! In-memory note history (.docs/notes.md): the git objects live in `capynote-history` while a
+//! panel is open; `history.bundle` travels inside the archive. The host only stages assets and
+//! checks disk and memory budgets around the core operations.
 
-use crate::archive::{is_plain_name, Asset, Contents, Payload, FORMAT_VERSION};
+use crate::archive::{self, Asset, Contents, JsonStats, Payload};
+use capynote_history::{CheckpointAsset, CheckpointFiles, Repository};
 use serde::Serialize;
-use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-pub const MAX_COMMITS: usize = 80;
-const TIP: &str = "refs/capy/tip";
-const HERDR_TIP: &str = "refs/herdr/tip";
+pub const MAX_COMMITS: usize = capynote_history::MAX_COMMITS;
 
 #[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -31,184 +32,315 @@ pub struct Status {
     pub commits: Vec<Commit>,
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").arg("-C").arg(repo).args(args).env("GIT_TERMINAL_PROMPT", "0").output().map_err(|e| format!("git: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+enum CachedRepo {
+    Loaded(Repository),
+    /// A bundle failed to import (corrupt, unsafe shape or over budget); the original bundle is kept.
+    Failed(String),
 }
 
+static REPOSITORIES: OnceLock<Mutex<HashMap<PathBuf, CachedRepo>>> = OnceLock::new();
+
+fn repositories() -> &'static Mutex<HashMap<PathBuf, CachedRepo>> {
+    REPOSITORIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_repositories() -> MutexGuard<'static, HashMap<PathBuf, CachedRepo>> {
+    repositories().lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// The history is native and in memory, so it is always available.
 pub fn available() -> bool {
-    Command::new("git").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+    true
 }
 
-fn init(repo: &Path) -> Result<(), String> {
-    if repo.join(".git").is_dir() {
-        return Ok(());
+fn sibling_bundle(repo: &Path) -> PathBuf {
+    repo.parent().unwrap_or_else(|| Path::new(".")).join("history.bundle")
+}
+
+fn read_bundle_checked(
+    bundle: &Path,
+    meta: fs::Metadata,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<(Vec<u8>, u64), String> {
+    if !meta.file_type().is_file() {
+        return Err("historial inválido: el bundle no es un archivo regular".into());
     }
-    fs::create_dir_all(repo).map_err(|e| e.to_string())?;
-    git(repo, &["init", "-q", "-b", "main"])?;
-    for (key, value) in [("user.name", "capy notes"), ("user.email", "notes@capy.local"), ("core.autocrlf", "false"), ("gc.auto", "0"), ("commit.gpgsign", "false")] {
-        git(repo, &["config", key, value])?;
+    let max = capynote_history::MAX_HISTORY_UNCOMPRESSED_BYTES;
+    if meta.len() > max {
+        return Err(format!("el historial supera el tamaño máximo ({} MB)", max / (1024 * 1024)));
     }
-    Ok(())
+    let (total, available) = memory()?;
+    archive::check_free_memory_against(total, available, meta.len())?;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(bundle)
+        .map_err(|error| format!("no se puede leer el historial: {error}"))?;
+    let opened = file.metadata().map_err(|error| format!("no se puede leer el historial: {error}"))?;
+    if !opened.is_file() {
+        return Err("historial inválido: el bundle no es un archivo regular".into());
+    }
+    let mut bytes = Vec::with_capacity(opened.len().min(max) as usize);
+    let mut limited = (&mut file).take(max.saturating_add(1));
+    limited.read_to_end(&mut bytes).map_err(|error| format!("no se puede leer el historial: {error}"))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("el historial supera el tamaño máximo ({} MB)", max / (1024 * 1024)));
+    }
+    if bytes.len() as u64 > meta.len() {
+        archive::check_free_memory_against(total, available, bytes.len() as u64)?;
+    }
+    let budget = available.saturating_sub(archive::free_memory_margin(total)).saturating_sub(bytes.len() as u64);
+    Ok((bytes, budget))
 }
 
-fn head(repo: &Path) -> Option<String> {
-    git(repo, &["rev-parse", "--verify", "-q", "main"]).ok().filter(|h| !h.is_empty())
+fn load_bundle_bytes(bytes: &[u8], budget: u64) -> Result<Repository, String> {
+    capynote_history::import_bundle(bytes, budget)
 }
 
-/// Rebuilds the repo from a bundle (ours or Herdr's). Missing or broken bundles leave an empty repo.
+pub(crate) fn load_sibling(repo: &Path) -> Result<Repository, String> {
+    let bundle = sibling_bundle(repo);
+    let meta = match fs::symlink_metadata(&bundle) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Repository::new()),
+        Err(error) => return Err(format!("no se puede leer el historial: {error}")),
+    };
+    let (bytes, budget) = read_bundle_checked(&bundle, meta, archive::default_open_memory)?;
+    load_bundle_bytes(&bytes, budget)
+}
+
+fn ensure_cached(repo: &Path) -> Result<(), String> {
+    if let Some(entry) = lock_repositories().get(repo) {
+        return match entry {
+            CachedRepo::Loaded(_) => Ok(()),
+            CachedRepo::Failed(error) => Err(error.clone()),
+        };
+    }
+    let result = load_sibling(repo);
+    let mut map = lock_repositories();
+    match result {
+        Ok(loaded) => {
+            map.entry(repo.to_path_buf()).or_insert(CachedRepo::Loaded(loaded));
+            Ok(())
+        }
+        Err(error) => {
+            map.entry(repo.to_path_buf()).or_insert_with(|| CachedRepo::Failed(error.clone()));
+            Err(error)
+        }
+    }
+}
+
+fn map_status(status: capynote_history::Status) -> Status {
+    Status {
+        current: status.current,
+        undo: status.undo,
+        redo: status.redo,
+        total: status.total,
+        commits: status
+            .commits
+            .into_iter()
+            .map(|commit| Commit { hash: commit.id, at: commit.time, message: commit.message })
+            .collect(),
+    }
+}
+
+/// Drops the in-memory repository of a closing panel.
+pub fn forget(repo: &Path) {
+    lock_repositories().remove(repo);
+}
+
+/// Rebuilds the in-memory repository from a bundle. Missing or broken bundles leave no repository
+/// cached and keep the original bundle untouched.
 pub fn restore(repo: &Path, bundle: &Path) -> Result<(), String> {
-    let _ = fs::remove_dir_all(repo);
-    init(repo)?;
-    let bundle_arg = bundle.to_string_lossy().to_string();
-    let heads = git(repo, &["bundle", "list-heads", &bundle_arg])?;
-    let mut specs = vec![];
-    for line in heads.lines() {
-        let Some((_, name)) = line.split_once(' ') else { continue };
-        match name {
-            "refs/heads/main" => specs.push("+refs/heads/main:refs/heads/main".to_string()),
-            TIP | HERDR_TIP => specs.push(format!("+{name}:{TIP}")),
-            _ => {}
+    restore_with_memory(repo, bundle, archive::default_open_memory)
+}
+
+pub(crate) fn restore_with_memory(
+    repo: &Path,
+    bundle: &Path,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<(), String> {
+    lock_repositories().remove(repo);
+    let loaded = match fs::symlink_metadata(bundle) {
+        Ok(meta) => read_bundle_checked(bundle, meta, memory).and_then(|(bytes, budget)| load_bundle_bytes(&bytes, budget)),
+        Err(error) => Err(format!("no se puede leer el historial: {error}")),
+    };
+    match loaded {
+        Ok(repo_state) => {
+            lock_repositories().insert(repo.to_path_buf(), CachedRepo::Loaded(repo_state));
+            Ok(())
+        }
+        Err(error) => {
+            lock_repositories().insert(repo.to_path_buf(), CachedRepo::Failed(error.clone()));
+            Err(error)
         }
     }
-    if specs.is_empty() {
-        return Ok(());
+}
+
+pub fn status(repo: &Path) -> Status {
+    if ensure_cached(repo).is_err() {
+        return Status::default();
     }
-    let mut args = vec!["fetch", "-q", "--update-head-ok", &bundle_arg];
-    args.extend(specs.iter().map(String::as_str));
-    git(repo, &args)?;
-    if head(repo).is_some() {
-        git(repo, &["reset", "-q", "--hard", "main"])?;
-        if git(repo, &["rev-parse", "--verify", "-q", TIP]).is_err() {
-            git(repo, &["update-ref", TIP, "main"])?;
-        }
+    let map = lock_repositories();
+    match map.get(repo) {
+        Some(CachedRepo::Loaded(loaded)) => map_status(capynote_history::status(loaded)),
+        Some(CachedRepo::Failed(_)) | None => Status::default(),
     }
-    Ok(())
 }
 
 /// Commits the document if it changed. Returns whether a checkpoint was made.
 pub fn checkpoint(repo: &Path, stage: &Path, payload: &Payload, message: &str) -> Result<bool, String> {
-    init(repo)?;
-    let assets = repo.join("assets");
-    let _ = fs::remove_dir_all(&assets);
-    fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
-    for asset in &payload.assets {
-        if is_plain_name(&asset.staged_name) && is_plain_name(&asset.export_name) {
-            let _ = fs::copy(stage.join("assets").join(&asset.staged_name), assets.join(&asset.export_name));
-        }
+    archive::ensure_source_writable(stage)?;
+    archive::ensure_writable(payload)?;
+    let payload_assets = archive::unique_payload_assets(payload)?;
+    let mut files = CheckpointFiles {
+        markdown: payload.markdown.clone(),
+        doc_json: payload.doc_json.clone(),
+        title: payload.title.clone(),
+        assets: Vec::new(),
+    };
+    for asset in payload_assets {
+        let Ok(bytes) = fs::read(stage.join("assets").join(&asset.staged_name)) else { continue };
+        files.assets.push(CheckpointAsset { name: asset.export_name.clone(), bytes });
     }
-    fs::write(repo.join("doc.json"), &payload.doc_json).map_err(|e| e.to_string())?;
-    fs::write(repo.join("note.md"), &payload.markdown).map_err(|e| e.to_string())?;
-    let meta = json!({ "version": FORMAT_VERSION, "title": payload.title });
-    fs::write(repo.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default()).map_err(|e| e.to_string())?;
-
-    git(repo, &["add", "-A"])?;
-    if head(repo).is_some() && git(repo, &["diff", "--cached", "--quiet"]).is_ok() {
-        return Ok(false);
-    }
-    let clean: String = message.chars().filter(|c| !c.is_control()).take(80).collect();
-    git(repo, &["commit", "-q", "--no-verify", "-m", if clean.trim().is_empty() { "Edit" } else { clean.trim() }])?;
-    git(repo, &["update-ref", TIP, "main"])?;
-    trim(repo)?;
-    Ok(true)
+    ensure_cached(repo)?;
+    let mut map = lock_repositories();
+    let CachedRepo::Loaded(loaded) = map.get_mut(repo).ok_or_else(|| "el historial no está disponible".to_string())? else {
+        return Err("el historial no está disponible".to_string());
+    };
+    let made = capynote_history::checkpoint(loaded, &files, message, archive::now_ms())?;
+    Ok(made.is_some())
 }
 
-/// Keeps the newest `MAX_COMMITS` checkpoints by replaying them onto a fresh root.
-fn trim(repo: &Path) -> Result<(), String> {
-    let list = git(repo, &["rev-list", "--reverse", TIP])?;
-    let all: Vec<&str> = list.lines().collect();
-    if all.len() <= MAX_COMMITS {
-        return Ok(());
-    }
-    let main = head(repo).unwrap_or_default();
-    let keep = &all[all.len() - MAX_COMMITS..];
-    let mut parent: Option<String> = None;
-    let mut new_main = None;
-    for hash in keep {
-        let info = git(repo, &["log", "-1", "--format=%ct%x1f%s", hash])?;
-        let (at, message) = info.split_once('\x1f').unwrap_or(("0", "Edit"));
-        let tree = format!("{hash}^{{tree}}");
-        let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
-        if let Some(p) = parent.as_deref() {
-            args.extend(["-p", p]);
-        }
-        let date = format!("@{at} +0000");
-        let out = Command::new("git").arg("-C").arg(repo).args(&args).env("GIT_AUTHOR_DATE", &date).env("GIT_COMMITTER_DATE", &date).output().map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-        }
-        let rewritten = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if *hash == main {
-            new_main = Some(rewritten.clone());
-        }
-        parent = Some(rewritten);
-    }
-    let tip = parent.ok_or("historial vacío")?;
-    let main_target = new_main.unwrap_or_else(|| git(repo, &["rev-list", "--max-parents=0", &tip]).unwrap_or_else(|_| tip.clone()));
-    git(repo, &["update-ref", "refs/heads/main", &main_target])?;
-    git(repo, &["update-ref", TIP, &tip])?;
-    let _ = git(repo, &["reflog", "expire", "--expire=now", "--all"]);
-    let _ = git(repo, &["gc", "-q", "--prune=now"]);
-    Ok(())
+fn conservative_stats(raw_bytes: u64) -> JsonStats {
+    JsonStats { raw_bytes, values: raw_bytes, ..Default::default() }
 }
 
-pub fn status(repo: &Path) -> Status {
-    let Some(current) = head(repo) else { return Status::default() };
-    let undo = git(repo, &["rev-parse", "--verify", "-q", "main~1"]).ok().filter(|h| !h.is_empty());
-    let redo = git(repo, &["rev-list", "--reverse", "--ancestry-path", &format!("main..{TIP}")]).ok().and_then(|out| out.lines().next().map(str::to_string));
-    let total = git(repo, &["rev-list", "--count", TIP]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-    let commits = git(repo, &["log", &format!("-n{MAX_COMMITS}"), "--format=%H%x1f%ct%x1f%s", TIP])
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split('\x1f');
-            Some(Commit { hash: parts.next()?.to_string(), at: parts.next()?.parse::<u64>().ok()? * 1000, message: parts.next().unwrap_or("Edit").to_string() })
-        })
-        .collect();
-    Status { current: Some(current), undo, redo, total, commits }
+fn scan_or_conservative(text: &str, name: &str) -> JsonStats {
+    capynote_core::scan_json_bytes(text.as_bytes(), name).unwrap_or_else(|_| conservative_stats(text.len() as u64))
 }
 
 /// Moves `main` to `hash` (one of the tip's ancestors) and returns that checkpoint's document,
 /// with its images copied into `stage/assets` under fresh names.
 pub fn jump(repo: &Path, stage: &Path, hash: &str) -> Result<Contents, String> {
-    if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() < 7 {
-        return Err("checkpoint inválido".into());
-    }
-    git(repo, &["merge-base", "--is-ancestor", hash, TIP]).map_err(|_| "el checkpoint no está en el historial".to_string())?;
-    git(repo, &["reset", "-q", "--hard", hash])?;
-    load(repo, stage)
+    jump_with_limits(repo, stage, hash, archive::space_stats, archive::inode_stats, archive::default_open_memory)
 }
 
-fn load(repo: &Path, stage: &Path) -> Result<Contents, String> {
+fn repository_memory(repo: &capynote_history::Repository) -> u64 {
+    repo.object_ids()
+        .iter()
+        .filter_map(|id| repo.object(id))
+        .map(|(_, data)| 64u64.saturating_add(data.len() as u64))
+        .fold(0u64, u64::saturating_add)
+}
+
+fn cached_repositories_memory(map: &HashMap<PathBuf, CachedRepo>) -> u64 {
+    map.values()
+        .filter_map(|entry| match entry {
+            CachedRepo::Loaded(repo) => Some(repository_memory(repo)),
+            CachedRepo::Failed(_) => None,
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
+pub(crate) fn jump_with_limits(
+    repo: &Path,
+    stage: &Path,
+    hash: &str,
+    space: impl Fn(&Path) -> Result<(u64, u64), String>,
+    inodes: impl Fn(&Path) -> Result<(u64, u64), String>,
+    memory: impl FnOnce() -> Result<(u64, u64), String>,
+) -> Result<Contents, String> {
+    ensure_cached(repo)?;
+    let (memory_total, memory_available) = memory()?;
+    // `jump` works on a cloned repository so `main` can stay untouched on failure; check that the
+    // clone plus every cached repository fits before copying any object.
+    let (mut candidate, cached_memory, clone_memory) = {
+        let map = lock_repositories();
+        let cached = cached_repositories_memory(&map);
+        let loaded = match map.get(repo) {
+            Some(CachedRepo::Loaded(loaded)) => loaded,
+            Some(CachedRepo::Failed(error)) => return Err(error.clone()),
+            None => return Err("el historial no tiene main".to_string()),
+        };
+        let clone_memory = repository_memory(loaded);
+        archive::check_free_memory_against(memory_total, memory_available, cached.saturating_add(clone_memory))?;
+        let cloned = loaded.clone();
+        (cloned, cached, clone_memory)
+    };
+    let jumped = capynote_history::jump(&mut candidate, hash)?;
+
+    let doc_stats = match &jumped.doc_json {
+        Some(text) if !text.is_empty() => scan_or_conservative(text, "doc.json"),
+        _ => JsonStats::default(),
+    };
+    let meta_stats = if jumped.meta.is_empty() { JsonStats::default() } else { scan_or_conservative(&jumped.meta, "meta.json") };
+    let asset_bytes = jumped.assets.iter().fold(0u64, |total, asset| total.saturating_add(asset.bytes.len() as u64));
+    let needed_memory = cached_memory
+        .saturating_add(clone_memory)
+        .saturating_add(capynote_core::estimated_open_memory(&doc_stats, &meta_stats, jumped.markdown.len() as u64))
+        .saturating_add(asset_bytes);
+    archive::check_free_memory_against(memory_total, memory_available, needed_memory)?;
+
+    let entries = jumped.assets.len() as u64;
+    let needed_space = asset_bytes.saturating_add(entries.saturating_mul(4096));
+    let (stage_total, stage_available) = space(stage)?;
+    archive::check_free_space_against(stage_total, stage_available, needed_space)?;
+    let (inode_total, inode_available) = inodes(stage)?;
+    archive::check_free_inodes_against(inode_total, inode_available, entries)?;
+
+    let short = candidate.main.map(|oid| oid.to_hex().to_string()).unwrap_or_default().chars().take(7).collect::<String>();
     let stage_assets = stage.join("assets");
-    fs::create_dir_all(&stage_assets).map_err(|e| e.to_string())?;
-    let mut contents = Contents { meta: json!({}), ..Default::default() };
-    let short = head(repo).unwrap_or_default().chars().take(7).collect::<String>();
-    if let Ok(entries) = fs::read_dir(repo.join("assets")) {
-        let mut names: Vec<String> = entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| is_plain_name(n)).collect();
-        names.sort();
-        for name in names {
-            let staged_name = format!("hist-{short}-{name}");
-            let Ok(size) = fs::copy(repo.join("assets").join(&name), stage_assets.join(&staged_name)) else { continue };
-            contents.assets.push(Asset { archive_path: format!("assets/{name}"), asset_name: name, staged_name, size_bytes: size });
+    fs::create_dir_all(&stage_assets).map_err(|error| error.to_string())?;
+    let mut contents = Contents {
+        title: jumped.title,
+        doc_json: jumped.doc_json,
+        markdown: jumped.markdown,
+        meta: jumped.meta,
+        assets: Vec::with_capacity(jumped.assets.len()),
+        source_version: jumped.source_version,
+        has_history: false,
+    };
+    let mut used = std::collections::HashSet::new();
+    for asset in jumped.assets {
+        let safe = archive::safe_staged_component(&asset.name);
+        let mut staged_name = format!("hist-{short}-{safe}");
+        let mut suffix = 1;
+        while !used.insert(staged_name.clone()) {
+            staged_name = format!("hist-{short}-{safe}-{suffix}");
+            suffix += 1;
         }
+        let dest = stage_assets.join(&staged_name);
+        let size_bytes = archive::write_0644(&dest, &asset.bytes)?;
+        contents.assets.push(Asset { archive_path: format!("assets/{}", asset.name), asset_name: asset.name, staged_name, size_bytes });
     }
-    contents.doc_json = fs::read(repo.join("doc.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    contents.markdown = fs::read_to_string(repo.join("note.md")).unwrap_or_default();
-    contents.meta = fs::read(repo.join("meta.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_else(|| json!({}));
-    contents.title = contents.meta.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
+    lock_repositories().insert(repo.to_path_buf(), CachedRepo::Loaded(candidate));
     Ok(contents)
 }
 
-/// Writes `main` and the tip into `out`; false when there is nothing to save.
+/// Writes the current history into `out`; false when there is nothing to save.
 pub fn export(repo: &Path, out: &Path) -> Result<bool, String> {
-    if head(repo).is_none() {
-        return Ok(false);
+    ensure_cached(repo)?;
+    let bundle = {
+        let map = lock_repositories();
+        match map.get(repo) {
+            Some(CachedRepo::Loaded(loaded)) => capynote_history::export_bundle(loaded)?,
+            Some(CachedRepo::Failed(error)) => return Err(error.clone()),
+            None => return Ok(false),
+        }
+    };
+    let Some(bytes) = bundle else { return Ok(false) };
+    let parent = out.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join(format!(".{}.tmp.{}", out.file_name().and_then(|name| name.to_str()).unwrap_or("history.bundle"), std::process::id()));
+    let result = (|| -> Result<(), String> {
+        let mut file = fs::File::create(&tmp).map_err(|error| error.to_string())?;
+        use std::io::Write as _;
+        file.write_all(&bytes).map_err(|error| error.to_string())?;
+        file.sync_all().map_err(|error| error.to_string())?;
+        drop(file);
+        fs::rename(&tmp, out).map_err(|error| error.to_string())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    let _ = fs::remove_file(out);
-    git(repo, &["bundle", "create", "-q", &out.to_string_lossy(), "main", TIP])?;
-    Ok(true)
+    result.map(|_| true)
 }

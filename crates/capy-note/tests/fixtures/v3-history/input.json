@@ -1,0 +1,10 @@
+{
+  "assets": [],
+  "bundleFile": "files/history.bundle",
+  "clockMs": 1700000000000,
+  "docJson": "{\n  \"blocks\": [\n    {\n      \"children\": [\n        {\n          \"text\": \"Con historial.\",\n          \"type\": \"text\"\n        }\n      ],\n      \"id\": \"b1\",\n      \"type\": \"paragraph\"\n    }\n  ],\n  \"title\": \"Con historial\",\n  \"version\": 3\n}",
+  "markdown": "# Con historial\n\nCon historial.\n",
+  "meta": "{\"version\":3,\"title\":\"Con historial\"}",
+  "sourceVersion": 3,
+  "title": "Con historial"
+}

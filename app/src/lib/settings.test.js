@@ -55,6 +55,18 @@ describe("settings", () => {
     }
   });
 
+  it("validates markdown table cells as wrap or truncate, wrap by default", () => {
+    expect(DEFAULT_SETTINGS["markdown.tableCells"]).toBe("wrap");
+    expect(parseSettings('{"markdown.tableCells": "truncate"}')["markdown.tableCells"]).toBe("truncate");
+    expect(parseSettings('{"markdown.tableCells": "wrap"}')["markdown.tableCells"]).toBe("wrap");
+    expect(parseSettings('{"markdown.tableCells": "ellipsis"}')["markdown.tableCells"]).toBe("wrap");
+    expect(parseSettings('{"markdown.tableCells": true}')["markdown.tableCells"]).toBe("wrap");
+    expect(parseSettings('{"markdown.tableCells": null}')["markdown.tableCells"]).toBe("wrap");
+    const item = settingsSchema().find((entry) => entry.key === "markdown.tableCells");
+    expect(item.type).toBe("choice");
+    expect(item.options.map((opt) => opt.value)).toEqual(["wrap", "truncate"]);
+  });
+
   it("keeps comment markers inside strings", () => {
     expect(JSON.parse(stripComments('{"a": "x // y /* z */"}')).a).toBe("x // y /* z */");
     expect(parseSettings('{"ui.appIcon": "peek"}')["ui.appIcon"]).toBeNull();
