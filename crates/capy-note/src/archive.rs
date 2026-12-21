@@ -199,12 +199,12 @@ pub fn ensure_free_inodes(path: &Path, entries: u64) -> Result<(), String> {
     }
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, feature = "test-hooks"))]
 fn space_override() -> Option<(u64, u64)> {
     FREE_SPACE_OVERRIDE.with(|slot| slot.get())
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(test, feature = "test-hooks")))]
 fn space_override() -> Option<(u64, u64)> {
     None
 }
@@ -307,19 +307,19 @@ pub fn ensure_free_memory(needed: u64) -> Result<(), String> {
     ensure_free_memory_with(needed, default_open_memory)
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static FREE_SPACE_OVERRIDE: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_test_free_space_override(space: Option<(u64, u64)>) {
     FREE_SPACE_OVERRIDE.with(|slot| slot.set(space));
 }
 
 /// Refuses to write when the needed bytes plus a safety margin do not fit on the device.
 pub fn ensure_free_space(path: &Path, needed: u64) -> Result<(), String> {
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, feature = "test-hooks"))]
     if let Some(space) = FREE_SPACE_OVERRIDE.with(|slot| slot.get()) {
         return ensure_free_space_with(path, needed, |_| Ok(space));
     }

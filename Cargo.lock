@@ -412,6 +412,7 @@ dependencies = [
 name = "capy-note"
 version = "0.1.0"
 dependencies = [
+ "capy-note",
  "capynote-core",
  "capynote-history",
  "libc",

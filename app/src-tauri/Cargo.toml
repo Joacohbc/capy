@@ -25,3 +25,6 @@ notify-rust = "4"
 # tree through tao, so it adds nothing.
 dbus = "0.9"
 x11rb = "0.13"
+
+[dev-dependencies]
+capy-note = { path = "../../crates/capy-note", features = ["test-hooks"] }
