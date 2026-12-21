@@ -132,8 +132,8 @@ pub(crate) fn filesystem_space(path: &Path) -> Result<(u64, u64), String> {
     Ok((total, available))
 }
 
-pub fn free_space_margin(total: u64) -> u64 {
-    (total / 20).max(512 * MIB)
+pub fn free_space_margin(_total: u64) -> u64 {
+    512 * MIB
 }
 
 pub fn check_free_space_against(total: u64, available: u64, needed: u64) -> Result<(), String> {
