@@ -12,7 +12,7 @@ Fast-track workflow for tightly scoped, localized changes. No Task Card, no form
 
 Stop immediately and escalate to `/task plan` if **any** of these conditions hold:
 - The change touches **more than 3 code files** or crosses multiple architectural layers (e.g., `capyd`/`capy-proto` + UI).
-- It alters **`PROTOCOL_VERSION` / `capy-proto` messages**, **`capy-term` frame format**, **`.capynote` v3/v4 format**, **plugin manifest/permissions**, or **security / process-spawning boundaries**.
+- It alters **`PROTOCOL_VERSION` / `capy-proto` messages**, **`capy-term` frame format**, **`.carpi` v3/v4 format**, **plugin manifest/permissions**, or **security / process-spawning boundaries**.
 - It depends on an **unsettled product, UX, or architectural decision**.
 
 ## Steps

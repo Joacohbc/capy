@@ -506,7 +506,7 @@
     // Reading iconsReady makes the tab bar ask again once the manifest loads (after a restart the
     // tabs render before it, and file tabs stayed without an icon).
     if (!iconsReady) return null;
-    if (p.kind === "note" && !p.state.path) return iconUrl("sin-titulo.capynote");
+    if (p.kind === "note" && !p.state.path) return iconUrl("sin-titulo.carpi");
     return p.state.path ? iconUrl(p.state.path.split("/").pop()) : null;
   }
 

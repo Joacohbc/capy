@@ -2,9 +2,9 @@
 
 ## 1. CI
 
-- `.github/workflows/build.yml` (reutilizable): clona capynote en el checkout hermano `../capynote` en el commit completo de `.capynote-rev`, comprueba que `git -C ../capynote rev-parse HEAD` coincida (si no, falla), instala `wasm-bindgen-cli` de la versión del `Cargo.lock` de capynote, ejecuta `pnpm install --frozen-lockfile && pnpm -r build` en capynote **antes** de compilar capy, e instala las librerías de WebKitGTK, `pnpm install --frozen-lockfile`, `pnpm test`, `pnpm build`, `cargo test --workspace --release` y `cargo build --release`. El job `capyd-static` hace el mismo checkout de capynote antes de compilar los estáticos. La URL del checkout es `https://github.com/${github.repository_owner}/capynote.git` (coincide con el dueño de capy).
+- `.github/workflows/build.yml` (reutilizable): clona carpinote en el checkout hermano `../capynote` en el commit completo de `.capynote-rev`, comprueba que `git -C ../capynote rev-parse HEAD` coincida (si no, falla), instala `wasm-bindgen-cli` de la versión del `Cargo.lock` de carpinote, ejecuta `pnpm install --frozen-lockfile && pnpm -r build` en carpinote **antes** de compilar capy, e instala las librerías de WebKitGTK, `pnpm install --frozen-lockfile`, `pnpm test`, `pnpm build`, `cargo test --workspace --release` y `cargo build --release`. El job `capyd-static` hace el mismo checkout de carpinote antes de compilar los estáticos. La URL del checkout es `https://github.com/${github.repository_owner}/carpinote.git` (coincide con el dueño de capy).
 - `ci.yml`: en cada PR y push a `main`. No publica nada.
-- `release.yml`: solo al empujar un tag `vX.Y.Z` y reutiliza `build.yml`, así que el release siempre usa la revisión de capynote registrada en `.capynote-rev`.
+- `release.yml`: solo al empujar un tag `vX.Y.Z` y reutiliza `build.yml`, así que el release siempre usa la revisión de carpinote registrada en `.capynote-rev`.
 
 ## 2. Release
 

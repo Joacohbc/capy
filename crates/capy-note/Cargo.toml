@@ -8,8 +8,8 @@ publish.workspace = true
 test-hooks = []
 
 [dependencies]
-capynote-core.workspace = true
-capynote-history.workspace = true
+carpinote-core.workspace = true
+carpinote-history.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

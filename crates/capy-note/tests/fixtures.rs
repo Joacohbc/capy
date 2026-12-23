@@ -1,5 +1,5 @@
 //! Golden compatibility: the fixtures generated from capy's v3/v4 output must still pack
-//! byte-for-byte through the host layer backed by `capynote-core`.
+//! byte-for-byte through the host layer backed by `carpinote-core`.
 
 use capy_note::archive::{self, Payload, PayloadAsset};
 use serde::Deserialize;
@@ -73,6 +73,7 @@ fn fixtures_pack_byte_identically_and_unpack_back_to_their_inputs() {
             meta: input.meta.clone(),
             title: input.title.clone(),
             assets: payload_assets,
+            ..Default::default()
         };
         let target = temp.join("packed.capynote");
         archive::pack_at(&target, &stage, &payload, bundle_path.as_deref(), input.clock_ms).unwrap();

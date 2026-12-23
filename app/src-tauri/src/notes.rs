@@ -700,7 +700,7 @@ pub struct Staged {
 }
 
 fn stage_bytes_in(assets: &Path, name: &str, bytes: &[u8]) -> Result<Staged, String> {
-    // Associated files may use any extension (capynote's associated-file rules), so only the
+    // Associated files may use any extension (carpinote's associated-file rules), so only the
     // plain-name check, non-empty check and free-space budget apply here.
     if !archive::is_plain_name(name) {
         return Err("nombre de adjunto inválido".into());
@@ -1007,6 +1007,7 @@ mod tests {
             meta: "{}".into(),
             title: "N".into(),
             assets: vec![],
+            ..Default::default()
         }
     }
 
@@ -1025,6 +1026,7 @@ mod tests {
                 .iter()
                 .map(|asset| PayloadAsset { staged_name: asset.staged_name.clone(), export_name: asset.asset_name.clone() })
                 .collect(),
+            ..Default::default()
         }
     }
 

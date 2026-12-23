@@ -19,7 +19,7 @@ Un único actor: **el desarrollador dueño de la máquina**, en Linux (referenci
 | Editar código | CodeMirror 6 con guardado con versión esperada, hot exit, hibernación y modo vim opcional. |
 | Navegar | Paleta `Ctrl+Shift+P` con 4 modos (comandos, `@` cambiar, `>` ejecutar, archivos y rutas) y `Ctrl+P` difuso. |
 | Revisar y versionar | Panel git con status, diff por bloque, commit dividido, stash, grafo y PRs con `gh`. Toda acción destructiva pide confirmación en rojo. |
-| Tomar notas | Notas `.capynote` con imágenes, medios, historial git y exportación como prompt para un agente. |
+| Tomar notas | Notas `.carpi` con imágenes, medios, historial git y exportación como prompt para un agente. |
 | Ver archivos | Visores de Markdown, imágenes/SVG, CSV/TSV y PDF. |
 | Vigilar la máquina | Plugins del sidebar: sistema, puertos, Docker y cuota de IA. |
 

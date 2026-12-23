@@ -1,9 +1,9 @@
-// CapyHost: the NoteHost bridge between capynote's editor and capy's staging/backend commands
+// CapyHost: the NoteHost bridge between carpinote's editor and capy's staging/backend commands
 // (.docs/notes.md). It moves bytes and history through the capy-host note commands and never
 // touches disk, Tauri or the document model itself.
-import * as capynote from "capynote-editor";
+import * as carpinote from "carpinote-editor";
 import { invoke, isTauriRuntime } from "@/lib/ipc.js";
-import { readImage as capyReadImage, readText as capyReadText, writeText as capyWriteText } from "@/lib/clipboard.js";
+import { canWriteImage, readImage as capyReadImage, readText as capyReadText, writeImage as capyWriteImage, writeText as capyWriteText } from "@/lib/clipboard.js";
 import { openDialog, saveDialog } from "@/lib/window.js";
 import { openUrl as capyOpenUrl } from "@/lib/links.js";
 import { getLang as getUiLang, t as capyT } from "@/lib/i18n.js";
@@ -11,7 +11,7 @@ import { draftTokenFor } from "@/notes/draftTokens.js";
 
 export { draftTokenFor, draftTokenForNotePanel, draftTokenToClear } from "@/notes/draftTokens.js";
 
-const { assetBytes, initCore, isCoreReady, open: coreOpen, serializeDocJson, serializeToMarkdown, setLang: setEditorLang } = capynote;
+const { assetBytes, initCore, isCoreReady, open: coreOpen, serializeDocJson, serializeToMarkdown, setLang: setEditorLang, t: editorT } = carpinote;
 
 function toBytes(value) {
   if (value instanceof Uint8Array) return value;
@@ -99,7 +99,7 @@ function stripOrdinal(name) {
 
 const RESERVED_STEM = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])$/i;
 
-/** Mirrors capynote's `safeStagedComponent`: safe characters and no trailing dots or spaces. */
+/** Mirrors carpinote's `safeStagedComponent`: safe characters and no trailing dots or spaces. */
 function safeStagedComponent(name) {
   const cleaned = String(name ?? "")
     .replace(/[^A-Za-z0-9._-]/gu, "_")
@@ -301,8 +301,10 @@ export function createCapyHost(options = {}) {
     onPath = () => {},
     onSendToAgent = null,
     onSaveSettled = () => {},
-    t = capyT,
+    t: translate = capyT,
   } = options;
+  /** The texts that capy does not translate come from the dictionary of the editor. */
+  const t = (text, params) => (translate(text) === text ? editorT(text, params) : translate(text, params));
   const remoteHost = passedRemoteHost;
   let currentPath = options.path ?? "";
   let stageDir = "";
@@ -655,15 +657,15 @@ export function createCapyHost(options = {}) {
       const previousDraftToken = draftToken;
       let target = requestedPath || currentPath;
       if (untitled || asNew) {
-        const suggestion = file?.suggestedName || requestedPath || basename(currentPath) || t("sin-titulo.capynote");
+        const suggestion = file?.suggestedName || requestedPath || basename(currentPath) || t("sin-titulo.carpi");
         const defaultPath = defaultDir ? `${defaultDir.replace(/\/+$/, "")}/${suggestion}` : suggestion;
         const chosen = await saveDialog({
           title: t("Guardar nota"),
           defaultPath,
-          filters: [{ name: t("Nota de capy"), extensions: ["capynote"] }],
+          filters: [{ name: t("Nota de capy"), extensions: ["carpi", "capynote"] }],
         });
         if (!chosen) return { cancelled: true };
-        target = /\.capynote$/i.test(chosen) ? chosen : `${chosen}.capynote`;
+        target = /\.(carpi|capynote)$/i.test(chosen) ? chosen : `${chosen}.carpi`;
       }
       await ensureCore();
       const opened = coreOpen(packed);
@@ -791,6 +793,7 @@ export function createCapyHost(options = {}) {
       meta: meta || "{}",
       title: request.title ?? "",
       assets: staged,
+      trailers: Array.isArray(request.trailers) ? request.trailers : [],
     };
     onDirty(payload.docJson !== savedJson);
     const raw = await invoke("note_checkpoint", { token, payload, message: request.message ?? "Editar" });
@@ -915,6 +918,7 @@ export function createCapyHost(options = {}) {
         readText: () => capyReadText(),
         writeText: (text) => capyWriteText(text),
         readImage: readClipboardImage,
+        writeImage: capyWriteImage,
       },
       t: (text, params) => t(text, params),
       lang: getUiLang(),
@@ -922,18 +926,19 @@ export function createCapyHost(options = {}) {
       confirm: confirmRequest,
       openUrl: (url) => (isAllowedUrl(url) ? capyOpenUrl(url) : Promise.resolve()),
       openCancelled,
-      defaultFilename: (title) => `${slugifyTitle(title) || t("sin-titulo")}.capynote`,
+      defaultFilename: (title) => `${slugifyTitle(title) || t("sin-titulo")}.carpi`,
       exportSelection,
     },
     features: {
       history: true,
       clipboardImage: isTauriRuntime(),
+      clipboardImageWrite: canWriteImage(),
       nativeConfirm: typeof onConfirm === "function",
     },
     history: { status, checkpoint, jump },
     actions,
     lang: getUiLang(),
-    // Capynote's editor also accepts the translator/notice/confirm at the root.
+    // The editor also accepts the translator/notice/confirm at the root.
     t: (text, params) => t(text, params),
     notice,
     confirm: confirmRequest,

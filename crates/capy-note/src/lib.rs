@@ -1,5 +1,5 @@
 //! `.capynote` notes host layer (.docs/notes.md): filesystem staging, atomic writes, resource
-//! checks and in-memory history over `capynote-core` / `capynote-history`. No Tauri dependency.
+//! checks and in-memory history over `carpinote-core` / `carpinote-history`. No Tauri dependency.
 
 pub mod archive;
 pub mod history;

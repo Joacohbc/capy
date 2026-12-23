@@ -19,7 +19,7 @@ Read-only by default. Be constructively critical (anti-sycophancy): surface real
 2. **Evaluate across 5 axes:**
    - **Product & Domain Fit:** does it solve a real problem for the local developer running coding agents, or add bloat outside capy's scope?
    - **Design & UX Impact:** does it fit `.docs/design.md` (token-driven chrome, keyboard-first, no visual noise) or add friction?
-   - **Architectural & Invariant Cost:** does it violate any `Dn` decision, the `capyd`/UI split, Tauri-free crate boundaries, `.capynote` v3 compatibility, security hardening, or RAM/CPU/latency budgets (`.docs/testing.md` §3)?
+   - **Architectural & Invariant Cost:** does it violate any `Dn` decision, the `capyd`/UI split, Tauri-free crate boundaries, `.carpi` v3 compatibility, security hardening, or RAM/CPU/latency budgets (`.docs/testing.md` §3)?
    - **Operational & Maintenance Tension:** does it require a `PROTOCOL_VERSION` bump, new IPC/binary channel, plugin permission, or cross-platform/packaging work?
    - **Refinement & MVP:** how can the idea be simplified, reframed, or sliced for maximum value with minimum complexity?
 

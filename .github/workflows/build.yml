@@ -20,16 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check out capynote at the recorded revision
+      - name: Check out carpinote at the recorded revision
         run: |
           rev="$(tr -d '[:space:]' < .capynote-rev)"
           if [ -z "$rev" ]; then echo ".capynote-rev is empty" >&2; exit 1; fi
           rm -rf ../capynote
-          git clone "https://github.com/${GITHUB_REPOSITORY_OWNER}/capynote.git" ../capynote
+          git clone "https://github.com/${GITHUB_REPOSITORY_OWNER}/carpinote.git" ../capynote
           git -C ../capynote checkout --detach "$rev"
           actual="$(git -C ../capynote rev-parse HEAD)"
           if [ "$actual" != "$rev" ]; then
-            echo "capynote HEAD $actual does not match .capynote-rev $rev" >&2
+            echo "carpinote HEAD $actual does not match .capynote-rev $rev" >&2
             exit 1
           fi
 
@@ -56,7 +56,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12.30.1
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -67,12 +67,12 @@ jobs:
         shell: bash
         run: |
           version="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' ../capynote/Cargo.lock)"
-          if [ -z "$version" ]; then echo "wasm-bindgen version missing from capynote/Cargo.lock" >&2; exit 1; fi
+          if [ -z "$version" ]; then echo "wasm-bindgen version missing from carpinote/Cargo.lock" >&2; exit 1; fi
           if ! wasm-bindgen --version 2>/dev/null | grep -q "^wasm-bindgen $version"; then
             cargo install wasm-bindgen-cli --version "$version" --locked
           fi
 
-      - name: Build capynote
+      - name: Build carpinote
         working-directory: ../capynote
         run: |
           pnpm install --frozen-lockfile
@@ -138,16 +138,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check out capynote at the recorded revision
+      - name: Check out carpinote at the recorded revision
         run: |
           rev="$(tr -d '[:space:]' < .capynote-rev)"
           if [ -z "$rev" ]; then echo ".capynote-rev is empty" >&2; exit 1; fi
           rm -rf ../capynote
-          git clone "https://github.com/${GITHUB_REPOSITORY_OWNER}/capynote.git" ../capynote
+          git clone "https://github.com/${GITHUB_REPOSITORY_OWNER}/carpinote.git" ../capynote
           git -C ../capynote checkout --detach "$rev"
           actual="$(git -C ../capynote rev-parse HEAD)"
           if [ "$actual" != "$rev" ]; then
-            echo "capynote HEAD $actual does not match .capynote-rev $rev" >&2
+            echo "carpinote HEAD $actual does not match .capynote-rev $rev" >&2
             exit 1
           fi
 
@@ -164,7 +164,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12.30.1
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -175,12 +175,12 @@ jobs:
         shell: bash
         run: |
           version="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' ../capynote/Cargo.lock)"
-          if [ -z "$version" ]; then echo "wasm-bindgen version missing from capynote/Cargo.lock" >&2; exit 1; fi
+          if [ -z "$version" ]; then echo "wasm-bindgen version missing from carpinote/Cargo.lock" >&2; exit 1; fi
           if ! wasm-bindgen --version 2>/dev/null | grep -q "^wasm-bindgen $version"; then
             cargo install wasm-bindgen-cli --version "$version" --locked
           fi
 
-      - name: Build capynote
+      - name: Build carpinote
         working-directory: ../capynote
         run: |
           pnpm install --frozen-lockfile
