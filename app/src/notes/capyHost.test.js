@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   readText: vi.fn(),
   writeText: vi.fn(),
   readImage: vi.fn(),
+  writeImage: vi.fn(),
 }));
 
 vi.mock("@/lib/ipc.js", () => ({
@@ -27,13 +28,15 @@ vi.mock("@/lib/clipboard.js", () => ({
   readText: mocks.readText,
   writeText: mocks.writeText,
   readImage: mocks.readImage,
+  writeImage: mocks.writeImage,
+  canWriteImage: () => mocks.isTauriRuntime(),
 }));
 
-import { assetBytes, hydrateDocJson, initCore, open as coreOpen, pack } from "capynote-editor";
+import { assetBytes, hydrateDocJson, initCore, open as coreOpen, pack } from "carpinote-editor";
 import { createCapyHost, draftTokenFor, draftTokenForNotePanel, draftTokenToClear } from "@/notes/capyHost.js";
 import { setLang, t } from "@/lib/i18n.js";
 
-const wasmBytes = readFileSync(join(import.meta.dirname, "../../../../capynote/packages/core-wasm/pkg/capynote_core_wasm_bg.wasm"));
+const wasmBytes = readFileSync(join(import.meta.dirname, "../../../../capynote/packages/core-wasm/pkg/carpinote_core_wasm_bg.wasm"));
 const TOKEN = "p1";
 const STAGE_DIR = "/state/capy/notes/p1";
 const RAW_DOC = {
@@ -524,20 +527,20 @@ describe("capyHost save", () => {
     await host.drafts.write(JSON.stringify({ version: 2, title: "Nueva", docJson: "{}", meta: "{}", sourceVersion: 3 }));
     const untitledToken = callsOf("note_draft")[0].args.token;
     expect(untitledToken).toMatch(/^draft-u-/);
-    const saved = await host.bytes.saveFile({ path: "nueva.capynote", bytes: archive });
+    const saved = await host.bytes.saveFile({ path: "nueva.carpi", bytes: archive });
     expect(mocks.saveDialog).toHaveBeenCalledWith({
       title: t("Guardar nota"),
-      defaultPath: "/ws/nueva.capynote",
-      filters: [{ name: t("Nota de capy"), extensions: ["capynote"] }],
+      defaultPath: "/ws/nueva.carpi",
+      filters: [{ name: t("Nota de capy"), extensions: ["carpi", "capynote"] }],
     });
-    expect(callsOf("note_save")[0].args.path).toBe("/ws/nueva.capynote");
-    expect(saved.path).toBe("/ws/nueva.capynote");
-    expect(onPath).toHaveBeenCalledWith("/ws/nueva.capynote");
+    expect(callsOf("note_save")[0].args.path).toBe("/ws/nueva.carpi");
+    expect(saved.path).toBe("/ws/nueva.carpi");
+    expect(onPath).toHaveBeenCalledWith("/ws/nueva.carpi");
     expect(onDirty).toHaveBeenCalledWith(false);
     expect(onSaveSettled).toHaveBeenCalledWith(true);
     expect(callsOf("note_draft").at(-1).args).toEqual({ token: untitledToken, draft: null });
     await host.drafts.write(JSON.stringify({ version: 2, title: "Nueva", docJson: "{}", meta: "{}", sourceVersion: 3 }));
-    expect(callsOf("note_draft").at(-1).args.token).toBe(draftTokenFor("/ws/nueva.capynote"));
+    expect(callsOf("note_draft").at(-1).args.token).toBe(draftTokenFor("/ws/nueva.carpi"));
   });
 
   it("returns cancelled from saveFile when the dialog is cancelled", async () => {
@@ -741,7 +744,7 @@ describe("capyHost staging and drafts", () => {
     expect(mocks.saveDialog).toHaveBeenCalledWith({
       title: t("Guardar nota"),
       defaultPath: "/notes/otra.capynote",
-      filters: [{ name: t("Nota de capy"), extensions: ["capynote"] }],
+      filters: [{ name: t("Nota de capy"), extensions: ["carpi", "capynote"] }],
     });
     expect(callsOf("note_draft")[0].args).toEqual({ token: draftTokenFor("/notes/una.capynote"), draft: null });
     await host.drafts.write("{}");
@@ -833,6 +836,7 @@ describe("capyHost history", () => {
       title: "Historial",
       message: "Formato",
       clockMs: 1700000001000,
+      trailers: [{ key: "Asset", value: "c1" }],
       assets: [
         { name: "01-a.png", stagedName: "01-a.png" },
         { name: "01-data.excalidraw", stagedName: "01-data.excalidraw" },
@@ -844,6 +848,7 @@ describe("capyHost history", () => {
     const checkpointCall = callsOf("note_checkpoint")[0].args;
     expect(checkpointCall.token).toBe(TOKEN);
     expect(checkpointCall.message).toBe("Formato");
+    expect(checkpointCall.payload.trailers).toEqual([{ key: "Asset", value: "c1" }]);
     expect(checkpointCall.payload).toMatchObject({
       markdown: "# Historial\n",
       title: "Historial",
@@ -1054,6 +1059,29 @@ describe("capyHost actions and system", () => {
     expect(onNotice).toHaveBeenCalledWith("No hay ninguna terminal con un agente");
   });
 
+  it("falls back to the editor's own translation for texts capy does not have", () => {
+    setLang("en");
+    const host = createCapyHost({ token: TOKEN });
+    expect(t("Copiar imagen")).toBe("Copiar imagen");
+    expect(host.t("Copiar imagen")).toBe("Copy image");
+    expect(host.t("Adjuntos")).toBe(t("Adjuntos"));
+  });
+
+  it("saves with .carpi by default and keeps the extension of older notes", async () => {
+    for (const [chosen, expected] of [["/n/a", "/n/a.carpi"], ["/n/b.carpi", "/n/b.carpi"], ["/n/c.capynote", "/n/c.capynote"]]) {
+      mocks.invoke.mockReset();
+      mockInvoke({
+        note_open: () => openedContents(),
+        note_save: () => ({ version: null }),
+        note_history: () => rustStatus(),
+        note_draft: () => undefined,
+      });
+      mocks.saveDialog.mockResolvedValue(chosen);
+      const saved = await createCapyHost({ token: TOKEN }).bytes.saveFile({ suggestedName: "a.carpi", bytes: makeArchive() });
+      expect(saved.path).toBe(expected);
+    }
+  });
+
   it("passes capy's translator, notices, confirm, clipboard, language and localized default filename", async () => {
     const onNotice = vi.fn();
     const onConfirm = vi.fn((request) => request.run());
@@ -1061,12 +1089,13 @@ describe("capyHost actions and system", () => {
     setLang("en");
     expect(host.system.t("Adjuntos")).toBe("Attachments");
     expect(host.t("Adjuntos")).toBe("Attachments");
-    expect(host.system.defaultFilename("")).toBe("untitled.capynote");
-    expect(host.system.defaultFilename("Mi nota")).toBe("mi-nota.capynote");
+    expect(host.system.defaultFilename("")).toBe("untitled.carpi");
+    expect(host.system.defaultFilename("Mi nota")).toBe("mi-nota.carpi");
     host.system.notice("hola");
     expect(onNotice).toHaveBeenCalledWith("hola");
     expect(host.features.history).toBe(true);
     expect(host.features.clipboardImage).toBe(false);
+    expect(host.features.clipboardImageWrite).toBe(false);
     expect(host.features.nativeConfirm).toBe(true);
     await expect(host.system.confirm({ message: "¿Seguir?", action: "Seguir" })).resolves.toBe(true);
     expect(onConfirm.mock.calls[0][0]).toMatchObject({ message: "¿Seguir?", action: "Seguir" });
@@ -1074,6 +1103,10 @@ describe("capyHost actions and system", () => {
     mocks.isTauriRuntime.mockReturnValue(true);
     const desktop = createCapyHost({ token: TOKEN });
     expect(desktop.features.clipboardImage).toBe(true);
+    expect(desktop.features.clipboardImageWrite).toBe(true);
+    const png = Promise.resolve(new Blob([new Uint8Array([137, 80])], { type: "image/png" }));
+    await desktop.system.clipboard.writeImage(png);
+    expect(mocks.writeImage).toHaveBeenCalledWith(png);
     expect(desktop.features.nativeConfirm).toBe(false);
     expect(desktop.lang).toBe("en");
     expect(desktop.system.lang).toBe("en");

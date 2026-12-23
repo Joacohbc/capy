@@ -1,9 +1,9 @@
-//! In-memory note history (.docs/notes.md): the git objects live in `capynote-history` while a
+//! In-memory note history (.docs/notes.md): the git objects live in `carpinote-history` while a
 //! panel is open; `history.bundle` travels inside the archive. The host only stages assets and
 //! checks disk and memory budgets around the core operations.
 
 use crate::archive::{self, Asset, Contents, JsonStats, Payload};
-use capynote_history::{CheckpointAsset, CheckpointFiles, Repository};
+use carpinote_history::{CheckpointAsset, CheckpointFiles, Repository};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-pub const MAX_COMMITS: usize = capynote_history::MAX_COMMITS;
+pub const MAX_COMMITS: usize = carpinote_history::MAX_COMMITS;
 
 #[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +20,7 @@ pub struct Commit {
     pub hash: String,
     pub at: u64,
     pub message: String,
+    pub trailers: Vec<carpinote_history::Trailer>,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -65,7 +66,7 @@ fn read_bundle_checked(
     if !meta.file_type().is_file() {
         return Err("historial inválido: el bundle no es un archivo regular".into());
     }
-    let max = capynote_history::MAX_HISTORY_UNCOMPRESSED_BYTES;
+    let max = carpinote_history::MAX_HISTORY_UNCOMPRESSED_BYTES;
     if meta.len() > max {
         return Err(format!("el historial supera el tamaño máximo ({} MB)", max / (1024 * 1024)));
     }
@@ -94,7 +95,7 @@ fn read_bundle_checked(
 }
 
 fn load_bundle_bytes(bytes: &[u8], budget: u64) -> Result<Repository, String> {
-    capynote_history::import_bundle(bytes, budget)
+    carpinote_history::import_bundle(bytes, budget)
 }
 
 pub(crate) fn load_sibling(repo: &Path) -> Result<Repository, String> {
@@ -129,7 +130,7 @@ fn ensure_cached(repo: &Path) -> Result<(), String> {
     }
 }
 
-fn map_status(status: capynote_history::Status) -> Status {
+fn map_status(status: carpinote_history::Status) -> Status {
     Status {
         current: status.current,
         undo: status.undo,
@@ -138,7 +139,7 @@ fn map_status(status: capynote_history::Status) -> Status {
         commits: status
             .commits
             .into_iter()
-            .map(|commit| Commit { hash: commit.id, at: commit.time, message: commit.message })
+            .map(|commit| Commit { hash: commit.id, at: commit.time, message: commit.message, trailers: commit.trailers })
             .collect(),
     }
 }
@@ -182,7 +183,7 @@ pub fn status(repo: &Path) -> Status {
     }
     let map = lock_repositories();
     match map.get(repo) {
-        Some(CachedRepo::Loaded(loaded)) => map_status(capynote_history::status(loaded)),
+        Some(CachedRepo::Loaded(loaded)) => map_status(carpinote_history::status(loaded)),
         Some(CachedRepo::Failed(_)) | None => Status::default(),
     }
 }
@@ -207,7 +208,7 @@ pub fn checkpoint(repo: &Path, stage: &Path, payload: &Payload, message: &str) -
     let CachedRepo::Loaded(loaded) = map.get_mut(repo).ok_or_else(|| "el historial no está disponible".to_string())? else {
         return Err("el historial no está disponible".to_string());
     };
-    let made = capynote_history::checkpoint(loaded, &files, message, archive::now_ms())?;
+    let made = carpinote_history::checkpoint_with_trailers(loaded, &files, message, &payload.trailers, archive::now_ms())?;
     Ok(made.is_some())
 }
 
@@ -216,7 +217,7 @@ fn conservative_stats(raw_bytes: u64) -> JsonStats {
 }
 
 fn scan_or_conservative(text: &str, name: &str) -> JsonStats {
-    capynote_core::scan_json_bytes(text.as_bytes(), name).unwrap_or_else(|_| conservative_stats(text.len() as u64))
+    carpinote_core::scan_json_bytes(text.as_bytes(), name).unwrap_or_else(|_| conservative_stats(text.len() as u64))
 }
 
 /// Moves `main` to `hash` (one of the tip's ancestors) and returns that checkpoint's document,
@@ -225,7 +226,7 @@ pub fn jump(repo: &Path, stage: &Path, hash: &str) -> Result<Contents, String> {
     jump_with_limits(repo, stage, hash, archive::space_stats, archive::inode_stats, archive::default_open_memory)
 }
 
-fn repository_memory(repo: &capynote_history::Repository) -> u64 {
+fn repository_memory(repo: &carpinote_history::Repository) -> u64 {
     repo.object_ids()
         .iter()
         .filter_map(|id| repo.object(id))
@@ -267,7 +268,7 @@ pub(crate) fn jump_with_limits(
         let cloned = loaded.clone();
         (cloned, cached, clone_memory)
     };
-    let jumped = capynote_history::jump(&mut candidate, hash)?;
+    let jumped = carpinote_history::jump(&mut candidate, hash)?;
 
     let doc_stats = match &jumped.doc_json {
         Some(text) if !text.is_empty() => scan_or_conservative(text, "doc.json"),
@@ -277,7 +278,7 @@ pub(crate) fn jump_with_limits(
     let asset_bytes = jumped.assets.iter().fold(0u64, |total, asset| total.saturating_add(asset.bytes.len() as u64));
     let needed_memory = cached_memory
         .saturating_add(clone_memory)
-        .saturating_add(capynote_core::estimated_open_memory(&doc_stats, &meta_stats, jumped.markdown.len() as u64))
+        .saturating_add(carpinote_core::estimated_open_memory(&doc_stats, &meta_stats, jumped.markdown.len() as u64))
         .saturating_add(asset_bytes);
     archive::check_free_memory_against(memory_total, memory_available, needed_memory)?;
 
@@ -323,7 +324,7 @@ pub fn export(repo: &Path, out: &Path) -> Result<bool, String> {
     let bundle = {
         let map = lock_repositories();
         match map.get(repo) {
-            Some(CachedRepo::Loaded(loaded)) => capynote_history::export_bundle(loaded)?,
+            Some(CachedRepo::Loaded(loaded)) => carpinote_history::export_bundle(loaded)?,
             Some(CachedRepo::Failed(error)) => return Err(error.clone()),
             None => return Ok(false),
         }

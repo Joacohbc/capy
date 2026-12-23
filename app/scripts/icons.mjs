@@ -33,6 +33,7 @@ for (const [ext, lang] of Object.entries(LANGUAGE_BY_EXTENSION)) {
 }
 
 // capy's notes have no Material icon.
+fileExtensions.carpi = "capynote";
 fileExtensions.capynote = "capynote";
 
 const manifest = {

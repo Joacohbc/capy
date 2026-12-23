@@ -32,7 +32,7 @@ Use it to:
 - **Track agent state automatically**: see which agents are working, waiting for input, or finished, with desktop notifications and one shortcut (`Ctrl+Shift+W`) to jump to the next waiting agent.
 - **Organize local and SSH projects**: group folders (local or remote over SSH) into **Spaces** with tabs, split trees, floating panes, and drag-and-drop layouts.
 - **Edit, search, and review Git inline**: CodeMirror 6 editor with fuzzy open (`Ctrl+P`), ripgrep search (`Ctrl+Shift+F`), VS Code themes, git gutter, multi-repo and worktree support, hunk-level staging/diffs, commit history, stash, and GitHub PR checkout (`gh`).
-- **Preview files and take rich notes**: built-in viewers for Markdown (local GFM with Mermaid, plus opt-in GitHub API preview with official GitHub styling), images/SVG, CSV/TSV, PDF, sandboxed HTML (no scripts or network), and a foldable JSON tree, plus single-file `.capynote` notes with media, embedded git history, and prompt export.
+- **Preview files and take rich notes**: built-in viewers for Markdown (local GFM with Mermaid, plus opt-in GitHub API preview with official GitHub styling), images/SVG, CSV/TSV, PDF, sandboxed HTML (no scripts or network), and a foldable JSON tree, plus single-file `.carpi` notes with media, embedded git history, and prompt export.
 - **Extend the sidebar**: built-in plugins for System (CPU/RAM/PSS/disks), Ports, Docker, AI Usage, and optional desktop Pets, plus custom ES module plugins.
 
 ---
@@ -154,7 +154,7 @@ The release binary is output to `target/release/capy`.
 
 ## Documentation
 
-- [**`.docs/manual.md`**](.docs/manual.md) — Full user manual (all shortcuts, `settings.json`, terminal persistence, Git, viewers, `.capynote`, pets, SSH, and CLI).
+- [**`.docs/manual.md`**](.docs/manual.md) — Full user manual (all shortcuts, `settings.json`, terminal persistence, Git, viewers, `.carpi`, pets, SSH, and CLI).
 - [**`.docs/`**](.docs/) — Architecture, daemon protocol, domain model, notes format, plugins API, design tokens, security, and testing.
 - [**`.docs/third-party.md`**](.docs/third-party.md) — Bundled fonts, icons, and third-party attributions.
 - [**`AGENTS.md`**](AGENTS.md) — Guidelines and conventions for AI coding agents working on this repo.

@@ -41,7 +41,7 @@ flowchart LR
 | Feature | En `capy-web` | Qué se oculta |
 | --- | --- | --- |
 | `ssh` | no | Espacios SSH, botón de servidor, comandos `SSH: …` |
-| `notes` | no | Crear notas; un `.capynote` no abre el visor de notas |
+| `notes` | no | Crear notas; un `.carpi` no abre el visor de notas |
 | `updates` | no | Búsqueda e instalación de actualizaciones |
 | `window` | no | Controles y bordes de ventana, ícono de la app |
 | `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, lanzador web, fuentes del sistema |

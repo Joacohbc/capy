@@ -26,8 +26,8 @@
   let viewHeight = $state(400);
   let menu = $state(null);
   let editing = $state(null);
-  const NEW_NOTE_NAME = t("sin-titulo.capynote");
-  const PLACEHOLDER = { folder: t("carpeta (a/b)"), file: t("archivo (a/b.txt)"), note: t("nota (ideas.capynote)") };
+  const NEW_NOTE_NAME = t("sin-titulo.carpi");
+  const PLACEHOLDER = { folder: t("carpeta (a/b)"), file: t("archivo (a/b.txt)"), note: t("nota (ideas.carpi)") };
   let confirm = $state(null);
   let host;
   let searchQuery = $state("");
@@ -231,7 +231,7 @@
       } else {
         const name = edit.value.trim();
         const created = edit.mode === "note"
-          ? await invoke("note_create", { path: `${edit.parent}/${/\.capynote$/i.test(name) ? name : `${name}.capynote`}`, host: remoteHost })
+          ? await invoke("note_create", { path: `${edit.parent}/${/\.(carpi|capynote)$/i.test(name) ? name : `${name}.carpi`}`, host: remoteHost })
           : await invoke("fs_create", { parent: edit.parent, relative: name, dir: edit.mode === "folder", host: remoteHost });
         selected = created;
         await load(edit.parent);

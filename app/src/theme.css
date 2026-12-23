@@ -117,7 +117,7 @@
   :root { --ease: 0s linear; }
 }
 
-/* capynote's reusable editor (packages/editor) consumes --cn-* tokens; the note panel maps them
+/* carpinote's reusable editor (packages/editor) consumes --cn-* tokens; the note panel maps them
    to capy's palette (.docs/design.md). Declaring them on the container wins over the package's
    :root defaults whatever order its stylesheet loads in. */
 .capy-note {

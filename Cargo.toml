@@ -16,8 +16,8 @@ portable-pty = "0.9"
 libc = "0.2"
 # Temporary relative path until capynote publishes a git tag (capynote D9); the devcontainer mounts
 # capynote as a sibling checkout next to capy.
-capynote-core = { path = "../capynote/crates/capynote-core" }
-capynote-history = { path = "../capynote/crates/capynote-history" }
+carpinote-core = { path = "../capynote/crates/carpinote-core" }
+carpinote-history = { path = "../capynote/crates/carpinote-history" }
 
 [profile.release]
 opt-level = 3

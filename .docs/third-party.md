@@ -13,7 +13,7 @@ Inventario de recursos, código y formatos que vienen de afuera: de dónde salen
 | Cómo entra | `app/scripts/icons.mjs` (corre en `pnpm build` vía `prebuild`, o con `pnpm icons`): copia los SVG de `node_modules/material-icon-theme/icons/` a `app/public/icons/` y genera `manifest.json` a partir de `dist/material-icons.json` |
 | En git | **No.** `app/public/icons/*` está en `.gitignore` salvo los íconos propios |
 | Resolución | `manifest.json` resuelve como VS Code: nombre de archivo → extensión más larga → id de lenguaje. Las extensiones que el tema mapea por id de lenguaje se traducen con `LANGUAGE_BY_EXTENSION`, una copia de las asociaciones de lenguajes de VS Code dentro de `icons.mjs`. Código en `app/src/icons/resolve.js` e `icons.js` |
-| Íconos propios | `app/public/icons/antigravity.svg` y `capynote.svg` (en git). Ganan ante un nombre repetido y `icons.mjs` nunca los borra. `.capynote` usa `capynote` |
+| Íconos propios | `app/public/icons/antigravity.svg` y `capynote.svg` (en git). Ganan ante un nombre repetido y `icons.mjs` nunca los borra. `.carpi` y `.capynote` usan `capynote` |
 | Uso | Explorador, pestañas, git, búsqueda, paleta, y el ícono elegible de cada espacio |
 
 **Actualizar:** cambiar la versión en `app/package.json`, `pnpm install`, `pnpm build`, correr `app/src/icons/icons.test.js` y revisar el explorador. Si el paquete cambia la estructura de `material-icons.json`, ajustar `icons.mjs`.
@@ -35,7 +35,7 @@ El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing
 | Archivo de capy | Origen | Qué se tomó | Regla |
 | --- | --- | --- | --- |
 | `LANGUAGE_BY_EXTENSION` en `app/scripts/icons.mjs` | Asociaciones de lenguajes de VS Code | Mapa extensión → id de lenguaje | Ver §1 |
-| `app/src/notes/NotePanel.svelte`, `doc.js`, `dom.js`, `editing.js` (histórico de capy) | `../capynote/packages/editor` | El editor de notas es ahora el paquete de capynote consumido por `CapyNotePanel`/`CapyHost`; los archivos viejos se eliminaron de capy | MIT, mismo autor (D51) |
+| `app/src/notes/NotePanel.svelte`, `doc.js`, `dom.js`, `editing.js` (histórico de capy) | `../capynote/packages/editor` | El editor de notas es ahora el paquete de carpinote consumido por `CapyNotePanel`/`CapyHost`; los archivos viejos se eliminaron de capy | MIT, mismo autor (D51) |
 
 ## 4. Formatos y ecosistemas compatibles
 
@@ -65,10 +65,10 @@ Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `C
 | `postcard`, `serde` | MIT / Apache-2.0 | Protocolo del daemon |
 | `ignore`, `grep-searcher`, `grep-regex`, `grep-matcher` (ripgrep) | Unlicense / MIT | Búsqueda e índice (D18) |
 | `nucleo-matcher` | MPL-2.0 | Búsqueda difusa de archivos |
-| `capynote` (`capynote-core`, `capynote-history`, `packages/editor`, `packages/core-wasm`; mismo autor) | MIT | Núcleo del formato `.capynote` (zip, límites, compatibilidad, estimación de memoria y forma del historial), historial git nativo en memoria, bindings WASM y editor Svelte reutilizable (`NoteEditor`, modelo `doc.json ↔ note.md`, tablas, tema `--cn-*`). Crate por ruta relativa temporal `../capynote/crates/...` y paquetes JS por `link:../../capynote/packages/{editor,core-wasm}` desde `app/package.json` hasta que exista un tag de git (D51); se compilan con `pnpm -r build` en capynote antes de `pnpm build` en capy. Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden generado desde capy y compartido con `capynote-core` (MIT). La revisión consumida en CI está registrada en `.capynote-rev` |
-| `gix-hash`, `gix-object`, `gix-pack`, `gix-zlib` | MIT OR Apache-2.0 | Objetos, packs, hashes y deflate del historial nativo en `capynote-history` (sin el crate `gix` ni el CLI `git`) |
-| Transitivas de gitoxide (`gix-*`, `bstr`, `faster-hex`, `fastrand`, `getrandom`, `jiff`, `jiff-core`, `libc`, `lock_api`, `memmap2`, `parking_lot`, `parking_lot_core`, `prodash`, `regex-automata`, `scopeguard`, `sha1dc`, `smallvec`, `tinyvec`, `unicode-normalization`, `zlib-rs`) | Mayoría MIT OR Apache-2.0; `faster-hex`, `prodash` y `parking_lot*`/`lock_api` según su manifiesto (MIT o MIT OR Apache-2.0), `jiff*` Unlicense OR MIT, `tinyvec` Zlib OR Apache-2.0 OR MIT, `unicode-normalization` (MIT OR Apache-2.0) AND Unicode-3.0, `zlib-rs` Zlib | Dependencias del historial nativo de `capynote-history`; versiones fijadas en `Cargo.lock` |
-| `zip` | MIT | Archivo `.capynote` en `capynote-core` (y dependencia de `capy-note` para extraer assets en streaming y para los tests) |
+| `carpinote` (`carpinote-core`, `carpinote-history`, `packages/editor`, `packages/core-wasm`; mismo autor) | MIT | Núcleo del formato `.carpi` (zip, límites, compatibilidad, estimación de memoria y forma del historial), historial git nativo en memoria, bindings WASM y editor Svelte reutilizable (`NoteEditor`, modelo `doc.json ↔ note.md`, tablas, tema `--cn-*`). Crate por ruta relativa temporal `../capynote/crates/...` y paquetes JS por `link:../../capynote/packages/{editor,core-wasm}` desde `app/package.json` (D51); se compilan con `pnpm -r build` en carpinote antes de `pnpm build` en capy. Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden generado desde capy y compartido con `carpinote-core` (MIT). La revisión consumida en CI está registrada en `.capynote-rev` |
+| `gix-hash`, `gix-object`, `gix-pack`, `gix-zlib` | MIT OR Apache-2.0 | Objetos, packs, hashes y deflate del historial nativo en `carpinote-history` (sin el crate `gix` ni el CLI `git`) |
+| Transitivas de gitoxide (`gix-*`, `bstr`, `faster-hex`, `fastrand`, `getrandom`, `jiff`, `jiff-core`, `libc`, `lock_api`, `memmap2`, `parking_lot`, `parking_lot_core`, `prodash`, `regex-automata`, `scopeguard`, `sha1dc`, `smallvec`, `tinyvec`, `unicode-normalization`, `zlib-rs`) | Mayoría MIT OR Apache-2.0; `faster-hex`, `prodash` y `parking_lot*`/`lock_api` según su manifiesto (MIT o MIT OR Apache-2.0), `jiff*` Unlicense OR MIT, `tinyvec` Zlib OR Apache-2.0 OR MIT, `unicode-normalization` (MIT OR Apache-2.0) AND Unicode-3.0, `zlib-rs` Zlib | Dependencias del historial nativo de `carpinote-history`; versiones fijadas en `Cargo.lock` |
+| `zip` | MIT | Archivo `.carpi` en `carpinote-core` (y dependencia de `capy-note` para extraer assets en streaming y para los tests) |
 | `notify` | CC0-1.0 | Watchers de archivos y config |
 | `trash` | MIT | Mover a la papelera |
 | `notify-rust` | MIT / Apache-2.0 | Notificaciones de escritorio |

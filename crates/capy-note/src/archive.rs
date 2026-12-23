@@ -1,8 +1,8 @@
 //! Host side of the `.capynote` archive (.docs/notes.md): filesystem staging, atomic writes,
 //! free space/inodes/memory checks and remote cache. The zip format, limits, compatibility rules
-//! and structural estimates live in `capynote-core`.
+//! and structural estimates live in `carpinote-core`.
 
-use capynote_core::{PackAsset, PackInput};
+use carpinote_core::{PackAsset, PackInput};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,7 @@ use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-pub use capynote_core::{
+pub use carpinote_core::{
     asset_limit, check_version, estimated_doc_memory, estimated_draft_memory, estimated_json_memory, estimated_open_memory, extension, is_archive_asset_name, is_plain_name, media_limit,
     merged_meta, scan_json_bytes, threshold_warnings, version_of, Inspection, JsonHeader, JsonStats, LargestAsset, ThresholdFile, ThresholdSnapshot, ThresholdWarning,
     AUDIO_EXTS, BR_COST, DOM_NODE_COST, FORMAT_VERSION, IMAGE_EXTS, JSON_BYTE_COST, JSON_VALUE_COST, MAX_ARCHIVE_BYTES, MAX_ASSETS, MAX_ASSET_BYTES, MAX_AUDIO_BYTES,
@@ -23,7 +23,7 @@ pub const SOURCE_VERSION_FILE: &str = "source-version";
 const MIB: u64 = 1024 * 1024;
 
 /// Maps a note asset name capy accepts (for example `aux.png` or `a:b.png`) to a component that
-/// is safe as a plain file name on every platform. Mirrors `safeStagedComponent` in capynote's
+/// is safe as a plain file name on every platform. Mirrors `safeStagedComponent` in carpinote's
 /// editor so archive assets keep the same identity on both sides.
 pub fn safe_staged_component(name: &str) -> String {
     let cleaned: String = name
@@ -90,11 +90,14 @@ pub struct Payload {
     pub title: String,
     #[serde(default)]
     pub assets: Vec<PayloadAsset>,
+    /// Marks of the checkpoint, such as the attachment it belongs to.
+    #[serde(default)]
+    pub trailers: Vec<carpinote_history::Trailer>,
 }
 
 impl Default for Payload {
     fn default() -> Self {
-        Self { markdown: String::new(), doc_json: String::new(), meta: empty_meta_json(), title: String::new(), assets: Vec::new() }
+        Self { markdown: String::new(), doc_json: String::new(), meta: empty_meta_json(), title: String::new(), assets: Vec::new(), trailers: Vec::new() }
     }
 }
 
@@ -338,14 +341,14 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Payload version this crate understands (same rule as `capynote-core`).
+/// Payload version this crate understands (same rule as `carpinote-core`).
 pub fn payload_version(payload: &Payload) -> u64 {
-    capynote_core::payload_version(&payload.doc_json, &payload.meta)
+    carpinote_core::payload_version(&payload.doc_json, &payload.meta)
 }
 
 fn has_excessive_nesting(text: &str, name: &str) -> bool {
     let mut reader = Cursor::new(text.as_bytes());
-    matches!(capynote_core::scan_json_stream(&mut reader, text.len() as u64, name), Err(error) if error.contains("demasiado anidado"))
+    matches!(carpinote_core::scan_json_stream(&mut reader, text.len() as u64, name), Err(error) if error.contains("demasiado anidado"))
 }
 
 /// Refuses to rewrite a note saved by a newer editor or with excessively nested JSON.
@@ -393,7 +396,7 @@ pub(crate) fn source_version_with_memory(
         return MAX_DOC_VERSION + 1;
     }
     let Ok(bytes) = fs::read(archive) else { return MAX_DOC_VERSION + 1 };
-    capynote_core::source_version(&bytes)
+    carpinote_core::source_version(&bytes)
 }
 
 /// Reads a whole local file after checking its size against an optional cap and the free-memory
@@ -423,7 +426,7 @@ pub(crate) fn read_file_checked_with_memory(
 }
 
 pub fn source_version_from_bytes(bytes: &[u8]) -> u64 {
-    capynote_core::source_version(bytes)
+    carpinote_core::source_version(bytes)
 }
 
 fn conservative_json_stats(raw_bytes: u64) -> JsonStats {
@@ -444,7 +447,7 @@ fn scan_regular_json_file(path: &Path, name: &str) -> Result<JsonStats, String> 
     if !meta.is_file() {
         return Err(format!("{} no es un archivo regular", path.display()));
     }
-    capynote_core::scan_json_stream(&mut file, meta.len(), name)
+    carpinote_core::scan_json_stream(&mut file, meta.len(), name)
 }
 
 pub fn draft_memory_needed(path: &Path) -> Result<u64, String> {
@@ -480,17 +483,17 @@ pub(crate) fn inspect_with_memory_reader(
     let (total, available) = memory()?;
     check_free_memory_against(total, available, meta.len())?;
     let bytes = fs::read(archive).map_err(|e| format!("no se puede leer la nota: {e}"))?;
-    capynote_core::inspect_with_memory(&bytes, || Ok((total, available)))
+    carpinote_core::inspect_with_memory(&bytes, || Ok((total, available)))
 }
 
 #[cfg(test)]
 pub(crate) fn inspect_bytes_with_memory(bytes: &[u8], memory: impl FnOnce() -> Result<(u64, u64), String>) -> Result<Inspection, String> {
-    capynote_core::inspect_with_memory(bytes, memory)
+    carpinote_core::inspect_with_memory(bytes, memory)
 }
 
 pub fn inspect_bytes(bytes: &[u8]) -> Result<Inspection, String> {
     ensure_free_memory(bytes.len() as u64)?;
-    capynote_core::inspect_with_memory(bytes, system_memory)
+    carpinote_core::inspect_with_memory(bytes, system_memory)
 }
 
 struct CountingReader<'a, R: Read> {
@@ -603,13 +606,13 @@ fn unpack_bytes_with_budget(
         fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
         return Ok(Contents::default());
     }
-    let needed_space = capynote_core::needed_bytes_to_open(bytes)?;
+    let needed_space = carpinote_core::needed_bytes_to_open(bytes)?;
     let declared_assets = declared_assets_bytes(bytes)?;
-    let needed_memory = capynote_core::needed_memory_to_open(bytes)?
+    let needed_memory = carpinote_core::needed_memory_to_open(bytes)?
         .saturating_add(bytes.len() as u64)
         .saturating_add(declared_assets);
     check_free_memory_against(memory_total, memory_available, needed_memory)?;
-    let opened = capynote_core::open(bytes)?;
+    let opened = carpinote_core::open(bytes)?;
     let history_bytes = opened.history_bundle.as_ref().map(|bundle| bundle.size_bytes).unwrap_or(0);
     if history_bytes > 0 {
         check_free_memory_against(memory_total, memory_available, needed_memory.saturating_add(history_bytes))?;
@@ -732,7 +735,7 @@ pub fn pack_at(target: &Path, stage: &Path, payload: &Payload, bundle: Option<&P
     };
     let source_version = payload_version(payload);
     let input = pack_input(payload, pack_assets, bundle_bytes, source_version);
-    let bytes = capynote_core::pack(input, clock_ms)?;
+    let bytes = carpinote_core::pack(input, clock_ms)?;
 
     let tmp = parent.join(format!(".{}.tmp.{}", target.file_name().and_then(|n| n.to_str()).unwrap_or("note"), std::process::id()));
     let result = (|| -> Result<(), String> {
@@ -751,7 +754,7 @@ pub fn pack_at(target: &Path, stage: &Path, payload: &Payload, bundle: Option<&P
 /// The document of a new, empty note titled after its file name.
 pub fn empty_payload(title: &str) -> Payload {
     let doc = json!({ "version": FORMAT_VERSION, "title": title, "blocks": [{ "id": "b-init-1", "type": "paragraph", "children": [] }] });
-    Payload { markdown: String::new(), doc_json: serde_json::to_string_pretty(&doc).unwrap_or_default(), meta: "{}".into(), title: title.into(), assets: vec![] }
+    Payload { markdown: String::new(), doc_json: serde_json::to_string_pretty(&doc).unwrap_or_default(), meta: "{}".into(), title: title.into(), ..Default::default() }
 }
 
 /// Creates an empty note at `target`; fails if something already exists there.

@@ -16,7 +16,7 @@ Run the phase named in `$ARGUMENTS` (`plan`, `approve`, `review`, or `finish`). 
 4. **Design against capy invariants:**
    - Put new logic in a pure JS module or a Tauri-free crate (`capy-core`, `capy-note`, `capy-term`, `capy-proto`) so it can be unit-tested; keep `.svelte` files and `#[tauri::command]`s thin.
    - **Tests first:** list the cases (happy path, caps/limits, the invariant being protected).
-   - List contracts touched: `PROTOCOL_VERSION`, frame format (`capy-term` + `frame.js`), `.capynote` v3/v4 format, plugin manifest/API/permissions, `settings.json` keys, shortcuts, `app/src/lib/locales/en.js` entries.
+   - List contracts touched: `PROTOCOL_VERSION`, frame format (`capy-term` + `frame.js`), `.carpi` v3/v4 format, plugin manifest/API/permissions, `settings.json` keys, shortcuts, `app/src/lib/locales/en.js` entries.
    - List docs to update (`load-context` → "Docs a diff can make stale").
    - Note any new structural decision to record as the next `Dn` row in `.docs/architecture.md` §5.
 5. **Present the Task Card + Plan in chat** (`Task`, `Areas`, `Acceptance`, `Steps`, `Tests`, `Contracts`, `Docs`, `Decisions`, `Risks`, `Out of scope`) and wait for `/task approve`. Never commit plan files (if pausing across sessions, you may persist an ephemeral copy in `.docs/wayfinder/<slug>.md` and delete it on `finish`).

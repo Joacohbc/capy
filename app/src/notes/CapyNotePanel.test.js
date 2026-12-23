@@ -28,13 +28,15 @@ vi.mock("@/lib/clipboard.js", () => ({
   readText: vi.fn(async () => ""),
   writeText: vi.fn(async () => {}),
   readImage: vi.fn(async () => null),
+  writeImage: vi.fn(async () => {}),
+  canWriteImage: () => false,
 }));
 vi.mock("@/icons/icons.js", () => ({
   loadIcons: async () => ({}),
   iconUrl: () => null,
   setLightIcons: () => {},
 }));
-vi.mock("capynote-editor", async (importOriginal) => {
+vi.mock("carpinote-editor", async (importOriginal) => {
   const actual = await importOriginal();
   const { default: FakeNoteEditor } = await import("@/notes/FakeNoteEditor.test.svelte");
   return { ...actual, NoteEditor: FakeNoteEditor };

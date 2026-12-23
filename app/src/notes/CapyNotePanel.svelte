@@ -1,8 +1,8 @@
 <script>
-  // Thin capy panel around capynote's reusable NoteEditor: the host moves bytes/history through
+  // Thin capy panel around carpinote's reusable NoteEditor: the host moves bytes/history through
   // capy's commands and this shell keeps ViewerShell, dirty tracking and App's panel methods.
   import { onDestroy, onMount } from "svelte";
-  import { NoteEditor } from "capynote-editor";
+  import { NoteEditor } from "carpinote-editor";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { createCapyHost } from "@/notes/capyHost.js";
   import { invoke } from "@/lib/ipc.js";
@@ -134,7 +134,7 @@
 </script>
 
 <ViewerShell
-  path={path || t("sin-titulo.capynote")}
+  path={path || t("sin-titulo.carpi")}
   relativePath={!path ? t("Nota sin guardar") : relativePath}
   {onFocusRequest}
   {controls}

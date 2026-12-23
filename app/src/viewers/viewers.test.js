@@ -24,6 +24,8 @@ describe("viewerFor", () => {
   it("maps extensions to viewers", () => {
     expect(viewerFor("/a/Logo.SVG")).toBe("image");
     expect(viewerFor("/a/doc.pdf")).toBe("pdf");
+    expect(viewerFor("/a/idea.carpi")).toBe("note");
+    expect(viewerFor("/a/idea.capynote")).toBe("note");
     expect(viewerFor("/a/data.tsv")).toBe("csv");
     expect(viewerFor("/a/README.md")).toBe("markdown");
     expect(viewerFor("/a/main.rs")).toBe(null);

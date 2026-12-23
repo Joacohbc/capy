@@ -15,7 +15,7 @@ fn temp(tag: &str) -> PathBuf {
 
 fn payload(text: &str, assets: Vec<PayloadAsset>) -> Payload {
     let doc = json!({ "version": 3, "title": "Test", "blocks": [{ "id": "b1", "type": "paragraph", "children": [{ "type": "text", "text": text }] }] });
-    Payload { markdown: format!("{text}\n"), doc_json: doc.to_string(), meta: r#"{"version":3,"custom":1}"#.into(), title: "Test".into(), assets }
+    Payload { markdown: format!("{text}\n"), doc_json: doc.to_string(), meta: r#"{"version":3,"custom":1}"#.into(), title: "Test".into(), assets, ..Default::default() }
 }
 
 fn payload_with_assets(assets: Vec<PayloadAsset>) -> Payload {
@@ -159,15 +159,15 @@ fn media_limits_depend_on_the_kind() {
 
 #[test]
 fn compatibility_limit_aliases_match_the_core() {
-    assert_eq!(archive::FORMAT_VERSION, capynote_core::FORMAT_VERSION);
-    assert_eq!(archive::MAX_DOC_VERSION, capynote_core::MAX_DOC_VERSION);
-    assert_eq!(archive::MAX_ARCHIVE_BYTES, capynote_core::MAX_ARCHIVE_BYTES);
-    assert_eq!(archive::MAX_UNCOMPRESSED_BYTES, capynote_core::MAX_UNCOMPRESSED_BYTES);
-    assert_eq!(archive::MAX_ASSETS, capynote_core::MAX_ASSETS);
-    assert_eq!(archive::MAX_IMAGE_BYTES, capynote_core::MAX_IMAGE_BYTES);
-    assert_eq!(archive::MAX_AUDIO_BYTES, capynote_core::MAX_AUDIO_BYTES);
-    assert_eq!(archive::MAX_ASSET_BYTES, capynote_core::MAX_ASSET_BYTES);
-    assert_eq!(archive::MAX_COMPRESSION_RATIO, capynote_core::MAX_COMPRESSION_RATIO);
+    assert_eq!(archive::FORMAT_VERSION, carpinote_core::FORMAT_VERSION);
+    assert_eq!(archive::MAX_DOC_VERSION, carpinote_core::MAX_DOC_VERSION);
+    assert_eq!(archive::MAX_ARCHIVE_BYTES, carpinote_core::MAX_ARCHIVE_BYTES);
+    assert_eq!(archive::MAX_UNCOMPRESSED_BYTES, carpinote_core::MAX_UNCOMPRESSED_BYTES);
+    assert_eq!(archive::MAX_ASSETS, carpinote_core::MAX_ASSETS);
+    assert_eq!(archive::MAX_IMAGE_BYTES, carpinote_core::MAX_IMAGE_BYTES);
+    assert_eq!(archive::MAX_AUDIO_BYTES, carpinote_core::MAX_AUDIO_BYTES);
+    assert_eq!(archive::MAX_ASSET_BYTES, carpinote_core::MAX_ASSET_BYTES);
+    assert_eq!(archive::MAX_COMPRESSION_RATIO, carpinote_core::MAX_COMPRESSION_RATIO);
 }
 
 #[test]
@@ -190,6 +190,24 @@ fn orphans_are_removed() {
     assert!(dir.join("root/keep").exists());
     assert!(!dir.join("root/gone").exists());
     assert!(dir.join("root/drafts/draft-abc.json").is_file());
+}
+
+#[test]
+fn checkpoint_trailers_reach_the_status_and_survive_a_bundle() {
+    let dir = temp("trailers");
+    let stage = dir.join("stage");
+    let repo = stage.join("repo");
+    let mark = carpinote_history::Trailer { key: "Asset".into(), value: "c1".into() };
+    let marked = Payload { trailers: vec![mark.clone()], ..payload("one", vec![]) };
+    assert!(history::checkpoint(&repo, &stage, &marked, "Editar imagen").unwrap());
+    let commit = history::status(&repo).commits.remove(0);
+    assert_eq!((commit.message.as_str(), &commit.trailers), ("Editar imagen", &vec![mark.clone()]));
+
+    let bundle = dir.join("h.bundle");
+    assert!(history::export(&repo, &bundle).unwrap());
+    let restored = dir.join("restored");
+    history::restore(&restored, &bundle).unwrap();
+    assert_eq!(history::status(&restored).commits[0].trailers, vec![mark]);
 }
 
 #[test]
@@ -944,7 +962,7 @@ fn safe_staged_names_match_capynote_and_unpack_accepts_capy_archive_names() {
 
 #[test]
 fn history_jump_maps_capy_archive_names_to_safe_staged_names() {
-    use capynote_history::{CheckpointAsset, CheckpointFiles, Repository};
+    use carpinote_history::{CheckpointAsset, CheckpointFiles, Repository};
 
     let dir = temp("jump-safe-names");
     let stage = dir.join("stage");
@@ -960,8 +978,8 @@ fn history_jump_maps_capy_archive_names_to_safe_staged_names() {
             CheckpointAsset { name: "a_b.png".into(), bytes: b"plain".to_vec() },
         ],
     };
-    let first = capynote_history::checkpoint(&mut history_repo, &files, "first", 1_000).unwrap().unwrap();
-    let bundle = capynote_history::export_bundle(&history_repo).unwrap().unwrap();
+    let first = carpinote_history::checkpoint(&mut history_repo, &files, "first", 1_000).unwrap().unwrap();
+    let bundle = carpinote_history::export_bundle(&history_repo).unwrap().unwrap();
     fs::write(stage.join("history.bundle"), bundle).unwrap();
 
     let jumped = history::jump(&repo, &stage, &first).unwrap();
@@ -993,7 +1011,7 @@ fn unpack_counts_archive_and_declared_assets_in_needed_memory() {
     zip.write_all(&vec![0u8; 4096]).unwrap();
     zip.finish().unwrap();
     let bytes = fs::read(&target).unwrap();
-    let base = capynote_core::needed_memory_to_open(&bytes).unwrap()
+    let base = carpinote_core::needed_memory_to_open(&bytes).unwrap()
         .saturating_add(bytes.len() as u64)
         .saturating_add(4096);
     let total = 10 * 1024 * 1024 * 1024u64;
@@ -1056,7 +1074,7 @@ fn history_bundle_rejects_symlinks_and_oversized_files_before_reading() {
     fs::create_dir_all(&huge).unwrap();
     let huge_bundle = huge.join("history.bundle");
     let handle = fs::File::create(&huge_bundle).unwrap();
-    handle.set_len(capynote_history::MAX_HISTORY_UNCOMPRESSED_BYTES + 1).unwrap();
+    handle.set_len(carpinote_history::MAX_HISTORY_UNCOMPRESSED_BYTES + 1).unwrap();
     let err = history::restore_with_memory(&dir.join("restored-huge"), &huge_bundle, || panic!("memory must not be checked after the size cap")).unwrap_err();
     assert!(err.contains("tamaño"), "{err}");
     let err = history::load_sibling(&huge.join("repo")).unwrap_err();

@@ -413,8 +413,8 @@ name = "capy-note"
 version = "0.1.0"
 dependencies = [
  "capy-note",
- "capynote-core",
- "capynote-history",
+ "carpinote-core",
+ "carpinote-history",
  "libc",
  "serde",
  "serde_json",
@@ -477,28 +477,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "capynote-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "zip",
-]
-
-[[package]]
-name = "capynote-history"
-version = "0.1.0"
-dependencies = [
- "capynote-core",
- "gix-hash",
- "gix-object",
- "gix-pack",
- "gix-zlib",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cargo-platform"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -531,6 +509,28 @@ dependencies = [
  "semver",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "carpinote-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "carpinote-history"
+version = "0.1.0"
+dependencies = [
+ "carpinote-core",
+ "gix-hash",
+ "gix-object",
+ "gix-pack",
+ "gix-zlib",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -42,7 +42,7 @@ sh ~/.local/share/capy/uninstall.sh --stop --purge
 - las conexiones SSH maestras de los espacios remotos;
 - los prompts exportados (`/tmp/capy-prompts`).
 
-Los archivos de tus proyectos y las notas `.capynote` que guardaste en ellos no se tocan.
+Los archivos de tus proyectos y las notas (`.carpi` y `.capynote`) que guardaste en ellos no se tocan.
 
 **En un servidor SSH** capy solo instala `~/.local/bin/capyd`. Ese `capyd` mantiene vivas las terminales del espacio remoto y guarda su estado en `~/.local/state/capy`. Para limpiarlo, desinstala **primero** cada servidor, desde este equipo y antes de desinstalar capy en local (el script se borra al desinstalar):
 
@@ -394,9 +394,9 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - Los visores se recargan solos cuando el archivo cambia en disco, también si cambió mientras estaban en otra pestaña, otro espacio o con la ventana sin foco (se verifica al volver). Si la recarga falla, siguen mostrando la versión anterior con el aviso «El archivo cambió en disco: estás viendo una versión anterior» y el botón **Refrescar**.
 - El editor, Markdown, CSV, JSON y PDF recuerdan dónde estabas: al cambiar de pestaña y volver (o al mover el panel) siguen en la misma sección, fila o página. En Markdown la posición se ancla al título más cercano, así que se mantiene aunque los diagramas o imágenes cambien de alto al cargar.
 
-## Notas (`.capynote`)
+## Notas (`.carpi`)
 
-Una nota es texto con formato, imágenes, tablas e historial en un solo archivo. El formato se describe en [`notes.md`](notes.md).
+Una nota es texto con formato, imágenes, tablas e historial en un solo archivo `.carpi`. Las notas `.capynote` de versiones anteriores se abren y guardan igual. El formato se describe en [`notes.md`](notes.md).
 
 - **Crear:** «Nueva nota…» en el menú contextual de una carpeta del explorador crea el archivo ahí. «Nueva nota» en la paleta abre una nota sin guardar: vive solo en su carpeta temporal (sobrevive a reiniciar capy) y `Ctrl+S` pregunta dónde guardarla. No tiene atajo.
 - **Formato** (con el foco en la nota):

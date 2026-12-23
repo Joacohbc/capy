@@ -2,27 +2,28 @@ import { fileURLToPath } from "node:url";
 import { resolve as resolvePath, sep } from "node:path";
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { excalidrawOffline } from "carpinote-editor/vite";
 
 const fromRoot = (path) => fileURLToPath(new URL(path, import.meta.url));
 
-const capynoteEditorSrc = fromRoot("../../capynote/packages/editor/src");
-const capynoteCoreWasmEntry = fromRoot("../../capynote/packages/core-wasm/index.js");
+const carpinoteEditorSrc = fromRoot("../../capynote/packages/editor/src");
+const carpinoteCoreWasmEntry = fromRoot("../../capynote/packages/core-wasm/index.ts");
 
 const posix = (path) => path.split(sep).join("/");
 
-/** Resolves the linked capynote packages and keeps their internal `@/` imports inside the package. */
-function capynotePackages() {
-  const editorRoot = `${posix(capynoteEditorSrc)}/`;
+/** Resolves the linked carpinote packages and keeps their internal `@/` imports inside the package. */
+function carpinotePackages() {
+  const editorRoot = `${posix(carpinoteEditorSrc)}/`;
   const appSrc = fromRoot("./src");
   return {
-    name: "capynote-packages",
+    name: "carpinote-packages",
     enforce: "pre",
     resolveId(source, importer) {
-      if (source === "capynote-editor") return resolvePath(capynoteEditorSrc, "index.js");
-      if (source === "capynote-core-wasm") return capynoteCoreWasmEntry;
+      if (source === "carpinote-editor") return resolvePath(carpinoteEditorSrc, "index.ts");
+      if (source === "carpinote-core-wasm") return carpinoteCoreWasmEntry;
       if (source.startsWith("@/")) {
         const fromEditor = importer && posix(importer).startsWith(editorRoot);
-        return resolvePath(fromEditor ? capynoteEditorSrc : appSrc, source.slice(2));
+        return resolvePath(fromEditor ? carpinoteEditorSrc : appSrc, source.slice(2));
       }
       return null;
     },
@@ -30,7 +31,7 @@ function capynotePackages() {
 }
 
 export default defineConfig({
-  plugins: [capynotePackages(), svelte()],
+  plugins: [carpinotePackages(), excalidrawOffline(), svelte()],
   resolve: {
     dedupe: ["svelte"],
     conditions: ["browser"],
