@@ -1,5 +1,7 @@
 // Agent configuration (agents.json) and the notification policy for agent state changes.
 
+import { t, tn } from "@/lib/i18n.js";
+
 export const DEFAULT_AGENTS = [
   { name: "claude", matches: ["claude"], prompts: ["Do you want to proceed?", "Do you want to make this edit"], icon: "claude" },
   { name: "codex", matches: ["codex"], prompts: [], icon: "robot" },
@@ -56,6 +58,15 @@ export function shouldNotify({ prev, next, visible, focused, lastAt = 0, now }) 
   if ((next !== "waiting" && next !== "done") || prev === next) return false;
   if (visible && focused) return false;
   return now - lastAt >= NOTIFY_INTERVAL_MS;
+}
+
+/** Confirmation shown before closing terminals where `names` (one per agent) still run; `null` when none does. */
+export function closeAgentsPrompt(names) {
+  if (!names.length) return null;
+  return {
+    message: tn(names.length, "¿Cerrar con {agent} en ejecución?", "¿Cerrar con {n} agentes en ejecución?", { agent: names[0] }),
+    detail: names.length > 1 ? names.join("\n") : t("Se cierra la terminal y se detiene el agente."),
+  };
 }
 
 const URGENCY = { waiting: 3, working: 2, done: 1, idle: 0 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, toSpecs, normalizeState, parseAgents, shouldNotify } from "@/agents/agents.js";
+import { agentIconUrl, closeAgentsPrompt, DEFAULT_AGENTS, mostUrgent, toSpecs, normalizeState, parseAgents, shouldNotify } from "@/agents/agents.js";
 import { MAX_USED_AGENTS, launchCommand, launchMenu, launchProgram, launchPrograms, recordAgentUse } from "@/agents/launch.js";
 
 describe("agents config", () => {
@@ -44,6 +44,16 @@ describe("notifications", () => {
     expect(agentIconUrl(agents, "evil")).toBe("/icons/robot.svg");
     expect(agentIconUrl(agents, "unknown")).toBe("/icons/robot.svg");
     expect(Object.keys(toSpecs(agents)[0])).toEqual(["name", "matches", "prompts"]);
+  });
+});
+
+describe("closing terminals with running agents", () => {
+  it("asks only when an agent runs, naming it or listing several", () => {
+    expect(closeAgentsPrompt([])).toBeNull();
+    expect(closeAgentsPrompt(["claude"]).message).toContain("claude");
+    const several = closeAgentsPrompt(["claude", "codex"]);
+    expect(several.message).toContain("2");
+    expect(several.detail).toBe("claude\ncodex");
   });
 });
 
