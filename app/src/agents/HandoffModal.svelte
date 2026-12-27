@@ -117,7 +117,7 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); display: flex; align-items: center; justify-content: center; z-index: 1100; }
-  .card { width: min(560px, 92vw); max-height: 86vh; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 12px; }
+  .card { width: min(560px, 92vw); max-height: calc(var(--app-h, 100vh) * 0.86); overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 12px; }
   header { display: flex; align-items: center; justify-content: space-between; }
   h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
   .icon-btn { background: none; border: 0; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: var(--radius-ctl); transition: background var(--ease), color var(--ease); }

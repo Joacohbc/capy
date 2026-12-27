@@ -1,4 +1,5 @@
 <script>
+  import { listRowHeight } from "@/lib/viewport.js";
   import { hasFeature } from "@/lib/platform.js";
   import { onDestroy, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
@@ -13,7 +14,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t } from "@/lib/i18n.js";
 
-  const ROW_HEIGHT = 26;
+  const ROW_HEIGHT = listRowHeight(26);
   const OVERSCAN = 10;
 
   let { root, remoteHost = null, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, showHidden = true, exclude = [], compact = true } = $props();
@@ -454,12 +455,12 @@
   .filter-clear:hover { background: var(--bg-hover); color: var(--fg); }
   .explorer { position: relative; flex: 1; min-height: 0; overflow: auto; outline: none; }
   .results { padding: 0 6px; }
-  .hit { height: 26px; min-width: 100%; width: max-content; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; box-sizing: border-box; }
+  .hit { height: var(--list-row, 26px); min-width: 100%; width: max-content; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; box-sizing: border-box; }
   .hit:hover { background: var(--bg-hover); }
   .hit.selected { background: var(--bg-selected); }
   .hit-dir { color: var(--fg-muted); font-size: 11px; margin-left: 2px; }
   .spacer { position: relative; min-width: 100%; }
-  .row { position: absolute; left: 6px; min-width: calc(100% - 12px); width: max-content; height: 26px; display: flex; align-items: center; gap: 6px; padding-right: 12px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; box-sizing: border-box; }
+  .row { position: absolute; left: 6px; min-width: calc(100% - 12px); width: max-content; height: var(--list-row, 26px); display: flex; align-items: center; gap: 6px; padding-right: 12px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; box-sizing: border-box; }
   .row.editing { position: relative; background: var(--bg-card); }
   .spacer .row.editing { position: absolute; }
   .row:hover { background: var(--bg-hover); }

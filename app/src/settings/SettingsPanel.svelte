@@ -158,11 +158,12 @@
   .switch button { background: none; border: 0; color: var(--fg-muted); padding: 4px 12px; font: inherit; cursor: pointer; }
   .switch button.on { background: var(--bg-selected); color: var(--fg); }
   .body { flex: 1; min-height: 0; display: flex; container-type: inline-size; }
-  @container (max-width: 640px) { nav { display: none; } .content { padding: 8px 12px 40px; } }
   nav { width: 170px; flex-shrink: 0; padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border); }
   nav button { background: none; border: 0; color: var(--fg-muted); text-align: left; padding: 5px 10px; border-radius: var(--radius-ctl); font: inherit; cursor: pointer; }
   nav button:hover { background: var(--bg-hover); color: var(--fg); }
   .content { flex: 1; min-width: 0; overflow-y: auto; padding: 8px 24px 40px; user-select: text; }
+  /* After the rules it overrides: a container query adds no specificity. */
+  @container (max-width: 640px) { nav { display: none; } .content { padding: 8px 12px 40px; } }
   h2 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--fg); }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 10px 12px; border-radius: var(--radius-card); border-left: 2px solid transparent; }
   .row:hover { background: var(--bg-hover); }

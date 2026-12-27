@@ -130,7 +130,7 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: 1100; }
-  .card { width: min(520px, 92vw); max-height: 80vh; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); padding: 16px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 12px; }
+  .card { width: min(520px, 92vw); max-height: calc(var(--app-h, 100vh) * 0.8); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); padding: 16px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 12px; }
   header { display: flex; align-items: center; justify-content: space-between; }
   h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
   .icon-btn { background: none; border: 0; color: var(--fg-muted); cursor: pointer; padding: 4px; border-radius: 6px; }

@@ -85,7 +85,7 @@ Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. 
 
 ## Interfaz web (`capy-web`)
 
-Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en una máquina Linux, sin instalar la app nativa. `capy-web` nunca corre solo: se enciende cuando lo pides.
+Para seguir desde otro equipo (Windows, otra laptop, una tablet, un teléfono) lo que corre en una máquina Linux, sin instalar la app nativa. `capy-web` nunca corre solo: se enciende cuando lo pides.
 
 - **Desde la app de escritorio:** el botón del globo en la barra superior (encendido mientras corre) o la paleta -> **capy-web: abrir esta máquina en un navegador…**. Lo inicia (puerto `7474`; si está ocupado, por ejemplo por el `capy-web` de otro capy, el siguiente libre hasta `7483`), muestra la URL con el token para copiarla, **Abrir** la abre en el navegador con un código de un solo uso (el token no pasa por la línea de comandos), y **Detener** lo apaga. También se apaga al cerrar capy. Lanzado desde la app, `capy-web` solo responde en la dirección exacta que muestra el diálogo (por ejemplo `http://127.0.0.1:7474`, no `http://localhost:7474`) y, con un túnel conectado, solo por ese túnel: la página abierta por otro camino deja de funcionar.
 - **Abrirlo desde otro equipo sin túnel SSH:** arriba del diálogo del globo eliges el acceso en tres pestañas: **Local (túnel SSH)**, **Tailscale** y **Cloudflare**; dentro de Tailscale eliges **HTTPS (tailscale serve)** o **IP de Tailscale (HTTP)**. El diálogo arranca `capy-web` en local enseguida y busca Tailscale y `cloudflared` en segundo plano; los modos que la máquina no puede usar aparecen desactivados y una línea tenue debajo del selector dice por qué; si falta Tailscale o `cloudflared`, **Cómo instalarlo** abre su página de descarga. Elegir una pestaña no conecta nada: el túnel (o la IP de Tailscale) se abre solo al pulsar **Conectar**, y cambiar de pestaña cierra el que estaba activo. La elección se recuerda (`"web.access"`, también en Ajustes -> capy-web) y se selecciona al volver a abrir el diálogo, sin conectar. Lo que escribes para Cloudflare (túnel, dominio, correos) no va a `settings.json`: se guarda en el llavero del sistema (GNOME Keyring o KWallet) al pulsar **Conectar**; si no hay llavero, el diálogo lo avisa y conecta igual, sin guardarlo.
@@ -113,6 +113,18 @@ Para seguir desde otro equipo (Windows, otra laptop, una tablet) lo que corre en
 3. Abre la URL `http://127.0.0.1:7474/#token=…` que imprime `capy-web`. El navegador guarda el token para ese puerto y la dirección queda limpia.
 
 Las terminales y los Spaces son los mismos que los del escritorio de esa máquina (los Spaces se sincronizan entre los dos). Para ver una terminal que no tiene panel en el navegador (por ejemplo, una que abriste en otra ventana), usa el botón `>_` junto al `+` de las pestañas (o la paleta -> **Terminal: abrir una sesión en curso…**), o haz clic en su agente en la lista de agentes. Para cerrarlas todas de una vez, usa el botón rojo **Cerrar todas (N)** de la lista del botón `>_` (o la paleta -> **Terminal: cerrar las sesiones en curso sin panel…**). Si se corta la red, la página se reconecta sola y vuelve a adjuntar las terminales. En el navegador no están los espacios SSH, las notas, las actualizaciones, «Abrir en VS Code» ni el lanzador de navegadores; los módulos laterales y las mascotas sí. En el navegador no se asignan los atajos que el navegador se reserva (`Ctrl+W`, `Ctrl+T`, `Ctrl+Tab`, `Ctrl+1…9`…): esas acciones están en la paleta. En la terminal se copia con `Alt+C` (o «Terminal: copiar la selección» en la paleta) y se pega con el `Ctrl+Shift+V` del navegador o con `Alt+V`. Para darle una imagen o un archivo a un agente: pégala, suéltalo sobre la terminal o usa el clip de la cabecera del panel; se sube a la máquina y su ruta queda escrita en la terminal. Para recibir avisos de agentes: paleta -> «Notificaciones: avisarme en este navegador…». Detalle en `.docs/web.md`.
+
+### Desde un teléfono
+
+Abre la misma URL, por ejemplo con el QR del diálogo del globo. En una pantalla chica capy muestra un panel a la vez:
+
+- **Moverte:** si la pestaña tiene varios paneles, la fila bajo las pestañas elige cuál ver. El logo abre los espacios y agentes; los íconos de archivos y de git abren esas barras sobre el panel. Se cierran al tocar fuera. Esta vista no cambia la disposición de paneles del escritorio, pero los archivos que abras y el panel que elijas sí se comparten.
+- **Escribir:** toca la terminal para abrir el teclado; la app se ajusta para que no tape lo que escribes. Arrastra un dedo para desplazarte.
+- **Barra de teclas:** bajo la terminal están Esc, Tab, Ctrl, flechas, Enter, Alt, `^C`, Shift+Tab y Pegar. Ctrl y Alt se aplican a la tecla siguiente: toca Ctrl y luego `r` para `Ctrl+R`. Funciona también con el teclado cerrado, útil para responder el menú de un agente.
+- **Pegar:** el botón necesita HTTPS (Tailscale con HTTPS o Cloudflare). Con la IP de Tailscale por HTTP, usa el pegado de tu teclado.
+- **Tamaño de la terminal:** mientras escribes en el teléfono, esa terminal toma su tamaño y en el escritorio se ve angosta. Vuelve al tamaño del escritorio cuando escribes allí.
+
+En una tablet a pantalla completa se mantiene la vista normal, con la barra de teclas y los mismos gestos.
 
 ## Terminales persistentes
 

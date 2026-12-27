@@ -993,4 +993,11 @@ export default {
   "Este audio no se puede reproducir en {webview}.": "This audio cannot be played in {webview}.",
   "Este video puede fallar en {webview} porque faltan códecs en el sistema.": "This video may fail in {webview} because system codecs are missing.",
   "Este audio puede fallar en {webview} porque faltan códecs en el sistema.": "This audio may fail in {webview} because system codecs are missing.",
+  "Flecha arriba": "Up arrow",
+  "Flecha abajo": "Down arrow",
+  "Flecha izquierda": "Left arrow",
+  "Flecha derecha": "Right arrow",
+  "Teclas de la terminal": "Terminal keys",
+  "Paneles de la pestaña": "Panels of this tab",
+  "El navegador no deja leer el portapapeles en una conexión sin HTTPS: usa el botón de pegar del teclado.": "The browser does not let pages read the clipboard without HTTPS: use your keyboard's paste button.",
 };

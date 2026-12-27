@@ -11,6 +11,8 @@
   let {
     width,
     rail = false,
+    // Drawn as a drawer over the panel (capy-web on a phone): the rail button closes it.
+    compact = false,
     testing = false,
     spaces,
     activeSpace,
@@ -277,12 +279,12 @@
   <div class="grip" title={t("Arrastra para expandir")} onmousedown={startDrag} ondblclick={() => onResize(240, false)}></div>
 </aside>
 {:else}
-<aside class="nav" style="width:{liveWidth ?? width}px">
+<aside class="nav" class:compact style="width:{liveWidth ?? width}px">
   <header class="brand" data-tauri-drag-region>
     <img src={testing ? testingLogo : logo} alt="" width="18" height="18" />
     <span class="name">capy</span>
     <button title={t("Paleta de comandos (Ctrl+Shift+P)")} onclick={onPalette}><Icon name="search" size={15} /></button>
-    <button title={t("Compactar barra (oculta con Ctrl+Shift+B)")} onclick={() => onRail(true)}><Icon name="panel" size={15} /></button>
+    <button title={compact ? t("Cerrar") : t("Compactar barra (oculta con Ctrl+Shift+B)")} onclick={() => onRail(true)}><Icon name={compact ? "close" : "panel"} size={15} /></button>
   </header>
 
   <section class="spaces" class:dropping={!!dragSpace} bind:this={spacesHost} style={(liveSpaces ?? spacesHeight) != null ? `height:${liveSpaces ?? spacesHeight}px; max-height:none` : ""}>
@@ -522,11 +524,17 @@
   .block-actions button { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; border-radius: var(--radius-chip); font-size: 10px; font-weight: 600; color: var(--fg-muted); }
   .block-actions button:hover { background: var(--bg-hover); color: var(--fg); }
   .block-actions button.on { background: var(--bg-selected); color: var(--fg); }
-  .block-body { overflow-y: auto; overflow-x: hidden; max-height: 60vh; min-height: 0; flex: 0 1 auto; }
+  .block-body { overflow-y: auto; overflow-x: hidden; max-height: calc(var(--app-h, 100vh) * 0.6); min-height: 0; flex: 0 1 auto; }
   .block-body[style*="height"] { max-height: none; }
   .block-body.compact { max-height: none; overflow: hidden; }
   .nav { container-type: inline-size; }
   @container (max-width: 215px) { .block-actions { display: none; } }
+  /* A phone has no height to share between sections: the whole drawer scrolls. */
+  .nav.compact { overflow-y: auto; }
+  .nav.compact .brand { position: sticky; top: 0; z-index: 6; background: var(--bg-app); }
+  .nav.compact .spaces { max-height: none !important; height: auto !important; flex-shrink: 0; }
+  .nav.compact .sections { flex: 0 0 auto; overflow: visible; }
+  .nav.compact .block { flex-shrink: 0; }
   .rail { align-items: stretch; }
   .rail-top, .rail-spaces { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; flex-shrink: 0; }
   .rail-top button { display: grid; place-items: center; width: 30px; height: 28px; border-radius: var(--radius-ctl); color: var(--fg-muted); }

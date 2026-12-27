@@ -154,6 +154,39 @@
 
 html, body, #app { margin: 0; height: 100%; }
 
+/* capy-web on a touch screen (lib/viewport.js): the app takes only what the keyboard leaves
+   visible. `contain` makes it the frame of fixed dialogs too, so they never fall behind it. */
+html.web-touch #app { position: fixed; inset: 0 0 auto; height: var(--app-h, 100%); contain: layout; }
+html.web-touch { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+html.web-touch button, html.web-touch .tab { touch-action: manipulation; }
+/* No pointer hovers there: actions that wait for one are always shown. */
+html.web-touch .zoom, html.web-touch .ck-row-act { opacity: 1 !important; }
+html.web-touch .row .tools { display: flex !important; visibility: visible !important; }
+html.web-touch .row .name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html.web-touch .row .tools button { width: 32px; height: 32px; }
+html.web-touch .row .actions { display: inline-flex !important; }
+html.web-touch .row .cmp-btn { display: grid !important; }
+html.web-touch .space.active .space-steps { display: flex !important; }
+html.web-touch .space-steps button { width: 32px !important; height: 40px !important; }
+html.web-touch :is(aside.nav, aside.sidebar) { --row-h: 40px; }
+html.web-touch :is(.menu, .pc-menu) button { min-height: 40px; }
+html.web-touch .sidebar > header { height: 48px; }
+html.web-touch :is(.sidebar > header .actions, .brand, .head-actions, .frame > header .controls) button { min-width: 40px; height: 40px; }
+html.web-touch .frame > header { height: 40px; }
+html.web-touch { --list-row: 40px; }
+/* Long names end in an ellipsis: a drawer has no room to scroll sideways. */
+html.web-touch .spacer > .row { width: calc(100% - 12px); }
+html.web-touch .sidebar > header .title { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html.web-touch .sidebar > header .actions button { min-width: 36px; }
+html.web-touch .pc-more { color: var(--fg-muted); }
+html.web-touch .status kbd { display: none; }
+/* Small text controls get a finger-sized target. */
+html.web-touch :is(.zoom, .branch, .field, .block-actions) button { min-width: 32px; height: 32px; justify-content: center; }
+html.web-touch .field { height: 40px; }
+html.web-touch .git .split button, html.web-touch .panel > .tabs button { height: 36px; }
+html.web-touch .dialog .actions button { height: 40px; }
+html.web-touch .controls > .pc-more { min-width: 40px; height: 36px; }
+
 /* Thin overlay-like scrollbars: nearly invisible at rest, visible while hovering the scroller. */
 ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }

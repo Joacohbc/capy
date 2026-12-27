@@ -18,6 +18,9 @@
   } from "@/terminal/frame.js";
   import { linkTarget } from "@/terminal/links.js";
   import { encodeKey, encodePaste, pasteNeedsConfirm, wantsRemoteImagePaste } from "@/terminal/keys.js";
+  import { LiveInput } from "@/terminal/ime.js";
+  import { armedKey, keyEvent, NO_MODIFIERS, TouchScroll } from "@/terminal/touch.js";
+  import TouchKeys from "@/terminal/TouchKeys.svelte";
   import { encodeMouse, WHEEL_DOWN, WHEEL_UP } from "@/terminal/mouse.js";
   import { terminalPalette } from "@/lib/theme.js";
   import { benchConfig, mark, percentile } from "@/lib/bench.js";
@@ -43,6 +46,9 @@
     themeTick = 0,
     zoom = 1,
     passthrough = false,
+    // capy-web on a touch screen: live typing, finger scroll and the key bar.
+    touch = false,
+    keyboardOpen = false,
     onExitPassthrough = () => {},
     agent = null,
     restoreScrollback = true,
@@ -126,6 +132,7 @@
       const frame = decodeFrame(await invoke("term_frame", { host: remoteHost, id, full }));
       renderer.apply(frame);
       refreshLinkHover();
+      placeInput();
       scrollOffset = frame.displayOffset;
       afterFrame();
     } catch (e) {
@@ -250,6 +257,7 @@
       const path = await invoke("term_paste_image", { host: remoteHost });
       if (!path) return false;
       send(encodePaste(path, renderer.modes & MODE_BRACKETED_PASTE));
+      restartLive();
       return true;
     } catch (err) {
       onNotice(String(err));
@@ -332,6 +340,8 @@
   });
 
   function pasteText(text) {
+    // What follows is typed after the paste: a later correction must not reach into it.
+    restartLive();
     const bracketed = renderer.modes & MODE_BRACKETED_PASTE;
     if (pasteNeedsConfirm(text, bracketed)) {
       pendingPaste = text;
@@ -341,6 +351,7 @@
   }
 
   function confirmPaste(accept) {
+    restartLive();
     if (accept && pendingPaste) send(encodePaste(pendingPaste, false));
     pendingPaste = null;
     input.focus();
@@ -348,6 +359,68 @@
 
   function scrollToBottom() {
     invoke("term_scroll", { host: remoteHost, id, lines: -scrollOffset });
+  }
+
+  const live = new LiveInput();
+  const fingers = new TouchScroll();
+  let armed = $state.raw(NO_MODIFIERS);
+
+  /** Keeps the text field on the cursor: phones scroll to it and place their suggestions there. */
+  function placeInput() {
+    if (!touch || !input) return;
+    input.style.left = `${renderer.cursor.col * renderer.cellWidth}px`;
+    input.style.top = `${renderer.cursor.row * renderer.cellHeight}px`;
+  }
+
+  function restartLive() {
+    if (touch && input) input.value = live.reset();
+  }
+
+  /** Sends what changed in the text field, whatever the keyboard did to it. */
+  function syncLive(composing) {
+    const { erase, insert } = live.sync(input.value);
+    if (erase) send("\x7f".repeat(erase));
+    const chord = armedKey(insert, armed);
+    if (erase || insert) armed = NO_MODIFIERS;
+    if (chord) {
+      send(encodeKey(chord, renderer.modes) ?? insert);
+      return restartLive();
+    }
+    if (insert === "\n") {
+      send("\r");
+      return restartLive();
+    }
+    // The keyboard's own clipboard inserts whole texts without a paste event.
+    if (insert.includes("\n")) {
+      pasteText(insert);
+      return restartLive();
+    }
+    if (insert) send(insert);
+    if (!composing && live.stale) restartLive();
+  }
+
+  function pressTouchKey(key) {
+    const data = encodeKey(keyEvent(key, armed), renderer.modes);
+    armed = NO_MODIFIERS;
+    if (status === "exited" || status === "gone") return onKeyDown(new KeyboardEvent("keydown", { key: key.key }));
+    send(data);
+    restartLive();
+  }
+
+  function toggleModifier(name) {
+    const next = { ...armed, [name]: !armed[name] };
+    armed = next.ctrl || next.alt ? next : NO_MODIFIERS;
+  }
+
+  function touchPaste() {
+    if (navigator.clipboard?.readText) return browserPaste();
+    onNotice(t("El navegador no deja leer el portapapeles en una conexión sin HTTPS: usa el botón de pegar del teclado."));
+  }
+
+  /** Opens the phone's keyboard; a field that kept the focus after hiding it must lose it first. */
+  function focusInput() {
+    if (touch && !keyboardOpen && document.activeElement === input) input.blur();
+    input.focus({ preventScroll: true });
   }
 
   function onKeyDown(e) {
@@ -373,19 +446,25 @@
       e.preventDefault();
       return pasteRemoteImage().then((pasted) => pasted || send("\x16"));
     }
-    const data = encodeKey(e, renderer.modes);
+    const chord = armed !== NO_MODIFIERS && !e.isComposing && !e.metaKey;
+    const pressed = chord ? keyEvent({ key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey }, { ctrl: armed.ctrl, alt: armed.alt || e.altKey }) : e;
+    const data = encodeKey(pressed, renderer.modes);
     if (data === null) return;
+    armed = NO_MODIFIERS;
     e.preventDefault();
     send(data);
+    restartLive();
   }
 
   function onInput(e) {
+    if (touch) return syncLive(e.isComposing);
     if (e.isComposing) return;
     send(input.value);
     input.value = "";
   }
 
   function onCompositionEnd() {
+    if (touch) return syncLive(false);
     send(input.value);
     input.value = "";
   }
@@ -432,7 +511,7 @@
 
   function onMouseDown(e) {
     onFocusRequest();
-    input.focus({ preventScroll: true });
+    focusInput();
     e.preventDefault();
     const cell = cellFromEvent(e);
     const link = e.ctrlKey && e.button === 0 ? renderer.linkAt(cell.row, cell.col) : null;
@@ -487,7 +566,21 @@
 
   function onWheel(e) {
     e.preventDefault();
-    const pixels = e.deltaMode === 1 ? e.deltaY * renderer.cellHeight : e.deltaY;
+    scrollPixels(e.deltaMode === 1 ? e.deltaY * renderer.cellHeight : e.deltaY, e);
+  }
+
+  function onPointerDown(e) {
+    if (touch && e.pointerType === "touch") fingers.start(e.pointerId, e.clientY);
+  }
+
+  function onPointerMove(e) {
+    if (!touch || e.pointerType !== "touch") return;
+    const pixels = fingers.move(e.pointerId, e.clientY);
+    if (pixels) scrollPixels(pixels, e);
+  }
+
+  function scrollPixels(pixels, e) {
+    if (!renderer || id === null) return;
     wheelAccumulator += pixels;
     const lines = Math.trunc(wheelAccumulator / renderer.cellHeight);
     if (!lines) return;
@@ -500,6 +593,7 @@
     }
     if (renderer.modes & MODE_ALT_SCREEN) {
       const arrow = renderer.modes & MODE_APP_CURSOR ? (lines < 0 ? "\x1bOA" : "\x1bOB") : lines < 0 ? "\x1b[A" : "\x1b[B";
+      restartLive();
       return send(arrow.repeat(steps));
     }
     invoke("term_scroll", { host: remoteHost, id, lines: -lines });
@@ -572,8 +666,18 @@
   const isFocused = $derived(focused);
   const focusRequest = $derived(focusTick);
 
+  // The device can become a touch one later (a mouse unplugged): the field must match `live` first,
+  // or the difference would be sent as erases.
+  $effect(() => {
+    if (touch) untrack(restartLive);
+    else if (input) input.value = "";
+  });
+
   $effect(() => {
     void focusRequest;
+    // On a phone the focus opens the keyboard: only a tap on the terminal asks for it. With the
+    // keyboard already writing to another terminal, it follows the focused one.
+    if (touch && !document.activeElement?.matches("[data-terminal-input]")) return;
     if (isFocused && input && document.activeElement !== input) input.focus({ preventScroll: true });
   });
 
@@ -628,9 +732,11 @@
   });
 </script>
 
+<div class="shell">
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="term"
+  class:touch
   class:link={hoverUri}
   class:dropping
   title={hoverUri ?? undefined}
@@ -639,6 +745,10 @@
   onmousemove={onMouseMove}
   onmouseleave={() => { clearLinkHover(); lastMotionCell = null; }}
   onwheel={onWheel}
+  onpointerdown={onPointerDown}
+  onpointermove={onPointerMove}
+  onpointerup={() => fingers.end()}
+  onpointercancel={() => fingers.end()}
   ondragover={onDragOver}
   ondragleave={() => (dropping = false)}
   ondrop={onDrop}
@@ -651,6 +761,7 @@
     data-terminal-input
     autocapitalize="off"
     autocomplete="off"
+    autocorrect="off"
     spellcheck="false"
     aria-label="Terminal"
     onkeydown={onKeyDown}
@@ -716,9 +827,15 @@
     </div>
   {/if}
 </div>
+{#if touch && focused}
+  <TouchKeys {armed} onKey={pressTouchKey} onArm={toggleModifier} onPaste={touchPaste} />
+{/if}
+</div>
 
 <style>
-  .term { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
+  .shell { display: flex; flex-direction: column; width: 100%; height: 100%; }
+  .term { position: relative; flex: 1; min-height: 0; width: 100%; overflow: hidden; background: var(--term-bg); padding: 4px 6px; cursor: text; }
+  .term.touch { touch-action: none; }
   .term.link { cursor: pointer; }
   canvas { display: block; }
   .files { display: none; }

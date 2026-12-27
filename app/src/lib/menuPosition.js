@@ -2,6 +2,8 @@
 // Opens downward by default, flips upward when it would clip the bottom edge,
 // and clamps inside the viewport with a small margin.
 
+import { visibleHeight } from "@/lib/viewport.js";
+
 export const MENU_MARGIN_PX = 8;
 
 export function placeContextMenu(anchor, size, viewport, margin = MENU_MARGIN_PX) {
@@ -32,7 +34,7 @@ export function fitMenu(node, anchor) {
     const { left, top } = placeContextMenu(
       pos,
       { width: rect.width, height: rect.height },
-      { width: window.innerWidth, height: window.innerHeight },
+      { width: window.innerWidth, height: visibleHeight() },
     );
     node.style.left = `${left}px`;
     node.style.top = `${top}px`;
