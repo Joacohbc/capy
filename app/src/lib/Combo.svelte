@@ -1,4 +1,5 @@
 <script>
+  import { visibleHeight } from "@/lib/viewport.js";
   // Dropdown that always opens with a search field; replaces native <select> (GTK popups ignore the theme
   // and cannot be filtered). Options: strings or { value, label, hint }.
   import { tick } from "svelte";
@@ -34,7 +35,7 @@
 
   async function show() {
     const rect = button.getBoundingClientRect();
-    const below = window.innerHeight - rect.bottom;
+    const below = visibleHeight() - rect.bottom;
     const above = below < Math.min(POPUP_MAX_HEIGHT, 200) && rect.top > below;
     popup = { left: rect.left, top: above ? rect.top - 4 : rect.bottom + 4, width: Math.max(rect.width, 220), above };
     query = "";

@@ -175,7 +175,7 @@
   .chip { background: none; border: 1px solid var(--line); border-radius: 10px; font: inherit; padding: 0 8px; font-size: 11px; color: var(--fg-muted); cursor: pointer; }
   .chip.on { background: var(--bg-selected); border-color: var(--line-focus); color: var(--fg); }
   .tip { margin-left: auto; font-size: 11px; color: var(--fg-muted); }
-  .list { max-height: min(420px, 60vh); overflow-y: auto; padding: 4px; }
+  .list { max-height: min(420px, calc(var(--app-h, 100vh) * 0.6)); overflow-y: auto; padding: 4px; }
   .item { display: flex; align-items: center; gap: 10px; min-height: var(--row-h); padding: 0 10px; border-radius: var(--radius-ctl); cursor: pointer; min-width: 0; }
   .item.selected { background: var(--bg-selected); }
   .icon { width: 16px; flex-shrink: 0; text-align: center; color: var(--fg-muted); }

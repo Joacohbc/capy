@@ -1,4 +1,5 @@
 <script>
+  import { listRowHeight } from "@/lib/viewport.js";
   import { onDestroy, onMount } from "svelte";
   import { invoke, Channel } from "@/lib/ipc.js";
   import { iconUrl } from "@/icons/icons.js";
@@ -6,7 +7,7 @@
   import { flattenResults, segments } from "@/search/results.js";
   import { t } from "@/lib/i18n.js";
 
-  const ROW_HEIGHT = 26;
+  const ROW_HEIGHT = listRowHeight(26);
   const DEBOUNCE_MS = 250;
 
   let { root, remoteHost = null, model, iconsReady = false, onOpen } = $props();
@@ -153,7 +154,7 @@
   .link { background: none; border: 0; color: var(--accent-text, var(--accent)); cursor: pointer; padding: 0; font-size: 11px; }
   .results { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .spacer { position: relative; }
-  .row { position: absolute; left: 6px; right: 6px; height: 26px; border-radius: var(--radius-ctl); color: inherit; font: inherit; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: none; border: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  .row { position: absolute; left: 6px; right: 6px; height: var(--list-row, 26px); border-radius: var(--radius-ctl); color: inherit; font: inherit; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: none; border: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
   .row:hover { background: var(--bg-hover); }
   .chevron { width: 10px; font-size: 10px; color: var(--fg-muted); }
   .name { flex-shrink: 0; }

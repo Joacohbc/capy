@@ -4,7 +4,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { preview = null, raw = null, wrap = null, attach = null, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
+  let { preview = null, raw = null, wrap = null, attach = null, compact = false, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
 
   let menu = $state(null);
 
@@ -13,10 +13,10 @@
     raw && { label: t("Ver texto (raw)"), icon: "code", run: raw },
     wrap && { label: wrap.on ? t("Sin ajuste de línea") : t("Ajuste de línea"), icon: "wrap", run: wrap.toggle },
     attach && { label: t("Adjuntar archivos o imágenes para el agente"), icon: "paperclip", run: attach },
-    onFloat && { label: floating ? t("Volver al layout") : t("Dejar flotante"), icon: floating ? "dock" : "float", run: onFloat },
-    { label: zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)"), icon: zoomed ? "minimize" : "maximize", run: onZoom },
-    { label: t("Dividir a la derecha"), icon: "split", run: onSplitRight },
-    { label: t("Dividir abajo"), icon: "splitDown", run: onSplitDown },
+    !compact && onFloat && { label: floating ? t("Volver al layout") : t("Dejar flotante"), icon: floating ? "dock" : "float", run: onFloat },
+    !compact && { label: zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)"), icon: zoomed ? "minimize" : "maximize", run: onZoom },
+    !compact && { label: t("Dividir a la derecha"), icon: "split", run: onSplitRight },
+    !compact && { label: t("Dividir abajo"), icon: "splitDown", run: onSplitDown },
     { label: t("Cerrar panel"), icon: "close", run: onClose },
   ].filter(Boolean));
 
@@ -33,7 +33,7 @@
 
 <svelte:window onmousedown={(e) => menu && !e.target.closest?.(".pc-menu, .pc-more") && (menu = null)} onkeydown={(e) => menu && e.key === "Escape" && (menu = null)} />
 
-<div class="controls">
+<div class="controls" class:compact>
   <div class="full">
     {#if preview}<button class="text" title={t("Ver la vista previa en este panel")} onclick={preview}><Icon name="eye" size={13} /> {t("Vista previa")}</button>{/if}
     {#if raw}<button class="text" title={t("Ver el texto en este panel")} onclick={raw}><Icon name="code" size={13} /> Raw</button>{/if}
@@ -50,7 +50,7 @@
 </div>
 
 {#if menu}
-  <div class="pc-menu" style="right:{menu.right}px;top:{menu.top}px">
+  <div class="pc-menu" style="right:{menu.right}px;top:{menu.top}px;max-width:calc(100vw - {menu.right + 8}px)">
     {#each items as item (item.label)}
       <button onclick={() => run(item)}><Icon name={item.icon} size={14} /> {item.label}</button>
     {/each}
@@ -61,6 +61,8 @@
   .controls { display: flex; align-items: center; gap: 1px; flex-shrink: 0; }
   .full { display: flex; align-items: center; gap: 1px; }
   .pc-more { display: none; }
+  .compact .full { display: none; }
+  .compact .pc-more { display: inline-flex; }
   @container pane (max-width: 340px) {
     .full { display: none; }
     .pc-more { display: inline-flex; }
@@ -71,5 +73,5 @@
   .text { padding: 0 6px; }
   .sep { width: 1px; height: 14px; background: var(--line); margin: 0 3px; }
   .pc-menu { position: fixed; z-index: 200; display: flex; flex-direction: column; min-width: 190px; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
-  .pc-menu button { justify-content: flex-start; gap: 8px; height: 28px; padding: 0 8px; font-size: 12px; color: var(--fg); white-space: nowrap; }
+  .pc-menu button { justify-content: flex-start; gap: 8px; height: 28px; padding: 0 8px; font-size: 12px; color: var(--fg); text-align: left; }
 </style>

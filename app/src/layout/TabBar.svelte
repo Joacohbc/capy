@@ -9,7 +9,13 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false, compact = false } = $props();
+
+  // The tabs scroll sideways on a phone: keep the active one in sight.
+  $effect(() => {
+    if (!compact || !activeTab || !tabs.length) return;
+    nav?.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
 
   let menu = $state(null);
   /** The "+" menu: a plain terminal, the agents used on this machine and, unfolded on demand, the rest. */
@@ -153,7 +159,7 @@
 
 <svelte:window onclick={() => { menu = null; newMenu = null; }} onkeydown={(e) => { if (e.key === "Escape" && (menu || newMenu)) { menu = null; newMenu = null; } }} />
 
-<header class="bar" class:bare={!hasFeature("window")} data-tauri-drag-region>
+<header class="bar" class:compact class:bare={!hasFeature("window")} data-tauri-drag-region>
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
   <nav class="tabs" class:dropping={!!dragTab} bind:this={nav} data-tauri-drag-region>
     {#each tabs as tab, i (tab.id)}
@@ -217,8 +223,8 @@
     </button>
   {/if}
   {#if !editorMode}
-    <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} onclick={onToggleFiles}>
-      <Icon name="files" size={14} /> {t("Archivos")}
+    <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} aria-label={t("Archivos")} onclick={onToggleFiles}>
+      <Icon name="files" size={compact ? 18 : 14} />{#if !compact}{t("Archivos")}{/if}
     </button>
   {/if}
   {#if hasRepo || gitCount}
@@ -286,6 +292,15 @@
   .bar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 0 0 var(--gap); background: var(--bg-app); flex-shrink: 0; }
   /* Without window controls (capy-web) the last button would touch the edge. */
   .bar.bare { padding-right: var(--gap); }
+  .bar.compact { height: 48px; }
+  .bar.compact .tabs { flex: 1; overflow-x: auto; scrollbar-width: none; scroll-padding-right: 44px; }
+  .bar.compact .tabs::-webkit-scrollbar { display: none; }
+  .bar.compact .new { position: sticky; right: 0; z-index: 2; background: var(--bg-app); }
+  .bar.compact .new:has(+ .new) { right: 42px; }
+  .bar.compact .fill, .bar.compact .index, .bar.compact .git > span:not(.badge) { display: none; }
+  .bar.compact .tab { flex-shrink: 0; height: 40px; max-width: 45vw; }
+  .bar.compact .tab .close { width: 32px; height: 32px; }
+  .bar.compact .new, .bar.compact .logo, .bar.compact .tool, .bar.compact .git { justify-content: center; flex-shrink: 0; min-width: 40px; height: 40px; padding: 0 6px; }
   .logo { display: grid; place-items: center; background: none; border: 0; height: 28px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer; }
   .logo:hover { background: var(--bg-hover); }
   .tool, .git { display: flex; align-items: center; gap: 6px; height: 28px; background: none; border: 0; padding: 0 10px; border-radius: var(--radius-ctl); color: var(--fg-muted); cursor: pointer; font: inherit; font-size: 12px; white-space: nowrap; transition: background var(--ease), color var(--ease); }

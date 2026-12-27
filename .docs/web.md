@@ -1,6 +1,6 @@
 # `capy-web`: la interfaz en un navegador
 
-`capy-web` sirve la misma interfaz de capy a un navegador desde la máquina Linux donde corren las terminales (un PC, una Raspberry Pi). Sirve para retomar desde Windows, otra laptop o una tablet las terminales, agentes, archivos, editor, búsqueda y git que dejaste en esa máquina. Es un binario aparte, sin WebKitGTK, que se instala solo donde se quiera (D43). Nunca arranca solo: se lanza desde la consola (`capy-web`) o desde la app de escritorio (paleta -> «capy-web: abrir esta máquina en un navegador…», `app/src-tauri/src/webserve.rs`), que lo inicia como hijo (botón del globo en la barra o paleta), lee la URL con el token que imprime y lo detiene a pedido o al cerrarse (`PR_SET_PDEATHSIG`). Al recibir `SIGINT`/`SIGTERM`/`SIGHUP`, un hilo dedicado (`sigwait`) borra las subidas de esa ejecución y `state/web` (salvo `backups/` con copias de buffers sin guardar) antes de salir (`WebState::cleanup`). La pestaña del navegador usa el ícono de capy (`app/public/favicon.svg`).
+`capy-web` sirve la misma interfaz de capy a un navegador desde la máquina Linux donde corren las terminales (un PC, una Raspberry Pi). Sirve para retomar desde Windows, otra laptop, una tablet o un teléfono las terminales, agentes, archivos, editor, búsqueda y git que dejaste en esa máquina. Es un binario aparte, sin WebKitGTK, que se instala solo donde se quiera (D43). Nunca arranca solo: se lanza desde la consola (`capy-web`) o desde la app de escritorio (paleta -> «capy-web: abrir esta máquina en un navegador…», `app/src-tauri/src/webserve.rs`), que lo inicia como hijo (botón del globo en la barra o paleta), lee la URL con el token que imprime y lo detiene a pedido o al cerrarse (`PR_SET_PDEATHSIG`). Al recibir `SIGINT`/`SIGTERM`/`SIGHUP`, un hilo dedicado (`sigwait`) borra las subidas de esa ejecución y `state/web` (salvo `backups/` con copias de buffers sin guardar) antes de salir (`WebState::cleanup`). La pestaña del navegador usa el ícono de capy (`app/public/favicon.svg`).
 
 ## 1. Piezas
 
@@ -129,7 +129,26 @@ El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`
 - **Pegar:** `Ctrl+Shift+V` (o `Shift+Insert`) es el pegado propio del navegador: la terminal lee el evento `paste`, sin pedir permiso de portapapeles. `Alt+V` pega leyendo el portapapeles con la API del navegador (Chrome pide permiso la primera vez; Firefox muestra un botón «Pegar»). Una imagen pegada (con `Ctrl+Shift+V` o `Alt+V`), un archivo soltado sobre la terminal o adjuntado con el clip de la cabecera del panel (o «Terminal: adjuntar archivos o imágenes para el agente…») **se sube** a la máquina y su ruta se escribe en la terminal; los agentes como Claude Code la adjuntan. El agente no puede leer el portapapeles del navegador, así que este es el camino (`app/src/lib/upload.js`).
 - **Notificaciones:** paleta -> «Notificaciones: avisarme en este navegador cuando un agente espera» pide permiso; desde ahí un agente que espera o termina avisa con una notificación del navegador (`app/src/lib/notify.js`).
 
-## 7. Archivos
+## 7. Teléfonos y pantallas táctiles
+
+`app/src/lib/viewport.js` mide la parte visible de la página y `App.svelte` adapta la vista. Solo corre sin la feature `window`: el escritorio no cambia. `nextView` calcula tres estados independientes:
+
+| Estado | Cuándo | Qué cambia |
+| --- | --- | --- |
+| `compact` | Ancho de hasta 700 px, o pantalla táctil cuyo lado corto mide hasta 500 px (un teléfono horizontal) | Vista compacta |
+| `touch` | Puntero principal táctil (`pointer: coarse`), también en una tablet | Clase `web-touch` en `<html>`, entrada en vivo, barra de teclas y desplazamiento con el dedo |
+| `keyboard` | Pantalla táctil con un campo en edición y al menos 120 px menos de alto visible | Se oculta la barra de estado |
+
+- **Teclado en pantalla:** la app mide lo que el teclado deja visible (`--app-h`). En Android la página se achica con `interactive-widget=resizes-content` (`app/index.html`); en iOS solo se achica `visualViewport`, que se escucha aparte. `#app` lleva `contain: layout` para que los diálogos `fixed` también queden dentro del área visible. Al ampliar con dos dedos, el layout no se mueve.
+- **Vista compacta (D55):** se ve solo el panel enfocado y `PanelSwitcher` elige entre los de la pestaña. Espacios, Archivos/Buscar y Git se abren de a uno como cajones sobre el panel. El cajón abierto es estado local (`drawer`) y no se guarda ni se sincroniza. El menú del panel no ofrece maximizar, dividir ni dejar flotante. Abrir un archivo sí agrega un panel al Space, y elegir un panel cambia el foco compartido, como en cualquier cliente (D45).
+- **Entrada en vivo:** el `textarea` oculto conserva lo que se está escribiendo, precedido por un relleno invisible que permite detectar un borrado sin texto. `LiveInput` (`app/src/terminal/ime.js`) compara cada cambio con lo ya enviado y manda solo los borrados y el texto nuevo. También deshace la puntuación inteligente de iOS (`—` vuelve a `--`, y las comillas curvas a rectas). Un texto insertado de varias líneas pasa por la confirmación de pegado.
+- **Barra de teclas:** `TouchKeys.svelte` muestra bajo la terminal enfocada Esc, Tab, Ctrl, flechas, Enter, Alt, `^C`, Shift+Tab y Pegar. Ctrl y Alt valen para la tecla siguiente. Pulsar la barra no abre ni cierra el teclado.
+- **Gestos:** arrastrar un dedo desplaza la terminal (`TouchScroll`). El teclado se abre solo al tocarla, no al cambiar de panel.
+- **Pegar:** el botón lee el portapapeles con la API del navegador, que exige HTTPS. Sin HTTPS, un aviso indica usar el pegado del propio teclado.
+
+Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que hay que comprobar en un teléfono está en [testing.md §2](testing.md#2-seams-y-cómo-se-prueban).
+
+## 8. Archivos
 
 | Qué | Dónde |
 | --- | --- |
@@ -142,4 +161,6 @@ El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`
 | Configuración de Cloudflare en el llavero (Secret Service) | `app/src-tauri/src/secrets.rs` |
 | Modos de acceso, guía y mensajes; QR | `app/src/lib/{web-access,qr}.js` |
 | Transporte del navegador | `app/src/lib/{ipc,web-transport,platform,links,clipboard,window}.js` |
-| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,platform,web-access,qr}.test.js`, `app/src/commands/availability.test.js` |
+| Área visible y vista compacta | `app/src/lib/viewport.js`, `app/src/layout/PanelSwitcher.svelte`, `app/src/App.svelte` |
+| Entrada táctil de la terminal | `app/src/terminal/{ime,touch}.js`, `app/src/terminal/TouchKeys.svelte` |
+| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,platform,web-access,qr,viewport}.test.js`, `app/src/terminal/{ime,touch}.test.js`, `app/src/commands/availability.test.js` |

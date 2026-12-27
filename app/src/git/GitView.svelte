@@ -227,7 +227,7 @@
   .menu { position: absolute; top: 100%; right: 0; left: 0; margin-top: 2px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-ctl); display: flex; flex-direction: column; padding: 4px; z-index: 3; }
   .menu button { text-align: left; padding: 4px 8px; color: var(--fg); }
   .list { flex: 1; min-height: 0; overflow-y: auto; }
-  .head, .row { display: flex; align-items: center; gap: 6px; height: 26px; margin: 0 6px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
+  .head, .row { display: flex; align-items: center; gap: 6px; height: var(--list-row, 26px); margin: 0 6px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
   .head { font-size: 11px; font-weight: 600; color: var(--fg-muted); }
   .head:hover, .row:hover { background: var(--bg-hover); }
   .chevron { width: 12px; height: 12px; transition: transform 80ms; }

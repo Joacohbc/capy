@@ -1,4 +1,5 @@
 <script>
+  import { listRowHeight } from "@/lib/viewport.js";
   // Folder-only view of the explorer tree (same tree.js model, rows and icons) for pickers. It
   // never calls `fs_watch`: that call replaces the watched set of the host, which belongs to the
   // space's explorer.
@@ -9,7 +10,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  const ROW_HEIGHT = 26;
+  const ROW_HEIGHT = listRowHeight(26);
   const OVERSCAN = 10;
 
   let { root, host = null, selected = $bindable(null), showHidden = false, iconsReady = true, onEnter = () => {}, onError = () => {} } = $props();
@@ -132,7 +133,7 @@
 <style>
   .tree { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
   .spacer { position: relative; }
-  .row { position: absolute; left: 4px; right: 4px; height: 26px; display: flex; align-items: center; gap: 6px; padding-right: 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
+  .row { position: absolute; left: 4px; right: 4px; height: var(--list-row, 26px); display: flex; align-items: center; gap: 6px; padding-right: 8px; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
   .row:hover { background: var(--bg-hover); }
   .row.selected { background: var(--bg-selected); }
   .tree:focus .row.selected { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }

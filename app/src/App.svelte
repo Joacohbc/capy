@@ -1,7 +1,7 @@
 <script>
   import { openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { Channel, invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
@@ -16,6 +16,8 @@
   import { FLOAT_BOX, autoDir, findPanel, neighbor, panel as makePanel, panels, replacePanel, resize, swap } from "@/layout/model.js";
   import * as W from "@/layout/workspace.js";
   import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
+  import PanelSwitcher from "@/layout/PanelSwitcher.svelte";
+  import { DESKTOP_VIEW, watchViewport } from "@/lib/viewport.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -163,8 +165,38 @@
   const space = $derived(ws && W.activeSpace(ws));
   const tab = $derived(ws && W.activeTab(ws));
   const spUi = $derived(W.spaceUi(space, ui));
+  /** capy-web on a small or touch screen (D55): a local view, never written to the shared layout. */
+  let view = $state.raw(DESKTOP_VIEW);
+  /** Compact view: the one sidebar open over the panel ("nav", "files", "search" or "git"), or null. */
+  let drawer = $state(null);
+  const navVisible = $derived(view.compact ? drawer === "nav" : ui.nav.open);
   // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
-  const explorerVisible = $derived(spUi.mode === "editor" || spUi.filesOpen);
+  const explorerVisible = $derived(view.compact ? drawer === "files" || drawer === "search" : spUi.mode === "editor" || spUi.filesOpen);
+  const gitVisible = $derived(view.compact ? drawer === "git" : spUi.gitOpen);
+  const shownTab = $derived(tab ? `${tab.id}\n${tab.focus}` : null);
+  $effect(() => {
+    void shownTab;
+    drawer = null;
+  });
+  if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
+
+  /** What the files sidebar shows, "explorer" or "search". */
+  const leftView = $derived(view.compact ? (drawer === "search" ? "search" : "explorer") : spUi.leftView);
+
+  function setLeftView(next) {
+    if (view.compact) drawer = next === "search" ? "search" : "files";
+    else setSpaceUi({ leftView: next });
+  }
+
+  function showFiles(next) {
+    if (view.compact) setLeftView(next);
+    else setSpaceUi({ filesOpen: true, leftView: next });
+  }
+
+  function showGit() {
+    if (view.compact) drawer = "git";
+    else setSpaceUi({ gitOpen: true });
+  }
   const ensureGitModel = (spaceId) => (gitModels[spaceId] ??= createGitModel());
   const gitModel = $derived(space?.id ? gitModels[space.id] : null);
   $effect(() => {
@@ -363,6 +395,7 @@
   }
 
   function openFile(path, position = null, { as = null, split = false, newTab = takeNewTabIntent() } = {}) {
+    drawer = null;
     const kind = as ?? (position ? "editor" : viewerFor(path) ?? "editor");
     if (newTab) return openInNewTab(makePanel(kind, kind === "editor" ? { path, goto: position } : { path }));
     const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === kind && p.state.path === path);
@@ -461,6 +494,7 @@
 
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
   function openDiff(state) {
+    drawer = null;
     if (takeNewTabIntent()) {
       const panel = makePanel("diff", state);
       openInNewTab(panel);
@@ -559,7 +593,7 @@
     agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
     const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
-    const visible = !!where && where.tab.id === activeTab?.id && (!activeTab.zoom || activeTab.focus === where.panel.id);
+    const visible = !!where && where.tab.id === activeTab?.id && (!(activeTab.zoom || view.compact) || activeTab.focus === where.panel.id);
     const now = Date.now();
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[key] ?? 0, now })) return;
     lastNotified[key] = now;
@@ -1022,7 +1056,7 @@
 
   // A `cd` changes no file, so nothing else would notice it: poll while Changes or Files is open and following.
   $effect(() => {
-    if (!((spUi.gitOpen || spUi.filesOpen) && spUi.gitFollow === "terminal")) return;
+    if (!((view.compact ? gitVisible || explorerVisible : spUi.gitOpen || spUi.filesOpen) && spUi.gitFollow === "terminal")) return;
     const timer = setInterval(() => { if (!document.hidden) trackTerminalDir(); }, FOLLOW_TERMINAL_POLL_MS);
     return () => clearInterval(timer);
   });
@@ -1468,6 +1502,10 @@
       if (p?.kind === "editor") explorer?.reveal(p.state.path);
     });
     commands.register("sidebar.left.toggle", t("Explorador: mostrar/ocultar"), () => {
+      if (view.compact) {
+        if (drawer === "files") return (drawer = null);
+        return showFiles("explorer");
+      }
       if (spUi.mode === "editor") {
         if (spUi.leftView !== "explorer") setSpaceUi({ leftView: "explorer" });
         else notice = t("En modo Editor el explorador siempre está visible. Cambia a modo Normal para ocultarlo.");
@@ -1477,12 +1515,16 @@
       setSpaceUi({ filesOpen: !showing, leftView: "explorer" });
     });
     commands.register("mode.toggle", t("Modo Editor: activar/desactivar"), () => setSpaceUi({ mode: spUi.mode === "editor" ? "normal" : "editor", leftView: "explorer" }));
-    commands.register("nav.toggle", t("Barra lateral: mostrar/ocultar espacios"), () => saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } }));
+    commands.register("nav.toggle", t("Barra lateral: mostrar/ocultar espacios"), () => {
+      if (view.compact) return (drawer = drawer === "nav" ? null : "nav");
+      saveUi({ ...ui, nav: { ...ui.nav, open: !ui.nav.open } });
+    });
     commands.register("config.openSettings", t("Ajustes: abrir"), openSettings);
     commands.register("config.openSettingsJson", t("Ajustes: abrir settings.json"), () => openConfigJson("settings"));
     commands.register("sidebar.right.toggle", t("Git: mostrar/ocultar cambios"), () => {
-      const nextOpen = !spUi.gitOpen;
-      setSpaceUi({ gitOpen: nextOpen });
+      const nextOpen = !gitVisible;
+      if (view.compact) drawer = nextOpen ? "git" : null;
+      else setSpaceUi({ gitOpen: nextOpen });
       if (!nextOpen) focusTick++;
       else refreshGit(0);
     });
@@ -1491,13 +1533,14 @@
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
     commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => (webServeOpen = true));
-    commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; setSpaceUi({ gitOpen: true }); });
-    commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; setSpaceUi({ gitOpen: true }); });
-    commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; setSpaceUi({ gitOpen: true }); });
-    commands.register("git.prs", "Git: pull requests", () => { ensureGitModel(space.id).tab = "prs"; setSpaceUi({ gitOpen: true }); });
+    commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; showGit(); });
+    commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; showGit(); });
+    commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; showGit(); });
+    commands.register("git.prs", "Git: pull requests", () => { ensureGitModel(space.id).tab = "prs"; showGit(); });
     commands.register("agents.open", t("Agentes: mostrar lista"), () => {
-      const showing = ui.nav.open && (ui.nav.sections?.agents?.open ?? true);
+      const showing = navVisible && (ui.nav.sections?.agents?.open ?? true);
       const sections = ui.nav.sections ?? {};
+      if (view.compact) return (drawer = "nav");
       saveUi({ ...ui, nav: { ...ui.nav, open: true, sections: { ...sections, agents: { ...sections.agents, open: !showing } } } });
     });
     if (uploadUrl()) {
@@ -1524,7 +1567,7 @@
       selectAgent(waiting[(i + 1) % waiting.length]);
     });
     commands.register("search.open", t("Buscar en el espacio"), () => {
-      setSpaceUi({ filesOpen: true, leftView: "search" });
+      showFiles("search");
       setTimeout(() => searchView?.focus(), 0);
     });
     commands.register("note.new", t("Nueva nota"), newNote);
@@ -1534,7 +1577,11 @@
       const component = panel.kind === "note" ? editorRefs[panel.id] : viewerRefs[panel.id];
       component?.focusColumnResize?.();
     });
-    commands.register("explorer.newFile", t("Explorador: nuevo archivo"), () => { if (!spUi.filesOpen) setSpaceUi({ filesOpen: true }); explorer?.newFile(); });
+    commands.register("explorer.newFile", t("Explorador: nuevo archivo"), async () => {
+      if (!explorerVisible) showFiles("explorer");
+      await tick();
+      explorer?.newFile();
+    });
     commands.register("explorer.collapseAll", t("Explorador: colapsar todo"), () => explorer?.collapseAll());
     commands.register("theme.select", t("Tema: elegir tema de color"), pickTheme);
     commands.register("pets.add", t("Mascotas: agregar…"), pickPet);
@@ -1571,7 +1618,10 @@
     commands.register("pane.newTerminal", t("Panel: nueva terminal"), () => openTerminal(space.cwd));
     commands.register("pane.duplicate", t("Panel: duplicar"), async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", t("Panel: cerrar"), () => closePanel(tab.focus));
-    commands.register("pane.zoom", t("Panel: zoom"), () => setTab((t) => ({ ...t, zoom: !t.zoom })));
+    commands.register("pane.zoom", t("Panel: zoom"), () => {
+      // The compact view already shows one panel; the zoom is shared with the other clients (D45).
+      if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
+    });
     const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
@@ -1669,6 +1719,9 @@
       notice = t("keys.json inválido, se mantienen los atajos anteriores: {error}", { error: e });
     }
   }
+
+  /** Name of one panel of the active tab: what the tab would show with it focused. */
+  const panelLabel = (p) => labelFor({ ...tab, title: null, focus: p.id });
 
   function labelFor(tb) {
     const focused = findPanel(tb.tree, tb.focus);
@@ -1837,6 +1890,7 @@
 
 {#snippet paneControls(p)}
   <PanelControls
+    compact={view.compact}
     preview={p.kind === "editor" && previewFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
@@ -1852,21 +1906,23 @@
 {/snippet}
 
 <ResizeEdges />
-<div class="window" bind:this={windowEl} bind:clientWidth={windowW} bind:clientHeight={windowH}>
+<div class="window" class:compact={view.compact} bind:this={windowEl} bind:clientWidth={windowW} bind:clientHeight={windowH}>
   {#if ws}
-    {#if ui.nav.open}
+    {#if view.compact && drawer}<button class="scrim" aria-label={t("Cerrar")} onclick={() => (drawer = null)}></button>{/if}
+    {#if navVisible}
       <NavSidebar
         width={ui.nav.width}
-        rail={!!ui.nav.rail}
+        rail={!view.compact && !!ui.nav.rail}
         testing={testingBuild}
-        onRail={(rail) => saveUi({ ...ui, nav: { ...ui.nav, rail } })}
+        compact={view.compact}
+        onRail={(rail) => (view.compact ? (drawer = null) : saveUi({ ...ui, nav: { ...ui.nav, rail } }))}
         spaces={ws.spaces}
         activeSpace={space.id}
         agentsOf={(id) => agentEntries.filter((e) => e.spaceId === id && e.state !== "idle").map((e) => e.state)}
         sections={navSections}
         sectionState={ui.nav.sections ?? {}}
         onSectionChange={patchNavSection}
-        onSelect={(id) => setWs(W.selectSpace(latestWs, id))}
+        onSelect={(id) => { setWs(W.selectSpace(latestWs, id)); drawer = null; }}
         onCreate={createSpace}
         onCreateSsh={() => (sshConnectOpen = true)}
         {sshStatuses}
@@ -1877,7 +1933,7 @@
         onStep={(id, step) => setWs(W.stepSpace(latestWs, id, step))}
         onArchive={(id) => setWs(W.archiveSpace(latestWs, id, home))}
         onPickIcon={pickSpaceIcon}
-        onPalette={() => commands.run("palette.open")}
+        onPalette={() => { drawer = null; commands.run("palette.open"); }}
         onHide={() => commands.run("nav.toggle")}
         onSettings={openSettings}
         onResize={(width, rail = false) => saveUi({ ...ui, nav: { ...ui.nav, width, rail } })}
@@ -1886,10 +1942,10 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries} iconFor={agentIcon} onSelect={selectAgent} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
-              <PluginSection {section} visible={ui.nav.open} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
+              <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
             {/key}
           {/if}
         {/snippet}
@@ -1925,20 +1981,24 @@
       gitCount={totalChangeCount(gitStatuses)}
       gitBranch={gitStatus?.branch ?? null}
       hasRepo={!!gitStatus}
-      gitOpen={spUi.gitOpen}
+      compact={view.compact}
+      gitOpen={gitVisible}
       onToggleGit={() => commands.run("sidebar.right.toggle")}
-      showLogo={!ui.nav.open}
+      showLogo={!navVisible || view.compact}
       onShowNav={() => commands.run("nav.toggle")}
-      editorMode={spUi.mode === "editor"}
-      filesOpen={spUi.filesOpen}
+      editorMode={spUi.mode === "editor" && !view.compact}
+      filesOpen={explorerVisible}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
     />
+    {#if view.compact && panels(tab.tree).length > 1}
+      <PanelSwitcher panels={panels(tab.tree)} focus={tab.focus} labelOf={panelLabel} onSelect={(id) => setTab((t) => ({ ...t, focus: id }))} />
+    {/if}
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={spUi.leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={filesFollowing && spUi.leftView !== "search" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={filesFollowing && leftView !== "search" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title={spUi.leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={spUi.leftView === "search"} onclick={() => (spUi.leftView === "search" ? setSpaceUi({ leftView: "explorer" }) : commands.run("search.open"))}><Icon name="search" /></button>
-          {#if spUi.leftView === "explorer"}
+          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? setLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
+          {#if leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
             <button title={t("Colapsar todo")} onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
@@ -1949,12 +2009,12 @@
               onclick={toggleFollowTerminal}
             ><Icon name="terminal" /></button>
           {/if}
-          {#if spUi.mode !== "editor"}
+          {#if spUi.mode !== "editor" || view.compact}
             <span class="sep"></span>
-            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => setSpaceUi({ filesOpen: false })}><Icon name="close" /></button>
+            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => (view.compact ? (drawer = null) : setSpaceUi({ filesOpen: false }))}><Icon name="close" /></button>
           {/if}
         {/snippet}
-        {#if spUi.leftView === "search"}
+        {#if leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else}
         {#key `${space.id}\n${filesRoot}`}
@@ -1980,7 +2040,7 @@
     {/if}
     <main bind:this={mainEl}>
       {#key tab.id}
-        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))} onMovePanel={(id, target) => setWs(W.movePanel(ws, id, target.kind === "newTab" && !target.spaceId ? { ...target, spaceId: space.id } : target))}>
+        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom || view.compact} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))} onMovePanel={(id, target) => setWs(W.movePanel(ws, id, target.kind === "newTab" && !target.spaceId ? { ...target, spaceId: space.id } : target))}>
           {#snippet panel(p)}
             {#if p.kind === "terminal"}
               {@const a = agentOfPanel(p)}
@@ -2010,6 +2070,8 @@
                 restoreScrollback={settings["terminal.restoreScrollback"]}
                 zoom={p.state.zoom ?? 1}
                 passthrough={passthrough}
+                touch={view.touch}
+                keyboardOpen={view.keyboard}
                 onExitPassthrough={() => (passthrough = false)}
                 agent={agentOfPanel(p)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
@@ -2276,7 +2338,7 @@
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>
       {/if}
     </main>
-    {#if spUi.gitOpen && gitModel}
+    {#if gitVisible && gitModel}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
         {#snippet actions()}
           <button
@@ -2319,6 +2381,7 @@
       </Sidebar>
     {/if}
     </div>
+    {#if !view.keyboard}
     <StatusBar
       spaceName={space.name}
       spacePath={space.cwd}
@@ -2331,6 +2394,7 @@
       {update}
       onUpdate={() => (update?.state === "ready" ? restartForUpdate() : installUpdate())}
     />
+    {/if}
     </div>
     {#if settings["pets.enabled"] && tilesets.length}
       <TileLayer {tilesets} {world} {platforms} scale={tileScale} {structures} onSaveStructure={saveStructure} onDeleteStructure={deleteStructure} building={building && settings["pets.enabled"]} paused={!!confirmDialog || !!palette} canUndo={worldHistory.past.length > 0} canRedo={worldHistory.future.length > 0} onPaint={setWorld} onEdit={recordWorld} onUndo={() => stepWorld(undo)} onRedo={() => stepWorld(redo)} onExit={() => { building = false; focusTick++; }} onClear={clearWorld} />
@@ -2365,6 +2429,12 @@
   .window { position: relative; display: flex; height: 100%; background: var(--bg-app); }
   .column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .body { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap); }
+  .scrim { position: absolute; inset: 0; z-index: 39; padding: 0; border: 0; background: rgb(0 0 0 / 0.45); }
+  /* The compact view's sidebars slide over the panel instead of taking its width. */
+  .window.compact :global(aside.nav), .window.compact :global(aside.sidebar) { position: absolute; top: 0; bottom: 0; z-index: 40; width: min(88%, 380px) !important; border-radius: 0; box-shadow: var(--shadow-pop); }
+  .window.compact :global(aside.nav), .window.compact :global(aside.left) { left: 0; }
+  .window.compact :global(aside.right) { right: 0; }
+  .window.compact :global(aside > .grip) { display: none; }
   /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */
   main { flex: 1; min-width: 0; position: relative; min-height: 0; margin: calc(var(--gap) / -2); }
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }

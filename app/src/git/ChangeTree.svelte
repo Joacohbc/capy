@@ -55,7 +55,7 @@
 {/each}
 
 <style>
-  .row { display: flex; align-items: center; gap: 6px; height: 24px; padding-right: 8px; width: max-content; min-width: 100%; box-sizing: border-box; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
+  .row { display: flex; align-items: center; gap: 6px; height: var(--list-row, 24px); padding-right: 8px; width: max-content; min-width: 100%; box-sizing: border-box; border-radius: var(--radius-ctl); cursor: pointer; white-space: nowrap; }
   .row:hover { background: var(--bg-hover); }
   .row.active { background: var(--bg-selected); }
   .chevron { width: 12px; height: 12px; flex-shrink: 0; color: var(--fg-faint); transition: transform var(--ease); }

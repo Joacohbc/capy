@@ -72,7 +72,7 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.45); }
-  .dialog { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); height: min(560px, 76vh); display: flex; flex-direction: column; gap: 10px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; box-shadow: var(--shadow-pop); outline: none; }
+  .dialog { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); height: min(560px, calc(var(--app-h, 100vh) * 0.76)); display: flex; flex-direction: column; gap: 10px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 14px 16px; box-shadow: var(--shadow-pop); outline: none; }
   header { display: flex; align-items: center; gap: 8px; }
   .title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .host { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--radius-chip); background: var(--bg-hover); color: var(--accent); font-family: var(--font-mono); font-size: 11px; }

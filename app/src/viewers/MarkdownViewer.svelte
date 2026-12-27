@@ -1616,7 +1616,7 @@
   }
   .md :global(.mmd-toolbar button:hover), .md-expand-bar button:hover { background: var(--bg-hover); color: var(--fg); }
   .md :global(.mmd-toolbar .mmd-pct), .md-expand-bar .mmd-pct { min-width: 42px; color: var(--fg); }
-  .md :global(.mmd-viewport) { overflow: auto; max-height: 75vh; cursor: grab; padding-top: 4px; }
+  .md :global(.mmd-viewport) { overflow: auto; max-height: calc(var(--app-h, 100vh) * 0.75); cursor: grab; padding-top: 4px; }
   .md :global(.mmd-viewport.panning), .md-expand-body:global(.panning) { cursor: grabbing; user-select: none; -webkit-user-select: none; }
   .md :global(.mermaid-err) { margin: 8px 0 0; font-size: 0.85em; color: var(--warning); }
 
