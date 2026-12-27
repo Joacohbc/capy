@@ -52,7 +52,7 @@
   import AgentsView from "@/agents/AgentsView.svelte";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
-  import { agentIconUrl, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
+  import { agentIconUrl, closeAgentsPrompt, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
   import WebServeModal from "@/lib/WebServeModal.svelte";
@@ -911,6 +911,13 @@
     });
   }
 
+  /** Runs `run` now, or after a confirmation if any terminal in `tree` still has an agent. */
+  function confirmAgents(tree, run) {
+    const prompt = closeAgentsPrompt(panels(tree).map((p) => agentOfPanel(p)?.agent).filter(Boolean));
+    if (prompt) askConfirm({ ...prompt, action: t("Cerrar"), run });
+    else run();
+  }
+
   function closePanel(panelId, force = false) {
     const p = findPanel(tab.tree, panelId);
     if (!p) return;
@@ -921,6 +928,7 @@
       });
       return;
     }
+    if (!force) return confirmAgents(p, () => closePanel(panelId, true));
     killPanels(p, space.host ?? null);
     forgetEditor(p, space.host ?? null, new Set([p.id]));
     setWs(W.closePanel(ws, panelId).ws);
@@ -931,9 +939,10 @@
     if (!tb) return;
     const dirty = panels(tb.tree).filter(unsaved);
     if (!force && dirty.length) {
-      confirmDiscard(dirty, () => closeTab(tabId, true));
+      confirmDiscard(dirty, () => confirmAgents(tb.tree, () => closeTab(tabId, true)));
       return;
     }
+    if (!force) return confirmAgents(tb.tree, () => closeTab(tabId, true));
     killPanels(tb.tree, space.host ?? null);
     const closing = new Set(panels(tb.tree).map((p) => p.id));
     panels(tb.tree).forEach((p) => forgetEditor(p, space.host ?? null, closing));
@@ -2077,7 +2086,7 @@
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, draft: undefined, ran: p.state.ran || !!p.state.run })}
                 onTitle={(title) => (titles = { ...titles, [p.id]: title })}
-                onClosed={() => closePanel(p.id)}
+                onClosed={() => closePanel(p.id, true)}
                 onOpenFile={(path) => openFile(path)}
                 onNotice={(text) => (notice = text)}
               />

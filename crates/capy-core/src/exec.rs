@@ -26,14 +26,24 @@ pub fn resolve_program(name: &str) -> Option<PathBuf> {
         return Some(PathBuf::from(name));
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend([
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    path.into_iter().chain(user_bin_dirs(&home)).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// Folders where user-level installers put binaries. Many of them only extend PATH in the interactive
+/// shell's rc file (opencode, pnpm), which neither the desktop session nor capy ever reads.
+fn user_bin_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![
         home.join(".local/bin"),
         home.join(".cargo/bin"),
         home.join(".bun/bin"),
         home.join(".volta/bin"),
+        home.join(".opencode/bin"),
+        home.join(".npm-global/bin"),
+        home.join(".local/share/pnpm"),
+        home.join(".local/share/pnpm/bin"),
         PathBuf::from("/usr/local/bin"),
-    ]);
+    ];
     for managed in [home.join(".nvm/versions/node"), home.join(".local/share/fnm/node-versions")] {
         if let Ok(entries) = std::fs::read_dir(&managed) {
             let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
@@ -44,7 +54,7 @@ pub fn resolve_program(name: &str) -> Option<PathBuf> {
             }
         }
     }
-    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+    dirs
 }
 
 /// Most program names one `installed` call checks.
@@ -132,6 +142,14 @@ mod tests {
         assert_eq!(installed(&names), vec!["sh".to_string()]);
         let many: Vec<String> = std::iter::repeat("sh".to_string()).take(MAX_PROGRAM_QUERIES + 10).collect();
         assert_eq!(installed(&many).len(), MAX_PROGRAM_QUERIES);
+    }
+
+    #[test]
+    fn looks_in_installer_folders_that_only_the_shell_rc_adds_to_path() {
+        let dirs = user_bin_dirs(Path::new("/home/u"));
+        for dir in [".opencode/bin", ".npm-global/bin", ".local/share/pnpm", ".local/share/pnpm/bin"] {
+            assert!(dirs.contains(&Path::new("/home/u").join(dir)), "{dir}");
+        }
     }
 
     #[test]
