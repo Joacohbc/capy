@@ -380,6 +380,12 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
 - Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
 - **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, deja elegir otro Space **de la misma máquina** y abre ahí una terminal, en la misma carpeta, con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter. Solo para agentes que saben reanudar (`claude`, `codex`, `agy`, `opencode`, `aider`); el trabajo no pasa a otra máquina, porque los agentes guardan su historial en la máquina donde corren.
+- **Delegar a otra máquina** (skill [`capy-delegate`](../skills/capy-delegate/SKILL.md)): pídele al agente que mude el trabajo a un servidor. Funciona con Claude Code, Codex, opencode y Antigravity.
+  - **Instalar:** desde el repo de capy, enlaza la carpeta en `~/.claude/skills/` (Claude) o `~/.agents/skills/` (Codex, opencode y Antigravity): `ln -s "$PWD/skills/capy-delegate" ~/.claude/skills/`. Necesita Node 20.11 o posterior en tu equipo, acceso SSH con llave y el mismo agente instalado y con sesión en el servidor.
+  - **Ida:** el agente comprueba el servidor, analiza la tarea y propone un plan; tú lo apruebas con `approve` en una terminal. Luego copia el estado de git, prepara y prueba el proyecto allí, y deja una nota. Cierras el agente, ejecutas `handoff --finish` y abres un espacio SSH con el comando que te muestra.
+  - **Vuelta:** cierra el agente del servidor y ejecuta `back` en tu equipo. Si tu copia no cambió, se actualiza; si cambió, el trabajo llega en la rama `delegate/<id>` sin tocar tus archivos.
+  - **No viajan** credenciales, dependencias, cachés, imágenes ni volúmenes de Docker: el agente los recrea allí. Los archivos que git ignora, como `.env`, solo si los apruebas.
+  - Antigravity necesita la misma ruta absoluta en las dos máquinas. Los submódulos y archivos de Git LFS se descargan aparte en el servidor.
 - `~/.config/capy/agents.json` agrega o cambia agentes:
 
 ```json

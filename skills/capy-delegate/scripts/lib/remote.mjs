@@ -1,0 +1,91 @@
+// Runs the shell scripts of the skill on this machine or on the SSH host, and moves files between
+// them. Everything is `argv`; what reaches the remote login shell is quoted.
+
+import { spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, statfsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { commandLine, fail } from "./plan.mjs";
+
+const SCRIPTS = join(import.meta.dirname, "..");
+const script = (name) => readFileSync(join(SCRIPTS, name));
+
+const MAX_OUTPUT = 64 * 1024 * 1024;
+const SSH_FAILED = 255;
+
+/** `key=value` lines; a key that repeats keeps its first value, and `list(key)` gives them all. */
+export function parseOutput(text) {
+  const pairs = text.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]);
+  const out = Object.fromEntries([...pairs].reverse());
+  Object.defineProperty(out, "list", { value: (key) => pairs.filter(([k]) => k === key).map(([, v]) => v) });
+  return out;
+}
+
+function sshArgs(env) {
+  const args = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+  // One connection for the whole command: a security key is touched once.
+  if (env.XDG_RUNTIME_DIR) args.push("-o", "ControlMaster=auto", "-o", `ControlPath=${env.XDG_RUNTIME_DIR}/capy-delegate-%C`, "-o", "ControlPersist=60");
+  return args;
+}
+
+/** Marks the lines that another machine wrote, so they cannot pass for messages of this command. */
+const quoted = (host, text) => (host ? text.split("\n").map((l, i) => (i ? `  ${host}| ${l}` : l)).join("\n") : text);
+
+export function machine(env, host = null) {
+  const run = (argv, { stdin = "", stdout = "pipe", inherit = false, timeout, maxBytes } = {}) => {
+    const command = host ? ["ssh", ...sshArgs(env), "--", host, commandLine(argv)] : argv;
+    const [program, ...args] = maxBytes ? ["sh", "-c", 'ulimit -f "$1"; shift; exec "$@"', "sh", String(Math.floor(maxBytes / 512)), ...command] : command;
+    const input = typeof stdin === "number" ? {} : { input: stdin };
+    const stdio = [typeof stdin === "number" ? stdin : "pipe", inherit ? "inherit" : stdout, inherit ? "inherit" : "pipe"];
+    const result = spawnSync(program, args, { env, stdio, ...input, maxBuffer: MAX_OUTPUT, timeout });
+    if (result.error?.code === "ENOENT") fail(`${program} is not installed`);
+    if (result.error?.code === "ETIMEDOUT") fail(`no answer in ${timeout / 1000} s from ${host ?? program}`);
+    if (host && result.status === SSH_FAILED) fail(`could not connect to ${host}: ${quoted(host, String(result.stderr ?? "").trim()) || "ssh failed"} (key or agent access is needed: passwords are not asked here)`);
+    return { code: result.status ?? 1, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
+  };
+  const checked = (argv, options) => {
+    const result = run(argv, options);
+    if (result.code !== 0) fail(quoted(host, result.stderr.trim().replace(/^capy-delegate: /gm, "")) || `${argv[0]} failed (${result.code})`);
+    return result.stdout;
+  };
+  const call = (name, args, options) => checked(["sh", "-s", "--", ...args], { stdin: script(name), ...options });
+
+  return {
+    host,
+    run,
+    sh: checked,
+    repo: (...args) => parseOutput(call("repo.sh", args)),
+    repoText: (...args) => call("repo.sh", args),
+    agent: (...args) => parseOutput(call("agent.sh", args)),
+
+    /** Copies a local file here, whole or not at all, and checks it arrived intact. */
+    put(from, to) {
+      const fd = openSync(from, "r");
+      try {
+        checked(["sh", "-c", 'umask 077; mkdir -p "$(dirname "$1")" && cat > "$1.part" && mv "$1.part" "$1"', "sh", to], { stdin: fd });
+      } finally {
+        closeSync(fd);
+      }
+      this.verify(from, to);
+    },
+
+    get(from, to) {
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+      const fd = openSync(to, "w", 0o600);
+      // The other side decides how much it sends: it must not fill this disk.
+      const disk = statfsSync(dirname(to));
+      const maxBytes = Math.max(1024 * 1024, (disk.bavail * disk.bsize) / 2);
+      try {
+        checked(["cat", from], { stdout: fd, maxBytes });
+      } finally {
+        closeSync(fd);
+      }
+      this.verify(to, from);
+    },
+
+    verify(local, remote) {
+      const sum = (text) => text.trim().split(/\s+/)[0];
+      const here = sum(String(spawnSync("sha256sum", ["--", local], { env }).stdout));
+      if (!here || sum(checked(["sha256sum", "--", remote])) !== here) fail(`${local} did not arrive intact; try again`);
+    },
+  };
+}

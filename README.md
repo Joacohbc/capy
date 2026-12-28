@@ -142,7 +142,7 @@ The release binary is output to `target/release/capy`.
 | `app/src-tauri` | Tauri v2 UI process (`capy` binary) |
 | `crates/` | Core Rust crates (`capy-term`, `capy-proto`, `capy-rpc`, `capyd`, `capy-core`, `capy-note`, `capy-host`, `capy-web`) |
 | `plugins/` | Built-in plugins (System, Ports, Docker, AI Usage, Pets) |
-| `skills/` | User-facing AI skills (`pet-creator`) |
+| `skills/` | User-facing AI skills (`pet-creator`, `capy-delegate`) |
 | `bench/` | Performance gates (`bench.sh`) and Xvfb screenshots (`drive.sh`) |
 | `assets/` | App icons, logo, and bundled fonts |
 | `.docs/` | User manual and technical documentation (Spanish) |
