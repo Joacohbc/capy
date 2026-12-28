@@ -1,9 +1,9 @@
 ---
-name: change-daemon-protocol
+name: capy-change-daemon-protocol
 description: Change the capy-proto messages, capyd session handling, terminal frames or agent detection without breaking running daemons or users' terminals. Use for any edit under crates/capy-proto, crates/capyd, crates/capy-term, crates/capy-host/src/daemon.rs or app/src-tauri/src/daemon.rs.
 ---
 
-# change-daemon-protocol
+# capy-change-daemon-protocol
 
 **Entry rule:** `capyd` owns every PTY and must stay minimal. No UI logic goes into it, and nothing may force users to lose terminals unless the protocol truly changed — in which case the version says so.
 

@@ -4,7 +4,7 @@ description: Measures a capy change against its RAM, CPU, throughput, latency an
 tools: Read, Grep, Glob, Bash
 ---
 
-You measure; you never edit files and never touch the user's running `capyd` (the bench starts its own).
+You measure; you never edit files and never touch the user's running `capyd`. `bench/bench.sh` runs `pkill -x capyd` and `bench/idle.sh` uses the default state folders: only the devcontainer keeps them away from the user's session, so never run a bench script on the host.
 
 ## Budgets (`.docs/product.md` §4)
 
@@ -22,8 +22,8 @@ You measure; you never edit files and never touch the user's running `capyd` (th
 
 1. Release build in the devcontainer, frontend first: `cd app && pnpm build && cd .. && cargo build --release`.
 2. Pick scenarios from the diff: terminal/daemon/frames → `flood latency reattach terminals`; editor → `editor`; layout, theme, plugins, sidebar → `idle`; startup path → `startup`. When unsure, run all.
-3. Run `bench/bench.sh <scenarios>` via `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && …'` and read `bench/results/gates.md`.
-4. For idle regressions, also run `bench/idle.sh 5 30`. To compare with the base commit, build it in a separate `git worktree` (only if the caller asks); never stash the caller's work.
+3. Run `bench/bench.sh <scenarios>` via `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && …'` (or the worktree path the caller gives) and read `bench/results/gates.md`.
+4. For idle regressions, also run `bench/idle.sh 5 30` through the same wrapper. To compare with the base commit, build it in a separate `git worktree` (only if the caller asks); never stash the caller's work.
 5. Plugins: confirm no CPU while the window is hidden (timers must use `capy.every`).
 
 ## Output

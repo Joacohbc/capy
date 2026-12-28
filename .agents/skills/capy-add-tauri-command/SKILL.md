@@ -1,9 +1,9 @@
 ---
-name: add-tauri-command
+name: capy-add-tauri-command
 description: Expose a new backend capability (filesystem, git, search, system, notes, external tool) to the capy UI as a Tauri command, with the logic in a Tauri-free crate and tests. Use when the WebView needs something it cannot do itself.
 ---
 
-# add-tauri-command
+# capy-add-tauri-command
 
 **Entry rule:** the WebView never touches disk or processes. Every side effect is a `#[tauri::command]`, and the command is a thin adapter: the logic lives in `crates/capy-core` (or `capy-note`) where `cargo test` covers it without Tauri.
 
@@ -25,7 +25,7 @@ description: Expose a new backend capability (filesystem, git, search, system, n
    - Add a case to `crates/capy-host/tests/dispatch.rs` when the arguments or the reply have a new shape.
 4. **Desktop-only command:** only then write a `#[tauri::command]` in `app/src-tauri/src/<area>.rs`, register it in the `generate_handler!` list in `main.rs` and add its name to `DESKTOP_ONLY` in `crates/capy-host/src/registry.rs`. The contract test (`crates/capy-host/tests/contract.rs`) fails for any `invoke("…")` declared nowhere.
 5. **Rules for desktop-only adapters** (shared bodies follow the same spirit: Spanish errors, validated paths, no base64, bounded work):
-   - Workspace operations are one line: `on(&ws, host, move |w| w.name(args)).await` with `ws: State<'_, Workspaces>` (`workspace.rs`); never `match host { local, remote }` by hand.
+   - Workspace operations take `ws: State<'_, Workspaces>` (`workspace.rs`), resolve it with `let ws = ws.get(host.as_deref())?;` and call it off the main thread, as `note_create` does in `notes.rs`; never `match host { local, remote }` by hand.
    - `#[tauri::command]` returning `Result<T, String>`; error text in **Spanish** (the UI shows it as-is).
    - Blocking work (disk walks, `/proc`, git, network) inside `tauri::async_runtime::spawn_blocking` from an `async` command.
    - Shared state through `app.manage(...)` in `main.rs` `setup`, read with `State<...>`.
@@ -45,4 +45,4 @@ description: Expose a new backend capability (filesystem, git, search, system, n
 
 - Behavior the user sees → `.docs/manual.md` (and `README.md` / `README.es.md` if headline).
 - New concept → `.docs/context.md`; rules or caps → the owning `.docs` section (`domain-model.md` §2/§4/§5, `security.md`).
-- New crate dependency → `.docs/third-party.md` §5 with its license.
+- New crate dependency → `capy-best-practices` §3 (and `.docs/third-party.md` §5 if it does a specific job).

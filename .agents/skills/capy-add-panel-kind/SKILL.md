@@ -1,9 +1,9 @@
 ---
-name: add-panel-kind
+name: capy-add-panel-kind
 description: Add a new viewer or panel kind to capy's layout (Space → Tab → split tree → Panel) so it opens, moves, restores and folds its header like the others. Use when a file type needs its own view or a new tool needs a panel.
 ---
 
-# add-panel-kind
+# capy-add-panel-kind
 
 **Entry rule:** every panel is `{ id, kind, state }` in a pure tree. A new kind is just a new `kind` string plus a component; the layout code stays generic. Moving or restoring a panel keeps `id` and `state`.
 
