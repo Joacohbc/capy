@@ -289,6 +289,7 @@ export default {
   "Abrir con less en una terminal": "Open with less in a terminal",
   "No se pudo abrir {path}: {error}": "Could not open {path}: {error}",
   "solo lectura": "read-only",
+  "el archivo es de solo lectura": "the file is read-only",
   "no es UTF-8": "not UTF-8",
   "sin resaltado (> 2 MB)": "no highlighting (> 2 MB)",
   "{n} sel.": "{n} sel.",
