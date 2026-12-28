@@ -18,7 +18,8 @@ Judge only from the SPEC in your prompt (if any), `AGENTS.md`, `.docs/` and the 
 6. **Prompt export / temp files**: `umask 077`, pruning by count and age, no Enter sent to an agent terminal.
 7. **Updater** (`app/src-tauri/src/update.rs`): only `CAPY_RELEASE` builds update; `sha256sum -c` before replacing; replacement by `rename`; protocol check before restarting `capyd`.
 8. **Tauri capabilities** (`app/src-tauri/capabilities/default.json`): no broader permissions than needed.
-9. **Public repo hygiene**: `git diff` adds no personal data, emails, tokens, author machine paths or private repo references; ignored files (`TODO.capynote`, `devcontainer.config.json`, `.dc_*/`, `bench/results/`) stay out.
+9. **`capy-web` and remote access** (`.docs/security.md` §8; `crates/capy-web`, `capy_core::tunnel`, `app/src-tauri/src/{webserve,webtunnel,portexpose,secrets}.rs`): the WebSocket requires the token; pinned `Host`/`Origin` stay enforced; tunnels point only to loopback and die with capy; nothing public without a login check or a red confirmation (`allowOpen`); no `--overwrite-dns`; secrets go to the keyring, never to `argv`, logs or `settings.json`.
+10. **Public repo hygiene**: `git diff` adds no personal data, emails, tokens, author machine paths or private repo references; ignored files (`TODO.capynote`, `devcontainer.config.json`, `.dc_*/`, `bench/results/`) stay out.
 
 ## Output
 

@@ -29,14 +29,14 @@ Work is ad-hoc: tasks come from the user's request, there is no backlog file to 
 1. **Check the working tree** (`git status`). Never stash, reset, or delete branches without asking.
 2. **Branch:** create a branch from up-to-date `main` (`git fetch origin && git switch -c <type>/<short-slug> origin/main`), or stay on `main` only if the user explicitly asks to work directly on `main`.
 3. **Implement the approved SPEC:** follow tests-first and the applicable project action skills (`capy-add-tauri-command`, `capy-change-daemon-protocol`, `capy-add-panel-kind`, `capy-add-command`, `capy-add-setting`, `capy-add-builtin-plugin`, `capy-change-note-format`).
-4. **Verify:** delegate to `test-runner` (frontend + Rust; include `cargo test -p capyd --test daemon` when the daemon changed, and `cd app && pnpm build` before `cargo test -p capy` when Tauri or `plugins/` changed) until everything is green.
+4. **Verify:** delegate to `test-runner` (frontend + Rust; include `cargo test -p capyd --test daemon` when the daemon changed, and `cd app && pnpm build` before `cargo test -p capy` when Tauri changed; `cargo test -p capy-host` when `plugins/` changed) until everything is green.
 
 ## review (isolated SPEC-driven audit + remediate)
 
 1. **Audit in a clean context:** launch `code-reviewer` plus every applicable domain subagent, passing **only** the approved SPEC, `AGENTS.md`, the governing `.docs/*.md` files and the diff: `git diff $(git merge-base origin/main HEAD)` plus untracked files (`git ls-files -o --exclude-standard`). Nothing is committed until `finish`, so `main...HEAD` would be empty. **Never pass the conversation history**, and never launch them as a fork: a workaround agreed only in chat must surface as a finding.
    - UI / tokens / layout change → `design-reviewer`
    - Terminal, editor, layout, or plugin timers → `perf-gate`
-   - Daemon socket, process spawning, untrusted content, or plugin permissions → `security-auditor`
+   - Daemon socket, process spawning, untrusted content, plugin permissions, `capy-web` (token, `Host`/`Origin`), tunnels and exposed ports, keyring, updater, Tauri capabilities, navigation guard, or SSH → `security-auditor`
 2. **Remediate:** fix every `blocker` and `major` finding (and any `minor` worth addressing). From the other reviewers, `critical` counts as `blocker`; `high` and a `FAIL` gate as `major`; `medium` and `low` as `minor`. If a finding reveals a deliberate workaround the user wants to keep, write it into the SPEC or `.docs/` before reviewing again.
 3. **Re-verify:** re-run `test-runner` (and any flagging domain subagent if needed) so the change stays green.
 

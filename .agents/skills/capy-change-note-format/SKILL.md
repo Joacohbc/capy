@@ -12,7 +12,7 @@ description: Change .carpi notes — blocks, runs, chips, limits, staging or git
 - **Format changes happen in carpinote:** blocks, runs, chips, `doc.json ↔ note.md`, DOM editing, thresholds and version rules live in `../capynote` (`crates/carpinote-core`, `crates/carpinote-history`, `packages/core-wasm`, `packages/editor`). In capy, keep `crates/capy-note` as the thin host (staging, disk/memory checks, atomic writes, remote cache), `app/src-tauri/src/notes.rs` to the unchanged command API and `app/src/notes/{CapyHost,CapyNotePanel}` as the `NoteHost` bridge. Never edit carpinote from a capy task; report carpinote bugs there.
 - **Preserve unknown fields** of blocks, runs, chips and `meta.json` on save. Chip extras live in `image.extra` and are re-emitted by carpinote's `serializeNodes`; never rebuild objects from a whitelist of known keys.
 - **Associated files** (`files` on a chip): stage on open, zip with the parent chip's `NN-` prefix, rewrite `archivePath` on save; never treat them as images, previews, attachments or prompt-export assets. Read `stagedName` only from the asset lookup, never from the JSON. Rules in `.docs/notes.md` §1.
-- **Version:** stays v3 unless a chip has `media: "video" | "audio"`; then v4 (`MEDIA_DOC_JSON_VERSION`). Images never carry `media`. Above v4, notes open read-only (`isReadOnlyVersion`) and Rust `note_save`/`pack` refuse to write them.
+- **Version:** stays v3 unless a chip has `media: "video" | "audio"`; then v4 (`MEDIA_DOC_VERSION`). Images never carry `media`. Above v4, notes open read-only (`isReadOnlyVersion`) and Rust `note_save`/`pack` refuse to write them.
 - **Thresholds warn, safety blocks:** warning thresholds live only in `carpinote-core`; crossing one asks for confirmation and then continues without truncating content. Only unsafe paths, insufficient disk space, inodes or memory, lying zip headers and newer versions block. Margins and formulas: `.docs/notes.md` §1.
 - **Binary data** crosses IPC as raw bytes (`note_asset_bytes`, `note_media_bytes`, `note_stage_bytes`), never base64/JSON.
 - **Atomic writes** (`.tmp` + `rename`); a failed save never truncates the user's file.
@@ -21,7 +21,7 @@ description: Change .carpi notes — blocks, runs, chips, limits, staging or git
 
 ## Steps
 
-1. Format, model, DOM, threshold or version change: make it in `../capynote` (`crates/carpinote-core`, `packages/editor`, `packages/core-wasm`, with its tests and docs). Bump the relative `link:` dependency only if needed; never copy the JS editor back into capy.
+1. Format, model, DOM, threshold or version change: it is a separate task in the carpinote repository (`crates/carpinote-core`, `packages/editor`, `packages/core-wasm`, with its tests and docs). Stop the capy task and tell the user what carpinote needs. Once it lands there, move `.capynote-rev` with `capy-best-practices` and adapt capy in the same commit; never copy the JS editor back into capy.
 2. Capy-side change: archive/threshold/safety-check logic in `crates/capy-note/src/archive.rs`; history in `history.rs`; Tauri commands in `app/src-tauri/src/notes.rs` (keep the part A API unchanged unless the task explicitly changes it); host bridge in `app/src/notes/capyHost.js`.
 3. New block or chip type: decide whether it fits v3 or needs v4 (like media chips). Never write a v4-only construct into a v3 file.
 

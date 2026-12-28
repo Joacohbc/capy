@@ -57,7 +57,7 @@ git worktree add ../wt-<slug>-s3 -b feat/<slug>-s3 origin/main
 
 - When running Rust/Cargo builds or tests across parallel worktrees inside the devcontainer, serialize heavy runs with `flock /tmp/capy-test.lock <command>` so Cargo target locks and RAM stay bounded.
 - Each parallel step runs the same quality bar (`test-runner` → `code-reviewer` + applicable domain subagents `design-reviewer`/`perf-gate`/`security-auditor` → `doc-editor` for its own `.docs/` section) and opens its PR against `main`.
-- Update the step's `Status` and `PR` column in `.docs/wayfinder/<slug>.md` as each step progresses.
+- The tracker is gitignored, so it exists only in the main checkout: the orchestrating session updates `Status` and `PR` there. The log of each step's `/capy-task iterate` goes in its own `.docs/wayfinder/<slug>-s<n>.md`, because `finish` deletes the file of the task it closes.
 - The container mounts the repo at `/workspaces/capy`, and the `../capynote` links are relative: before relying on a sibling worktree, check that it is visible inside the container next to `capynote`. If it is not, run the steps one after another in the main checkout.
 
 ## Unattended execution (`iterate`)
@@ -71,18 +71,27 @@ Runs Phases 1 and 2 without pauses after one confirmation at the start, using th
 5. **If a step stops,** mark it `blocked` in the tracker, pause everything that depends on it, and continue with the independent steps.
 6. **Report** the tracker, the PRs in merge order, the evidence, and the decisions made without the user. The user merges; `restack` and `cleanup` come after.
 
-## Phase 3: Restack After Base Merge (`restack`)
+## Phase 3: Restack (`restack`)
 
-When a base PR (`S1`) merges into `main` (or receives review edits), propagate cleanly up the stack:
+Before touching a base branch, record the tip of every branch in the stack (`git rev-parse feat/<slug>-s1`): once the base is rewritten, that old tip is the only way to tell its commits from those of the step above.
+
+**`S1` merged into `main`:** move `S2` onto `main` and retarget its PR.
 
 ```bash
 git fetch origin
-git rebase --onto origin/main feat/<slug>-s1 feat/<slug>-s2
+git rebase --onto origin/main <old-tip-of-s1> feat/<slug>-s2
 git push --force-with-lease origin feat/<slug>-s2
 gh pr edit feat/<slug>-s2 --base main
 ```
 
-Repeat for any remaining upper steps in topological order.
+**`S1` edited but not merged, and every step above a branch that moved:** rebase onto the parent branch and leave the PR base unchanged.
+
+```bash
+git rebase --onto feat/<slug>-s2 <old-tip-of-s2> feat/<slug>-s3   # parent, old parent tip, step
+git push --force-with-lease origin feat/<slug>-s3
+```
+
+Go up the stack in topological order, one step at a time.
 
 ## Phase 4: Close & Cleanup (`cleanup`)
 

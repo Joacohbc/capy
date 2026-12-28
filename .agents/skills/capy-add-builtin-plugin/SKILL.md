@@ -26,7 +26,7 @@ description: Create or change a built-in capy plugin under plugins/ (sidebar sec
 ## Verification
 
 - `app/src/plugins/plugins.test.js` for the parser.
-- `cargo test -p capy` covers `builtin_manifests_parse_and_match_their_folders` and path containment.
+- `cargo test -p capy-host` covers `builtin_manifests_parse_and_match_their_folders` and path containment.
 - `perf-gate` (`idle`): no CPU in idle with the window hidden. `design-reviewer` for compact and rail modes.
 - `security-auditor` when adding `exec:` permissions.
 

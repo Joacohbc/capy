@@ -23,8 +23,8 @@ Panel nativo de tipo `note`, como los visores; no es un plugin (D21).
 
 | Versión | Cuándo | Quién la abre |
 | --- | --- | --- |
-| **v3** (`FORMAT_VERSION`, `DOC_JSON_VERSION`) | Nota con texto e imágenes | capy |
-| **v4** (`MEDIA_DOC_JSON_VERSION`) | Al menos un chip con `media: "video" | "audio"` | capy y el editor multimedia |
+| **v3** (`FORMAT_VERSION`) | Nota con texto e imágenes | capy |
+| **v4** (`MEDIA_DOC_VERSION`) | Al menos un chip con `media: "video" | "audio"` | capy y el editor multimedia |
 
 - Las imágenes nunca llevan `media`: una nota solo con imágenes sigue siendo v3.
 - Video: `mp4`, `webm`, `mov`, `m4v`, `ogv`. Audio: `mp3`, `ogg`, `oga`, `opus`, `wav`, `m4a`, `flac`, `aac`. En `note.md` y en el prompt salen como link: `[Video: pie](assets/01-clip.mp4)`.
@@ -81,7 +81,7 @@ Solo se niega la operación cuando está en riesgo el dispositivo o la integrida
     | `512` | Cada `\n` o `\u000a` dentro de un string, que el editor convierte en un `<br>` |
 
   - Los borradores pasan por el mismo escáner antes de leerlos (`note_draft_read`, y `note_open` para los viejos).
-  - El historial se importa con el presupuesto `available - max(512 MiB, 10 % de la RAM total) - bytes.len()` y topes duros de 20 000 objetos, 512 MiB (`MAX_HISTORY_UNCOMPRESSED_BYTES`) y 50 eslabones de delta; antes de leerlo se exige un archivo regular de hasta 512 MiB, abierto con `O_NOFOLLOW`. Un salto cuenta el repositorio en memoria y su copia. `open_note` suelta los bytes del zip antes de restaurar el historial.
+  - El historial se importa con el presupuesto `available - max(512 MiB, 10 % de la RAM total) - bytes.len()` y topes duros de 20 000 objetos, 512 MiB (`MAX_HISTORY_UNCOMPRESSED_BYTES`) y 50 eslabones de delta. Los tamaños declarados se comparan con el presupuesto antes de inflar o asignar, y se rechazan los ciclos de deltas o una base inexistente; antes de leerlo se exige un archivo regular de hasta 512 MiB, abierto con `O_NOFOLLOW`. Un salto cuenta el repositorio en memoria y su copia antes de clonarlo y, antes de escribir staging, suma la estimación del documento y sus adjuntos. `open_note` suelta los bytes del zip antes de restaurar el historial.
   - La exportación remota suma los tamaños de los adjuntos más el markdown, rechaza si superan `MAX_RPC_BYTES` o la memoria disponible y recién entonces lee cada uno con `read_file_checked`.
 - **Cabeceras zip que mienten:** se cuentan los bytes reales de cada entrada y se corta si produce más que su tamaño declarado.
 - **Versión más nueva:** `note_save` y `pack` leen la versión del archivo destino antes de escribir, y `note_checkpoint` la de origen guardada en staging; si es mayor que 4, rechazan. `carpinote-core` también rechaza guardar JSON con más de 128 niveles de anidamiento.
@@ -113,7 +113,7 @@ Solo se niega la operación cuando está en riesgo el dispositivo o la integrida
 - **Token:** `draft-<hash>` sobre `${host || "local"}\0${ruta}` para notas guardadas; `draft-u-<n>-<panelId>` para notas sin título, que sobrevive a reiniciar la UI porque el panel conserva su `id`.
 - **Contenido:** snapshot JSON v2 (`title`, `docJson`, `meta`, `sourceVersion`, `fileVersion` si el host la dio, y adjuntos con identidad estable: del archivo por `index`/`archivePath`/nombre, del host por `key` y tamaño). Rust lo guarda tal cual.
 - **Cuándo se escribe:** 700 ms después de editar, en cola ordenada por secuencia, y al ocultar, recargar o destruir (`visibilitychange`, `beforeunload`, destroy). No depende del historial. Los bytes de los adjuntos se guardan antes (`note_draft_asset_save`) que el snapshot (`note_draft`).
-- **Al restaurar** (`note_draft_read`): `resolveArchive` reengancha los adjuntos del archivo por identidad y `restoreAsset` vuelve a preparar los durables (`note_draft_asset_read`) con un nombre plano saneado.
+- **Al restaurar** (`note_draft_read`): `resolveArchive` reengancha los adjuntos del archivo por identidad y `restoreAsset` vuelve a preparar los durables (`note_draft_asset_read`: solo nombres planos y con comprobación de memoria antes de leer) con un nombre saneado.
 - **Cuándo se borra:** al guardar, con «Descartar» o `discard()`, y al cerrar el panel, también si está desmontado (pestaña o Space inactivo: `draftTokenForNotePanel`/`draftTokenToClear` en `draftTokens.js`), salvo que otro panel vivo comparta ruta y host. «Guardar como» borra el del token anterior y pasa al de la ruta nueva, con el mismo host.
 - **Borradores viejos:** los de `<panelId>/draft.json` (formatos `docJson` y `doc`) que devuelve `note_open` se migran a un snapshot v2 con adjuntos durables y solo entonces se borran con `note_clear_staging_draft`, para no migrarlos dos veces.
 

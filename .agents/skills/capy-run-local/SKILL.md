@@ -11,7 +11,7 @@ description: Build, test, benchmark, screenshot and launch capy — either an is
 - The repo is mounted at `/workspaces/capy` inside the container, not at the host path.
 - **Never kill or restart `capyd` without asking**: it closes all the user's terminals and agents.
 - **Default to an isolated instance** (`/tmp/capy-test-XXXXXX`) with its own `XDG_RUNTIME_DIR` (`0700`), `XDG_STATE_HOME`, and `XDG_CONFIG_HOME`, spawning its own `target/release/capyd` + `target/release/capy`, and **cleaning up both processes and the temp folder when `capy` exits**. Only relaunch the UI against the user's existing session when explicitly asked.
-- **Keep the launched process alive**: command runners terminate non-daemon process groups when a command exits, so `nohup ... & disown` alone can die immediately. Launch the UI command as a persistent daemon task (`IsDaemon: true`) and verify with `pgrep -a capy` that `./target/release/capy` is running.
+- **Keep the launched process alive**: command runners terminate non-daemon process groups when a command exits, so `nohup ... & disown` alone can die immediately. Launch the UI command as a persistent background task of your runner (Claude Code: `run_in_background`; Antigravity: `IsDaemon: true`) and verify with `pgrep -a capy` that `./target/release/capy` is running.
 
 ## Build (required before either launch mode)
 
@@ -24,7 +24,7 @@ devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && cd ap
 
 ## Mode 1: Launch an isolated `capy` + `capyd` instance (default)
 
-Launch an isolated `capyd` + `capy` pair on the host as a daemon task (`IsDaemon: true`) with automatic cleanup on exit:
+Launch an isolated `capyd` + `capy` pair on the host as a persistent background task with automatic cleanup on exit:
 
 ```bash
 bash -c '
@@ -61,7 +61,7 @@ Because it is a local build (without `CAPY_RELEASE`), the window opens with the 
 Use this mode **only** when the user explicitly asks to run the local build on their existing session, and **only** when `PROTOCOL_VERSION` has not changed (otherwise the new UI cannot talk to the running `capyd`).
 
 1. Never kill `capyd`. Kill only the UI process with `pkill -x capy` (never `pkill -f` with paths).
-2. Launch `./target/release/capy` as a persistent daemon task (`IsDaemon: true`) so it survives command exit and attaches to the user's running `capyd`:
+2. Launch `./target/release/capy` as a persistent background task so it survives command exit and attaches to the user's running `capyd`:
 
 ```bash
 pkill -x capy 2>/dev/null || true; sleep 0.4; exec ./target/release/capy
@@ -91,7 +91,7 @@ X() { devcontainer-cli agent exec -w -- bash -lc "builtin cd /workspaces/capy &&
 
 ## Before a release build
 
-- If a test modified a file under `plugins/`, restore it (`git checkout -- plugins/`): it would be baked into the binary.
+- If a test modified a file under `plugins/`, it would be baked into the binary. Look at `git diff -- <file>` and restore only that file (`git checkout -- <file>`); if it also holds task or user edits, undo just the test's change by hand.
 - Generated icons (`app/public/icons/*`) come from `pnpm build`; do not commit them.
 
 ## Troubleshooting

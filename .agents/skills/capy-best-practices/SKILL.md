@@ -37,7 +37,7 @@ Code rules live in `.docs/code-conventions.md` and process rules in `.docs/secur
    | `material-icon-theme` | `.docs/third-party.md` §1 |
    | `tauri` and its plugins | Rust crate and `@tauri-apps/*` package on matching versions; `app/src-tauri/capabilities/default.json` unchanged |
    | `dbus` | Same major that `tao` brings, so it is not linked twice (`cargo tree -i dbus`) |
-   | carpinote (`.capynote-rev`) | Check out that commit in `../capynote`, `pnpm install && pnpm -r build` there, then adapt capy in the same commit as the pin (`capy-change-note-format`) |
+   | carpinote (`.capynote-rev`) | Ask before moving the `../capynote` checkout (never with local changes in it); then check out that commit, `pnpm install && pnpm -r build` there, then adapt capy in the same commit as the pin (`capy-change-note-format`) |
 
 4. **Adding a dependency:** first check that the standard library or something already in the tree does not solve it, and measure it (`perf-gate` `idle`/`startup`, binary size). Update `.docs/third-party.md` §5 only when the library does a specific job for capy; check the license before anything else.
 5. **Verify:** delegate the full suite to `test-runner`, then `X 'cd app && pnpm build && cd .. && cargo build --release'`, then open an isolated instance (`capy-run-local`, Mode 1).
