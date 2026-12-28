@@ -22,7 +22,7 @@
 - **`PROTOCOL_VERSION` (hoy `4`) se incrementa en todo cambio incompatible:** agregar, quitar o reordenar variantes o campos de `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` o `AgentSpec` cambia la codificación de `postcard`. Consecuencias de subirla:
   - La UI nueva no habla con el daemon viejo; el usuario tiene que cerrarlo (y pierde las terminales).
   - El actualizador detecta el cambio con `capyd --protocol-version` y pide confirmación antes de reiniciar ([releases.md §3](releases.md#3-auto-actualización)).
-  - El README avisa del cambio en la sección de agentes.
+  - El [manual](manual.md) avisa del cambio en la sección de agentes.
 
 ## 3. Mensajes
 

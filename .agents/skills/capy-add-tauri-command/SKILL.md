@@ -25,7 +25,7 @@ description: Expose a new backend capability (filesystem, git, search, system, n
    - Add a case to `crates/capy-host/tests/dispatch.rs` when the arguments or the reply have a new shape.
 4. **Desktop-only command:** only then write a `#[tauri::command]` in `app/src-tauri/src/<area>.rs`, register it in the `generate_handler!` list in `main.rs` and add its name to `DESKTOP_ONLY` in `crates/capy-host/src/registry.rs`. The contract test (`crates/capy-host/tests/contract.rs`) fails for any `invoke("…")` declared nowhere.
 5. **Rules for desktop-only adapters** (shared bodies follow the same spirit: Spanish errors, validated paths, no base64, bounded work):
-   - Workspace operations are one line: `on(&ws, host, move |w| w.name(args)).await` with `ws: State<'_, Workspaces>` (`workspace.rs`); never `match host { local, remote }` by hand.
+   - Workspace operations take `ws: State<'_, Workspaces>` (`workspace.rs`), resolve it with `let ws = ws.get(host.as_deref())?;` and call it off the main thread, as `note_create` does in `notes.rs`; never `match host { local, remote }` by hand.
    - `#[tauri::command]` returning `Result<T, String>`; error text in **Spanish** (the UI shows it as-is).
    - Blocking work (disk walks, `/proc`, git, network) inside `tauri::async_runtime::spawn_blocking` from an `async` command.
    - Shared state through `app.manage(...)` in `main.rs` `setup`, read with `State<...>`.

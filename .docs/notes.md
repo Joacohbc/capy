@@ -41,7 +41,7 @@ Panel nativo de tipo `note`, como los visores; no es un plugin (D21).
 
 ### Umbrales de aviso
 
-No hay límites duros de contenido: las notas pueden superar estos valores y capy pide confirmación antes de abrirlas o de hacer la acción que los cruza. Los umbrales viven solo en `carpinote-core` (una sola fuente en Rust); `crates/capy-note/src/archive.rs` los reexporta y la UI los consulta a `packages/core-wasm` (`limits()` y `thresholdWarnings`).
+No hay límites duros de contenido, salvo el tope de transferencia de las notas en un host SSH (ver [Bloqueos de seguridad](#bloqueos-de-seguridad)): las notas pueden superar estos valores y capy pide confirmación antes de abrirlas o de hacer la acción que los cruza. Los umbrales viven solo en `carpinote-core` (una sola fuente en Rust); `crates/capy-note/src/archive.rs` los reexporta y la UI los consulta a `packages/core-wasm` (`limits()` y `thresholdWarnings`).
 
 | Umbral | Valor |
 | --- | --- |
@@ -65,7 +65,7 @@ No hay límites duros de contenido: las notas pueden superar estos valores y cap
 Solo se niega la operación cuando está en riesgo el dispositivo o la integridad de los datos:
 
 - **Rutas:** el zip rechaza las absolutas, con `..` o que escapan del archivo. Los nombres de assets que capy acepta (`is_archive_asset_name`: también `aux.png`, `a:b.png` u ocultos) se mapean al leer a un nombre de staging seguro (§3), y nunca se escribe el original en disco. Al escribir staging y exportaciones se exige `is_plain_name`.
-- **Forma del historial:** `history.bundle` no es confiable y lo valida `carpinote-history` al importarlo. Rechaza prerrequisitos y capacidades desconocidas, verifica el trailer SHA-1 del pack y cada id de objeto, y exige en cada árbol alcanzable la forma fija: raíz solo con `note.md`, `doc.json` y `meta.json` como blobs regulares (`100644` o `100755`; el bit ejecutable se ignora) y, opcionalmente, un árbol `assets` con blobs regulares de nombres aceptados. Sin symlinks, submódulos, subárboles ni `.gitattributes`/`.gitmodules`/`.gitignore`.
+- **Forma del historial:** `history.bundle` no es confiable y lo valida `carpinote-history` al importarlo. Rechaza prerrequisitos y capacidades desconocidas, verifica el trailer SHA-1 del pack y cada id de objeto, y exige en cada árbol alcanzable, y en el destino de un salto, la forma fija: raíz solo con `note.md`, `doc.json` y `meta.json` como blobs regulares (`100644` o `100755`; el bit ejecutable se ignora) y, opcionalmente, un árbol `assets` con blobs regulares de nombres aceptados. Sin symlinks, submódulos, subárboles ni `.gitattributes`/`.gitmodules`/`.gitignore`.
 - **Espacio libre:** antes de extraer (`unpack`) y de escribir (`pack`, `note_stage_bytes`, `note_stage_file`, caché remota) se consulta `statvfs` y se rechaza si lo necesario más un margen fijo de `512 MiB` no entra. Un salto a un checkpoint cuenta `bytes + entradas × 4096`.
 - **Inodos:** al extraer y al saltar se exige `f_favail >= entradas + max(10_000, 1 % de f_files)`; se omite cuando `f_files == 0` (inodos dinámicos).
 - **Memoria libre:** se rechaza si lo necesario más un margen de `max(512 MiB, 10 % de la RAM total)` no entra en la memoria disponible (`MemAvailable` de `/proc/meminfo`, con `libc::sysinfo` como respaldo).
@@ -81,8 +81,9 @@ Solo se niega la operación cuando está en riesgo el dispositivo o la integrida
     | `512` | Cada `\n` o `\u000a` dentro de un string, que el editor convierte en un `<br>` |
 
   - Los borradores pasan por el mismo escáner antes de leerlos (`note_draft_read`, y `note_open` para los viejos).
-  - El historial se importa con el presupuesto `available - max(512 MiB, 10 % de la RAM total) - bytes.len()` y topes duros de 20 000 objetos, 512 MiB (`MAX_HISTORY_UNCOMPRESSED_BYTES`) y 50 eslabones de delta. Los tamaños declarados se comparan con el presupuesto antes de inflar o asignar, y se rechazan los ciclos de deltas o una base inexistente; antes de leerlo se exige un archivo regular de hasta 512 MiB, abierto con `O_NOFOLLOW`. Un salto cuenta el repositorio en memoria y su copia antes de clonarlo y, antes de escribir staging, suma la estimación del documento y sus adjuntos. `open_note` suelta los bytes del zip antes de restaurar el historial.
+  - El historial se importa con el presupuesto `available - max(512 MiB, 10 % de la RAM total) - bytes.len()` y topes duros de 20 000 objetos, 512 MiB (`MAX_HISTORY_UNCOMPRESSED_BYTES`) y 50 eslabones de delta. Los tamaños declarados se comparan con el presupuesto antes de inflar o asignar, y se rechazan los ciclos de deltas o una base inexistente; antes de leerlo se exige un archivo regular de hasta 512 MiB que entre en la memoria libre, abierto con `O_NOFOLLOW`. Un salto cuenta el repositorio en memoria y su copia antes de clonarlo y, antes de escribir staging, suma la estimación del documento y sus adjuntos. `open_note` suelta los bytes del zip antes de restaurar el historial.
   - La exportación remota suma los tamaños de los adjuntos más el markdown, rechaza si superan `MAX_RPC_BYTES` o la memoria disponible y recién entonces lee cada uno con `read_file_checked`.
+- **Notas en un host SSH:** leer o guardar un archivo de más de 250 MiB (`MAX_NOTE_ARCHIVE_BYTES` en `capy-rpc`) se rechaza. Ese tope es el único control de tamaño antes de descargar: la memoria local se comprueba después, sobre los bytes recibidos.
 - **Cabeceras zip que mienten:** se cuentan los bytes reales de cada entrada y se corta si produce más que su tamaño declarado.
 - **Versión más nueva:** `note_save` y `pack` leen la versión del archivo destino antes de escribir, y `note_checkpoint` la de origen guardada en staging; si es mayor que 4, rechazan. `carpinote-core` también rechaza guardar JSON con más de 128 niveles de anidamiento.
 
@@ -126,7 +127,7 @@ Solo se niega la operación cuando está en riesgo el dispositivo o la integrida
 
 ## 4. Exportar prompt
 
-Genera `/tmp/capy-prompts/<slug>-<fecha>/prompt.md` y `assets/` con `umask 077` y rutas de imagen absolutas.
+Genera `/tmp/capy-prompts/<slug>-<fecha>/prompt.md` y `assets/` con rutas de imagen absolutas. Las carpetas se crean con `0700` y `prompt.md` con `0600`, sin seguir symlinks (`O_NOFOLLOW`).
 
 - Los assets salen del staging por su identidad (§3) y se copian con el nombre de exportación seguro del editor (`NN-<nombre>`). Un error al copiarlos se propaga, en vez de dejar el prompt con rutas rotas.
 - En remoto rige el tope de `MAX_RPC_BYTES` y de memoria de §1.

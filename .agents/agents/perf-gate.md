@@ -22,7 +22,7 @@ You measure; you never edit files and never touch the user's running `capyd` (th
 
 1. Release build in the devcontainer, frontend first: `cd app && pnpm build && cd .. && cargo build --release`.
 2. Pick scenarios from the diff: terminal/daemon/frames → `flood latency reattach terminals`; editor → `editor`; layout, theme, plugins, sidebar → `idle`; startup path → `startup`. When unsure, run all.
-3. Run `bench/bench.sh <scenarios>` via `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && …'` and read `bench/results/gates.md`.
+3. Run `bench/bench.sh <scenarios>` via `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && …'` (or the worktree path the caller gives) and read `bench/results/gates.md`.
 4. For idle regressions, also run `bench/idle.sh 5 30`. To compare with the base commit, build it in a separate `git worktree` (only if the caller asks); never stash the caller's work.
 5. Plugins: confirm no CPU while the window is hidden (timers must use `capy.every`).
 

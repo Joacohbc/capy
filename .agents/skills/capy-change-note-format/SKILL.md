@@ -22,7 +22,7 @@ description: Change .carpi notes — blocks, runs, chips, limits, staging or git
 ## Steps
 
 1. Format, model, DOM, threshold or version change: it is a separate task in the carpinote repository (`crates/carpinote-core`, `packages/editor`, `packages/core-wasm`, with its tests and docs). Stop the capy task and tell the user what carpinote needs. Once it lands there, move `.capynote-rev` with `capy-best-practices` and adapt capy in the same commit; never copy the JS editor back into capy.
-2. Capy-side change: archive/threshold/safety-check logic in `crates/capy-note/src/archive.rs`; history in `history.rs`; Tauri commands in `app/src-tauri/src/notes.rs` (keep the part A API unchanged unless the task explicitly changes it); host bridge in `app/src/notes/capyHost.js`.
+2. Capy-side change: staging and safety-check logic in `crates/capy-note/src/archive.rs`; history in `history.rs`; Tauri commands in `app/src-tauri/src/notes.rs` (keep the existing `note_*` names and signatures unless the task changes them); host bridge in `app/src/notes/capyHost.js`.
 3. New block or chip type: decide whether it fits v3 or needs v4 (like media chips). Never write a v4-only construct into a v3 file.
 
 ## Verification

@@ -30,6 +30,7 @@ Work is ad-hoc: tasks come from the user's request, there is no backlog file to 
 2. **Branch:** create a branch from up-to-date `main` (`git fetch origin && git switch -c <type>/<short-slug> origin/main`), or stay on `main` only if the user explicitly asks to work directly on `main`.
 3. **Implement the approved SPEC:** follow tests-first and the applicable project action skills (`capy-add-tauri-command`, `capy-change-daemon-protocol`, `capy-add-panel-kind`, `capy-add-command`, `capy-add-setting`, `capy-add-builtin-plugin`, `capy-change-note-format`).
 4. **Verify:** delegate to `test-runner` (frontend + Rust; include `cargo test -p capyd --test daemon` when the daemon changed, and `cd app && pnpm build` before `cargo test -p capy` when Tauri changed; `cargo test -p capy-host` when `plugins/` changed) until everything is green.
+5. **Docs:** delegate to `doc-editor` to sync the `.docs/` sections the SPEC lists, so `review` sees code and docs together.
 
 ## review (isolated SPEC-driven audit + remediate)
 
@@ -42,7 +43,7 @@ Work is ad-hoc: tasks come from the user's request, there is no backlog file to 
 
 ## finish (docs + retrospective + commit)
 
-1. **Docs:** delegate to `doc-editor` to sync `.docs/*.md`, `.docs/context.md`, `.docs/manual.md`, `README.md` / `README.es.md`, `.docs/third-party.md`, `AGENTS.md`, and new `Dn` entries in `.docs/architecture.md` §5. Delete any ephemeral `.docs/wayfinder/<slug>.md` file if one was created.
+1. **Docs:** delegate to `doc-editor` for a last check (changes made during `review`) of `.docs/*.md`, `.docs/context.md`, `.docs/manual.md`, `README.md` / `README.es.md`, `.docs/third-party.md`, `AGENTS.md`, and new `Dn` entries in `.docs/architecture.md` §5. Delete any ephemeral `.docs/wayfinder/<slug>.md` file if one was created.
 2. **Retrospective:** classify any mistake, user correction, or misleading doc as **one-off** (do nothing) or **systemic** (likely to recur for another agent).
    - For systemic items only, propose the smallest effective fix in this order:
      1. Clarify the misleading sentence in the existing `.docs/` file.
@@ -120,10 +121,11 @@ Limits:
 - Attempts at the same finding: 2
 - Files or areas that may change: <list>
 Decisions I will make alone: <list>
+Confirming authorizes: the branch, commits, push, and PR in this public repository; never a merge, a release tag, restarting `capyd`, or a destructive operation
 I will stop if: <conditions specific to this task>
 ```
 
-After confirmation, the contract is **frozen**. Only the user can raise a limit or change an objective. Keep the contract and the round log in `.docs/wayfinder/<slug>.md` (gitignored), so another session can resume without resetting the count.
+After confirmation, the contract is **frozen**. Only the user can raise a limit or change an objective. Keep the SPEC and the contract in `.docs/wayfinder/<slug>.md`, and the round log in `.docs/wayfinder/<slug>-log.md` (both gitignored), so another session can resume without resetting the count. Reviewers get the first file and never the log: it says what earlier rounds found.
 
 ### 3. Implement with maximum testing
 
@@ -156,11 +158,11 @@ A round is **clean** when it has no confirmed `blocker`, `major`, or `minor`, th
 
 - **Not clean:** fix the cause, add a test that would have caught it, run the full suite, and start the next round. The clean streak returns to 0.
 - **First clean round:** run the analysis of `improve` once. Apply only the proposals that fit the SPEC, have a documented basis, and cost little (`S`); list the rest in the PR. If anything changed, the streak returns to 0.
-- **Streak reached:** publish. Any later change to the code needs another clean round.
+- **Streak reached:** publish. Any later change to the code or to what the docs say needs another clean round.
 
 ### 5. Publish
 
-Run `finish` without its confirmation questions: docs, commits, push, and PR (`gh pr create`). Keep `.docs/wayfinder/<slug>.md` until CI is green: the round log and its limit still apply. Include the objectives with their evidence, the round log, the decisions made without the user, and what was left out. The repo is public: no personal data, machine paths, or private references in the PR. Then watch CI (`gh pr checks --watch`; right after creating the PR it can fail with `no checks reported`: retry until they appear) and fix the failures this branch caused; each fix uses a round from the limit. Leave the merge to the user.
+Run `finish` without its confirmation questions: docs, commits, push, and PR (`gh pr create`). Keep both `.docs/wayfinder/` files until CI is green (the round limit still applies), then delete them. Include the objectives with their evidence, the round log, the decisions made without the user, and what was left out. The repo is public: no personal data, machine paths, or private references in the PR. Then watch CI (`gh pr checks --watch`; right after creating the PR it can fail with `no checks reported`: retry until they appear) and fix the failures this branch caused; each fix uses a round from the limit. Leave the merge to the user.
 
 ### Limits and stops
 

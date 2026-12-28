@@ -18,10 +18,10 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Viewers and panel kinds (`app/src/viewers/`, `PanelFrame.svelte`, `App.svelte` `openFile`) | `.docs/domain-model.md` §1, `.docs/design.md` §4, `.docs/security.md` §3 | D38, D46 | `capy-add-panel-kind` |
 | Editor, save, hot exit (`app/src/editor/`, `crates/capy-core/src/{fs,backups}.rs`, `crates/capy-host/src/cmd.rs`) | `.docs/domain-model.md` §2 | D9, D13 | `capy-add-tauri-command` |
 | Explorer, search, file index (`app/src/explorer/`, `app/src/search/`, `crates/capy-core/src/{files,search,index}.rs`) | `.docs/domain-model.md` §5 | D18 | `capy-add-tauri-command` |
-| Git panel (`app/src/git/`, `crates/capy-core/src/git.rs`, `crates/capy-host/src/cmd/git.rs`) | `.docs/domain-model.md` §4, `.docs/security.md` §4 | D11 | `capy-add-tauri-command` |
+| Git panel (`app/src/git/`, `crates/capy-core/src/git.rs`, `crates/capy-host/src/cmd/git.rs`) | `.docs/domain-model.md` §4, `.docs/security.md` §4 | D11, D39 | `capy-add-tauri-command` |
 | Palette and shortcuts (`app/src/palette/`, `app/src/keymap/`, `app/src/commands/`) | `.docs/manual.md` (atajos), `.docs/architecture.md` D8, D12 | D8, D12 | `capy-add-command` |
 | Settings and config files (`app/src/lib/settings.js`, `app/src/settings/`, `crates/capy-core/src/config.rs`) | `.docs/architecture.md` §3 | D16 | `capy-add-setting` |
-| Notes (`app/src/notes/`, `crates/capy-note`, `app/src-tauri/src/notes.rs`) | `.docs/notes.md`, `.docs/third-party.md` §5 | D21, D23, D24, D49–D52, D54 | `capy-change-note-format` |
+| Notes (`app/src/notes/`, `crates/capy-note`, `app/src-tauri/src/notes.rs`) | `.docs/notes.md`, `.docs/security.md` §3, `.docs/third-party.md` §5 | D21, D23, D24, D49–D54 | `capy-change-note-format` |
 | Plugins (`plugins/`, `app/src/plugins/`, `crates/capy-host/src/plugins.rs`, `crates/capy-core/src/sysinfo.rs`) | `.docs/plugins.md`, `.docs/security.md` §2 | D5 | `capy-add-builtin-plugin` |
 | Visual style, tokens, fonts, icons (`app/src/theme.css`, `app/src/lib/Icon.svelte`, `app/scripts/icons.mjs`, `assets/`) | `.docs/design.md`, `.docs/third-party.md` §1–§2 | D14, D15, D26 | — |
 | UI text and languages (`app/src/lib/i18n.js`, `locales/en.js`) | `.docs/i18n.md` | D25 | — |

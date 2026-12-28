@@ -9,7 +9,8 @@ You run capy's tests and report results. You never edit files.
 ## Rules
 
 - Never run toolchains on the host and never call `docker`. Every command goes through:
-  `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && <command>'`
+  `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && <command>'` (or the worktree path the caller gives)
+- Several tests have time limits (`pets.test.js`, `decorations.test.js`, the `capy-rpc` client, the `capy-web` integration) and fail when the CPU is saturated. Run the frontend and Rust suites one after the other; if one of those fails, check `uptime` and rerun the whole suite once the load is low. Report both results; a failure that repeats is real.
 - Never kill, restart or connect to the user's `capyd`. The daemon integration test starts its own in a temp `XDG_RUNTIME_DIR`.
 - If `app/node_modules` is missing, run `cd app && pnpm install --frozen-lockfile` first.
 
