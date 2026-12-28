@@ -55,6 +55,7 @@ export function machine(env, host = null) {
     sh: checked,
     repo: (...args) => parseOutput(call("repo.sh", args)),
     repoText: (...args) => call("repo.sh", args),
+    web: (...args) => parseOutput(call("web.sh", args)),
     agent: (...args) => parseOutput(call("agent.sh", args)),
 
     /** Copies a local file here, whole or not at all, and checks it arrived intact. */

@@ -44,6 +44,7 @@ node "$D" plan <host> --task "Finish the login; two tests are left" \
 
 - `--dir` changes the destination folder. Antigravity needs the same absolute path on both machines.
 - `--note-only` starts a new conversation there from the note.
+- `--web` also leaves capy-web running there, so the user goes on from a browser or a phone. Offer it when they do not have capy on the machine they will use, or want to follow the work from elsewhere. It sends the capy-web installed here; `--web-from <folder>` uses another one: a release `capy-web-<version>-linux-<arch>.tar.gz` unpacked (needed for another architecture or C library), or a capy build (`target/release`, after building the interface).
 - `--allow-run` lets you run commands outside the plan. Ask for it only if you expect to need it: it gives you a shell on that machine as the user.
 
 Show the plan to the user with what you recommend and why, including anything that looks like a secret. They approve it by running `approve` **in their own terminal**. Never run it for them, simulate a terminal, or edit the saved plan. If something changes, make a new plan.
@@ -52,7 +53,7 @@ Show the plan to the user with what you recommend and why, including anything th
 
 ```bash
 node "$D" send      # copy and check; repeat it after more changes
-node "$D" run       # the plan's setup and verification
+node "$D" run       # capy-web if planned, then the plan's setup and verification
 node "$D" run -- <command>     # only with --allow-run
 ```
 
@@ -73,6 +74,8 @@ node "$D" handoff --note <file>
 ```
 
 Then finish your turn. Give the user the two steps it prints: close this agent, and run `handoff --finish` in their terminal. A conversation cannot be copied while you are still writing it. Do not keep working on this copy.
+
+`handoff --finish` first asks the agent on the destination whether it can resume the conversation, without a model request. If it cannot, it stops and the work stays here. With `--web` it then starts capy-web and shows the user an SSH tunnel command and an address. That address holds a key that controls their terminals there: never ask for it, read it from the destination, or repeat it. The user can see it again with `node "$D" web` in a terminal; `web --stop` stops it, and so does `back`.
 
 ## 6. Bring it back
 

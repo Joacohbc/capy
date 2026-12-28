@@ -119,6 +119,7 @@ export function assess({ agent, local, remote, target, dir, root, needBytes, con
   if (!remote.capyd) warnings.push("capyd is not on the destination: capy installs it when you connect the SSH Space");
   else if (local.capyd && remote.capyd !== local.capyd) warnings.push("capyd speaks another protocol version there: capy will ask before replacing it");
   if (remote.kills_on_logout) warnings.push("the destination ends your processes when you log out (KillUserProcesses=yes): the agent would stop with the connection");
+  if (remote.no_linger && !remote.kills_on_logout) warnings.push("the destination deletes your runtime folder when you log out, and capy would lose sight of its terminals there: run once on it: loginctl enable-linger");
   return { blockers, warnings };
 }
 
@@ -162,6 +163,7 @@ export function renderPlan(plan) {
     ]),
     ...(plan.setup.length ? row("Set up", plan.setup) : []),
     ...row("Verify", plan.verify.length ? plan.verify : "nothing: no --verify command was given"),
+    ...(plan.web ? row("capy-web", [`copies capy-web, capyd and the interface (${size(plan.web.bytes)}) from ${plan.web.bin} to ~/.local/share/capy-delegate there`, "and leaves it running for a browser, reachable only through SSH and with a key, until the work comes back"]) : []),
     ...(plan.allowRun ? row("Commands", "the agent may run ANY other command in that folder as your user") : []),
     ...row("Stays here", ["credentials, caches, dependencies, Docker images and volumes", ...s.staysHere]),
     ...(plan.warnings.length ? row("Warnings", plan.warnings) : []),
@@ -169,3 +171,4 @@ export function renderPlan(plan) {
 }
 
 export const NOTE_PROMPT = (path) => `This work moved to another machine. Read ${path}, check the state of the repository and continue.`;
+export const BACK_PROMPT = (path) => `This work is back on the original machine. Read ${path}, check the state of the repository and continue.`;

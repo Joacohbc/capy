@@ -30,7 +30,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Remote (SSH) spaces, workspace operations, synced layout (`crates/capy-rpc`, `crates/capy-core/src/{ssh,space_state}.rs`, `app/src/remote/`, `app/src-tauri/src/{remote,askpass,workspace}.rs`) | `.docs/architecture.md` §2–§3, `.docs/security.md` §7 | D30–D33, D41, D45 | `capy-add-tauri-command` |
 | Pets and tiles (`app/src/pets/`, `crates/capy-core/src/petctl.rs`, `skills/pet-creator/`) | `.docs/domain-model.md` §6, `.docs/plugins.md` §2 | D29, D34–D36 | `capy-add-builtin-plugin` |
 | Agent handoff to another space (`crates/capy-core/src/handoff.rs`, `crates/capy-host/src/cmd/handoff.rs`) | `.docs/domain-model.md` §3 | D44 | `capy-add-tauri-command` |
-| Delegating an agent's work to another machine (`skills/capy-delegate/`) | `.docs/security.md` §7, `.docs/manual.md` | D59 | — |
+| Delegating an agent's work to another machine (`skills/capy-delegate/`) | `.docs/security.md` §7, `.docs/manual.md` | D59, D60 | — |
 | Exposed dev ports, Cloudflare keyring config (`app/src-tauri/src/{portexpose,secrets}.rs`) | `.docs/web.md` §5, `.docs/security.md` §8 | D47, D48 | `capy-add-tauri-command` |
 | Shared UI commands, transports (`crates/capy-host`, `app/src-tauri/src/host.rs`) | `.docs/architecture.md` §2 | D42 | `capy-add-tauri-command` |
 | Browser UI (`crates/capy-web`, `app/src/lib/{ipc,web-transport,platform,links,viewport}.js`, phone input `app/src/terminal/{ime,touch}.js`) and remote access (`app/src-tauri/src/{webserve,webtunnel}.rs`, `app/src/lib/{WebServeModal.svelte,web-access.js,qr.js}`, `crates/capy-core/src/tunnel.rs`) | `.docs/web.md`, `.docs/security.md` §8 | D43, D47, D55 | `capy-add-tauri-command` |

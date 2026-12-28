@@ -8,8 +8,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { agentCredentials, AGENTS, assess, checkDir, cleanConversation, cleanHost, commandLine, conversationPath, defaultDir, DelegateError, fail, insidePath, looksSecret, NOTE_PROMPT, parseArgs, planHash, printable, quote, renderPlan, safeText, size } from "./lib/plan.mjs";
+import { agentCredentials, AGENTS, assess, checkDir, cleanConversation, cleanHost, BACK_PROMPT, commandLine, conversationPath, defaultDir, DelegateError, fail, insidePath, looksSecret, NOTE_PROMPT, parseArgs, planHash, printable, quote, renderPlan, safeText, size } from "./lib/plan.mjs";
 import { machine } from "./lib/remote.mjs";
+import { describeBundle, findBundle, freePort, packArgs, spaceFile, spaceId } from "./lib/web.mjs";
 
 const MAX_NOTE = 256 * 1024;
 const MAX_LISTED = 40;
@@ -31,17 +32,20 @@ const USAGE = `usage: capy-delegate <command>
           --include <path>       also send a file git ignores (repeat)
           --setup <command>      prepare the destination (repeat)
           --verify <command>     prove it works there (repeat)
+          --web                  leave capy-web running there, to go on from a browser
+          --web-from <folder>    the capy-web to send (default: the one installed here)
           --allow-run            also allow commands that are not in the plan
           --skip-login-check     continue although the agent does not look signed in
   approve [id]                   the user reads the plan and accepts it (needs a terminal)
   send                           copy the git state; repeat it after more changes
-  run [-- <command>]             run the plan's --setup and --verify, or one command
+  run [-- <command>]             install capy-web if planned, run --setup and --verify; or one command
   handoff --note <file> [--unverified]
                                  leave the note; prints what the user runs to finish
   handoff --finish [--agent-closed]
                                  with the agent closed: send the last changes and the conversation
   back [--include <path>] [--skip-conversation] [--agent-closed]
                                  bring the work back (needs a terminal)
+  web [--stop]                   open the capy-web of the destination, or stop it
   status                         where the work is and what changed
 
 Options for all: --json (check, plan, status)`;
@@ -199,7 +203,7 @@ function detectAgent(ctx, wanted) {
 
 function probe(on, agent, dir, login = "-") {
   const out = on.agent("probe", agent, dir, login);
-  return { ...out, missingTools: out.list("missing"), signed_in: out.signed_in === "yes", kills_on_logout: out.kills_on_logout === "yes", free_kb: /^\d+$/.test(out.free_kb ?? "") ? Number(out.free_kb) : null, writable: out.writable !== "no" };
+  return { ...out, missingTools: out.list("missing"), signed_in: out.signed_in === "yes", kills_on_logout: out.kills_on_logout === "yes", no_linger: out.no_linger === "yes", flock: out.flock === "yes", free_kb: /^\d+$/.test(out.free_kb ?? "") ? Number(out.free_kb) : null, writable: out.writable !== "no" };
 }
 
 function survey(ctx, host, options) {
@@ -220,7 +224,7 @@ function survey(ctx, host, options) {
   const rootCommit = gitLines(root, ctx.env, ["rev-list", "--max-parents=0", "HEAD"])[0];
   const target = remote.missingTools.includes("git") ? { dir, target: "absent" } : there.repo("target", dir, key, rootCommit);
   const conversationBytes = Number(found?.size ?? 0);
-  const { blockers, warnings } = assess({ agent, local, remote, target: target.target, dir: target.dir, root, needBytes: project.bytes + conversationBytes, conversation, skipLogin: options["skip-login-check"] });
+  const { blockers, warnings } = assess({ agent, local, remote, target: target.target, dir: target.dir, root, needBytes: project.bytes + conversationBytes + (options.web || options["web-from"] ? 100 * 1024 * 1024 : 0), conversation, skipLogin: options["skip-login-check"] });
   for (const file of project.credentials) blockers.push(`${file} holds an agent's credentials and would travel with the repository: move it out or make git ignore it`);
   for (const file of project.hidden) warnings.push(`${file} is marked skip-worktree or assume-unchanged: its local edits travel and show as normal changes there`);
   if (project.compose) warnings.push(`Docker images and volumes of ${project.compose} stay here: whatever data the task needs must be recreated there`);
@@ -228,13 +232,16 @@ function survey(ctx, host, options) {
   if (project.lfs) warnings.push("Git LFS files travel as pointers: run git lfs pull there");
   for (const path of project.nested) warnings.push(`${path} is another repository and stays here`);
   for (const file of project.big) warnings.push(`large file: ${file}`);
-  return { root, agent, host, dir: target.dir, key, rootCommit, conversation, conversationBytes, remote, local, target: target.target, project, blockers, warnings };
+  const web = options.web || options["web-from"] ? describeBundle(findBundle(ctx.env, options["web-from"] ? resolve(ctx.cwd, options["web-from"]) : null)) : null;
+  if (web?.arch && web.arch !== remote.arch) blockers.push(`this capy-web is for ${web.arch} and the destination is ${remote.arch}: use --web-from with the release capy-web-<version>-linux-${remote.arch}.tar.gz, unpacked`);
+  if (web && !remote.flock) blockers.push("flock is not installed on the destination: capy-web needs it to add the Space");
+  return { web, root, agent, host, dir: target.dir, key, rootCommit, conversation, conversationBytes, remote, local, target: target.target, project, blockers, warnings };
 }
 
 // ---------------------------------------------------------------- commands
 
 function check(ctx, argv) {
-  const options = parseArgs(argv, { values: ["dir", "agent", "conversation"], switches: ["json", "note-only", "skip-login-check"] });
+  const options = parseArgs(argv, { values: ["dir", "agent", "conversation", "web-from"], switches: ["json", "note-only", "skip-login-check", "web"] });
   const s = survey(ctx, options._[0], options);
   if (options.json) {
     ctx.out(JSON.stringify(s, null, 2));
@@ -273,7 +280,7 @@ function includedFiles(root, paths) {
 }
 
 function plan(ctx, argv) {
-  const options = parseArgs(argv, { values: ["dir", "agent", "conversation", "task"], lists: ["include", "setup", "verify"], switches: ["json", "note-only", "skip-login-check", "allow-run"] });
+  const options = parseArgs(argv, { values: ["dir", "agent", "conversation", "task", "web-from"], lists: ["include", "setup", "verify"], switches: ["json", "note-only", "skip-login-check", "allow-run", "web"] });
   const task = options.task?.trim() || fail("describe the task with --task: what is done and what is left");
   const root = repoRoot(ctx);
   const open = allStates(ctx.env).filter((s) => s.root === root && !CLOSED.includes(s.phase));
@@ -311,6 +318,7 @@ function plan(ctx, argv) {
       setup: options.setup,
       verify: options.verify,
       allowRun: Boolean(options["allow-run"]),
+      web: s.web,
       warnings: s.warnings,
       summary: { branches: s.project.branches, stashes: s.project.stashes, changed: s.project.changed, untracked: s.project.untracked, bytes: s.project.bytes, secrets: s.project.secrets, stashed: s.project.stashed, staysHere: s.project.ignored.filter((p) => !include.includes(p.replace(/\/$/, ""))).slice(0, 12) },
     },
@@ -418,6 +426,7 @@ function runCommands(ctx, state, rest) {
     if (!state.plan.allowRun) fail("the approved plan does not allow other commands: make a new plan with --allow-run, or with that command in --setup");
     return remoteRun(state, there, rest.length === 1 ? rest[0] : commandLine(rest));
   }
+  installWeb(ctx, state, there);
   for (const command of [...state.plan.setup, ...state.plan.verify]) {
     ctx.err(`$ ${command}`);
     const code = remoteRun(state, there, command);
@@ -430,6 +439,62 @@ function runCommands(ctx, state, rest) {
   save(ctx, { ...state, verified: true });
   ctx.out(state.plan.verify.length ? "The destination is ready and verified." : "The destination is ready. The plan had nothing to verify.");
   return 0;
+}
+
+/** Sends capy-web once per content, into a folder of its own there. */
+function installWeb(ctx, state, there) {
+  const { web } = state.plan;
+  if (!web || there.web("has", web.hash).has === "yes") return;
+  if (!existsSync(join(web.bin, "capy-web")) || !existsSync(join(web.bin, "capyd")) || !existsSync(web.dist)) fail(`the approved capy-web is no longer in ${web.bin}: put it back, or make a new plan`);
+  if (describeBundle(web).hash !== web.hash) fail("the capy-web of this machine changed since the plan was approved: make a new plan");
+  const tar = join(stateDir(ctx.env), state.id, "capy-web.tar.gz");
+  try {
+    machine(ctx.env).sh(packArgs(web, tar));
+    ctx.err(`sending capy-web (${size(statSync(tar).size)})`);
+    there.put(tar, `${remoteDir(state)}/capy-web.tar.gz`);
+    ctx.err(`installed ${there.web("install", web.hash, `${remoteDir(state)}/capy-web.tar.gz`).version}`);
+  } finally {
+    rmSync(tar, { force: true });
+  }
+}
+
+/** Starts capy-web there and tells the user, and only the user, how to open it. */
+function openWeb(ctx, state) {
+  const { plan: p } = state;
+  const there = machine(ctx.env, p.host);
+  installWeb(ctx, state, there);
+  // Here and not in the hand-off, so repeating `web` completes one that was cut. It never replaces a Space.
+  const space = join(stateDir(ctx.env), state.id, "space.json");
+  writeFileSync(space, spaceFile({ id: state.id, dir: p.dir, command: state.resume }), { mode: 0o600 });
+  there.put(space, `${remoteDir(state)}/space.json`);
+  there.web("space", spaceId(state.id), `${remoteDir(state)}/space.json`);
+  const { port, token } = there.web("start", p.web.hash, `${remoteDir(state)}/web`);
+  if (!/^[1-9]\d{0,4}$/.test(port ?? "") || Number(port) > 65535 || !/^[\w-]{16,}$/.test(token ?? "")) fail(`unexpected answer from the capy-web of ${p.host}`);
+  // The token opens a shell there: it must not end in the agent's conversation.
+  if (!ctx.ask) return [`capy-web is running on ${p.host}. Its address holds a key, so it is only shown to the user, in a terminal:`, `  ${ctx.self} web`];
+  const tables = ["tcp", "tcp6"].map((t) => (existsSync(`/proc/net/${t}`) ? readFileSync(`/proc/net/${t}`, "utf8") : "")).join("\n");
+  const local = freePort(tables);
+  return [
+    `capy-web is running on ${p.host}, only for that machine. Leave this open in a terminal here:`,
+    `  ${commandLine(["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-L", `${local}:127.0.0.1:${port}`, "--", p.host])}`,
+    "and open this address, which gives control of your terminals there (do not share it):",
+    `  http://127.0.0.1:${local}/#token=${token}`,
+    `The Space "${basename(p.dir)}" resumes the agent the first time it is opened. The agent may ask there whether you trust the folder.`,
+  ];
+}
+
+function web(ctx, argv) {
+  const options = parseArgs(argv, { switches: ["stop"] });
+  return locked(ctx, current(ctx), ["remote"], (state) => {
+    if (!state.plan.web) fail("the approved plan does not include capy-web: it needs --web");
+    if (options.stop) {
+      const { stopped } = machine(ctx.env, state.plan.host).web("stop", `${remoteDir(state)}/web`);
+      ctx.out(stopped ? `capy-web stopped on ${state.plan.host}. The terminals there go on.` : `capy-web was not running on ${state.plan.host}.`);
+    } else {
+      ctx.out(openWeb(ctx, state).join("\n"));
+    }
+    return 0;
+  });
 }
 
 function readNote(path) {
@@ -496,20 +561,34 @@ function handoffFinish(ctx, state, options) {
     const { main, sums } = sendConversation(ctx, next, there);
     next = { ...next, conversationMain: main, sums: [...next.sums, ...sums] };
     save(ctx, next);
+    // Before the work changes sides: if it cannot go on there, it goes on here.
+    const { resumable, detail } = there.agent("resumable", p.agent, p.conversation, p.dir);
+    if (resumable === "no") fail(`${AGENTS[p.agent].name} cannot resume the conversation on ${p.host}: ${detail}. The work is still here: continue it on this machine, or make a new plan with --note-only`);
+    ctx.out(resumable === "yes" ? `Checked: ${AGENTS[p.agent].name} can resume the conversation on ${p.host}.` : `Could not check whether ${AGENTS[p.agent].name} resumes the conversation on ${p.host}: ${detail || "no clear answer"}. Its files arrived intact.`);
   }
   const note = `${remoteDir(state)}/note.md`;
   there.put(join(stateDir(ctx.env), state.id, "note.md"), note);
   const { gitdir } = there.repo("mark", p.dir, "remote", note);
-  save(ctx, { ...next, phase: "remote" });
+  const command = resumeLine(p, p.dir, NOTE_PROMPT(`${gitdir}/capy-delegate/note.md`));
+  next = { ...next, phase: "remote", resume: command };
+  save(ctx, next);
   ctx.out([
     `The work is on ${p.host}. This copy stays as it is: do not continue it here until you bring it back.`,
     "",
     `In capy, open an SSH Space on ${p.host} at ${p.dir}, so the agent goes on when this machine is off, and run in its terminal:`,
-    `  ${resumeLine(p, p.dir, NOTE_PROMPT(`${gitdir}/capy-delegate/note.md`))}`,
+    `  ${command}`,
     "",
     "To bring it back, close the agent there and run here:",
     `  ${ctx.self} back`,
   ].join("\n"));
+  if (p.web) {
+    try {
+      ctx.out(["", "Or continue in a browser instead of that SSH Space, not in both:", ...openWeb(ctx, next)].join("\n"));
+    } catch (e) {
+      if (!(e instanceof DelegateError)) throw e;
+      ctx.err(`The work did move, but capy-web did not start: ${e.message}\nTry again with: ${ctx.self} web`);
+    }
+  }
   return 0;
 }
 
@@ -729,9 +808,10 @@ function back(ctx, argv) {
       const note = join(gitdir, "capy-delegate/return-note.md");
       const hasNote = there.run(["sh", "-c", 'test -f "$1" && test "$(wc -c < "$1")" -le "$2"', "sh", returned, String(MAX_NOTE)]).code === 0;
       if (hasNote) there.get(returned, note);
+      if (p.web) there.web("stop", `${remoteDir(state)}/web`, spaceId(state.id));
       there.repo("mark", p.dir, "returned");
       save(ctx, { ...next, phase: "returned" });
-      const prompt = hasNote ? NOTE_PROMPT(note) : "This work is back on the original machine. Check the state of the repository and continue.";
+      const prompt = hasNote ? BACK_PROMPT(note) : "This work is back on the original machine. Check the state of the repository and continue.";
       ctx.out([
         `The work is back. The copy on ${p.host} was not deleted.`,
         ...(hasNote ? [`Note from the other side: ${note}`] : ["The agent there left no return note."]),
@@ -767,7 +847,7 @@ function status(ctx, argv) {
   return 0;
 }
 
-const COMMANDS = { check, plan, approve, send, run, handoff, back, status };
+const COMMANDS = { check, plan, approve, send, run, handoff, back, web, status };
 
 /** `ctx`: `{ env, cwd, out, err, ask, now, self }`; `ask` is null without a terminal. */
 export function main(argv, given) {

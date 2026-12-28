@@ -35,7 +35,7 @@ shift 2
 [ ! -e "$FAKE_DOWN" ] || { echo "Connection refused" >&2; exit 255; }
 if [ -n "$FAKE_BREAK" ] && [ -e "$FAKE_BREAK" ]; then case "$*" in *"$(cat "$FAKE_BREAK")"*) exit 255 ;; esac; fi
 cd "$FAKE_HOME" || exit 1
-env -i HOME="$FAKE_HOME" PATH=/usr/bin:/bin SHELL=/bin/sh sh -c "$*"
+env -i HOME="$FAKE_HOME" PATH=/usr/bin:/bin SHELL=/bin/sh XDG_RUNTIME_DIR="$FAKE_HOME/.run" HTTPS_PROXY=http://proxy.invalid ANTHROPIC_AUTH_TOKEN=real CLAUDE_CODE_USE_BEDROCK=1 sh -c "$*"
 code=$?
 case "$*" in *" snapshot "*) [ ! -e "$FAKE_TAMPER" ] || sh "$FAKE_TAMPER" .local/state/capy/delegate/*/out </dev/null >/dev/null ;; esac
 if [ -e "$FAKE_LOSE" ]; then case "$*" in *"$(cat "$FAKE_LOSE")"*) exit 255 ;; esac; fi
@@ -47,11 +47,13 @@ name=\${0##*/}
 store=$HOME/.fake-opencode
 case "$name $*" in
   *--version) echo "$name $(cat "$HOME/.agent-version" 2>/dev/null || echo 2.1.0)" ;;
+  "claude -p "*"--resume "*) env > "$HOME/.resume-env"; cat "$HOME/.resume-answer" 2>/dev/null || echo "API Error: Connection refused (ECONNREFUSED)" ;;
   "opencode --help") echo "  --standalone  Run with a private server" ;;
   "claude auth status" | "codex login status" | "agy login --status") [ -e "$HOME/.signed-in" ] ;;
   "opencode auth list --standalone") [ -e "$HOME/.signed-in" ] && echo anthropic || echo "No authenticated integrations" ;;
   "agy conversations list") cat "$HOME/.agy-list" 2>/dev/null || : ;;
-  "opencode session export "*) [ "$(cat "$store/$3.dir" 2>/dev/null || pwd -P)" = "$(pwd -P)" ] && cat "$store/$3.json" 2>/dev/null ;;
+  "opencode session export "*) [ ! -e "$HOME/.opencode-error" ] || { cat "$HOME/.opencode-error" >&2; exit 1; }
+    [ "$(cat "$store/$3.dir" 2>/dev/null || pwd -P)" = "$(pwd -P)" ] && cat "$store/$3.json" 2>/dev/null ;;
   "opencode session delete "*) rm "$store/$3.json" ;;
   "opencode session import --directory "*)
     id=$(sed -n 's/.*"id":"\\([^"]*\\)".*/\\1/p' "$5")
@@ -69,6 +71,7 @@ export function world({ agents = ["claude", "codex", "opencode", "agy"], remoteA
   const [local, remote] = [join(base, "laptop"), join(base, "server")];
   const root = join(local, project);
   write(join(base, "bin/ssh"), FAKE_SSH, 0o755);
+  mkdirSync(join(remote, ".run"), { recursive: true });
   for (const [home, list] of [[local, agents], [remote, remoteAgents]]) {
     write(join(home, ".signed-in"), "");
     for (const a of list) write(join(home, ".local/bin", a), FAKE_AGENT, 0o755);
@@ -130,6 +133,27 @@ export function mess(w) {
   symlinkSync("a.txt", join(w.root, "link"));
   write(join(w.root, ".env"), "SECRET=1\n");
   write(join(w.root, "ignored/cache"), "c\n");
+}
+
+// Like the real one: it prints its address, stays in the foreground and leaves on SIGTERM.
+const FAKE_WEB = `#!/bin/sh
+[ "$1" != --version ] || { echo "capy-web 9.9.9"; exit 0; }
+if [ "$4" = "$(cat "$HOME/.busy-port" 2>/dev/null)" ]; then echo "Address already in use (os error 98)" >&2; exit 2; fi
+echo "$(umask) \${LC_ALL-unset} $*" > "$HOME/.web-env"
+[ ! -e "$HOME/.stubborn" ] || trap '' TERM
+echo "capy-web escuchando en http://127.0.0.1:$4"
+echo "  http://127.0.0.1:$4/#token=0123456789abcdef-$$"
+while :; do sleep 0.1; done
+`;
+
+/** A release of capy-web unpacked in a folder of the laptop. */
+export function webBundle(w, files = {}) {
+  const dir = join(w.base, "bundle");
+  write(join(dir, "capy-web"), files.web ?? FAKE_WEB, 0o755);
+  write(join(dir, "capyd"), "#!/bin/sh\necho 4\n", 0o755);
+  write(join(dir, "dist/index.html"), "<html></html>");
+  write(join(dir, "dist/assets/app.js"), "1");
+  return dir;
 }
 
 export const picture = (w, dir) => {

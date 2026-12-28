@@ -27,7 +27,7 @@ opencode_run() {
   limit=$1; shift
   cd "${WORKDIR:-.}" || return 1
   if timeout 15 "$BIN" --help </dev/null 2>&1 | grep -q -e --standalone; then set -- "$@" --standalone; fi
-  timeout "$limit" "$BIN" "$@" </dev/null 2>/dev/null
+  timeout "$limit" "$BIN" "$@" </dev/null 2>"${ERRORS:-/dev/null}"
 }
 
 signed_in() {
@@ -55,6 +55,8 @@ cmd_probe() {
     if [ -n "$capyd" ] && [ -x "$capyd" ]; then printf 'capyd=%s\n' "$(timeout 5 "$capyd" --protocol-version 2>/dev/null </dev/null || :)"; break; fi
   done
   ! grep -qsi '^ *KillUserProcesses *= *yes' /etc/systemd/logind.conf /etc/systemd/logind.conf.d/*.conf || echo kills_on_logout=yes
+  case ${XDG_RUNTIME_DIR:-} in /run/user/*) [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || :)" != no ] || echo no_linger=yes ;; esac
+  ! command -v flock >/dev/null 2>&1 || echo flock=yes
   find_program "$agent"
   printf 'agent=%s\n' "$BIN"
   [ -n "$BIN" ] || return 0
@@ -216,6 +218,48 @@ cmd_install() {
   printf 'sum=%s\nmain=%s\n' "$new" "$main"
 }
 
+# Asks the agent itself whether it finds the conversation $2 in $3, without a model request and
+# without changing it. `unknown` when this version of the agent does not give a clear answer.
+cmd_resumable() {
+  agent=$1; id=$2; WORKDIR=$3; answer=
+  find_program "$agent"
+  [ -n "$BIN" ] || die "$agent is not installed"
+  cd "$WORKDIR"
+  state=unknown
+  case $agent in
+    claude)
+      # Closed port, no hooks, no project settings, no MCP, no tools: it loads the conversation and fails to send.
+      # With an empty environment: a proxy, another provider or a token in it would send it for real.
+      off='"ANTHROPIC_BASE_URL":"http://127.0.0.1:9","NO_PROXY":"127.0.0.1","no_proxy":"127.0.0.1"'
+      answer=$(env -i HOME="$HOME" PATH="$PATH" ${CLAUDE_CONFIG_DIR:+"CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"} NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 \
+        ANTHROPIC_BASE_URL=http://127.0.0.1:9 ANTHROPIC_API_KEY=none CLAUDE_CODE_MAX_RETRIES=0 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+        timeout 40 "$BIN" -p --no-session-persistence --setting-sources '' --strict-mcp-config --tools '' \
+        --settings "{\"disableAllHooks\":true,\"env\":{$off}}" --resume "$id" x </dev/null 2>&1 | head -c 400 | tr '\n' ' ' || :)
+      case $answer in *'No conversation found'*) state=no ;; *ECONNREFUSED* | *'Connection refused'* | *'Connection error'*) state=yes ;; esac ;;
+    codex)
+      scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT; reply=$scratch/reply; : > "$reply"
+      # It leaves when its input ends, so that stays open until it answers.
+      { printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"capy-delegate","version":"1"}}}' '{"method":"initialized"}' \
+        "{\"id\":2,\"method\":\"thread/read\",\"params\":{\"threadId\":\"$id\",\"includeTurns\":false}}"
+        tries=0
+        while [ "$tries" -lt 50 ] && [ ! -e "$reply.done" ] && ! grep -q '"id":2[,}]' "$reply"; do sleep 0.2; tries=$((tries + 1)); done
+      } | { timeout 15 "$BIN" app-server 2>/dev/null > "$reply" || :; : > "$reply.done"; }
+      answer=$(grep '"id":2[,}]' "$reply" | head -c 400 || :)
+      case $answer in *'"error"'*'not loaded'* | *'"error"'*'not found'* | *'"error"'*'no rollout'*) state=no ;; *'"error"'*) ;; *'"result"'*) state=yes; answer= ;; esac ;;
+    opencode)
+      scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT; ERRORS=$scratch/errors
+      if opencode_run 100 session export "$id" > "$scratch/out" && [ -s "$scratch/out" ]; then
+        state=yes
+      else
+        answer=$(head -c 400 "$ERRORS" 2>/dev/null | tr '\n' ' ' || :)
+        case $answer in *[Ss]'ession not found'*) state=no ;; esac
+      fi ;;
+    agy)
+      if timeout 60 "$BIN" conversations list </dev/null 2>/dev/null | grep -qF "$id"; then state=yes; fi ;;
+  esac
+  printf 'resumable=%s\ndetail=%s\n' "$state" "$answer"
+}
+
 main() {
   set -eu
   LC_ALL=C; export LC_ALL
@@ -223,7 +267,7 @@ main() {
   cd "${HOME:-/}"
   command=$1; shift
   case $command in
-    probe | running | locate | pack | install) "cmd_$command" "$@" ;;
+    probe | running | locate | pack | install | resumable) "cmd_$command" "$@" ;;
     *) die "unknown command $command" ;;
   esac
 }
