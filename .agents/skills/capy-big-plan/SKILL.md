@@ -57,7 +57,7 @@ git worktree add ../wt-<slug>-s3 -b feat/<slug>-s3 origin/main
 
 - When running Rust/Cargo builds or tests across parallel worktrees inside the devcontainer, serialize heavy runs with `flock /tmp/capy-test.lock <command>` so Cargo target locks and RAM stay bounded.
 - Each parallel step runs the same quality bar (`test-runner` → `code-reviewer` + applicable domain subagents `design-reviewer`/`perf-gate`/`security-auditor` → `doc-editor` for its own `.docs/` section) and opens its PR against `main`.
-- The tracker is gitignored, so it exists only in the main checkout: the orchestrating session updates `Status` and `PR` there. The log of each step's `/capy-task iterate` goes in its own `.docs/wayfinder/<slug>-s<n>.md`, because `finish` deletes the file of the task it closes.
+- The tracker is gitignored, so it exists only in the main checkout: the orchestrating session updates `Status` and `PR` there. For each step's `/capy-task iterate`, copy its SPEC and the contract to `.docs/wayfinder/<slug>-s<n>.md` (what reviewers get) and keep its log in `<slug>-s<n>-log.md` (never given to reviewers); `finish` deletes those two, not the tracker.
 - The container mounts the repo at `/workspaces/capy`, and the `../capynote` links are relative: before relying on a sibling worktree, check that it is visible inside the container next to `capynote`. If it is, give every subagent that path (`/workspaces/wt-<slug>-s<n>`) in place of `/workspaces/capy`, or it would test the main checkout. If it is not, run the steps one after another in the main checkout.
 
 ## Unattended execution (`iterate`)
@@ -66,19 +66,20 @@ Runs Phases 1 and 2 without pauses after one confirmation at the start, using th
 
 1. **Plan:** build the DAG and ask every open question for **all** the steps in one message. Write the SPEC of each step in the tracker, plus the acceptance criteria of the whole initiative. `task-judge` must return `PASS` on the DAG and the SPECs. Then show **one contract** for the initiative: the overall objectives, which step solves each one, the round limits per step, and the maximum number of steps that may end `blocked` before everything stops (default 1). The contract includes the `Confirming authorizes` line of `/capy-task`, naming every branch and PR it covers. Wait for confirmation; after it, the contract is frozen.
 2. **Execute in topological order:** run `/capy-task iterate` for each step with its approved SPEC (skip its planning and contract, already confirmed). Its `Base` from the tracker replaces `main` when creating the branch, computing the review diff, and opening the PR. Independent steps can run in parallel worktrees.
-3. **Test the combination:** before opening a stacked PR, run the full suite on its branch, which already contains the steps below. When the independent steps are done, merge all the branches into a temporary local branch, run the full suite and the end-to-end flow, and delete that branch.
-4. **Judge the initiative:** run `task-judge` on the combined result against the overall acceptance criteria. Send each failure back to the step that owns it.
+3. **Test the combination:** before opening a stacked PR, run the full suite on its branch, which already contains the steps below. When the independent steps are done, merge all the branches into a temporary local branch, and run the full suite and the end-to-end flow.
+4. **Judge the initiative:** run `task-judge` on the combined result against the overall acceptance criteria. Send each failure back to the step that owns it, and rebuild the temporary branch before judging again. Delete it once the verdict is `PASS` or the initiative stops.
 5. **If a step stops,** mark it `blocked` in the tracker, pause everything that depends on it, and continue with the independent steps.
 6. **Report** the tracker, the PRs in merge order, the evidence, and the decisions made without the user. The user merges; `restack` and `cleanup` come after.
 
 ## Phase 3: Restack (`restack`)
+
+Before anything else, run `git fetch origin` and check that `git rev-list feat/<slug>-s<n>..origin/feat/<slug>-s<n>` is empty for every branch you will push. If it is not, another session pushed commits you do not have: stop and ask, because after a fetch `--force-with-lease` no longer protects them.
 
 Before touching a base branch, record the tip of every branch in the stack (`git rev-parse feat/<slug>-s1`): once the base is rewritten, that old tip is the only way to tell its commits from those of the step above.
 
 **`S1` merged into `main`:** move `S2` onto `main` and retarget its PR.
 
 ```bash
-git fetch origin
 git rebase --onto origin/main <old-tip-of-s1> feat/<slug>-s2
 git push --force-with-lease origin feat/<slug>-s2
 gh pr edit feat/<slug>-s2 --base main

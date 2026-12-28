@@ -143,7 +143,7 @@ Run `approve`, and also:
   | Performance gates (rendering path, terminals, daemon, plugins) | `X 'bench/bench.sh <scenarios>'` |
 
 - Check that the tests detect errors: break the new logic on purpose, confirm that a test fails, and restore it.
-- Use the real application for the changed flow: `bench/drive.sh` under Xvfb, or an isolated instance (`capy-run-local`, Mode 1). Phone behavior has no automated check (`.docs/testing.md` §2): list it in the PR as pending manual verification.
+- Use the real application for the changed flow: `X 'bench/drive.sh …'` (only in the devcontainer: on the host it would drive the user's real session), or an isolated instance (`capy-run-local`, Mode 1). Phone behavior has no automated check (`.docs/testing.md` §2): list it in the PR as pending manual verification.
 
 ### 4. Strict review rounds
 

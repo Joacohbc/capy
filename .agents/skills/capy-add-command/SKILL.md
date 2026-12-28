@@ -21,7 +21,7 @@ description: Add a palette command and optionally a default keyboard shortcut in
 
 - `app/src/keymap/keymap.test.js`: chord resolves to the command; `keys.json` override and `"-"` removal; no new entry in `conflicts()`.
 - `pnpm test` (the i18n test fails if the title lacks an English entry).
-- Manually or with `bench/drive.sh … key:<chord>` that the terminal still receives keys you did not bind.
+- Manually or with `bench/drive.sh … key:<chord>` in the devcontainer (`capy-run-local`; never on the host) that the terminal still receives keys you did not bind.
 
 ## Docs
 
