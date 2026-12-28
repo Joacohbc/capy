@@ -56,6 +56,7 @@ stateDiagram-v2
 **Invariantes**
 
 - **Guardar con versión esperada:** escribir solo si `mtime + hash` no cambiaron desde que se leyó. Nunca pisar un cambio externo sin que el usuario lo elija.
+- **Guardar nunca falla en silencio:** si la escritura falla, el editor muestra el motivo y el buffer sigue modificado. «Solo lectura» sale de los permisos reales del usuario sobre el archivo y su carpeta (el guardado atómico crea ahí un temporal), esté o no dentro del espacio. Un enlace simbólico se guarda en su destino y el enlace se conserva.
 - **Un buffer modificado nunca hiberna** ni se descarta sin confirmación.
 - Mientras está modificado se respalda en `backups/` (hot exit); el respaldo se borra al guardar o descartar.
 - Límites: más de 2 MB sin resaltado; más de 20 MB solo lectura; más de 100 MB se rechaza y se ofrece `less` en una terminal.

@@ -60,6 +60,7 @@
   let reloadFailed = $state(false);
   const banner = $derived(editorBanner({ externalChange, reloadFailed, dirty }));
   let conflict = $state(null);
+  let saveError = $state(null);
   let iconSrc = $state(null);
   let version = null;
   // Disk hash the user chose to keep their unsaved changes over ("Mantener los míos").
@@ -283,12 +284,18 @@
   }
 
   async function save(force) {
-    if (!view || meta.readOnly) return;
+    if (!view) return;
+    if (meta.readOnly) {
+      // Restored changes to a file that is no longer writable: say why Ctrl+S does nothing.
+      if (dirty) saveError = t("el archivo es de solo lectura");
+      return;
+    }
     const text = view.state.doc.toString();
     try {
       const outcome = await invoke("file_write", { path, text, expected: version, force, host: remoteHost });
       if (outcome.kind === "conflict") {
         conflict = { current: outcome.current };
+        saveError = null;
         return;
       }
       version = outcome.version;
@@ -297,10 +304,12 @@
       reloadFailed = false;
       dismissed = null;
       conflict = null;
+      saveError = null;
       setDirty(false);
       invoke("backup_delete", { key: panelId });
     } catch (e) {
-      error = { kind: "io", message: String(e) };
+      conflict = null;
+      saveError = String(e?.message ?? e);
     }
   }
 
@@ -308,6 +317,7 @@
    *  the user starts typing while the file is read, so unsaved changes are never overwritten. */
   async function reload(auto = false) {
     conflict = null;
+    saveError = null;
     externalChange = false;
     reloadFailed = false;
     dismissed = null;
@@ -469,6 +479,13 @@
       <button onclick={() => reload()}>{t("Recargar")}</button>
       {#if onCompare}<button onclick={() => onCompare(path, view.state.doc.toString())}>{t("Comparar")}</button>{/if}
       <button onclick={() => (conflict = null)}>{t("Cancelar")}</button>
+    </div>
+  {/if}
+  {#if saveError}
+    <div class="banner danger">
+      <span>{t("No se pudo guardar: {error}", { error: saveError })}</span>
+      {#if !meta.readOnly}<button onclick={() => save(false)}>{t("Reintentar")}</button>{/if}
+      <button onclick={() => (saveError = null)}>{t("Cerrar")}</button>
     </div>
   {/if}
   <div class="host" bind:this={host}></div>

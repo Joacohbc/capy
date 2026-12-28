@@ -1,8 +1,9 @@
 //! Text file reading and writing with an expected version, so saves never clobber external edits.
 
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,25 @@ pub fn current_version(path: &Path) -> Option<Version> {
     Some(Version { mtime_ms: mtime_ms(&meta), hash: fnv1a(&bytes) })
 }
 
+/// Whether this process may write `path`, whoever owns it (the mode bits alone do not say).
+fn can_write(path: &Path) -> bool {
+    std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0)
+}
+
+/// The file a save replaces: a symlink's target, so the link itself survives. A broken link is an error.
+fn save_target(path: &Path) -> std::io::Result<PathBuf> {
+    match std::fs::canonicalize(path) {
+        Ok(real) => Ok(real),
+        Err(e) if path.is_symlink() => Err(e),
+        Err(_) => Ok(path.to_path_buf()),
+    }
+}
+
+/// Saves write a temporary file next to the target, so its folder must be writable too.
+fn can_save(path: &Path) -> bool {
+    can_write(path) && save_target(path).is_ok_and(|target| target.parent().is_some_and(can_write))
+}
+
 pub fn read_text(path: &Path) -> Result<TextFile, ReadError> {
     let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => ReadError::NotFound,
@@ -110,7 +130,7 @@ pub fn read_text(path: &Path) -> Result<TextFile, ReadError> {
         Ok(text) => (text, false),
         Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
     };
-    let writable = meta.permissions().mode() & 0o222 != 0;
+    let writable = meta.permissions().mode() & 0o222 != 0 && can_save(path);
     Ok(TextFile { text, version, size, read_only: size > READ_ONLY_BYTES || lossy || !writable, highlight: size <= NO_HIGHLIGHT_BYTES, lossy })
 }
 
@@ -127,10 +147,14 @@ pub fn write_text(path: &Path, text: &str, expected: Option<Version>, force: boo
             return Ok(WriteOutcome::Conflict { current });
         }
     }
+    let path = &save_target(path)?;
     let permissions = std::fs::metadata(path).ok().map(|m| m.permissions());
     let dir = path.parent().unwrap_or(Path::new("."));
     let tmp = dir.join(format!(".{}.capy-tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")));
-    std::fs::write(&tmp, text)?;
+    std::fs::write(&tmp, text).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => std::io::Error::new(e.kind(), format!("sin permiso para escribir en {}", dir.display())),
+        _ => e,
+    })?;
     if let Some(p) = permissions {
         std::fs::set_permissions(&tmp, p)?;
     }
@@ -176,6 +200,44 @@ mod tests {
         let v = read_text(&path).unwrap().version;
         write_text(&path, "z", Some(v), false).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o755);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_through_a_symlink_updates_its_target() {
+        let dir = temp("link");
+        let (target, link) = (dir.join("target.txt"), dir.join("link.txt"));
+        std::fs::write(&target, "one").unwrap();
+        std::os::unix::fs::symlink("target.txt", &link).unwrap();
+        let v = read_text(&link).unwrap().version;
+        assert!(matches!(write_text(&link, "two", Some(v), false).unwrap(), WriteOutcome::Saved { .. }));
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "two");
+
+        std::fs::remove_file(&target).unwrap();
+        assert!(write_text(&link, "three", None, false).is_err());
+        assert!(link.is_symlink());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_user_cannot_replace_is_read_only_and_says_why() {
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root ignores permission bits
+        }
+        let dir = temp("perm");
+        let path = dir.join("a.txt");
+        std::fs::write(&path, "one").unwrap();
+        let v = read_text(&path).unwrap().version;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let read_only = read_text(&path).unwrap().read_only;
+        let err = write_text(&path, "two", Some(v), false).unwrap_err();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(read_only);
+        assert!(err.to_string().starts_with("sin permiso para escribir en "), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        // Owned by root and writable only by it, like /etc/hosts.
+        assert!(read_text(Path::new("/etc/passwd")).unwrap().read_only);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
