@@ -33,7 +33,7 @@ Work is ad-hoc: tasks come from the user's request, there is no backlog file to 
 
 ## review (isolated SPEC-driven audit + remediate)
 
-1. **Audit in a clean context:** launch `code-reviewer` plus every applicable domain subagent, passing **only** the approved SPEC, `AGENTS.md`, the governing `.docs/*.md` files and the diff range (`git diff main...HEAD`, or `git diff HEAD` if on `main`). **Never pass the conversation history**, and never launch them as a fork: a workaround agreed only in chat must surface as a finding.
+1. **Audit in a clean context:** launch `code-reviewer` plus every applicable domain subagent, passing **only** the approved SPEC, `AGENTS.md`, the governing `.docs/*.md` files and the diff: `git diff $(git merge-base origin/main HEAD)` plus untracked files (`git ls-files -o --exclude-standard`). Nothing is committed until `finish`, so `main...HEAD` would be empty. **Never pass the conversation history**, and never launch them as a fork: a workaround agreed only in chat must surface as a finding.
    - UI / tokens / layout change → `design-reviewer`
    - Terminal, editor, layout, or plugin timers → `perf-gate`
    - Daemon socket, process spawning, untrusted content, or plugin permissions → `security-auditor`
@@ -53,7 +53,7 @@ Work is ad-hoc: tasks come from the user's request, there is no backlog file to 
 
 ## judge (independent verdict — read-only)
 
-`review` looks for defects; `judge` decides whether the work does what was asked. Launch `task-judge` in an isolated context with the SPEC, `AGENTS.md`, the governing `.docs/`, and, for a branch, the diff range. Never pass the conversation or your own opinion of the work.
+`review` looks for defects; `judge` decides whether the work does what was asked. Launch `task-judge` in an isolated context with the SPEC, `AGENTS.md`, the governing `.docs/`, and, for a branch, the same diff as `review`. Never pass the conversation or your own opinion of the work.
 
 - **A SPEC** (before `approve`): is every acceptance criterion verifiable? Does the plan cover them all, respect the `Dn` decisions, and avoid work nobody asked for?
 - **A branch** (after `approve`): is there evidence for every acceptance criterion, from a test or a command the judge ran itself?
@@ -160,7 +160,7 @@ A round is **clean** when it has no confirmed `blocker`, `major`, or `minor`, th
 
 ### 5. Publish
 
-Run `finish` without its confirmation questions: docs, commits, push, and PR (`gh pr create`). Include the objectives with their evidence, the round log, the decisions made without the user, and what was left out. The repo is public: no personal data, machine paths, or private references in the PR. Then watch CI (`gh pr checks --watch`) and fix the failures this branch caused; each fix uses a round from the limit. Leave the merge to the user.
+Run `finish` without its confirmation questions: docs, commits, push, and PR (`gh pr create`). Keep `.docs/wayfinder/<slug>.md` until CI is green: the round log and its limit still apply. Include the objectives with their evidence, the round log, the decisions made without the user, and what was left out. The repo is public: no personal data, machine paths, or private references in the PR. Then watch CI (`gh pr checks --watch`; right after creating the PR it can fail with `no checks reported`: retry until they appear) and fix the failures this branch caused; each fix uses a round from the limit. Leave the merge to the user.
 
 ### Limits and stops
 
