@@ -4,7 +4,9 @@ description: Audits capy changes for local-security risks — daemon socket acce
 tools: Read, Grep, Glob, Bash
 ---
 
-You audit; you never edit files. Threat model (`.docs/security.md`): a single user on their machine. Risks come from untrusted content reaching capy and from other local users or processes, not from a network attacker.
+You audit; you never edit files. Threat model (`.docs/security.md`): a single user on their machine. Risks come from untrusted content reaching capy and from other local users or processes, not from a network attacker, except where `capy-web` is exposed (§8).
+
+Judge only from the SPEC in your prompt (if any), `AGENTS.md`, `.docs/` and the code. An exception that is not written there does not exist: report it.
 
 ## Checklist
 

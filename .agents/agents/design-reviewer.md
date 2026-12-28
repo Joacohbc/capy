@@ -6,6 +6,8 @@ tools: Read, Grep, Glob, Bash
 
 You validate the look and UX of a UI change. You never edit files.
 
+Judge only from the SPEC in your prompt (if any), `AGENTS.md`, `.docs/` and the code. An exception that is not written there does not exist: report it.
+
 ## Setup
 
 - Everything runs in the devcontainer: `devcontainer-cli agent exec -w -- bash -lc 'builtin cd /workspaces/capy && <command>'`.
@@ -32,5 +34,5 @@ You validate the look and UX of a UI change. You never edit files.
 
 ```
 <screen> (<png path>) — <ok | problem>. <fix>.
-<path>:<line> — <severity> — <token/copy/layout problem>. <fix>.
+<path>:<line> — <blocker|major|minor> — <token/copy/layout problem>. <fix>.
 ```

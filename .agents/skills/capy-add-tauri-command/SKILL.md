@@ -1,9 +1,9 @@
 ---
-name: add-tauri-command
+name: capy-add-tauri-command
 description: Expose a new backend capability (filesystem, git, search, system, notes, external tool) to the capy UI as a Tauri command, with the logic in a Tauri-free crate and tests. Use when the WebView needs something it cannot do itself.
 ---
 
-# add-tauri-command
+# capy-add-tauri-command
 
 **Entry rule:** the WebView never touches disk or processes. Every side effect is a `#[tauri::command]`, and the command is a thin adapter: the logic lives in `crates/capy-core` (or `capy-note`) where `cargo test` covers it without Tauri.
 
@@ -45,4 +45,4 @@ description: Expose a new backend capability (filesystem, git, search, system, n
 
 - Behavior the user sees → `.docs/manual.md` (and `README.md` / `README.es.md` if headline).
 - New concept → `.docs/context.md`; rules or caps → the owning `.docs` section (`domain-model.md` §2/§4/§5, `security.md`).
-- New crate dependency → `.docs/third-party.md` §5 with its license.
+- New crate dependency → `capy-best-practices` §3 (and `.docs/third-party.md` §5 if it does a specific job).

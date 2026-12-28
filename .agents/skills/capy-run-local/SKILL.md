@@ -1,9 +1,9 @@
 ---
-name: run-local
+name: capy-run-local
 description: Build, test, benchmark, screenshot and launch capy — either an isolated temporary capy + capyd pair (in /tmp/capy-test-*, default) or the newly built capy UI attached to the user's existing capyd session when explicitly requested.
 ---
 
-# run-local
+# capy-run-local
 
 ## Rules
 

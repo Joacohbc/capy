@@ -23,8 +23,10 @@ Pick from the diff (`git diff --name-only HEAD` plus untracked files) unless the
 | `crates/capy-term/**`, `crates/capy-proto/**`, `crates/capyd/**` | `cargo test -p capy-term -p capy-proto -p capyd` (includes `--test daemon`) |
 | `crates/capy-core/**` | `cargo test -p capy-core` |
 | `crates/capy-note/**` | `cargo test -p capy-note` |
+| `crates/capy-host/**`, `crates/capy-rpc/**` | `cargo test -p capy-host -p capy-rpc` |
+| `crates/capy-web/**` | `cargo build -p capyd && cargo test -p capy-web` |
 | `app/src-tauri/**` or `plugins/*/plugin.json` | `cargo test -p capy` (needs `app/dist`: run `cd app && pnpm build` first if missing) |
-| Unsure or many areas | `cd app && pnpm test` and `cargo test --workspace` |
+| Unsure or many areas | `cd app && pnpm test` and `cargo build -p capyd && cargo test --workspace` |
 
 After the run, check `git status --short plugins/`: if a test modified a plugin file, report it (it would be baked into the next binary).
 

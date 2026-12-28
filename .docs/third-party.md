@@ -1,6 +1,6 @@
 # Lo que capy toma de otros proyectos
 
-Inventario de recursos, código y formatos que vienen de afuera: de dónde salen, cómo entran al repo, su licencia y cómo se actualizan. Al agregar, copiar o actualizar algo de otro proyecto, se actualiza este documento en el mismo commit.
+Inventario de recursos, código y formatos que vienen de afuera: de dónde salen, cómo entran al repo, su licencia y cómo se actualizan. Al copiar, incluir o adaptar algo de otro proyecto, o al delegarle una tarea a una librería nueva, se actualiza este documento en el mismo commit.
 
 ## 1. Material Icon Theme
 
@@ -35,7 +35,6 @@ El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing
 | Archivo de capy | Origen | Qué se tomó | Regla |
 | --- | --- | --- | --- |
 | `LANGUAGE_BY_EXTENSION` en `app/scripts/icons.mjs` | Asociaciones de lenguajes de VS Code | Mapa extensión → id de lenguaje | Ver §1 |
-| `app/src/notes/NotePanel.svelte`, `doc.js`, `dom.js`, `editing.js` (histórico de capy) | `../capynote/packages/editor` | El editor de notas es ahora el paquete de carpinote consumido por `CapyNotePanel`/`CapyHost`; los archivos viejos se eliminaron de capy | MIT, mismo autor (D51) |
 
 ## 4. Formatos y ecosistemas compatibles
 
@@ -45,38 +44,38 @@ El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing
 | Colores SCM de VS Code | VS Code | Colores de las secciones de git |
 | Atajos y comportamiento de VS Code | VS Code | `Ctrl+P`, ``Ctrl+` ``, hot exit, «Abrir en VS Code» (`code`) |
 
-## 5. Dependencias principales
+## 5. Librerías con una tarea concreta
 
-Las versiones exactas están en `app/package.json`, `app/pnpm-lock.yaml`, los `Cargo.toml` y `Cargo.lock`. Esta tabla lista las que definen la arquitectura y sus licencias.
+Solo las librerías a las que capy les delega un trabajo. No se listan el framework (D1 en [architecture.md §5](architecture.md#5-decisiones-d1dn)), las herramientas de compilación y prueba, las librerías de uso general ni las dependencias de otras dependencias: para eso están `app/package.json`, `app/pnpm-lock.yaml`, los `Cargo.toml` y `Cargo.lock`. La versión es la del archivo de bloqueo. Tauri v2 (MIT / Apache-2.0) y Svelte 5 (MIT) también viajan con la app.
 
-| Dependencia | Licencia | Para qué |
-| --- | --- | --- |
-| Tauri v2 (`tauri`, `tauri-plugin-clipboard-manager`, `tauri-plugin-dialog`) | MIT / Apache-2.0 | Proceso UI y WebView (D1) |
-| Svelte 5, Vite, Vitest, happy-dom | MIT | Frontend y tests |
-| CodeMirror 6 (`codemirror`, `@codemirror/*`, `@lezer/highlight`) | MIT | Editor y diff (`@codemirror/merge`) |
-| `@replit/codemirror-vim` | MIT | Modo vim opcional |
-| `marked` | MIT | Visor de Markdown local |
-| `github-markdown-css` | MIT | Hoja de estilos oficial de GitHub para la vista previa con la API de GitHub (cargada bajo demanda) |
-| `mermaid` | MIT | Diagramas Mermaid en el visor de Markdown (cargado bajo demanda) |
-| `pdfjs-dist` | Apache-2.0 | Visor de PDF (cargado bajo demanda) |
-| [`qrcode-generator`](https://github.com/kazuhikoarase/qrcode-generator) (Kazuhiko Arase) | MIT | Código QR de la URL de `capy-web` en el diálogo del globo (`app/src/lib/qr.js`). Se actualiza cambiando la versión en `app/package.json` (`pnpm install`) y corriendo `app/src/lib/qr.test.js` |
-| `alacritty_terminal` | Apache-2.0 | Emulación de terminal (D2) |
-| `portable-pty` | MIT | PTY en `capyd` |
-| `postcard`, `serde` | MIT / Apache-2.0 | Protocolo del daemon |
-| `ignore`, `grep-searcher`, `grep-regex`, `grep-matcher` (ripgrep) | Unlicense / MIT | Búsqueda e índice (D18) |
-| `nucleo-matcher` | MPL-2.0 | Búsqueda difusa de archivos |
-| `carpinote` (`carpinote-core`, `carpinote-history`, `packages/editor`, `packages/core-wasm`; mismo autor) | MIT | Núcleo del formato `.carpi` (zip, límites, compatibilidad, estimación de memoria y forma del historial), historial git nativo en memoria, bindings WASM y editor Svelte reutilizable (`NoteEditor`, modelo `doc.json ↔ note.md`, tablas, tema `--cn-*`). Crate por ruta relativa temporal `../capynote/crates/...` y paquetes JS por `link:../../capynote/packages/{editor,core-wasm}` desde `app/package.json` (D51); se compilan con `pnpm -r build` en carpinote antes de `pnpm build` en capy. Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden generado desde capy y compartido con `carpinote-core` (MIT). La revisión consumida en CI está registrada en `.capynote-rev` |
-| `gix-hash`, `gix-object`, `gix-pack`, `gix-zlib` | MIT OR Apache-2.0 | Objetos, packs, hashes y deflate del historial nativo en `carpinote-history` (sin el crate `gix` ni el CLI `git`) |
-| Transitivas de gitoxide (`gix-*`, `bstr`, `faster-hex`, `fastrand`, `getrandom`, `jiff`, `jiff-core`, `libc`, `lock_api`, `memmap2`, `parking_lot`, `parking_lot_core`, `prodash`, `regex-automata`, `scopeguard`, `sha1dc`, `smallvec`, `tinyvec`, `unicode-normalization`, `zlib-rs`) | Mayoría MIT OR Apache-2.0; `faster-hex`, `prodash` y `parking_lot*`/`lock_api` según su manifiesto (MIT o MIT OR Apache-2.0), `jiff*` Unlicense OR MIT, `tinyvec` Zlib OR Apache-2.0 OR MIT, `unicode-normalization` (MIT OR Apache-2.0) AND Unicode-3.0, `zlib-rs` Zlib | Dependencias del historial nativo de `carpinote-history`; versiones fijadas en `Cargo.lock` |
-| `zip` | MIT | Archivo `.carpi` en `carpinote-core` (y dependencia de `capy-note` para extraer assets en streaming y para los tests) |
-| `notify` | CC0-1.0 | Watchers de archivos y config |
-| `trash` | MIT | Mover a la papelera |
-| `notify-rust` | MIT / Apache-2.0 | Notificaciones de escritorio |
-| `x11rb` | MIT / Apache-2.0 | `_NET_ACTIVE_WINDOW` para `--focus` |
-| `include_dir` | MIT | Plugins incluidos en el binario |
-| `png` | MIT / Apache-2.0 | Codificar imágenes del portapapeles pegadas en espacios SSH |
-| `tungstenite` | MIT / Apache-2.0 | WebSocket de `capy-web` |
-| `getrandom` | MIT / Apache-2.0 | Token de sesión de `capy-web` |
+| Tarea | Librería | Versión | Licencia | Dónde se usa | Condiciones |
+| --- | --- | --- | --- | --- | --- |
+| Emular la terminal | `alacritty_terminal` | 0.26.0 | Apache-2.0 | `crates/capy-term` | D2 |
+| Abrir las PTY | `portable-pty` | 0.9.0 | MIT | `crates/capyd/src/session.rs` | — |
+| Codificar los protocolos del daemon y del worker | `postcard` | 1.2.0 | MIT / Apache-2.0 | `crates/capy-proto`, `crates/capy-rpc`, `crates/capyd` | Un cambio de codificación exige subir la versión del protocolo ([daemon.md §2](daemon.md#2-framing-y-versionado)) |
+| Buscar en archivos y recorrer carpetas respetando `.gitignore` | `grep-searcher`, `grep-regex`, `grep-matcher`, `ignore` (ripgrep) | 0.1.18, 0.1.15, 0.1.10, 0.4.35 | Unlicense / MIT | `crates/capy-core/src/{search,index,git}.rs` | D18 |
+| Búsqueda difusa de archivos | `nucleo-matcher` | 0.3.1 | MPL-2.0 | `crates/capy-core/src/index.rs` | La MPL obliga a publicar los cambios que se hagan a sus archivos; capy lo usa sin modificar |
+| Vigilar archivos y configuración | `notify` | 9.0.0 | CC0-1.0 | `crates/capy-core/src/{fs,config}.rs`, `crates/capy-web/src/state.rs`, `app/src-tauri/src/main.rs` | — |
+| Mover a la papelera | `trash` | 5.4.0 | MIT | `crates/capy-core/src/{fs,git}.rs` | — |
+| Codificar imágenes pegadas en espacios SSH | `png` | 0.18.1 | MIT / Apache-2.0 | `crates/capy-core/src/paste.rs` | — |
+| Embeber los plugins en el binario | `include_dir` | 0.7.4 | MIT | `crates/capy-host/src/plugins.rs` | — |
+| WebSocket de `capy-web` | `tungstenite` | 0.24.0 | MIT / Apache-2.0 | `crates/capy-web/src/server.rs` | — |
+| Token de sesión de `capy-web` | `getrandom` | 0.2.17 | MIT / Apache-2.0 | `crates/capy-web/src/auth.rs` | — |
+| Notificaciones de escritorio | `notify-rust` | 4.19.0 | MIT / Apache-2.0 | `app/src-tauri/src/terminal.rs` | — |
+| Traer la ventana al frente en X11 (`--focus`) | `x11rb` | 0.13.2 | MIT / Apache-2.0 | `app/src-tauri/src/focus.rs` | — |
+| Guardar la configuración de Cloudflare en el llavero | `dbus` | 0.9.12 | MIT / Apache-2.0 | `app/src-tauri/src/secrets.rs` | Necesita un servicio Secret Service en el equipo (D47). Ya venía con `tao` |
+| Portapapeles y diálogos de archivo | `tauri-plugin-clipboard-manager`, `tauri-plugin-dialog` | 2.5.0, 2.9.0 | MIT / Apache-2.0 | `app/src/lib/{clipboard,window}.js` | — |
+| Formato, historial y editor de notas `.carpi` | carpinote: `carpinote-core`, `carpinote-history`, `packages/editor`, `packages/core-wasm` (mismo autor) | Commit de `.capynote-rev` | MIT | `crates/capy-note`, `app/src/notes/` | Ruta relativa temporal a `../capynote` (D51), que se compila antes que capy ([dev-environment.md §3](dev-environment.md#3-compilar)). El editor trae Excalidraw, su propia versión de Mermaid y React, que capy no usa en ninguna otra parte (MIT). El historial usa los crates de gitoxide (`gix-*`, MIT / Apache-2.0), que suman las licencias Unicode-3.0 (`unicode-normalization`) y Zlib (`zlib-rs`). Los fixtures de `crates/capy-note/tests/fixtures/` son el corpus golden compartido con `carpinote-core` |
+| Extraer adjuntos de notas en streaming | `zip` | 2.6.1 | MIT | `crates/capy-note/src/archive.rs` | La misma que usa `carpinote-core` |
+| Editor de código y diff | CodeMirror 6 (`codemirror`, `@codemirror/*`, `@lezer/highlight`) | 6.x | MIT | `app/src/editor/`, `app/src/git/`, `app/src/viewers/codeHighlight.js` | D1, D9 |
+| Modo vim | `@replit/codemirror-vim` | 6.4.0 | MIT | `app/src/editor/EditorPanel.svelte` | Opcional |
+| Convertir Markdown | `marked` | 15.0.12 | MIT | `app/src/viewers/markdown.js` | Su salida pasa siempre por `sanitizeHtml` ([security.md §3](security.md#3-contenido-no-confiable)) |
+| Estilos de la vista previa de GitHub | `github-markdown-css` | 5.9.0 | MIT | `app/src/viewers/MarkdownViewer.svelte` | Se carga bajo demanda (D38) |
+| Dibujar diagramas en Markdown | `mermaid` | 12.4.0 | MIT | `app/src/viewers/` | Se carga bajo demanda |
+| Leer PDF | `pdfjs-dist` | 4.10.38 | Apache-2.0 | `app/src/viewers/PdfViewer.svelte` | Se carga bajo demanda, con `isEvalSupported: false` |
+| Código QR de la URL de `capy-web` | [`qrcode-generator`](https://github.com/kazuhikoarase/qrcode-generator) (Kazuhiko Arase) | 2.0.4 | MIT | `app/src/lib/qr.js` | — |
+
+**Actualizar o agregar una:** skill `capy-best-practices`.
 
 ## 6. Herramientas externas que capy invoca
 

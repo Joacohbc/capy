@@ -1,9 +1,9 @@
 ---
-name: add-setting
+name: capy-add-setting
 description: Add a key to capy's settings.json with its default, validation, settings-panel entry, hot reload and documentation. Use when a behavior needs to be user-configurable.
 ---
 
-# add-setting
+# capy-add-setting
 
 **Entry rule (D16):** configuration is JSON in `~/.config/capy/`, reloaded on save (`config-changed`), editable by hand. A setting must have a safe default so a missing or broken file never blocks startup.
 

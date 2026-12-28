@@ -1,9 +1,9 @@
 ---
-name: change-note-format
+name: capy-change-note-format
 description: Change .carpi notes — blocks, runs, chips, limits, staging or git history — while keeping v3 output byte-stable (golden tests) and forward-compatibility with the multimedia editor (v4). Format/editor changes happen in the sibling carpinote checkout (../capynote); capy changes stay in crates/capy-note, app/src-tauri/src/notes.rs and app/src/notes CapyHost/CapyNotePanel.
 ---
 
-# change-note-format
+# capy-change-note-format
 
 **Entry rule (D23–D24, D51):** the file format is a contract with the multimedia editor and now lives in carpinote (`../capynote`). A v3 note must keep its golden `note.md` output and `doc.json` schema; a v4 note must survive a round trip through capy without losing fields the multimedia editor added. Do not reintroduce a JS note model in capy: carpinote's `packages/editor` and `packages/core-wasm` are reused through `CapyHost`.
 

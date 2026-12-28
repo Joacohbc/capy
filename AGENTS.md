@@ -57,18 +57,18 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 
 ## MUST
 
-- **Protocol:** any change to `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` or `AgentSpec` that alters the `postcard` encoding bumps `PROTOCOL_VERSION` and is covered in `crates/capyd/tests/daemon.rs`. Skill `change-daemon-protocol`.
+- **Protocol:** any change to `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` or `AgentSpec` that alters the `postcard` encoding bumps `PROTOCOL_VERSION` and is covered in `crates/capyd/tests/daemon.rs`. Skill `capy-change-daemon-protocol`.
 - **Frames:** `capy-term`'s frame format and `app/src/terminal/frame.js` change together, with tests on both sides.
 - **Workspace:** layout operations are pure functions in `app/src/layout/{model,workspace}.js`; moving a panel keeps its `id` and `state`.
 - **Files:** user files are written with the expected version (`mtime + hash`) and atomically; deletes go to the trash. A modified buffer never hibernates or gets dropped silently.
-- **Notes:** the `.carpi` format, limits, serializers and editor come from carpinote (`../capynote`: `carpinote-core`, `carpinote-history`, `packages/core-wasm`, `packages/editor`) linked temporarily by relative path (D51); warning thresholds live only in `carpinote-core` (format changes happen in carpinote); limits warn, only device-safety checks (unsafe paths, free disk space, insufficient free memory, lying zip headers, newer versions) block; unknown block, chip and `meta.json` fields are preserved; v3 output stays byte-stable (golden tests in carpinote). Capy keeps only the thin `CapyHost`/`CapyNotePanel` shell. Skill `change-note-format`.
+- **Notes:** the `.carpi` format, limits, serializers and editor come from carpinote (`../capynote`: `carpinote-core`, `carpinote-history`, `packages/core-wasm`, `packages/editor`) linked temporarily by relative path (D51); warning thresholds live only in `carpinote-core` (format changes happen in carpinote); limits warn, only device-safety checks (unsafe paths, free disk space, insufficient free memory, lying zip headers, newer versions) block; unknown block, chip and `meta.json` fields are preserved; v3 output stays byte-stable (golden tests in carpinote). Capy keeps only the thin `CapyHost`/`CapyNotePanel` shell. Skill `capy-change-note-format`.
 - **Destructive git actions** (discard, delete untracked, revert hunk, drop/clear stash, amend a pushed HEAD) ask for a red confirmation.
 - **Processes:** spawn with `argv` via `Command`, never a shell string; scrub inherited agent markers.
 - **i18n:** every visible string goes through `t("Spanish literal")` / `tn(...)` with its entry in `app/src/lib/locales/en.js` in the same change.
 - **Design:** components use the tokens of `app/src/theme.css`; the VS Code theme only colors terminal, code, git and diffs.
 - **Imports:** inside `app/src`, import only through the aliases `@/` (app/src), `@assets/` and `@plugins/`, always with the file extension; `app/src/imports.test.js` rejects relative imports.
 - **Plugins:** timers through `capy.every`, capped caches, pure parsers with tests; run `pnpm build` before `cargo build`.
-- **Third-party:** anything copied, bundled or adapted from another project is recorded in `.docs/third-party.md` with its license.
+- **Third-party:** anything copied, bundled or adapted from another project, and every library capy delegates a specific job to, is recorded in `.docs/third-party.md` with its license.
 - **Tests:** every bug fix ships with a test that reproduces it; new logic goes where it can be unit-tested.
 - **Docs:** update the affected `.docs/` file and `.docs/context.md` in the same change; new structural decisions become a `Dn` row in `.docs/architecture.md`.
 
@@ -92,27 +92,31 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 
 | Skill | Use when |
 | --- | --- |
-| `load-context` | Starting any task: maps the area you touch to the docs, decisions and skill to read |
-| `task` | `plan` / `approve` / `review` / `finish` workflow for any feature, fix or refactor |
-| `fix` | Small, localized surgical fix (<= 3 files, no contract/security changes); escalates to `/task plan` if larger |
-| `explain` | Read-only high-level explanation of a flow, module or diff with Mermaid diagrams |
-| `validate-idea` | Critically validate a raw product or technical idea against `.docs/` before coding |
-| `big-plan` | Multi-step initiative as a DAG of vertical slices (Stacked PRs + parallel `git worktree`s) |
-| `run-local` | Building, testing, benchmarking or relaunching capy |
-| `add-tauri-command` | Exposing a new backend capability to the UI |
-| `change-daemon-protocol` | Touching `capy-proto`, `capyd` sessions or agent detection |
-| `add-panel-kind` | Adding a viewer or a new kind of panel |
-| `add-command` | Adding a palette command and/or default shortcut |
-| `add-setting` | Adding a key to `settings.json` |
-| `add-builtin-plugin` | Creating or changing a plugin under `plugins/` |
-| `change-note-format` | Changing `.carpi` blocks, chips, limits or history |
+| `capy-load-context` | Starting any task: maps the area you touch to the docs, decisions and skill to read |
+| `capy-task` | `plan` / `approve` / `review` / `finish` workflow for any feature, fix or refactor; `judge`, `improve` and unattended `iterate` |
+| `capy-fix` | Small, localized surgical fix (no new architecture, contract or security changes); escalates to `/capy-task plan` if larger |
+| `capy-explain` | Read-only high-level explanation of a flow, module or diff with Mermaid diagrams |
+| `capy-validate-idea` | Critically validate a raw product or technical idea against `.docs/` before coding |
+| `capy-big-plan` | Multi-step initiative as a DAG of vertical slices (Stacked PRs + parallel `git worktree`s); `iterate` delivers it unattended |
+| `capy-compress` | Removing duplication and bloat from `.docs/`, `AGENTS.md`, skills and agents |
+| `capy-best-practices` | Updating or adding dependencies, moving the carpinote pin, toolchain and CI versions |
+| `capy-research` | Answering stack questions from official docs at the versions capy uses |
+| `capy-run-local` | Building, testing, benchmarking or relaunching capy |
+| `capy-add-tauri-command` | Exposing a new backend capability to the UI |
+| `capy-change-daemon-protocol` | Touching `capy-proto`, `capyd` sessions or agent detection |
+| `capy-add-panel-kind` | Adding a viewer or a new kind of panel |
+| `capy-add-command` | Adding a palette command and/or default shortcut |
+| `capy-add-setting` | Adding a key to `settings.json` |
+| `capy-add-builtin-plugin` | Creating or changing a plugin under `plugins/` |
+| `capy-change-note-format` | Changing `.carpi` blocks, chips, limits or history |
 
 ## Subagents (`.agents/agents/`)
 
 | Agent | Use when |
 | --- | --- |
 | `test-runner` | Running frontend/Rust tests in the devcontainer and reporting pass/fail |
-| `code-reviewer` | Reviewing a diff against these invariants before committing |
+| `code-reviewer` | Reviewing a diff against its SPEC and these invariants before committing |
+| `task-judge` | Giving a PASS/FAIL verdict on a SPEC or branch, with evidence per criterion |
 | `doc-editor` | Syncing `.docs/`, `context.md`, `README.md` and `AGENTS.md` with the code |
 | `design-reviewer` | Checking a UI change visually under Xvfb against `.docs/design.md` |
 | `perf-gate` | Measuring a change against the RAM/CPU/latency budgets |
@@ -120,7 +124,15 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 
 ## Workflow
 
-- Standard task: `/task plan` → `/task approve` → `/task review` → `/task finish`
-- Small surgical fix: `/fix`
-- Multi-step / parallel initiative: `/big-plan`
-- Discovery & comprehension: `/validate-idea`, `/explain`
+- Standard task: `/capy-task plan` → `/capy-task approve` → `/capy-task review` → `/capy-task finish`
+- Unattended, up to an open PR: `/capy-task iterate` (or `/capy-big-plan iterate` for several PRs)
+- Verdict on a SPEC or branch: `/capy-task judge`
+- Improvements by aspect against `.docs/`: `/capy-task improve`
+- Small surgical fix: `/capy-fix`
+- Multi-step / parallel initiative: `/capy-big-plan`
+- Discovery & comprehension: `/capy-validate-idea`, `/capy-explain`
+- Doc deduplication: `/capy-compress`
+- Dependencies and toolchain: `/capy-best-practices`
+- Questions about the stack: `/capy-research`
+
+Reviewers (`code-reviewer`, `task-judge` and the domain subagents) run in a clean context with only the SPEC, `AGENTS.md`, `.docs/` and the diff, never the conversation: any accepted workaround must be written in the SPEC or `.docs/`.

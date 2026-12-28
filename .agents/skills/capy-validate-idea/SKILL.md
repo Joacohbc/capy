@@ -1,5 +1,5 @@
 ---
-name: validate-idea
+name: capy-validate-idea
 description: Critically validate a raw product or technical idea for capy against .docs/ (product, design, architecture D1–Dn, domain-model, security, daemon, notes, plugins) to evaluate fit, surface contradictions or performance/complexity risks, and propose concrete improvements before writing code. Read-only by default.
 argument-hint: "[raw idea description]"
 ---
@@ -29,4 +29,4 @@ Read-only by default. Be constructively critical (anti-sycophancy): surface real
 - **Alignment & Strengths** (with `.docs/` references)
 - **Tensions, Risks & Contradictions** (citing specific `Dn` decisions, invariants, or budgets)
 - **Concrete Improvements / Suggested MVP**
-- **Next Step (ask, do not auto-write):** offer the matching workflow — `/fix` for a tiny localized tweak, `/task plan` for a single feature, or `/big-plan plan` for a multi-slice initiative.
+- **Next Step (ask, do not auto-write):** offer the matching workflow — `/capy-fix` for a tiny localized tweak, `/capy-task plan` for a single feature, or `/capy-big-plan plan` for a multi-slice initiative.
