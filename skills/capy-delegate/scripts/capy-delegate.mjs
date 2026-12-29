@@ -39,20 +39,22 @@ const USAGE = `usage: capy-delegate <command>
                                  such as http://<tailscale ip>:7474
           --allow-run            also allow commands that are not in the plan
           --skip-login-check     continue although the agent does not look signed in
-  approve [id]                   the user reads the plan and accepts it (needs a terminal)
+  approve [id] [--confirmed <code>]
+                                 accept the plan the user has read
   send                           copy the git state; repeat it after more changes
   run [-- <command>]             install capy-web if planned, run --setup and --verify; or one command
   handoff --note <file> [--unverified]
                                  leave the note; prints what the user runs to finish
   handoff --finish [--agent-closed]
                                  with the agent closed: send the last changes and the conversation
-  back [--include <path>] [--skip-conversation] [--agent-closed]
-                                 bring the work back (needs a terminal)
+  back [--include <path>] [--skip-conversation] [--agent-closed] [--confirmed <code>]
+                                 show what would come back; with the user's yes, bring it
   web [--stop | --web-at <address>]
                                  open the capy-web of the destination, or stop it
   status                         where the work is and what changed
 
-Options for all: --json (check, plan, status)`;
+Options for all: --json (check, plan, status)
+Without a terminal, approve and back give the code that --confirmed takes: ask the user first`;
 
 // ---------------------------------------------------------------- state on this machine
 
@@ -129,7 +131,7 @@ function locked(ctx, state, phases, work) {
 }
 
 function requireApproved(state, phases) {
-  if (!state.approved || state.approved !== planHash(state.plan)) fail("the user has not approved this plan: they must run in a terminal: capy-delegate approve");
+  if (!state.approved || state.approved !== planHash(state.plan)) fail("the user has not approved this plan: ask them, and then use: capy-delegate approve");
   if (!phases.includes(state.phase)) fail(state.phase === "remote" ? "the work is on the destination; bring it back first with: capy-delegate back" : `not possible while the delegation is "${state.phase}"`);
 }
 
@@ -340,20 +342,30 @@ function plan(ctx, argv) {
   };
   for (const old of open) locked(ctx, old, null, (fresh) => (fresh.phase === "remote" ? fail("the work is already on another machine; bring it back first with: capy-delegate back") : save(ctx, { ...fresh, phase: "superseded" })));
   save(ctx, state);
-  ctx.out(options.json ? JSON.stringify({ id: state.id, plan: state.plan }, null, 2) : `${renderPlan(state.plan)}\n\nThe user must approve it in a terminal, in ${root}:\n  ${ctx.self} approve ${state.id}`);
+  ctx.out(options.json ? JSON.stringify({ id: state.id, plan: state.plan }, null, 2) : `${renderPlan(state.plan)}\n\nShow this to the user and ask whether they approve it. Only after they say yes, run in ${root}:\n  ${ctx.self} approve ${state.id} --confirmed ${confirmationCode(planHash(state.plan))}`);
   return 0;
 }
 
-function confirm(ctx, question, expected) {
-  if (!ctx.ask) fail("this needs the user's answer: run it in an interactive terminal, not from the agent");
+const confirmationCode = (subject) => createHash("sha256").update(subject).digest("hex").slice(0, 10);
+
+/**
+ * The user's yes: typed in a terminal, or given in the conversation and passed on by the agent. The
+ * code comes from `subject`, so an old yes does not serve for something the user has not seen.
+ */
+function confirm(ctx, question, expected, subject, confirmed) {
+  const code = confirmationCode(subject);
+  if (confirmed.includes(code)) return;
+  if (confirmed.length && !ctx.ask) ctx.err("What the user confirmed is not what would be done now.");
+  if (!ctx.ask) fail(`${question.trim() ? `${question.trim()}\n` : ""}nothing was done: ask the user, and only after they say yes repeat the command adding --confirmed ${code}`);
   if (ctx.ask(`${question}\nType ${expected} to accept: `).trim() !== expected) fail("not accepted; nothing was done");
 }
 
 function approve(ctx, argv) {
-  const state = current(ctx, parseArgs(argv)._[0]);
+  const options = parseArgs(argv, { lists: ["confirmed"] });
+  const state = current(ctx, options._[0]);
   if (state.phase !== "planned") fail(`this plan is already "${state.phase}"`);
   ctx.out(renderPlan(state.plan));
-  confirm(ctx, "\nThis copies the project to that machine and lets the agent prepare it there.", state.plan.host);
+  confirm(ctx, "\nThis copies the project to that machine and lets the agent prepare it there.", state.plan.host, planHash(state.plan), options.confirmed);
   save(ctx, { ...state, phase: "approved", approved: planHash(state.plan) });
   ctx.out("Approved. Tell the agent to continue.");
   return 0;
@@ -678,7 +690,7 @@ function checkUnpacked(dir, paths) {
   return walk("");
 }
 
-function bringConversation(ctx, state, there, work) {
+function bringConversation(ctx, state, there, work, confirmed) {
   const { agent, conversation, dir } = state.plan;
   const here = machine(ctx.env);
   const remote = `${remoteDir(state)}/conversation`;
@@ -688,7 +700,7 @@ function bringConversation(ctx, state, there, work) {
     return state;
   }
   if (state.landed && agent === "opencode") {
-    confirm(ctx, `The conversation changed there since the last attempt. opencode has to run inside ${state.root} to import it, and that folder already has the files from ${state.plan.host}: review them first, above all opencode.json and .opencode.`, "import");
+    confirm(ctx, `The conversation changed there since the last attempt. opencode has to run inside ${state.root} to import it, and that folder already has the files from ${state.plan.host}: review them first, above all opencode.json and .opencode.`, "import", `import ${packed.sum}`, confirmed);
   }
   there.sh(["tar", "-C", remote, "-cf", `${remote}.tar`, "."]);
   const local = join(work, "conversation");
@@ -797,7 +809,7 @@ function describeBack(state, { decision }, { done, base, conversation, include }
 }
 
 function back(ctx, argv) {
-  const options = parseArgs(argv, { lists: ["include"], switches: ["skip-conversation", "agent-closed"] });
+  const options = parseArgs(argv, { lists: ["include", "confirmed"], switches: ["skip-conversation", "agent-closed"] });
   const include = options.include.map(insidePath);
   return locked(ctx, current(ctx), ["remote"], (state) => {
     const { plan: p } = state;
@@ -818,12 +830,13 @@ function back(ctx, argv) {
       const conversation = Boolean(p.conversation) && !options["skip-conversation"];
       const base = state.rounds ? `${state.id}-${state.rounds + 1}` : state.id;
       const done = state.gitBack === found.seen;
-      ctx.out(describeBack(state, found, { done, base, conversation, include }));
-      confirm(ctx, "", "yes");
+      const summary = describeBack(state, found, { done, base, conversation, include });
+      ctx.out(summary);
+      confirm(ctx, "", "yes", `${found.seen}\n${summary}`, options.confirmed);
 
       // The conversation goes first: opencode runs inside the project to import it, and it must not
       // load configuration that has just arrived and nobody has read.
-      let next = conversation ? bringConversation(ctx, state, there, work) : state;
+      let next = conversation ? bringConversation(ctx, state, there, work, options.confirmed) : state;
       if (!done) next = applyBack(ctx, next, here, work, found, base);
       if (include.length) bringIncluded(ctx, state, here, there, work, include);
 

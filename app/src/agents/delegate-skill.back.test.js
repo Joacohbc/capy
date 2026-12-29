@@ -21,9 +21,13 @@ describe("capy-delegate: coming back", () => {
     const w = delegated();
     const old = picture(w, w.root);
     work(w);
-    w.fails(["back"], /interactive terminal/);
+    w.fails(["back"], /ask the user, and only after they say yes/);
+    expect(w.output).toMatch(/Bring back server/);
+    const code = w.errors.match(/--confirmed ([0-9a-f]{10})/)[1];
+    write(join(w.there, "later.txt"), "after the question\n");
+    w.fails(["back", "--confirmed", code], /not what would be done now.*--confirmed/s);
     expect(picture(w, w.root)).toEqual(old);
-    w.ok(["back"], { answer: "yes" });
+    w.ok(["back", "--confirmed", w.errors.match(/--confirmed ([0-9a-f]{10})/)[1]]);
     expect(picture(w, w.root)).toEqual(picture(w, w.there));
     expect(read(join(w.root, ".env"))).toBe("SECRET=1\n");
     expect(read(claudeFile(w.local, w.root))).toBe('{"n":1}\n{"n":2}\n');

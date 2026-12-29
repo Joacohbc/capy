@@ -47,7 +47,9 @@ node "$D" plan <host> --task "Finish the login; two tests are left" \
 - `--web` also leaves capy-web running there, so the user goes on from a browser or a phone. Offer it when they do not have capy on the machine they will use, or want to follow the work from elsewhere. If the destination is a container that already runs capy-web (see below), it uses that one; if not, it sends the capy-web installed here; `--web-from <folder>` uses another one: a release `capy-web-<version>-linux-<arch>.tar.gz` unpacked (needed for another architecture or C library), or a capy build (`target/release`, after building the interface).
 - `--allow-run` lets you run commands outside the plan. Ask for it only if you expect to need it: it gives you a shell on that machine as the user.
 
-Show the plan to the user with what you recommend and why, including anything that looks like a secret. They approve it by running `approve` **in their own terminal**. Never run it for them, simulate a terminal, or edit the saved plan. If something changes, make a new plan.
+Show the plan to the user with what you recommend and why, including anything that looks like a secret. **Ask them in the conversation whether they approve it, and wait for the answer.** After a clear yes, run the `approve … --confirmed <code>` that `plan` printed. The code belongs to that exact plan: if something changes, make a new plan and ask again. Never approve on your own, take silence or an earlier yes as an answer, or edit the saved plan.
+
+**The user decides; you run the commands.** Do the same at every step that needs their answer: explain, ask, and run it yourself. Ask them to run a command only when your permissions block it, when it has to happen after this agent is closed, or when it shows a key.
 
 ### A devcontainer as the destination
 
@@ -81,13 +83,13 @@ Write the note to a temporary file outside the repository, for a reader who has 
 node "$D" handoff --note <file>
 ```
 
-Then finish your turn. Give the user the two steps it prints: close this agent, and run `handoff --finish` in their terminal. A conversation cannot be copied while you are still writing it. Do not keep working on this copy.
+Then finish your turn. Give the user the two steps it prints: close this agent, and run `handoff --finish` in their terminal. A conversation cannot be copied while you are still writing it. With `--note-only` there is nothing to close: ask the user and run `handoff --finish` yourself; if the agent being moved to is the one you are, add `--agent-closed`. Do not keep working on this copy.
 
 `handoff --finish` first asks the agent on the destination whether it can resume the conversation, without a model request. If it cannot, it stops and the work stays here. With `--web` it then starts capy-web and shows the user an address, with an SSH tunnel command unless the plan has `--web-at`. That address holds a key that controls their terminals there: never ask for it, read it from the destination, or repeat it. The user can see it again with `node "$D" web` in a terminal; `web --stop` stops it, and so does `back`, except for the capy-web of a container, which is not ours to stop.
 
 ## 6. Bring it back
 
-On the original machine, with the agent closed on the destination, the user runs `back` in a terminal:
+On the original machine, with the agent closed on the destination, run `back`. It shows what would come and changes nothing: show that to the user, ask, and after their yes repeat it with the `--confirmed <code>` it printed. If this same conversation comes back, the agent has to be closed here too, so the user runs it in a terminal.
 
 - **This copy did not change:** it is updated to match, and the previous state is kept in `refs/capy-delegate/backup`.
 - **It changed too, or history was rewritten:** nothing here is touched. The work arrives in the branch `delegate/<id>` (`-2`, `-3`… if repeated), with what was only staged in `delegate/<id>-staged-changes`; help the user merge it.
