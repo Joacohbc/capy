@@ -2,6 +2,7 @@
 // (D41) or this machine for local Spaces (D45), so every client of that machine resumes it.
 // Pure: App.svelte does the I/O (`space_state_*`) and keeps `synced`, the last agreed copy.
 
+import { holdRemotePanels, savedPanels } from "@/browser/webPanels.js";
 import { panels } from "@/layout/model.js";
 import { cleanSpace, mergeSpace, WORKSPACE_VERSION } from "@/layout/workspace.js";
 
@@ -21,11 +22,12 @@ export function adoptedWorkspace(storedList, home) {
 /** Spaces taken from one host at a time; the host side lists at most 256. */
 export const MAX_IMPORTED_SPACES = 64;
 
-export const spaceJson = (space) => JSON.stringify(space);
+/** What is written on the Space's machine. */
+export const spaceJson = (space) => JSON.stringify(space, savedPanels(Boolean(space.host)));
 
 /** The shared part of a Space: active tab, tab order and view toggles are each client's own. */
 function layoutJson(space) {
-  const { activeTab: _a, mru: _m, ui: _u, tabs, ...shared } = space;
+  const { activeTab: _a, mru: _m, ui: _u, tabs, ...shared } = JSON.parse(spaceJson(space));
   // Floating panels are transient (never saved), so they are not a layout change either.
   return canonical({ ...shared, tabs: tabs.map(({ floats: _f, ...tab }) => tab) });
 }
@@ -64,7 +66,7 @@ export function reconcile({ local, stored, synced, keep, home, rescuedTitle }) {
   if (!remote || remote.id !== local.id || (remote.host ?? null) !== (local.host ?? null)) return { space: local, push: true };
   if (synced && stored.rev === synced.rev && stored.json === synced.json) return { space: local, push: layoutJson(local) !== layoutJson(remote) };
   const base = synced ? parseSpace(synced.json, home) : null;
-  const space = mergeSpace(local, remote, base, keep, rescuedTitle);
+  const space = holdRemotePanels(mergeSpace(local, remote, base, keep, rescuedTitle), local);
   return { space, push: layoutJson(space) !== layoutJson(remote) };
 }
 
@@ -81,5 +83,6 @@ export function missingSpaces(ws, host, storedList, home) {
     .filter((st) => !known.has(st.id) && !st.deleted)
     .slice(0, MAX_IMPORTED_SPACES)
     .map((st) => ({ stored: st, space: parseSpace(st.json, home) }))
-    .filter(({ stored, space }) => space && space.id === stored.id && (space.host ?? null) === (host ?? null));
+    .filter(({ stored, space }) => space && space.id === stored.id && (space.host ?? null) === (host ?? null))
+    .map(({ stored, space }) => ({ stored, space: holdRemotePanels(space, null) }));
 }

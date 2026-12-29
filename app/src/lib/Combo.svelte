@@ -6,7 +6,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { value = "", options = [], placeholder = t("Elegir…"), searchPlaceholder = t("Buscar…"), id = undefined, wide = false, allowCustom = false, onChange = () => {} } = $props();
+  let { value = "", options = [], placeholder = t("Elegir…"), searchPlaceholder = t("Buscar…"), id = undefined, wide = false, allowCustom = false, customHint = t("ref"), onChange = () => {} } = $props();
 
   const MAX_VISIBLE = 300;
   const POPUP_MAX_HEIGHT = 320;
@@ -28,7 +28,7 @@
     const hits = words.length ? items.filter((o) => words.every((w) => `${o.label} ${o.hint ?? ""}`.toLowerCase().includes(w))) : items;
     const sliced = hits.slice(0, MAX_VISIBLE);
     if (allowCustom && trimmed && !items.some((o) => o.value === trimmed)) {
-      return [{ value: trimmed, label: trimmed, hint: t("ref") }, ...sliced];
+      return [{ value: trimmed, label: trimmed, hint: customHint }, ...sliced];
     }
     return sliced;
   });

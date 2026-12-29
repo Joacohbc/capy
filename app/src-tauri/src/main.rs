@@ -1,5 +1,6 @@
 mod app_icon;
 mod askpass;
+mod browser;
 mod daemon;
 mod files;
 mod focus;
@@ -166,6 +167,7 @@ fn main() {
                 use tauri::Manager;
                 let host = window.state::<std::sync::Arc<capy_host::HostState>>();
                 host.polls.forget(&host.workspaces, window.label());
+                window.state::<std::sync::Arc<capy_core::browser::Pool>>().shutdown();
             }
         })
         .setup(|app| {
@@ -231,6 +233,7 @@ fn main() {
             app.manage(portexpose::PortTunnels::default());
             std::thread::spawn(webtunnel::sweep_stale_configs);
             app.manage(daemons);
+            app.manage(capy_core::browser::Pool::new(state_dir().join("browser")));
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
         })
@@ -268,6 +271,21 @@ fn main() {
             notes::note_export_prompt,
             git::open_url,
             git::open_in_vscode,
+            browser::browser_list,
+            browser::browser_open,
+            browser::browser_hide,
+            browser::browser_hide_all,
+            browser::browser_close,
+            browser::browser_resize,
+            browser::browser_input,
+            browser::browser_frame,
+            browser::browser_navigate,
+            browser::browser_reload,
+            browser::browser_go,
+            browser::browser_copy,
+            browser::browser_files,
+            browser::browser_dialog,
+            browser::browser_sign_in,
             web::web_browsers,
             web::web_launch,
             webserve::web_serve_start,

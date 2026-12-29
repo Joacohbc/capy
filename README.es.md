@@ -33,6 +33,7 @@
 - **Organizar proyectos locales y por SSH**: agrupa carpetas (locales o remotas vía SSH) en **Espacios** con pestañas, divisiones en árbol, paneles flotantes y reordenamiento por arrastre.
 - **Editar, buscar y usar Git sin salir**: editor CodeMirror 6 con apertura rápida (`Ctrl+P`), búsqueda con ripgrep (`Ctrl+Shift+F`), temas de VS Code, git gutter, soporte multi-repo y worktrees, diffs por bloque, historial de commits, stash y checkout de PRs (`gh`).
 - **Previsualizar archivos y tomar notas**: visores integrados para Markdown (GFM local con Mermaid y vista previa opcional con la API y estilos oficiales de GitHub), imágenes/SVG, CSV/TSV, PDF, HTML aislado (sin scripts ni red) y árbol plegable de JSON, además de notas `.carpi` en un solo archivo con multimedia, historial git integrado y exportación de prompts.
+- **Navegar en un panel**: abre páginas `https`, `localhost` y sitios guardados como Gemini o Google Translate junto a tus terminales, con un navegador Chromium instalado (solo en la app de escritorio).
 - **Extender la barra lateral**: plugins incluidos de System (CPU/RAM/PSS/discos), Ports, Docker, AI Usage y Mascotas opcionales, más plugins propios en módulos ES.
 
 ---

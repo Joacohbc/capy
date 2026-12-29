@@ -160,7 +160,8 @@ html.web-touch #app { position: fixed; inset: 0 0 auto; height: var(--app-h, 100
 html.web-touch { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
 html.web-touch button, html.web-touch .tab { touch-action: manipulation; }
 /* No pointer hovers there: actions that wait for one are always shown. */
-html.web-touch .zoom, html.web-touch .ck-row-act { opacity: 1 !important; }
+html.web-touch .zoom, html.web-touch .ck-row-acts { opacity: 1 !important; }
+html.web-touch .ck-row-acts { position: static; padding: 0; background: none; pointer-events: auto; }
 html.web-touch .row .tools { display: flex !important; visibility: visible !important; }
 html.web-touch .row .name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 html.web-touch .row .tools button { width: 32px; height: 32px; }
