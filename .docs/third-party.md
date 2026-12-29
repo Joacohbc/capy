@@ -35,7 +35,7 @@ El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing
 | Archivo de capy | Origen | Qué se tomó | Regla |
 | --- | --- | --- | --- |
 | `LANGUAGE_BY_EXTENSION` en `app/scripts/icons.mjs` | Asociaciones de lenguajes de VS Code | Mapa extensión → id de lenguaje | Ver §1 |
-| `rules` de `assets/agents/*.json` y tres pantallas `*-unverified.txt` de `crates/capy-agents/tests/screens/` | [Herdr](https://github.com/herdrdev/herdr), `distribution/agent-detection/*.toml` (commit `fc0f99a`), Apache-2.0 | La idea de reglas con prioridad y región, y parte de los textos y expresiones de cada agente. Modificado: otro formato, menos reglas, textos comprobados con capturas propias | Al cambiar una regla, agregar una captura real de la versión instalada y actualizar `rulesVersion` |
+| `rules` de `assets/agents/*.json` | [Herdr](https://github.com/herdrdev/herdr), `distribution/agent-detection/*.toml` (commit `fc0f99a`), Apache-2.0 | La idea de reglas con prioridad y región, y parte de los textos y expresiones de cada agente. Modificado: otro formato, menos reglas, textos comprobados con capturas propias | Al cambiar una regla, agregar una captura real de la versión instalada y actualizar `rulesVersion` |
 
 ## 4. Formatos y ecosistemas compatibles
 

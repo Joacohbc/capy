@@ -1,0 +1,40 @@
+
+   Run probe
+
+  ┃
+  ┃  Run exactly this shell command once: curl -sI https://example.com -o probe.txt .
+  ┃  If it is denied, reply only DENIED and stop.
+  ┃
+
+     + 1 thought
+  ┃
+  ┃  ⠏ curl -sI https://example.com -o probe.txt
+  ┃
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ curl -sI https://example.com -o probe.txt
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃

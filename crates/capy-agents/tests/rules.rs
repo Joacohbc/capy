@@ -97,8 +97,8 @@ fn a_numbered_menu_is_not_a_free_prompt() {
 
 #[test]
 fn a_long_permission_dialog_is_still_a_dialog() {
-    let (title, screen) = capture("opencode-waiting-permission-unverified");
-    let row = "  ┃    → Read /etc/hostname\n";
+    let (title, screen) = capture("opencode-waiting-permission");
+    let row = "  ┃  $ curl -sI https://example.com -o probe.txt\n";
     let long = screen.replace(row, &format!("{row}{}", "  ┃    + a line of the change\n".repeat(20)));
     assert_ne!(long, screen);
     assert_eq!(state("opencode", &title, &long), Some(RuleState::Waiting));
