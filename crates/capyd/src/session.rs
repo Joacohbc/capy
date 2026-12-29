@@ -1,13 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use capy_proto::{AgentSpec, DaemonMsg, SessionId, SessionInfo, SpawnSpec};
+use capy_agents::{custom_config_dir, find_conversation, is_inherited_agent_marker, Conversation, Source};
+use capy_proto::{AgentReport, DaemonMsg, SessionId, SessionInfo, SpawnSpec};
 
-use crate::agents::{self, Tracker};
+use crate::agents::{self, KnownAgent, Tracker};
 use crate::recovery::{self, SavedTerminalSession};
 use capy_term::{SelectionKind, Size, TermEvent, Terminal};
 use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -74,8 +76,98 @@ struct AgentRecovery {
     agent: Option<String>,
     started_unix: u64,
     conversation_id: Option<String>,
-    /// True when `conversation_id` came directly from the agent's PTY output (highest priority).
-    from_output: bool,
+    source: Option<Source>,
+    config_dir: Option<PathBuf>,
+    /// Folder of the agent's process at the last lookup.
+    cwd: Option<PathBuf>,
+    /// Pid and start time of the agent this entry is about.
+    process: Option<(i32, Option<String>)>,
+    last_lookup: Option<Instant>,
+}
+
+impl AgentRecovery {
+    fn of(agent: &str, pid: i32) -> Self {
+        Self { agent: Some(agent.into()), started_unix: recovery::now_unix(), process: Some((pid, None)), ..Self::default() }
+    }
+
+    fn is_about(&self, agent: &str, pid: i32) -> bool {
+        self.agent.as_deref() == Some(agent) && self.process.as_ref().is_some_and(|(known, _)| *known == pid)
+    }
+
+    /// Every second at first; an agent whose id cannot be found is not worth that forever.
+    fn lookup_interval(&self) -> Duration {
+        if self.conversation_id.is_some() {
+            return Duration::from_secs(10);
+        }
+        let new = recovery::now_unix().saturating_sub(self.started_unix) < 30;
+        Duration::from_secs(if new { 1 } else { 5 })
+    }
+
+    fn conversation(&self) -> Option<KnownConversation> {
+        let id = self.conversation_id.clone()?;
+        self.source.map(|source| KnownConversation { id, source })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KnownConversation {
+    pub(crate) id: String,
+    pub(crate) source: Source,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConversationSlot {
+    pub(crate) session_id: SessionId,
+    pub(crate) agent: Option<String>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) conversation: Option<KnownConversation>,
+}
+
+/// The conversation to keep after a lookup. The registry and open files replace what was known;
+/// arguments fill a gap or a deduction. A deduction from disk (`Source::Disk`) is accepted only
+/// when no other live terminal runs the same agent in the same folder (`rival`) nor has that id,
+/// and is dropped once the disk no longer supports it. What the agent printed on exit always stays.
+pub(crate) fn decide_conversation(
+    current: Option<KnownConversation>,
+    found: Option<&Conversation>,
+    rival: bool,
+    taken: bool,
+) -> Option<KnownConversation> {
+    let deduced = current.as_ref().is_none_or(|known| known.source == Source::Disk);
+    let accept = match (found.map(|f| f.source), current.as_ref().map(|c| c.source)) {
+        (_, Some(Source::Output)) => false,
+        (Some(Source::Registry | Source::OpenFile | Source::Output), _) => true,
+        (Some(Source::Arguments), _) => deduced,
+        (Some(Source::Disk), _) => deduced && !rival && !taken,
+        (None, _) => deduced && !rival,
+    };
+    if !accept {
+        return current;
+    }
+    found.map(|f| KnownConversation { id: f.id.clone(), source: f.source })
+}
+
+/// Disk ids to drop because another live terminal has the same one: nothing says whose it is.
+pub(crate) fn disk_conflicts(slots: &[ConversationSlot]) -> Vec<(SessionId, String)> {
+    let mut owners: HashMap<&str, usize> = HashMap::new();
+    for conversation in slots.iter().filter_map(|slot| slot.conversation.as_ref()) {
+        *owners.entry(conversation.id.as_str()).or_default() += 1;
+    }
+    slots
+        .iter()
+        .filter_map(|slot| slot.conversation.as_ref().map(|conversation| (slot.session_id, conversation)))
+        .filter(|(_, conversation)| conversation.source == Source::Disk && owners[conversation.id.as_str()] > 1)
+        .map(|(session_id, conversation)| (session_id, conversation.id.clone()))
+        .collect()
+}
+
+/// The last look at the screen for an agent, valid while nothing it depends on changes.
+struct Look {
+    known: Arc<KnownAgent>,
+    title: Option<String>,
+    output_seq: u64,
+    reading: agents::Reading,
+    rule: Option<String>,
 }
 
 pub struct Session {
@@ -89,9 +181,11 @@ pub struct Session {
     dirty: AtomicBool,
     scrollback_dirty: AtomicBool,
     notified: AtomicBool,
+    output_seq: AtomicU64,
     subscribers: Mutex<HashSet<ClientId>>,
     viewers: Mutex<Viewers>,
     tracker: Mutex<Tracker>,
+    last_look: Mutex<Option<Look>>,
     recovery: Mutex<AgentRecovery>,
 }
 
@@ -171,9 +265,11 @@ impl Session {
             dirty: AtomicBool::new(true),
             scrollback_dirty: AtomicBool::new(false),
             notified: AtomicBool::new(false),
+            output_seq: AtomicU64::new(0),
             subscribers: Mutex::new(HashSet::new()),
             viewers: Mutex::new(Viewers::default()),
             tracker: Mutex::new(Tracker::default()),
+            last_look: Mutex::new(None),
             recovery: Mutex::new(AgentRecovery::default()),
         });
 
@@ -197,6 +293,7 @@ impl Session {
                 term.feed(&buf[..n]);
                 term.take_events()
             };
+            self.output_seq.fetch_add(1, Ordering::Release);
             self.dirty.store(true, Ordering::Release);
             self.scrollback_dirty.store(true, Ordering::Release);
             {
@@ -253,53 +350,106 @@ impl Session {
     }
 
     /// Re-evaluates which agent runs in the foreground and its state; announces changes.
-    pub fn agent_tick(&self, specs: &[AgentSpec], hub: &Hub) {
-        if !lock(&self.info).alive {
+    pub fn agent_tick(&self, known: &[Arc<KnownAgent>], hub: &Hub, slots: &[ConversationSlot]) {
+        let now = Instant::now();
+        let (alive, title) = {
+            let info = lock(&self.info);
+            (info.alive, info.title.clone())
+        };
+        if !alive {
             return;
         }
         let pgid = lock(&self.master).process_group_leader();
         // The root process counts too: an agent resumed directly or exec'd by `sh -c` is the
         // session's own process, and a plain shell never matches an agent anyway.
         let foreground = pgid.and_then(agents::foreground_names);
-        let spec = foreground.as_deref().and_then(|names| agents::identify(names, specs));
-        let prompt_visible = spec.is_some_and(|s| {
-            if s.prompts.is_empty() {
-                return false;
-            }
-            let screen = lock(&self.term).screen_text();
-            s.prompts.iter().any(|p| screen.contains(p.as_str()))
-        });
-        let changed = lock(&self.tracker).tick(Instant::now(), spec.map(|s| s.name.as_str()), prompt_visible);
+        let agent = foreground.as_deref().and_then(|names| agents::identify(names, known));
+        let reading = self.read_agent(agent, title);
+        let spec = agent.map(|a| &a.spec);
+        let changed = lock(&self.tracker).tick(now, spec.map(|s| s.name.as_str()), reading);
         if changed {
             self.publish_agent(hub);
         }
         if let (Some(s), Some(pgid)) = (spec, pgid) {
             hub.keep(self.id);
-            let need_detect = {
+            let due = {
                 let mut rec = lock(&self.recovery);
-                if rec.agent.as_deref() != Some(s.name.as_str()) {
-                    *rec = AgentRecovery {
-                        agent: Some(s.name.clone()),
-                        started_unix: recovery::now_unix(),
-                        conversation_id: None,
-                        from_output: false,
-                    };
+                if !rec.is_about(&s.name, pgid) {
+                    *rec = AgentRecovery::of(&s.name, pgid);
                 }
-                !rec.from_output && rec.conversation_id.is_none()
+                rec.last_lookup.is_none_or(|last| now.duration_since(last) >= rec.lookup_interval())
             };
-            if need_detect {
-                let started = lock(&self.recovery).started_unix;
-                let cwd = self.cwd();
-                if let Some(id) = recovery::detect_live_conversation_id(&s.name, pgid, cwd.as_deref(), started) {
-                    let mut rec = lock(&self.recovery);
-                    if rec.agent.as_deref() == Some(s.name.as_str()) && !rec.from_output {
-                        rec.conversation_id = Some(id);
-                    }
-                }
+            if due {
+                self.look_up_conversation(&s.name, pgid, slots);
             }
         } else if !hub.is_shutting_down() && lock(&self.recovery).agent.is_some() {
             hub.forget_later(self.id);
         }
+    }
+
+    fn look_up_conversation(&self, agent: &str, pid: i32, slots: &[ConversationSlot]) {
+        let started = lock(&self.recovery).started_unix;
+        let Some(process) = recovery::read_agent_process(agent, pid, started) else { return };
+        let found = find_conversation(agent, &process);
+        let mut others = slots.iter().filter(|slot| slot.session_id != self.id);
+        let rival = others.clone().any(|slot| slot.agent.as_deref() == Some(agent) && slot.cwd == process.cwd);
+        let taken = found.as_ref().is_some_and(|f| others.any(|slot| slot.conversation.as_ref().is_some_and(|c| c.id == f.id)));
+
+        let mut rec = lock(&self.recovery);
+        if !rec.is_about(agent, pid) {
+            return;
+        }
+        let replaced = matches!(&rec.process, Some((_, Some(start))) if Some(start) != process.start_time.as_ref());
+        if replaced {
+            *rec = AgentRecovery::of(agent, pid);
+            return;
+        }
+        let next = decide_conversation(rec.conversation(), found.as_ref(), rival, taken);
+        rec.source = next.as_ref().map(|known| known.source);
+        rec.conversation_id = next.map(|known| known.id);
+        rec.config_dir = custom_config_dir(agent, &process);
+        rec.process = Some((pid, process.start_time));
+        rec.cwd = process.cwd;
+        rec.last_lookup = Some(Instant::now());
+    }
+
+    /// Looks at the screen again only when there was output, a new title or another agent.
+    fn read_agent(&self, known: Option<&Arc<KnownAgent>>, title: Option<String>) -> agents::Reading {
+        let Some(known) = known else {
+            *lock(&self.last_look) = None;
+            return agents::Reading::Unknown { prompt_visible: false };
+        };
+        let output_seq = self.output_seq.load(Ordering::Acquire);
+        if let Some(look) = lock(&self.last_look).as_ref() {
+            if Arc::ptr_eq(&look.known, known) && look.output_seq == output_seq && look.title == title {
+                return look.reading;
+            }
+        }
+        let screen = lock(&self.term).screen_text();
+        let (reading, rule) = known.read_screen(title.as_deref().unwrap_or(""), &screen);
+        *lock(&self.last_look) = Some(Look { known: known.clone(), title, output_seq, reading, rule });
+        reading
+    }
+
+    pub fn explain_agent(&self) -> Option<AgentReport> {
+        let (rule, rules_version) = {
+            let look = lock(&self.last_look);
+            let look = look.as_ref()?;
+            (look.rule.clone(), look.known.spec.rules_version.clone())
+        };
+        let (agent, state) = {
+            let tracker = lock(&self.tracker);
+            (tracker.agent.clone()?, tracker.state)
+        };
+        let conversation_source = {
+            let recovery = lock(&self.recovery);
+            recovery
+                .conversation_id
+                .as_ref()
+                .and_then(|_| recovery.source)
+                .map(|source| source.as_str().to_string())
+        };
+        Some(AgentReport { agent, state, rule, rules_version, conversation_source })
     }
 
     /// Drops the agent and conversation remembered for this terminal (see `Hub::forget_later`).
@@ -323,7 +473,7 @@ impl Session {
             }
             rec.agent = Some(agent);
             rec.conversation_id = Some(id);
-            rec.from_output = true;
+            rec.source = Some(Source::Output);
         }
     }
 
@@ -339,19 +489,45 @@ impl Session {
     }
 
     pub fn has_output_conversation_id(&self) -> bool {
-        lock(&self.recovery).from_output
+        let recovery = lock(&self.recovery);
+        recovery.conversation_id.is_some() && recovery.source == Some(Source::Output)
+    }
+
+    pub fn is_alive(&self) -> bool {
+        lock(&self.info).alive
+    }
+
+    pub(crate) fn conversation_slot(&self) -> ConversationSlot {
+        let recovery = lock(&self.recovery);
+        ConversationSlot {
+            session_id: self.id,
+            agent: recovery.agent.clone(),
+            cwd: recovery.cwd.clone(),
+            conversation: recovery.conversation(),
+        }
+    }
+
+    pub(crate) fn drop_disk_conversation(&self, id: &str) {
+        let mut recovery = lock(&self.recovery);
+        if recovery.source == Some(Source::Disk) && recovery.conversation_id.as_deref() == Some(id) {
+            recovery.conversation_id = None;
+            recovery.source = None;
+            recovery.last_lookup = Some(Instant::now());
+        }
     }
 
     pub fn recovery_snapshot(&self) -> Option<SavedTerminalSession> {
         let rec = lock(&self.recovery);
         let agent = rec.agent.clone();
         let conversation_id = rec.conversation_id.clone();
+        let config_dir = rec.config_dir.clone();
         drop(rec);
         Some(SavedTerminalSession {
             session_id: self.id,
             cwd: self.cwd(),
             agent,
             conversation_id,
+            config_dir,
             saved_unix: recovery::now_unix(),
         })
     }
@@ -524,26 +700,6 @@ impl Session {
     }
 }
 
-/// Environment variables that identify a parent agent session rather than the user's shell.
-pub fn is_inherited_agent_marker(key: &str) -> bool {
-    key == "CLAUDECODE" || key == "AI_AGENT" || key.starts_with("CLAUDE_CODE_") || matches!(key, "CLAUDE_PID" | "CLAUDE_JOB_DIR" | "CLAUDE_EFFORT")
-}
-
-#[cfg(test)]
-mod marker_tests {
-    use super::is_inherited_agent_marker;
-
-    #[test]
-    fn strips_parent_agent_markers_only() {
-        for key in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "AI_AGENT"] {
-            assert!(is_inherited_agent_marker(key), "{key}");
-        }
-        for key in ["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "PATH", "HOME"] {
-            assert!(!is_inherited_agent_marker(key), "{key}");
-        }
-    }
-}
-
 #[cfg(test)]
 mod viewers_tests {
     use super::Viewers;
@@ -592,5 +748,51 @@ mod viewers_tests {
         assert_eq!(v.leave(2, &HashSet::from([1])), Some((80, 24)));
         assert_eq!(v.active, Some(1));
         assert_eq!(v.leave(3, &HashSet::from([1])), None, "a client that never owned the size changes nothing");
+    }
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+
+    fn found(id: &str, source: Source) -> Conversation {
+        Conversation { id: id.into(), source }
+    }
+
+    fn known(id: &str, source: Source) -> KnownConversation {
+        KnownConversation { id: id.into(), source }
+    }
+
+    #[test]
+    fn better_sources_replace_and_weaker_sources_only_fill_a_gap() {
+        let old = || Some(known("old", Source::Arguments));
+        let decide = |current, source| decide_conversation(current, Some(&found("new", source)), false, false);
+        assert_eq!(decide(old(), Source::Registry), Some(known("new", Source::Registry)));
+        assert_eq!(decide(old(), Source::OpenFile), Some(known("new", Source::OpenFile)));
+        assert_eq!(decide(old(), Source::Arguments), old());
+        assert_eq!(decide(old(), Source::Disk), old());
+        assert_eq!(decide(None, Source::Disk), Some(known("new", Source::Disk)));
+        assert_eq!(decide(Some(known("old", Source::Disk)), Source::Arguments), Some(known("new", Source::Arguments)));
+        assert_eq!(decide(Some(known("out", Source::Output)), Source::Registry), Some(known("out", Source::Output)));
+        assert_eq!(decide_conversation(old(), None, false, false), old());
+    }
+
+    #[test]
+    fn a_deduction_needs_no_doubt_and_does_not_outlive_its_reason() {
+        let disk = || Some(known("disk", Source::Disk));
+        let again = found("disk", Source::Disk);
+        assert_eq!(decide_conversation(None, Some(&again), true, false), None);
+        assert_eq!(decide_conversation(None, Some(&again), false, true), None);
+        assert_eq!(decide_conversation(disk(), None, false, false), None, "now there are several candidates");
+        assert_eq!(decide_conversation(disk(), None, true, false), disk(), "the doubt is about the new neighbour");
+        assert_eq!(decide_conversation(disk(), Some(&again), true, true), disk());
+    }
+
+    #[test]
+    fn a_deduced_id_that_another_terminal_has_is_dropped() {
+        let slot = |session_id, id, source| ConversationSlot { session_id, agent: None, cwd: None, conversation: Some(known(id, source)) };
+        assert_eq!(disk_conflicts(&[slot(1, "same", Source::Disk), slot(2, "same", Source::Registry)]), [(1, "same".into())]);
+        assert_eq!(disk_conflicts(&[slot(1, "same", Source::Disk), slot(2, "same", Source::Disk)]), [(1, "same".into()), (2, "same".into())]);
+        assert!(disk_conflicts(&[slot(1, "one", Source::Disk), slot(2, "two", Source::Disk)]).is_empty());
     }
 }

@@ -1,0 +1,133 @@
+{
+  "id": "agy",
+  "label": "Antigravity",
+  "icon": "antigravity",
+  "matches": [
+    "agy",
+    "antigravity"
+  ],
+  "prompts": [],
+  "resume": {
+    "id": [
+      "agy",
+      "--conversation",
+      "{id}"
+    ],
+    "last": [
+      "agy",
+      "--continue"
+    ]
+  },
+  "sessionEnv": "ANTIGRAVITY_CONVERSATION_ID",
+  "inheritedEnv": [
+    "ANTIGRAVITY_CONVERSATION_ID"
+  ],
+  "config": null,
+  "rulesVersion": "2026-12-29",
+  "rules": [
+    {
+      "id": "title_attention",
+      "state": "waiting",
+      "priority": 1100,
+      "region": "title",
+      "when": {
+        "text": "needs you"
+      }
+    },
+    {
+      "id": "keep_model_picker",
+      "state": "keep",
+      "priority": 900,
+      "region": {
+        "bottom": 3
+      },
+      "when": {
+        "text": "esc Go Back"
+      }
+    },
+    {
+      "id": "waiting_permission",
+      "state": "waiting",
+      "priority": 850,
+      "region": "afterLastRule",
+      "when": {
+        "all": [
+          {
+            "text": "↑/↓ Navigate"
+          },
+          {
+            "text": "tab Amend"
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_question",
+      "state": "waiting",
+      "priority": 840,
+      "region": "afterLastRule",
+      "when": {
+        "all": [
+          {
+            "text": "↑/↓ Navigate"
+          },
+          {
+            "text": "enter Select"
+          },
+          {
+            "text": "esc Skip"
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_trust",
+      "state": "waiting",
+      "priority": 830,
+      "region": {
+        "bottom": 8
+      },
+      "when": {
+        "all": [
+          {
+            "text": "Do you trust the contents of this project?"
+          },
+          {
+            "text": "enter Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "id": "working_screen",
+      "state": "working",
+      "priority": 500,
+      "region": {
+        "bottom": 12
+      },
+      "when": {
+        "regex": "(?m)^\\s*[\\x{2800}-\\x{28FF}]+\\s+\\S"
+      }
+    },
+    {
+      "id": "idle_prompt",
+      "state": "idle",
+      "priority": 100,
+      "region": {
+        "bottom": 4
+      },
+      "when": {
+        "all": [
+          {
+            "regex": "(?m)^\\s*>"
+          },
+          {
+            "not": {
+              "regex": "(?m)^\\s*>\\s*\\d+\\.\\s"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

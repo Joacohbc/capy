@@ -215,7 +215,7 @@
     status = "connecting";
     // Typed into a login shell rather than spawned directly: the agent then gets the PATH the
     // user's profile builds (nvm, pnpm…), not capyd's, and the terminal survives when it exits.
-    const typeLine = resumeAgent ? resumeCommand(saved.agent, saved.conversation_id) : null;
+    const typeLine = resumeAgent ? resumeCommand(saved.agent, saved.conversation_id, saved.config_dir) : null;
     const restoreFrom = restoreScrollback && saved.has_scrollback ? saved.session_id : null;
     const ok = await spawnFresh({ spawnCwd: saved.cwd ?? cwd, typeLine, restoreFrom });
     if (ok) {

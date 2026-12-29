@@ -1,0 +1,19 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.5
+     ▀▀▀▀▀▀       user@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Helium (Medium)
+   ▄▀▀    ▀▀▄     /home/user/probe
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Step 1: run exactly this shell command once: sleep 12 && touch probe.txt . Step 2: use your question tool to ask me
+  whether I prefer tea or coffee. Step 3: reply only OK.
+
+20.1k in | 290 out | 232 thinking
+○ Bash(sleep 12 && touch probe.txt) (ctrl+o to expand)
+⣷ Running command... 6s
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+⚡  WORKING ╱ 🤖  Gemini Helium (Medium) ╱  master  │  🧠  ▌········· 5.3% · 󰈙 0 · 󰒋 0 · 󰥔 99.1% (5h) · 󰃭 99.1% (7d) · 󰌾 O

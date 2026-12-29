@@ -290,17 +290,16 @@ fn group_root(pid: u32, procs: &HashMap<u32, ProcStat>) -> String {
 /// Friendly names for common process roots; everything else keeps its process name.
 pub fn app_label(root: &str) -> String {
     let lower = root.to_lowercase();
+    if let Some(agent) = capy_agents::catalog().iter().find(|agent| agent.id == lower || agent.matches.iter().any(|name| name == &lower)) {
+        return agent.label.clone();
+    }
     let label = match lower.as_str() {
         r if r.starts_with("vivaldi") => "Vivaldi",
         r if r.starts_with("chrome") || r.starts_with("google-chrome") => "Chrome",
         r if r.starts_with("chromium") => "Chromium",
         r if r.starts_with("firefox") || r == "isolated web co" || r == "web content" => "Firefox",
         r if r.starts_with("brave") => "Brave",
-        "claude" => "Claude Code",
-        "codex" => "Codex",
         "gemini" => "Gemini",
-        "agy" | "antigravity" => "Antigravity",
-        "opencode" => "OpenCode",
         "cargo" | "rustc" | "rust-analyzer" | "clippy-driver" => "Rust",
         r if r.starts_with("dockerd") || r.starts_with("containerd") || r == "docker-proxy" || r == "runc" => "Docker",
         r if r.starts_with("webkit") => "WebKit",

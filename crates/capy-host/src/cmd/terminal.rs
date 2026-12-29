@@ -1,6 +1,6 @@
 //! Terminal panels and the agents list: thin adapters over the local/SSH daemon pool.
 
-use capy_proto::{AgentSpec, ClientMsg, DaemonMsg, SavedSessionInfo, SelectKind, SessionId, SessionInfo, SpawnSpec};
+use capy_proto::{AgentReport, AgentSpec, ClientMsg, DaemonMsg, SavedSessionInfo, SelectKind, SessionId, SessionInfo, SpawnSpec};
 
 use crate::Channel;
 use crate::state::HostState;
@@ -135,6 +135,14 @@ pub fn term_cwd(st: &HostState, host: Option<String>, id: SessionId) -> Result<O
 pub fn agents_listen(st: &HostState, events: Channel) -> Result<(), String> {
     st.daemons.listen_agents(events);
     Ok(())
+}
+
+pub fn agent_explain(st: &HostState, host: Option<String>, id: SessionId) -> Result<Option<AgentReport>, String> {
+    let daemon = st.daemons.get(host.as_deref())?;
+    match daemon.request(|req| ClientMsg::ExplainAgent { req, id })? {
+        DaemonMsg::AgentExplained { report, .. } => Ok(report),
+        other => Err(unexpected(other)),
+    }
 }
 
 pub fn agents_set(st: &HostState, agents: Vec<AgentSpec>) -> Result<(), String> {

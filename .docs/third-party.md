@@ -35,6 +35,7 @@ El logo de capy y los íconos de la app (`assets/capy.svg`, `assets/capy-testing
 | Archivo de capy | Origen | Qué se tomó | Regla |
 | --- | --- | --- | --- |
 | `LANGUAGE_BY_EXTENSION` en `app/scripts/icons.mjs` | Asociaciones de lenguajes de VS Code | Mapa extensión → id de lenguaje | Ver §1 |
+| `rules` de `assets/agents/*.json` | [Herdr](https://github.com/herdrdev/herdr), `distribution/agent-detection/*.toml` (commit `fc0f99a`), Apache-2.0 | La idea de reglas con prioridad y región, y parte de los textos y expresiones de cada agente. Modificado: otro formato, menos reglas, textos comprobados con capturas propias | Al cambiar una regla, agregar una captura real de la versión instalada y actualizar `rulesVersion` |
 
 ## 4. Formatos y ecosistemas compatibles
 
@@ -51,6 +52,7 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 | Tarea | Librería | Versión | Licencia | Dónde se usa | Condiciones |
 | --- | --- | --- | --- | --- | --- |
 | Emular la terminal | `alacritty_terminal` | 0.26.0 | Apache-2.0 | `crates/capy-term` | D2 |
+| Evaluar las expresiones de las reglas de estado | `regex-lite` | 0.1 | MIT / Apache-2.0 | `crates/capy-agents/src/rules.rs` | Sin clases Unicode: los rangos se escriben con `\x{…}` |
 | Abrir las PTY | `portable-pty` | 0.9.0 | MIT | `crates/capyd/src/session.rs` | — |
 | Codificar los protocolos del daemon y del worker | `postcard` | 1.2.0 | MIT / Apache-2.0 | `crates/capy-proto`, `crates/capy-rpc` | Un cambio de codificación exige subir la versión del protocolo ([daemon.md §2](daemon.md#2-framing-y-versionado)) |
 | Buscar en archivos y recorrer carpetas respetando `.gitignore` | `grep-searcher`, `grep-regex`, `grep-matcher`, `ignore` (ripgrep) | 0.1.18, 0.1.15, 0.1.10, 0.4.35 | Unlicense / MIT | `crates/capy-core/src/{search,index,git}.rs` | D18 |

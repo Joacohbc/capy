@@ -28,7 +28,7 @@ pub mod re {
     pub use capy_core::git::{Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
     pub use capy_core::search::Options as SearchOptions;
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
-    pub use capy_proto::{AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
+    pub use capy_proto::{AgentReport, AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
     pub use capy_core::sysinfo::{Port, Snapshot};
@@ -135,6 +135,7 @@ macro_rules! host_commands {
             json fn term_clear_recovery(host: Option<String>) -> u64, String;
             ordered fn agents_listen() stream events -> (), String;
             ordered fn agents_set(agents: Vec<$crate::re::AgentSpec>) -> (), String;
+            json fn agent_explain(host: Option<String>, id: $crate::re::SessionId) -> Option<$crate::re::AgentReport>, String;
             json fn plugins_list() -> Vec<$crate::re::PluginInfo>, String;
             json fn plugin_exec(id: String, argv: Vec<String>, cwd: Option<String>, host: Option<String>) -> $crate::re::ExecResult, String;
             json fn sys_snapshot(id: String, host: Option<String>) -> $crate::re::Snapshot, String;

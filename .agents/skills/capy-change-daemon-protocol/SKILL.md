@@ -26,7 +26,7 @@ Prefer designs that avoid a bump (for example, reuse `SetAgents` instead of a ne
 2. Handle it in `crates/capyd/src/server.rs` (`handle`) and `session.rs`. Keep per-session work inside the `catch_unwind` pump; never panic on client input — answer `DaemonMsg::Error { req, message }`.
 3. Client side: `crates/capy-host/src/daemon.rs` (`DaemonClient::dispatch`, `send`; shared by desktop and `capy-web`) and the commands in `crates/capy-host/src/cmd/terminal.rs`. Events reach the UI through the session's `capy_host::Channel`. How the desktop reaches an SSH host's daemon is `app/src-tauri/src/daemon.rs` (`SshDaemon`, a `DaemonEndpoint`).
 4. Coalescing: output notifies with one `Dirty` per batch (`claim_notification`); do not add per-chunk events.
-5. Agent detection: pure state in `agents.rs::Tracker` with simulated `Instant`s; defaults in `default_agents()`; user overrides come from `agents.json` via `SetAgents`.
+5. Agent detection: names, commands and state rules are data in `assets/agents/<id>.json` (crate `capy-agents`, D67); a rule change needs a real screen in `crates/capy-agents/tests/screens/` and a new `rulesVersion`, not a protocol bump. Pure state in `agents.rs::Tracker` with simulated `Instant`s; user overrides come from `agents.json` via `SetAgents`.
 6. If you bumped the version: update the note in `.docs/manual.md` (Agentes section) that tells users to close an older `capyd`; the updater already compares `capyd --protocol-version`.
 
 ## Verification

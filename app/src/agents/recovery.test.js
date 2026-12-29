@@ -12,7 +12,8 @@ describe("agent recovery", () => {
     expect(resumeArgv("codex", null)).toEqual(["codex", "resume", "--last"]);
     expect(resumeArgv("opencode", "ses_123")).toEqual(["opencode", "--session", "ses_123"]);
     expect(resumeArgv("opencode", null)).toEqual(["opencode", "--continue"]);
-    expect(resumeArgv("aider", null)).toEqual(["aider", "--restore-chat-history"]);
+    expect(resumeArgv("aider", null)).toBeNull();
+    expect(resumeArgv("aider", id)).toBeNull();
     expect(resumeArgv("unknown", id)).toBeNull();
   });
 
@@ -31,5 +32,19 @@ describe("agent recovery", () => {
     expect(resumeCommand("codex", null)).toBe("codex resume --last");
     expect(resumeCommand("claude", "a; rm -rf /")).toBe("claude --continue");
     expect(resumeCommand("unknown", id)).toBeNull();
+  });
+
+  it("resumes with the configuration folder the agent ran with", () => {
+    expect(resumeCommand("claude", "abc", "/home/u/.claude2")).toBe("env CLAUDE_CONFIG_DIR='/home/u/.claude2' claude --resume abc");
+    expect(resumeCommand("codex", null, "/data/my codex")).toBe("env CODEX_HOME='/data/my codex' codex resume --last");
+    expect(resumeCommand("claude", "abc", "/data/it's $(mine); `x`")).toBe("env CLAUDE_CONFIG_DIR='/data/it'\\''s $(mine); `x`' claude --resume abc");
+  });
+
+  it("ignores a folder that is unsafe or that the agent does not support", () => {
+    for (const bad of [null, "", "relative/dir", "~/x", "/data/a\nrm -rf x", "/data/\x1b[0m", "/data/\u009b", "/data/../etc", "/a/..", 7, "/" + "x".repeat(4096)]) {
+      expect(resumeCommand("claude", "abc", bad)).toBe("claude --resume abc");
+    }
+    expect(resumeCommand("opencode", "abc", "/data")).toBe("opencode --session abc");
+    expect(resumeCommand("agy", null, "/data")).toBe("agy --continue");
   });
 });

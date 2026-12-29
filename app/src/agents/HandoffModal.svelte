@@ -15,12 +15,13 @@
   const target = $derived(targets.find((s) => s.id === targetId) ?? null);
   let summary = $state(null);
   let conversationId = $state("");
+  let configDir = $state(null);
   // Until the summary and the saved conversation arrive: resuming earlier would drop the id.
   let loading = $state(true);
   let error = $state("");
   let conversationEl = $state();
 
-  const line = $derived(handoffLine(from.agent, conversationId));
+  const line = $derived(handoffLine(from.agent, conversationId, configDir));
 
   onMount(async () => {
     targetId = targets[0]?.id ?? null;
@@ -34,6 +35,7 @@
     ]);
     summary = s;
     conversationId = cleanConversationId(saved?.conversation_id) ?? "";
+    configDir = saved?.config_dir ?? null;
     loading = false;
   });
 

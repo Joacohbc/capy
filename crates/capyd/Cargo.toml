@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 capy-term = { path = "../capy-term" }
+capy-agents = { path = "../capy-agents" }
 capy-proto = { path = "../capy-proto" }
 capy-rpc = { path = "../capy-rpc" }
 portable-pty.workspace = true

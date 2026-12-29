@@ -55,7 +55,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
   - `csv`: `{ top }`. `json`: `{ top, expanded }` (las ramas abiertas si no son las de inicio y caben en 500 rutas y 32 KiB). `pdf`: `{ page, zoom, top }` (zoom entre 0,25 y 5; 0 = ajustar al ancho).
 - **Cuándo se aplica:** solo tras la primera carga correcta que el visor devuelve al `createFileTracker` de `ViewerShell`; una recarga por cambio externo conserva el scroll actual. Se usa el `scrollTop` que deja el navegador, ya recortado si el contenido se achicó. Un `state` sin `view` o con valores inválidos abre arriba.
 
-**Restaurar una terminal:** el panel guarda `sessionId`. Al reabrir, la UI pide `Attach`; si la sesión ya no existe en `capyd`, consulta `$XDG_STATE_HOME/capy/terminals/` (`term_saved_session`): si había un agente activo (`claude`, `agy`, `codex`, `opencode`, `aider`), el panel ofrece **Retomar `<agente>`** o **Nueva shell**. Retomar abre la shell de login del usuario y le escribe el comando de reanudación (`resumeCommand`, armado con el `argv` de `resumeArgv` y solo con tokens seguros): así el agente hereda el PATH que construye el perfil de la shell (nvm, pnpm…) y no el de `capyd`, y la terminal sigue viva cuando el agente termina; si era una shell normal y `terminal.restoreScrollback` está activo, restaura su salida ANSI previa al abrirla.
+**Restaurar una terminal:** el panel guarda `sessionId`. Al reabrir, la UI pide `Attach`; si la sesión ya no existe en `capyd`, consulta `$XDG_STATE_HOME/capy/terminals/` (`term_saved_session`): si había un agente activo (`claude`, `agy`, `codex`, `opencode`), el panel ofrece **Retomar `<agente>`** o **Nueva shell**. Retomar abre la shell de login del usuario y le escribe el comando de reanudación (`resumeCommand`, armado con el `argv` de `resumeArgv` y solo con tokens seguros): así el agente hereda el PATH que construye el perfil de la shell (nvm, pnpm…) y no el de `capyd`, y la terminal sigue viva cuando el agente termina; si era una shell normal y `terminal.restoreScrollback` está activo, restaura su salida ANSI previa al abrirla.
 
 ## 2. Buffer del editor
 
@@ -99,24 +99,32 @@ stateDiagram-v2
 
 ## 3. Estado de un agente
 
-`Tracker` en `crates/capyd/src/agents.rs` (puro, con tests). Se evalúa cada 1 s por sesión viva.
+`Tracker` en `crates/capyd/src/agents.rs` (puro, con tests). Se evalúa cada 1 s por sesión viva. El estado sale de las reglas de pantalla del agente (`assets/agents/*.json`, `RuleSet` en `capy-agents`) y, si ninguna coincide, de la actividad, la campana y los `prompts` (`Reading::Unknown`).
 
 ```mermaid
 stateDiagram-v2
   [*] --> Idle: agente detectado en primer plano
-  Idle --> Working: salida en los últimos 3 s (sin contar el eco de 250 ms tras una tecla)
-  Working --> Done: silencio y el usuario le había dado una tarea
-  Working --> Idle: silencio sin tarea
-  Idle --> Waiting: campana, OSC 9/777 o un prompt suyo en pantalla
-  Working --> Waiting: campana, OSC 9/777 o prompt
-  Waiting --> Idle: el usuario escribe
+  Idle --> Working: regla Working o salida reciente
+  Idle --> Waiting: regla Waiting, campana/OSC 9/777 o prompt visible
+  Working --> Waiting: regla Waiting, campana/OSC 9/777 o prompt visible
+  Working --> Done: dos lecturas Idle seguidas con tarea, o silencio con tarea
+  Working --> Idle: dos lecturas Idle seguidas sin tarea, o silencio sin tarea
+  Waiting --> Working: regla Working o salida reciente
+  Waiting --> Done: dos lecturas Idle seguidas con tarea
+  Waiting --> Idle: dos lecturas Idle seguidas sin tarea, o el usuario escribe
+  Done --> Working: regla Working o salida reciente
+  Done --> Waiting: regla Waiting, campana/OSC 9/777 o prompt visible
   Done --> Idle: el usuario escribe
 ```
 
 **Reglas**
 
-- `Waiting` tiene prioridad sobre `Working`: una señal o un prompt visible gana aunque haya salida.
+- Una regla `Working` o `Waiting` se aplica en el acto (gana a la salida reciente y a la campana); `Keep` no cambia el estado y no interrumpe dos lecturas `Idle` seguidas; cualquier otra lectura descarta la señal pendiente.
+- `Idle` con regla solo termina la tarea tras dos lecturas `Idle` seguidas estando en `Working` o `Waiting`: pasa a `Done` si el usuario había escrito (`tasked`) o a `Idle` si no.
+- Sin regla que coincida: campana, OSC 9/777 o un prompt visible dan `Waiting`; salida en los últimos 3 s (sin el eco de 250 ms tras una tecla) da `Working`; si deja de haber salida estando en `Working`, pasa a `Done` con tarea o a `Idle` sin ella; escribir marca `tasked` y devuelve `Done` o `Waiting` a `Idle`.
+- La pantalla se vuelve a evaluar solo si hubo salida, cambió el título o cambió el agente; si no, se reutiliza la última lectura. `Tracker` solo emite `Agent` cuando el agente o el estado cambian respecto del último anunciado.
 - Si el agente sale del primer plano, cambia por otro o la sesión termina, se olvida todo (`forget`): vuelve a `Idle` sin agente.
+- **Explicar el estado:** `ExplainAgent` devuelve `AgentReport` (agente, estado, regla de la última lectura, `rules_version` y origen del `conversation_id`, sin texto de la pantalla); **Agentes: explicar el estado del agente** en la paleta lo copia como informe de texto.
 - **Continuar en otro Space (D44):** solo entre Spaces de la misma máquina (`handoffTargets` en `app/src/agents/handoff.js`); la terminal nueva del destino recibe `resumeCommand` como `draft` (escrito, sin Enter). Un agente sin comando de reanudación no se puede continuar. Entre máquinas: la skill `capy-delegate` (D59).
 - **Lanzar un agente (menú «+» de las pestañas, `app/src/agents/launch.js`):** `launchMenu` separa los agentes de `agents.json` sin `"launch": false` y con su programa instalado en la máquina en `used` (los de `ui.agentsUsed[máquina]`, el más reciente primero) y `more` (el resto, en el orden de la configuración). `ui.agentsUsed` (en `ui.json`) es `{ "": [...], "<host SSH>": [...] }`, con `""` para esta máquina (`machineKey`) y a lo sumo `MAX_USED_AGENTS` (12) nombres; `recordAgentUse` lo actualiza al lanzar un agente o al detectar uno nuevo en una terminal. Lanzar abre una pestaña con una terminal que escribe `launchCommand(agent)` (`command`, o el primer `matches`) en la shell de login, como al retomar: hereda el PATH del perfil y la shell queda al salir. «Instalado» sale de `programs_installed` (op `ProgramsInstalled` de `capy-rpc`, v10, sobre `capy_core::exec::installed`): para cada `launchProgram` (primera palabra del comando) busca con `resolve_program` en el PATH y en las carpetas de instaladores de usuario de la máquina del espacio; solo acepta nombres simples (sin `/`), como mucho `MAX_PROGRAM_QUERIES` (64). La UI lo consulta una vez por máquina y lista de agentes; si falla (un worker viejo), ofrece todos.
 - La UI (`app/src/agents/agents.js`) manda una notificación de escritorio cuando un agente pasa a `waiting` o `done` y su panel no está a la vista (o la ventana no tiene foco). Máximo una cada 30 s por agente (`NOTIFY_INTERVAL_MS`).

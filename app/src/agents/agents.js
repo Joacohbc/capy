@@ -1,18 +1,9 @@
 // Agent configuration (agents.json) and the notification policy for agent state changes.
 
+import { CATALOG } from "@/agents/catalog.js";
 import { t, tn } from "@/lib/i18n.js";
 
-export const DEFAULT_AGENTS = [
-  { name: "claude", matches: ["claude"], prompts: ["Do you want to proceed?", "Do you want to make this edit"], icon: "claude" },
-  { name: "codex", matches: ["codex"], prompts: [], icon: "robot" },
-  { name: "agy", matches: ["agy", "antigravity"], prompts: [], icon: "antigravity" },
-  { name: "gemini", matches: ["gemini"], prompts: [], icon: "gemini-ai" },
-  { name: "opencode", matches: ["opencode"], prompts: [], icon: "opencode" },
-  { name: "copilot", matches: ["copilot"], prompts: [], icon: "copilot" },
-  { name: "cursor", matches: ["cursor-agent"], prompts: [], icon: "cursor" },
-  { name: "cline", matches: ["cline"], prompts: [], icon: "cline" },
-  { name: "aider", matches: ["aider"], prompts: [], icon: "robot" },
-];
+export const DEFAULT_AGENTS = CATALOG.map(({ id, label, matches, prompts, icon, rulesVersion, rules }) => ({ name: id, label, matches, prompts, icon, rulesVersion, rules }));
 
 const ICON_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 export const FALLBACK_AGENT_ICON = "robot";
@@ -24,7 +15,8 @@ export function agentIconUrl(agents, name) {
 }
 
 /** The daemon only needs detection data; UI-only fields stay out of the protocol. */
-export const toSpecs = (agents) => agents.map(({ name, matches, prompts }) => ({ name, matches, prompts }));
+export const toSpecs = (agents) =>
+  agents.map(({ name, matches, prompts, rulesVersion = "", rules = [] }) => ({ name, matches, prompts, rules_version: rulesVersion, rules }));
 
 export const NOTIFY_INTERVAL_MS = 30_000;
 
@@ -46,7 +38,16 @@ export function parseAgents(json) {
     const base = byName.get(entry.name);
     const command = typeof entry.command === "string" && entry.command.trim() ? entry.command.trim() : base?.command;
     const launch = typeof entry.launch === "boolean" ? entry.launch : base?.launch;
-    byName.set(entry.name, { name: entry.name, matches: matches.length ? matches : [entry.name], prompts: strings(entry.prompts), icon, ...(command ? { command } : {}), ...(launch === false ? { launch } : {}) });
+    byName.set(entry.name, {
+      name: entry.name,
+      matches: matches.length ? matches : [entry.name],
+      prompts: strings(entry.prompts),
+      icon,
+      ...(base?.label ? { label: base.label } : {}),
+      ...(base?.rules ? { rulesVersion: base.rulesVersion, rules: base.rules } : {}),
+      ...(command ? { command } : {}),
+      ...(launch === false ? { launch } : {}),
+    });
   }
   return [...byName.values()];
 }

@@ -6,10 +6,11 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
+use capy_agents::Rule;
 use serde::{Deserialize, Serialize};
 
 /// Bumped on any incompatible change; the UI refuses to talk to a daemon with another value.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 pub type SessionId = u64;
@@ -33,13 +34,17 @@ pub enum SelectKind {
 }
 
 /// Coding agent the daemon recognizes in a session's foreground process.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSpec {
     pub name: String,
     /// Process names (`comm` or argv basenames) that identify the agent.
     pub matches: Vec<String>,
     /// Screen substrings meaning the agent waits for the user (permission prompts, etc.).
     pub prompts: Vec<String>,
+    /// Version of `rules`, only to report it; empty for an agent without rules.
+    pub rules_version: String,
+    /// How its screen looks in each state; without a match, activity and `prompts` decide.
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +86,8 @@ pub enum ClientMsg {
     ClearSavedSession { id: SessionId },
     /// Removes all saved recovery metadata and scrollback files on this daemon's host.
     ClearRecovery { req: RequestId },
+    /// Asks how the daemon decided the state of the session's agent.
+    ExplainAgent { req: RequestId, id: SessionId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +96,8 @@ pub struct SavedSessionInfo {
     pub cwd: Option<PathBuf>,
     pub agent: Option<String>,
     pub conversation_id: Option<String>,
+    /// Configuration folder the agent ran with, when it was not the default one.
+    pub config_dir: Option<PathBuf>,
     pub saved_unix: u64,
     pub has_scrollback: bool,
 }
@@ -108,6 +117,18 @@ pub struct SessionInfo {
     pub agent_state: AgentState,
 }
 
+/// How the daemon decided an agent's state. Never carries text from the screen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentReport {
+    pub agent: String,
+    pub state: AgentState,
+    /// Rule that matched at the last look; `None` means activity, bell and `prompts` decided.
+    pub rule: Option<String>,
+    pub rules_version: String,
+    /// Where the conversation id came from; `None` while it is unknown.
+    pub conversation_source: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DaemonMsg {
     Welcome { version: u32, daemon_version: String },
@@ -125,6 +146,8 @@ pub enum DaemonMsg {
     Agent { id: SessionId, agent: Option<String>, state: AgentState },
     SavedSession { req: RequestId, session: Option<SavedSessionInfo> },
     ClearedRecovery { req: RequestId, count: u64 },
+    /// `None` when no agent runs in the session's foreground.
+    AgentExplained { req: RequestId, report: Option<AgentReport> },
 }
 
 pub fn write_msg<W: Write, T: Serialize>(w: &mut W, msg: &T) -> io::Result<()> {
@@ -179,6 +202,9 @@ mod tests {
                 spec: SpawnSpec { cwd: Some("/tmp".into()), argv: vec!["sh".into()], env: vec![], cols: 80, rows: 24 },
             },
             ClientMsg::Input { id: 3, bytes: b"ls\r".to_vec() },
+            ClientMsg::SetAgents {
+                agents: vec![AgentSpec { name: "claude".into(), rules_version: "1".into(), rules: capy_agents::catalog()[0].rules.clone(), ..AgentSpec::default() }],
+            },
         ];
         let mut wire = Vec::new();
         for m in &msgs {

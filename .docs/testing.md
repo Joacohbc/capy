@@ -16,6 +16,7 @@ Todo se compila y prueba **dentro del devcontainer**; nada se instala en el host
 | Seam | Dónde | Cómo |
 | --- | --- | --- |
 | Emulador | `crates/capy-term/src/tests.rs` | Bytes ANSI → frames (colores, wide chars, filas modificadas, resize, scroll) |
+| Agentes | `crates/capy-agents` | Reglas contra pantallas reales (`tests/screens/<agente>-<estado>[-detalle].txt`: título y pantalla) y casos adversos; conversación con carpetas temporales |
 | Protocolo | `crates/capy-proto` | Ida y vuelta de encode/decode; mensaje desconocido → `is_decode_error` |
 | Daemon | `crates/capyd/tests/daemon.rs`, `crates/capy-host/src/daemon.rs` (tests) | `Spawn` → `Attach` → frame esperado; input que llega a la shell; cerrar el cliente y reconectar con el mismo contenido; eventos de sesión que llegan entre `Spawned`/`Attached` y `listen` se entregan al registrar el canal y no se pierden; `Agent` sin adjuntar no ocupa lugares tempranos ni deja sin cupo a sesiones nuevas, y al llegar al tope se desaloja la sesión más vieja |
 | Agentes | `crates/capyd/src/agents.rs` (tests en el archivo) | `Tracker` con tiempos simulados; reconocimiento por `comm` y por script |

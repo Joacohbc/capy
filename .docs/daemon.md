@@ -19,7 +19,7 @@
 - Cada mensaje: longitud `u32` little-endian + payload `postcard`. Tope: `MAX_MESSAGE_BYTES` = 16 MB.
 - **Saludo:** el cliente manda `Hello { version, client }`. Si `version == PROTOCOL_VERSION`, el daemon responde `Welcome { version, daemon_version }`; si no, responde `Error` con `protocol mismatch` y cierra.
 - **Mensaje desconocido** (bien enmarcado pero que no decodifica, de un par más nuevo): el daemon responde `Error { req: None, "unsupported message" }` y la conexión sigue (`is_decode_error`).
-- **`PROTOCOL_VERSION` (hoy `4`) se incrementa en todo cambio incompatible:** agregar, quitar o reordenar variantes o campos de `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` o `AgentSpec` cambia la codificación de `postcard`. Consecuencias de subirla:
+- **`PROTOCOL_VERSION` (hoy `5`) se incrementa en todo cambio incompatible:** agregar, quitar o reordenar variantes o campos de `ClientMsg`, `DaemonMsg`, `SessionInfo`, `SpawnSpec` o `AgentSpec` cambia la codificación de `postcard`. Consecuencias de subirla:
   - La UI nueva no habla con el daemon viejo; el usuario tiene que cerrarlo (y pierde las terminales).
   - El actualizador detecta el cambio con `capyd --protocol-version` y pide confirmación antes de reiniciar ([releases.md §3](releases.md#3-auto-actualización)).
   - El [manual](manual.md) avisa del cambio en la sección de agentes.
@@ -43,10 +43,11 @@
 | `List { req }` | `Sessions { req, sessions }` | Sesiones vivas. |
 | `Kill { id }` | `Exited` | Cerrar la sesión. |
 | `Cwd { req, id }` | `Cwd { req, path }` | Carpeta actual de la shell. |
-| `SetAgents { agents }` | — | Reemplaza los agentes que se detectan (desde `agents.json`). |
+| `SetAgents { agents }` | — | Reemplaza los agentes que se detectan, con sus `matches`, `prompts`, `rules_version` y `rules` (la UI los manda siempre, también los del catálogo; ver §5). |
 | `SavedSession { req, id }` | `SavedSession { req, session }` | Consulta metadatos y scrollback de recuperación para una sesión cerrada (local o remota). |
 | `ClearSavedSession { id }` | — | Borra los datos de recuperación de una sesión. |
 | `ClearRecovery { req }` | `ClearedRecovery { req, count }` | Borra todo el historial de recuperación guardado en el host del daemon. |
+| `ExplainAgent { req, id }` | `AgentExplained { req, report }` | Explica cómo se decidió el estado del agente de la sesión: `report` es `None` si no hay agente y si no `AgentReport { agent, state, rule, rules_version, conversation_source }`, sin texto de la pantalla. |
 
 **Daemon → cliente (eventos push)**
 
@@ -75,6 +76,34 @@ Varios clientes pueden estar suscritos a la misma sesión (dos ventanas, el escr
 
 ## 5. Detección de agentes
 
-Cada `TICK` (1 s), solo para sesiones vivas: grupo de procesos en primer plano de la PTY → `/proc/<pgid>/comm` y los basenames de los primeros 3 argumentos (sin `.js`/`.mjs`, así `node …/gemini` se reconoce) → se compara con `AgentSpec.matches`. También cuenta cuando ese grupo es el proceso raíz de la sesión (un agente lanzado sin shell o con `sh -c` que hace `exec`): una shell nunca coincide con un agente. Agentes por defecto en `crates/capyd/src/agents.rs::default_agents()`; `agents.json` los amplía o desactiva. La lógica de estado es pura (`Tracker`) y tiene tests en el mismo archivo.
+Cada `TICK` (1 s), solo para sesiones vivas: grupo de procesos en primer plano de la PTY → `/proc/<pgid>/comm` y los basenames de los primeros 3 argumentos (sin `.js`/`.mjs`, así `node …/opencode` se reconoce) → se compara con `AgentSpec.matches`. También cuenta cuando ese grupo es el proceso raíz de la sesión (un agente lanzado sin shell o con `sh -c` que hace `exec`): una shell nunca coincide con un agente. Agentes por defecto: `crates/capyd/src/agents.rs::default_agents()` arma los `AgentSpec` desde el catálogo compartido de `assets/agents/*.json` (`capy-agents`); `agents.json` los amplía o desactiva, y la UI siempre manda `SetAgents` (también con los valores por defecto y al reconectar), así que actualizar capy actualiza las reglas de un daemon en marcha. `AgentSpec` lleva `matches`, `prompts`, `rules_version` y `rules`; cada `Rule` tiene `id`, `state` (`Working`, `Waiting`, `Idle` o `Keep`), `priority`, `region` (`Title`, `Screen`, `Bottom(n)` o `AfterLastRule`) y `when` (texto, regex, `all`/`any`/`not`). `RuleSet` compila las reglas una vez por agente, descarta las inválidas y las evalúa por prioridad: gana la primera que coincide.
 
-Para los agentes detectados, `crates/capyd/src/recovery.rs` busca el `conversation_id` (`/proc/<pgid>/cmdline`, `/proc/<pgid>/fd/*`, sesión reciente en disco o comando de reanudación impreso en la PTY al apagar) y lo guarda en `$XDG_STATE_HOME/capy/terminals/sessions.json`.
+Cada vez que hay que leer la pantalla, `KnownAgent::read_screen` devuelve una `Reading`: `Rule(RuleState)` con el id de la regla que coincidió, o `Unknown { prompt_visible }` si ninguna coincide (comprobando si algún `AgentSpec.prompts` aparece en la pantalla). La última lectura se guarda (`last_look`) y solo se vuelve a calcular cuando hubo salida (`output_seq` cambió), cambió el título o cambió el agente; si no, se reutiliza.
+
+`Tracker` (puro, en `crates/capyd/src/agents.rs` con tests en `agents_state_tests.rs`) convierte las lecturas en `AgentState`:
+
+- Con `Rule(Working)` o `Rule(Waiting)`, el estado pasa a `Working` o `Waiting` en el acto; cualquier regla distinta de `Keep` descarta la señal pendiente, y `Keep` no cambia nada ni interrumpe dos lecturas `Idle` seguidas.
+- Con `Rule(Idle)`, hacen falta dos lecturas `Idle` seguidas estando en `Working` o `Waiting` (escribir las reinicia): pasa a `Done` si el usuario había dado una tarea (`tasked`), o a `Idle` si no.
+- Con `Unknown`: campana, OSC 9/777 o un prompt visible dan `Waiting` (gana a la salida reciente); salida en los últimos 3 s (sin contar el eco de 250 ms tras una tecla) da `Working`; si dejó de haber salida estando en `Working`, pasa a `Done` con tarea o a `Idle` sin ella; si no, conserva el estado. Escribir marca `tasked` y devuelve `Done` o `Waiting` a `Idle`.
+- `Tracker::tick` solo avisa cuando el agente o el estado difieren del último anunciado; si el agente sale del primer plano o la terminal termina, se olvida (`Idle` sin agente).
+
+`ExplainAgent` devuelve `AgentReport` con el agente, el estado, la regla de la última lectura (`None` si decidieron la actividad, la campana y los `prompts`), la `rules_version` y el origen del `conversation_id` (`Source::as_str()`: `"registry"`, `"openFile"`, `"arguments"`, `"disk"` o `"output"`; `None` si todavía se desconoce). Nunca incluye texto de la pantalla.
+
+Para los agentes detectados, `capyd` arma un `AgentProcess` desde `/proc/<pid>` en una sola función: pid, inicio (campo 22 de `/proc/<pid>/stat`, parseado después del último `)`), argumentos de `cmdline`, archivos abiertos de `fd`, carpeta actual, `HOME` y momento en que se vio al agente por primera vez. De `/proc/<pid>/environ` lee solo el valor de la variable `config.env` de ese agente en el catálogo (`CLAUDE_CONFIG_DIR` o `CODEX_HOME`); ninguna otra variable se guarda, registra ni devuelve. La carpeta de configuración es esa variable o `home/<config.home>` del catálogo.
+
+`crates/capy-agents/src/conversation.rs` busca el `conversation_id` en este orden por agente:
+
+- `claude`: `<config>/sessions/<pid>.json` (su `pid` y `procStart` deben coincidir con el proceso y `sessionId` ser un UUID), argumentos (`--resume`, `-r`, `--session-id`), archivos abiertos bajo `<config>/projects/` y, por último, `<config>/projects/<claude_project_name(cwd)>/*.jsonl` en disco. El nombre de carpeta reemplaza todo lo que no sea alfanumérico ASCII por `-`.
+- `codex`: archivos abiertos bajo `<config>/sessions/`, argumentos `resume <id>` y, por último, las dos carpetas de día más recientes en disco, solo con archivos cuya primera línea sea `session_meta` y `payload.cwd` coincida con la carpeta del proceso (comparando rutas canónicas cuando ambas existen).
+- `agy`: argumentos (`--conversation`, `-r`), archivos abiertos bajo `.gemini/antigravity-cli/brain/<id>/` y, por último, el mapa `cache/last_conversations.json` de carpeta a id, aceptado solo si algo directamente dentro de `brain/<id>` o esa misma carpeta cambió desde que empezó el agente.
+- `opencode`: solo argumentos (`--session`, `-s`).
+
+Cada paso se ejecuta solo si los anteriores no encontraron nada. La búsqueda en disco exige un único candidato modificado desde `since_unix` (con 2 s de tolerancia); si hay varios ids distintos, también entre los archivos abiertos, o la carpeta tiene más de 2000 entradas, no se elige ninguno. En Claude, el nombre de la carpeta de proyecto no distingue `a_b` de `a b`: se descarta la conversación cuyo primer `cwd` es otro. Si la variable de configuración del agente tiene un valor que no se puede usar, solo valen sus argumentos: la carpeta predeterminada es de otras sesiones. Los registros son entrada no confiable: se leen como máximo 64 KiB del registro, 256 KiB del comienzo de una conversación y 1 MiB del mapa, solo archivos regulares (sin seguir enlaces ni esperar en un FIFO), y todo id se valida antes de usarlo.
+
+La entrada es de un proceso concreto (pid e inicio): si el agente se vuelve a abrir, se empieza de cero. Se busca cada segundo durante los primeros 30 s sin id, después cada 5 s, y cada 10 s cuando ya lo hay (así se nota un `/clear`). Qué se conserva lo decide `decide_conversation` (puro, con tests):
+
+- `Registry` y `OpenFile` reemplazan lo conocido; `Arguments` llena un hueco o reemplaza una deducción.
+- `Disk` es una deducción: no se acepta si otra terminal viva tiene el mismo agente en la misma carpeta o ya tiene ese id, y se descarta cuando el disco deja de confirmarla. Si dos terminales deducen el mismo id a la vez, lo pierden las dos.
+- El comando de reanudación impreso al apagar (`Output`) gana sobre todo.
+
+El `conversation_id` y la carpeta de configuración no predeterminada (`config_dir`, con `#[serde(default)]` para leer archivos viejos y omitida si es `None`) se guardan en `$XDG_STATE_HOME/capy/terminals/sessions.json` y se devuelven en `SavedSessionInfo`.

@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 
-use capy_proto::{is_decode_error, read_msg, write_msg, AgentSpec, ClientMsg, DaemonMsg, RequestId, SelectKind, SessionId, PROTOCOL_VERSION};
+use capy_proto::{is_decode_error, read_msg, write_msg, ClientMsg, DaemonMsg, RequestId, SelectKind, SessionId, PROTOCOL_VERSION};
 use capy_term::SelectionKind;
 
-use crate::agents;
+use crate::agents::{self, KnownAgent};
 use crate::recovery::{RecoveryStore, SavedTerminalSession};
-use crate::session::{lock, Session};
+use crate::session::{disk_conflicts, lock, ConversationSlot, Session};
 
 pub type ClientId = u64;
 
@@ -44,6 +44,11 @@ pub static SHUTDOWN_SIGNALED: AtomicBool = AtomicBool::new(false);
 /// conversation IDs exactly when they were needed.
 pub const FORGET_GRACE: Duration = Duration::from_secs(5);
 
+/// What the live terminals with an agent know about their conversations.
+fn conversation_slots(sessions: &[Arc<Session>]) -> Vec<ConversationSlot> {
+    sessions.iter().filter(|s| s.is_alive()).map(|s| s.conversation_slot()).filter(|slot| slot.agent.is_some()).collect()
+}
+
 /// Shared daemon state: sessions and the outbound queue of every connected client.
 pub struct Hub {
     sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
@@ -52,7 +57,7 @@ pub struct Hub {
     next_client: AtomicU64,
     scrollback: usize,
     last_activity: Mutex<Instant>,
-    agents: Mutex<Vec<AgentSpec>>,
+    agents: Mutex<Vec<Arc<KnownAgent>>>,
     pub recovery: RecoveryStore,
     shutting_down: AtomicBool,
     scrollback_ticks: AtomicU64,
@@ -73,7 +78,7 @@ impl Hub {
             next_client: AtomicU64::new(1),
             scrollback,
             last_activity: Mutex::new(Instant::now()),
-            agents: Mutex::new(agents::default_agents()),
+            agents: Mutex::new(agents::known_agents(agents::default_agents())),
             recovery: RecoveryStore::new(recovery_dir),
             shutting_down: AtomicBool::new(false),
             scrollback_ticks: AtomicU64::new(0),
@@ -133,16 +138,27 @@ impl Hub {
         }
     }
 
+    /// Runs after every terminal was looked at, since two may deduce the same id in one round.
+    fn reconcile_disk_ids(sessions: &[Arc<Session>]) {
+        for (session_id, conversation_id) in disk_conflicts(&conversation_slots(sessions)) {
+            if let Some(session) = sessions.iter().find(|s| s.id == session_id) {
+                session.drop_disk_conversation(&conversation_id);
+            }
+        }
+    }
+
     /// Runs agent detection over the live sessions; called once per `agents::TICK`.
     pub fn tick_agents(&self) {
         if self.is_shutting_down() {
             return;
         }
-        let specs = lock(&self.agents).clone();
+        let known = lock(&self.agents).clone();
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        let slots = conversation_slots(&sessions);
         for session in &sessions {
-            session.agent_tick(&specs, self);
+            session.agent_tick(&known, self, &slots);
         }
+        Self::reconcile_disk_ids(&sessions);
         self.forget_expired(Instant::now());
         let active_agents: Vec<SavedTerminalSession> = sessions
             .iter()
@@ -207,6 +223,7 @@ impl Hub {
 
     fn snapshot_all(&self) {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        Self::reconcile_disk_ids(&sessions);
         let mut meta = Vec::new();
         for s in &sessions {
             let bytes = s.serialize_scrollback();
@@ -348,7 +365,14 @@ impl Hub {
                 let path = self.session(id).map_err(|e| (Some(req), e))?.cwd();
                 let _ = tx.send(DaemonMsg::Cwd { req, path });
             }
-            ClientMsg::SetAgents { agents } => *lock(&self.agents) = agents,
+            ClientMsg::SetAgents { agents } => {
+                let known = agents::known_agents(agents);
+                *lock(&self.agents) = known;
+            }
+            ClientMsg::ExplainAgent { req, id } => {
+                let report = self.session(id).map_err(|e| (Some(req), e))?.explain_agent();
+                let _ = tx.send(DaemonMsg::AgentExplained { req, report });
+            }
             ClientMsg::SavedSession { req, id } => {
                 let session = self.recovery.get_session(id);
                 let _ = tx.send(DaemonMsg::SavedSession { req, session });

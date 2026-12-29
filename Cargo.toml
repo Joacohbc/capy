@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/capy-term", "crates/capy-proto", "crates/capy-rpc", "crates/capyd", "crates/capy-core", "crates/capy-note", "crates/capy-host", "crates/capy-web", "app/src-tauri"]
+members = ["crates/capy-term", "crates/capy-proto", "crates/capy-rpc", "crates/capy-agents", "crates/capyd", "crates/capy-core", "crates/capy-note", "crates/capy-host", "crates/capy-web", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+regex-lite = "0.1"
 postcard = { version = "1", features = ["use-std"] }
 alacritty_terminal = "0.26"
 portable-pty = "0.9"
