@@ -33,6 +33,7 @@ Use it to:
 - **Organize local and SSH projects**: group folders (local or remote over SSH) into **Spaces** with tabs, split trees, floating panes, and drag-and-drop layouts.
 - **Edit, search, and review Git inline**: CodeMirror 6 editor with fuzzy open (`Ctrl+P`), ripgrep search (`Ctrl+Shift+F`), VS Code themes, git gutter, multi-repo and worktree support, hunk-level staging/diffs, commit history, stash, and GitHub PR checkout (`gh`).
 - **Preview files and take rich notes**: built-in viewers for Markdown (local GFM with Mermaid, plus opt-in GitHub API preview with official GitHub styling), images/SVG, CSV/TSV, PDF, sandboxed HTML (no scripts or network), and a foldable JSON tree, plus single-file `.carpi` notes with media, embedded git history, and prompt export.
+- **Browse in a panel**: open `https` pages, `localhost`, and saved sites such as Gemini or Google Translate next to your terminals, using an installed Chromium-based browser (desktop app only).
 - **Extend the sidebar**: built-in plugins for System (CPU/RAM/PSS/disks), Ports, Docker, AI Usage, and optional desktop Pets, plus custom ES module plugins.
 
 ---

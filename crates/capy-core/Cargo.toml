@@ -16,3 +16,5 @@ grep-searcher = "0.1"
 grep-regex = "0.1"
 grep-matcher = "0.1"
 png = "0.18"
+# Pictures of the browser panels arrive as base64 inside the DevTools JSON (D61).
+base64 = "0.22"

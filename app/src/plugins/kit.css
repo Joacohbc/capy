@@ -8,7 +8,7 @@
 .ck-meter-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 300ms ease-out; }
 .ck-meter-bar.warn > span { background: var(--warning); }
 .ck-meter-bar.danger > span { background: var(--danger); }
-.ck-row { display: flex; align-items: center; gap: 8px; height: 26px; margin: 0 6px; padding: 0 8px; border-radius: var(--radius-ctl); font-size: 12px; white-space: nowrap; }
+.ck-row { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; height: 26px; margin: 0 6px; padding: 0 8px; border-radius: var(--radius-ctl); font-size: 12px; white-space: nowrap; }
 .ck-row.clickable { cursor: pointer; }
 .ck-row.clickable:hover { background: var(--bg-hover); }
 .ck-row.dim { color: var(--fg-muted); }
@@ -18,8 +18,10 @@
 .ck-row-cell { color: var(--fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .ck-row-cell.strong { color: var(--fg); font-weight: 600; }
 .ck-row-cell.warn { color: var(--warning); }
-.ck-row-act { display: inline-flex; align-items: center; padding: 2px; border: 0; border-radius: var(--radius-ctl); background: transparent; color: var(--fg-muted); cursor: pointer; opacity: 0; flex-shrink: 0; transition: opacity var(--ease), background var(--ease), color var(--ease); }
-.ck-row:hover .ck-row-act, .ck-row-act:focus-visible { opacity: 1; }
+.ck-row-act { display: inline-flex; align-items: center; padding: 2px; border: 0; border-radius: var(--radius-ctl); background: transparent; color: var(--fg-muted); cursor: pointer; flex-shrink: 0; transition: background var(--ease), color var(--ease); }
+/* Over the end of the row, so they are reachable in a narrow sidebar and take no room from it. */
+.ck-row-acts { position: absolute; right: 0; top: 0; bottom: 0; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 24px; background: linear-gradient(to right, transparent, var(--bg-raised) 20px); opacity: 0; pointer-events: none; transition: opacity var(--ease); }
+.ck-row:hover .ck-row-acts, .ck-row-acts:focus-within { opacity: 1; pointer-events: auto; }
 .ck-row-act:hover { background: var(--bg-selected); color: var(--fg); }
 .ck-row-cell.danger { color: var(--danger); }
 .ck-row-cell.ok { color: var(--success); }
