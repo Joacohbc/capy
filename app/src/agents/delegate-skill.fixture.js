@@ -12,8 +12,10 @@ vi.setConfig({ testTimeout: 60_000 });
 
 export const SCRIPTS = join(import.meta.dirname, "../../../skills/capy-delegate/scripts");
 const load = (file) => import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, file)).href);
-export const { main, returnPlan, separateRefs } = await load("capy-delegate.mjs");
+export const command = await load("capy-delegate.mjs");
+export const { main, returnPlan, separateRefs } = command;
 export const planLib = await load("lib/plan.mjs");
+export const remoteLib = await load("lib/remote.mjs");
 
 export const ID = "11111111-2222-4333-8444-555555555555";
 export const cleanups = [];
@@ -83,11 +85,11 @@ export function world({ agents = ["claude", "codex", "opencode", "agy"], remoteA
   const gitIn = (dir) => (...args) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
   let clock = Date.UTC(2026, 0, 1);
   const w = {
-    base, local, remote, root, env, there: join(remote, project), git: gitIn(root), gitIn, output: "", errors: "",
+    base, local, remote, root, env, there: join(remote, project), git: gitIn(root), gitIn, answers: true, output: "", errors: "",
     run(args, { answer = null, cwd = root, extra = {} } = {}) {
       w.output = "";
       w.errors = "";
-      return main(args, { env: { ...env, ...extra }, cwd, out: (t) => (w.output += `${t}\n`), err: (t) => (w.errors += `${t}\n`), ask: answer === null ? null : () => (typeof answer === "function" ? answer() : answer), now: () => (clock += 1000), self: "capy-delegate" });
+      return main(args, { env: { ...env, ...extra }, cwd, out: (t) => (w.output += `${t}\n`), err: (t) => (w.errors += `${t}\n`), ask: answer === null ? null : () => (typeof answer === "function" ? answer() : answer), now: () => (clock += 1000), self: "capy-delegate", answers: () => w.answers });
     },
     ok(args, options) {
       const code = w.run(args, options);
@@ -156,15 +158,32 @@ export function webBundle(w, files = {}) {
   return dir;
 }
 
-/** A destination that is a devcontainer with the `capy-web` module, whose service keeps it running. */
-export function webService(w, { running = true } = {}) {
-  write(join(w.remote, "post-script/service-capy-web.sh"), '#!/bin/sh\n[ "$1" = url ] && echo "http://127.0.0.1:7474/#token=fedcba9876543210"\n', 0o755);
-  const program = join(w.remote, ".local/bin/capy-web");
+export const KEY = "fedcba9876543210";
+
+/** A capy-web that somebody keeps running on the destination, installed by other means. */
+export function runningWeb(w, { args = [], env = { CAPY_WEB_TOKEN: KEY }, home = w.remote, name = "capy-web" } = {}) {
+  const program = join(home, "apps", name);
   write(program, "#!/bin/sh\nwhile :; do sleep 0.1; done\n", 0o755);
-  if (!running) return null;
-  const child = spawn(program, [], { stdio: "ignore" });
+  const child = spawn(program, args, { stdio: "ignore", env: { HOME: home, PATH: "/usr/bin:/bin", ...env } });
   cleanups.unshift(() => child.kill());
+  // Until the shell replaces the forked process, its command line is still the one of the tests.
+  const deadline = Date.now() + 5000;
+  while (!readFileSync(`/proc/${child.pid}/cmdline`, "utf8").includes(program) && Date.now() < deadline);
   return child.pid;
+}
+
+/** Where other devices reach the capy-web of the destination. Whether it answers is `w.answers`. */
+export const AT = "http://100.75.1.2:7474";
+
+/** A web server on this machine, in another process because the command does not yield. Returns its port. */
+export function webServer(w, { status = 405, marked = true } = {}) {
+  const file = join(w.base, `port-${status}-${marked}`);
+  const code = `const s = require("http").createServer((q, r) => { r.writeHead(${status}, ${marked ? '{ "X-Capy-Web": "1" }' : "{}"}); r.end(); }).listen(0, "127.0.0.1", () => { require("fs").writeFileSync(process.argv[1] + ".part", String(s.address().port)); require("fs").renameSync(process.argv[1] + ".part", process.argv[1]); })`;
+  const child = spawn(process.execPath, ["-e", code, file], { stdio: "ignore" });
+  cleanups.unshift(() => child.kill());
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(file) && Date.now() < deadline) execFileSync("sleep", ["0.05"]);
+  return read(file);
 }
 
 export const picture = (w, dir) => {

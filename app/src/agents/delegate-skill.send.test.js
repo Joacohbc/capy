@@ -1,7 +1,7 @@
 // @vitest-environment node
 // capy-delegate: the git state, the conversation and the note on their way out.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ID, PLAN, claudeFile, cleanups, delegated, mess, picture, read, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
@@ -57,6 +57,16 @@ describe("capy-delegate: git state", () => {
     const there = w.gitIn(w.there);
     const backup = there("for-each-ref", "--format=%(refname)", "refs/capy-delegate/backup").trim().split("\n").filter((r) => r.endsWith("/work")).pop();
     expect(there("show", `${backup}:made there`)).toBe("x\n");
+  });
+
+  it("looks at a clone without rewriting its index", () => {
+    const w = world();
+    withClaude(w);
+    execFileSync("git", ["clone", "-q", w.root, w.there], { env: w.env });
+    utimesSync(join(w.there, "a.txt"), 1, 1);
+    const before = readFileSync(join(w.there, ".git/index"));
+    w.ok(PLAN);
+    expect(readFileSync(join(w.there, ".git/index")).equals(before)).toBe(true);
   });
 
   it("uses a clean clone of the same project and keeps its own branches", () => {

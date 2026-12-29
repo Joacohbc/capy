@@ -2,7 +2,7 @@
 // them. Everything is `argv`; what reaches the remote login shell is quoted.
 
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, statfsSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { commandLine, fail } from "./plan.mjs";
 
@@ -27,8 +27,31 @@ function sshArgs(env) {
   return args;
 }
 
-/** Marks the lines that another machine wrote, so they cannot pass for messages of this command. */
-const quoted = (host, text) => (host ? text.split("\n").map((l, i) => (i ? `  ${host}| ${l}` : l)).join("\n") : text);
+/** Marks the lines that another machine wrote, so they cannot pass for messages of this command, and hides the key of capy-web. */
+const quoted = (host, text) => (host && text ? text.replace(/token=[\w-]+/g, "token=…").split("\n").map((l, i) => `${i ? "  " : ""}${host}| ${l}`).join("\n") : text);
+
+/** How much a download may take in that folder: half of what is free. */
+const room = (dir) => {
+  const disk = statfsSync(dir);
+  return Math.max(1024 * 1024, (disk.bavail * disk.bsize) / 2);
+};
+
+/** Unpacks a downloaded tar. One that is compressed, or holds more than what fits, is refused before writing. */
+export function unpack(env, tar, dir) {
+  const here = machine(env);
+  const magic = Buffer.alloc(5);
+  const fd = openSync(tar, "r");
+  try {
+    readSync(fd, magic, 0, 5, 257);
+  } finally {
+    closeSync(fd);
+  }
+  if (magic.toString("latin1") !== "ustar") fail("the other side sent a file that is not a plain tar; nothing was changed");
+  mkdirSync(dir, { mode: 0o700 });
+  const bytes = here.sh(["tar", "--numeric-owner", "-tvf", tar]).split("\n").reduce((sum, line) => sum + (Number(line.split(/\s+/)[2]) || 0), 0);
+  if (bytes > room(dir)) fail("what the other side sent does not fit on this disk; nothing was changed");
+  here.sh(["tar", "-C", dir, "-xf", tar]);
+}
 
 export function machine(env, host = null) {
   const run = (argv, { stdin = "", stdout = "pipe", inherit = false, timeout, maxBytes } = {}) => {
@@ -69,12 +92,12 @@ export function machine(env, host = null) {
       this.verify(from, to);
     },
 
-    get(from, to) {
+    /** Downloads a file; `limit` is the most it can take here, whatever the other side says. */
+    get(from, to, limit = Infinity) {
       mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
       const fd = openSync(to, "w", 0o600);
       // The other side decides how much it sends: it must not fill this disk.
-      const disk = statfsSync(dirname(to));
-      const maxBytes = Math.max(1024 * 1024, (disk.bavail * disk.bsize) / 2);
+      const maxBytes = Math.min(limit, room(dirname(to)));
       try {
         checked(["cat", from], { stdout: fd, maxBytes });
       } finally {

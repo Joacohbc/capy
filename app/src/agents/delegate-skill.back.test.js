@@ -23,11 +23,11 @@ describe("capy-delegate: coming back", () => {
     work(w);
     w.fails(["back"], /ask the user, and only after they say yes/);
     expect(w.output).toMatch(/Bring back server/);
-    const code = w.errors.match(/--confirmed ([0-9a-f]{10})/)[1];
+    const code = w.errors.match(/--confirmed ([0-9a-f]{20})/)[1];
     write(join(w.there, "later.txt"), "after the question\n");
     w.fails(["back", "--confirmed", code], /not what would be done now.*--confirmed/s);
     expect(picture(w, w.root)).toEqual(old);
-    w.ok(["back", "--confirmed", w.errors.match(/--confirmed ([0-9a-f]{10})/)[1]]);
+    w.ok(["back", "--confirmed", w.errors.match(/--confirmed ([0-9a-f]{20})/)[1]]);
     expect(picture(w, w.root)).toEqual(picture(w, w.there));
     expect(read(join(w.root, ".env"))).toBe("SECRET=1\n");
     expect(read(claudeFile(w.local, w.root))).toBe('{"n":1}\n{"n":2}\n');
@@ -103,7 +103,7 @@ describe("capy-delegate: coming back", () => {
     write(w.env.FAKE_BREAK, "conversation.tar");
     w.fails(["back"], /could not connect/, { answer: "yes" });
     expect(picture(w, w.root)).not.toEqual(picture(w, w.there));
-    write(w.env.FAKE_BREAK, "return-note.md");
+    write(w.env.FAKE_BREAK, " returned");
     w.fails(["back"], /could not connect/, { answer: "yes" });
     rmSync(w.env.FAKE_BREAK);
     expect(w.ok(["back"], { answer: "yes" })).toMatch(/already here from an earlier attempt/);
@@ -221,6 +221,25 @@ describe("capy-delegate: the other agents, there and back", () => {
     expect([read(join(w.local, file)), read(join(w.local, `${file}-wal`))]).toEqual(["db1", "wal2"]);
   });
 
+  it.each([
+    ["the conversation", (w) => writeFileSync(claudeFile(w.remote, w.there), '{"n":1}\n{"n":"later"}\n')],
+    ["its subagents", (w) => write(claudeFile(w.remote, w.there).replace(".jsonl", "/subagents/s1.jsonl"), "later\n")],
+    ["an included file", (w) => write(join(w.there, ".env"), "SECRET=later\n")],
+    ["the return note", (w) => write(join(w.there, ".git/capy-delegate/return-note.md"), "later\n")],
+  ])("an earlier yes does not serve if %s changed there", (_, change) => {
+    const w = delegated();
+    write(join(w.there, ".env"), "SECRET=2\n");
+    const args = ["back", "--include", ".env"];
+    const codeOf = () => w.errors.match(/--confirmed ([0-9a-f]{20})/)[1];
+    w.fails(args, /ask the user/);
+    const code = codeOf();
+    change(w);
+    w.fails([...args, "--confirmed", code], /not what would be done now/);
+    expect(read(join(w.root, ".env"))).toBe("SECRET=1\n");
+    expect(read(claudeFile(w.local, w.root))).toBe('{"n":1}\n');
+    w.ok([...args, "--confirmed", codeOf()]);
+  });
+
   it("opencode asks again before running among files that already came back", () => {
     const w = world();
     const file = ".fake-opencode/ses_abc.json";
@@ -232,14 +251,19 @@ describe("capy-delegate: the other agents, there and back", () => {
     w.ok(["handoff", "--note", join(w.base, "note.md")]);
     w.ok(["handoff", "--finish"]);
     write(join(w.there, "opencode.json"), "{}\n");
-    write(w.env.FAKE_BREAK, "return-note.md");
+    write(w.env.FAKE_BREAK, " returned");
     w.fails(["back"], /could not connect/, { answer: "yes" });
     rmSync(w.env.FAKE_BREAK);
     writeFileSync(join(w.remote, file), '{"id":"ses_abc","n":3}\n');
     w.fails(["back"], /not accepted/, { answer: "yes" });
     expect(read(join(w.local, file))).not.toContain('"n":3');
-    const answers = ["yes", "import"];
-    w.ok(["back"], { answer: () => answers.shift() });
+    w.fails(["back"], /ask the user/);
+    expect(w.output).toMatch(/review them first, above all opencode\.json/);
+    const code = w.errors.match(/--confirmed ([0-9a-f]{20})/)[1];
+    writeFileSync(join(w.remote, file), '{"id":"ses_abc","n":3,"later":1}\n');
+    w.fails(["back", "--confirmed", code], /not what would be done now/);
+    expect(read(join(w.local, file))).not.toContain('"n":3');
+    w.ok(["back"], { answer: "import" });
     expect(read(join(w.local, file))).toContain('"n":3');
   });
 

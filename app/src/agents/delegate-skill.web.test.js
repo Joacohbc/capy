@@ -1,11 +1,12 @@
 // The `capy-delegate` skill leaves capy-web running on the destination, once the agent can resume there.
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { cleanSpace } from "@/layout/workspace.js";
-import { cleanups, claudeFile, mess, PLAN, planLib, read, SCRIPTS, webBundle, webService, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
+import { AT, cleanups, claudeFile, command, KEY, mess, PLAN, planLib, read, runningWeb, SCRIPTS, webBundle, webServer, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
 
 const { describeBundle, findBundle, freePort, packArgs, programArch } = await import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, "lib/web.mjs")).href);
 
@@ -224,14 +225,15 @@ describe("capy-web, when something is off on the destination", () => {
   });
 });
 
-describe("a container that already runs capy-web", () => {
-  const AT = "http://100.75.1.2:7474";
+describe("a destination where capy-web already runs", () => {
   const spaceOf = (w) => join(w.remote, `.local/state/capy/spaces/delegate-${stateOf(w).id}.json`);
-  const planned = (extra = [], service = {}) => {
+  const start = () => {
     const w = world();
     mess(w);
     withClaude(w);
-    w.pid = webService(w, service);
+    return w;
+  };
+  const handedOff = (w, extra = []) => {
     w.shown = w.ok([...PLAN, "--web", ...extra]);
     w.ok(["approve"], { answer: "server" });
     w.ok(["send"]);
@@ -240,59 +242,189 @@ describe("a container that already runs capy-web", () => {
     w.ok(["handoff", "--note", join(w.base, "note.md")]);
     return w;
   };
+  const files = (w) => execFileSync("find", [w.remote, "-printf", "%p %s %T@\n"], { encoding: "utf8" });
 
-  it("adds the Space to it, gives the published address, and sends and stops nothing", () => {
-    const w = planned(["--web-at", `${AT}/`]);
-    expect(w.shown).toMatch(/capy-web {4}uses the one this container already runs/);
-    expect(w.shown).toContain(`opened at ${AT}`);
-    expect(w.shown).not.toMatch(/not encrypted/);
+  it.each([false, true])("adds the Space to it, gives the address, and installs and stops nothing (opened: %s)", (opened) => {
+    const w = start();
+    const pid = runningWeb(w);
+    handedOff(w, ["--web-at", `${AT}/`]);
+    expect(w.shown).toMatch(/capy-web {4}uses the one already running there/);
+    expect(w.shown).toContain(`at ${AT}, also with this machine off`);
     const out = w.ok(["handoff", "--finish"], { answer: "" });
-    expect(out).toContain(`${AT}/#token=fedcba9876543210`);
+    expect(out).toContain(`${AT}/#token=${KEY}`);
     expect(out).not.toMatch(/ssh -N/);
     expect(existsSync(join(w.remote, ".local/share/capy-delegate"))).toBe(false);
     expect(JSON.parse(JSON.parse(read(spaceOf(w))).json).tabs[0].tree.state.run).toContain("claude --resume");
-    w.fails(["web", "--stop"], /belongs to its container/);
+    w.fails(["web", "--stop"], /was not started by this skill/);
+    write(spaceOf(w), read(spaceOf(w)).replace('"rev":1,"savedUnix":0', opened ? '"rev":2,"savedUnix":9' : '"rev":1,"savedUnix":0'));
     w.ok(["back"], { answer: "yes" });
-    expect(alive(w.pid)).toBe(true);
-    expect(existsSync(spaceOf(w))).toBe(false);
+    expect(alive(pid)).toBe(true);
+    expect(existsSync(spaceOf(w))).toBe(opened);
   });
 
-  it("falls back to a tunnel, says when it ends, and takes the address later", () => {
-    const w = planned();
+  it("writes nothing there to look, and never gives the key to the agent", () => {
+    const w = start();
+    runningWeb(w);
+    const before = files(w);
+    let seen = w.ok(["check", "server", "--agent", "claude", "--conversation", "11111111-2222-4333-8444-555555555555", "--web"]) + w.errors;
+    seen += w.ok([...PLAN, "--web", "--json"]) + w.errors;
+    expect(files(w)).toBe(before);
+    handedOff(w);
+    for (const args of [["handoff", "--finish"], ["web"], ["web", "--web-at", "http://100.64.0.1:9"], ["status"]]) seen += w.ok(args) + w.errors;
+    seen += JSON.stringify(stateOf(w)) + read(w.env.FAKE_LOG);
+    expect(seen).not.toContain(KEY);
+  });
+
+  it("gives a tunnel to its own port and address, says when it ends, and takes an address later", () => {
+    const w = start();
+    runningWeb(w, { args: ["--bind", "127.0.0.2", "--port", "8123"] });
+    handedOff(w);
     const out = w.ok(["handoff", "--finish"], { answer: "" });
-    expect(out).toMatch(/-L 2\d{4}:127\.0\.0\.1:7474 -- server/);
+    expect(out).toMatch(/-L 2\d{4}:127\.0\.0\.2:8123 -- server/);
     expect(out).toMatch(/stops working when this machine is off/);
-    expect(w.ok(["web", "--web-at", AT], { answer: "" })).toContain(`${AT}/#token=`);
-    expect(w.ok(["web", "--web-at", AT])).toMatch(/capy-delegate web --web-at http:\/\/100\.75\.1\.2:7474\n$/);
-    expect(w.output).not.toMatch(/token/);
-    const here = w.ok(["web", "--web-at", "http://127.0.0.1:7474"], { answer: "" });
-    expect(here).toMatch(/only works on the machine that runs the container/);
-    expect(here).not.toMatch(/when this machine is off/);
-    w.ok(["web", "--web-at", "http://192.168.1.5:7474"], { answer: "" });
-    expect(w.errors).toMatch(/not encrypted/);
+    expect(w.ok(["web", "--web-at", AT], { answer: "" })).toContain(`${AT}/#token=${KEY}`);
+    expect(w.ok(["web", "--web-at", AT])).toMatch(new RegExp(`capy-delegate web --web-at ${AT}\n$`));
   });
 
-  it("moves the work and says how to retry while it is still installing", () => {
-    const w = planned([], { running: false });
+  it("gives the tunnel when the address is not the one of a capy-web", () => {
+    const w = start();
+    runningWeb(w);
+    w.answers = false;
+    handedOff(w, ["--web-at", AT]);
+    expect(w.shown).toMatch(/no capy-web answers at/);
+    const out = w.ok(["handoff", "--finish"], { answer: "" });
+    expect(out).toMatch(/No capy-web answers at .*ssh -N/s);
+    expect(out).not.toContain(`${AT}/#token`);
+  });
+
+  it("opens one whose key is not known, without inventing it", () => {
+    const w = start();
+    runningWeb(w, { env: {} });
+    handedOff(w);
+    expect(w.shown).toMatch(/the key of the capy-web running there is not known/);
+    const out = w.ok(["handoff", "--finish"], { answer: "" });
+    expect(out).toMatch(/with the key you already use/);
+    expect(out).toMatch(/http:\/\/127\.0\.0\.1:2\d{4}\/\n/);
+    expect(out).not.toMatch(/token/);
+  });
+
+  it("prefers one whose key is known, also when it was given as an option", () => {
+    const w = start();
+    runningWeb(w, { env: {}, args: ["--port", "8001"] });
+    runningWeb(w, { env: {}, args: ["--port", "8002", "--token", KEY] });
+    runningWeb(w, { env: {}, args: ["--port", "8003"] });
+    handedOff(w);
+    expect(w.ok(["handoff", "--finish"], { answer: "" })).toMatch(new RegExp(`:8002 -- server.*#token=${KEY}`, "s"));
+  });
+
+  it("uses the key that capy-web uses when it has both", () => {
+    const w = start();
+    runningWeb(w, { args: ["--token", "option-key-0123456789"] });
+    handedOff(w);
+    expect(w.ok(["handoff", "--finish"], { answer: "" })).toContain("#token=option-key-0123456789");
+  });
+
+  it.each([["localhost", "localhost"], ["::1", "[::1]"], ["::", "[::1]"], ["0.0.0.0", "127.0.0.1"]])("reaches one that listens on %s", (bind, target) => {
+    const w = start();
+    runningWeb(w, { args: ["--bind", bind] });
+    handedOff(w);
+    const out = w.ok(["handoff", "--finish"], { answer: "" });
+    expect(out.replaceAll("'", "")).toContain(`:${target}:7474 -- server`);
+  });
+
+  it("does not take the key out of that machine when nobody is going to see it", () => {
+    const w = start();
+    runningWeb(w);
+    const join_ = (reveal) => execFileSync("sh", ["-s", "--", "join", reveal], { env: { HOME: w.remote, PATH: "/usr/bin:/bin" }, input: read(join(SCRIPTS, "web.sh")), encoding: "utf8" });
+    expect(join_("hide")).toBe("bind=127.0.0.1\nport=7474\n");
+    expect(join_("show")).toContain(`token=${KEY}`);
+    handedOff(w);
+    w.ok(["handoff", "--finish"]);
+    expect(read(w.env.FAKE_LOG)).toMatch(/ join hide/);
+    expect(read(w.env.FAKE_LOG)).not.toMatch(/ join show/);
+  });
+
+  it("knows who listens on a port there", () => {
+    const w = start();
+    const port = webServer(w);
+    write(join(w.base, "uid/id"), "#!/bin/sh\necho 4242\n", 0o755);
+    const owner = (p, path = "") => execFileSync("sh", ["-s", "--", "listener", p], { env: { HOME: w.remote, PATH: `${path}/usr/bin:/bin` }, input: read(join(SCRIPTS, "web.sh")), encoding: "utf8" });
+    const other = process.getuid() === 0 ? "root" : "other";
+    expect([owner(port), owner("1"), owner(port, `${join(w.base, "uid")}:`)]).toEqual(["owner=mine\n", "owner=none\n", `owner=${other}\n`]);
+  });
+
+  it.each([
+    ["another user", AT, "other", /belongs to another user/],
+    ["another program of the user", AT, "mine", /another program of yours: this capy-web listens on port 7475/],
+    ["a proxy that only root can open", "https://pi.example", "other", null],
+    ["the system", AT, "root", null],
+  ])("does not give the key to an address served by %s", (_, at, owner, problem) => {
+    const found = command.addressProblem({ answers: () => true }, { web: () => ({ owner }) }, at, "7475");
+    if (problem) expect(found).toMatch(problem);
+    else expect(found).toBe(null);
+  });
+
+  it("only takes for capy-web an answer with its mark, from another machine, that serves that address", () => {
+    const w = world();
+    const at = (options) => `http://127.0.0.1:${webServer(w, options)}`;
+    const answers = (address, own = []) => command.webAnswers(address, w.env, own);
+    expect(answers(at())).toBe(true);
+    expect(answers(at({ marked: false }))).toBe(false);
+    expect(answers(at({ status: 421 }))).toBe(false);
+    expect(answers("http://127.0.0.1:1")).toBe(false);
+    expect(answers(at(), ["127.0.0.1"])).toBe(false);
+  });
+
+  it("moves the work and says how to retry when it stopped in the meantime", () => {
+    const w = start();
+    const pid = runningWeb(w);
+    handedOff(w);
+    process.kill(pid);
     w.ok(["handoff", "--finish"], { answer: "" });
-    expect(w.errors).toMatch(/The work did move.*is not running: it may still be installing/s);
+    expect(w.errors).toMatch(/The work did move.*is not running now: start it there/s);
     expect(stateOf(w).phase).toBe("remote");
   });
 
-  it("only takes an address for that container, and nothing else in it", () => {
-    const w = world();
-    withClaude(w);
-    w.fails([...PLAN, "--web-at", AT], /--web-at is for a container/);
-    webService(w, { running: false });
-    for (const bad of ["100.75.1.2:7474", "ftp://a", `${AT}/x`, `${AT}/#token=a`, "http://u:p@a"]) w.fails([...PLAN, "--web-at", bad], /--web-at must be only/);
-    expect(w.ok([...PLAN, "--web-at", "http://192.168.1.5:7474"])).toMatch(/192\.168\.1\.5:7474 is not encrypted/);
-    // Asking for a copy of its own is still possible.
-    expect(w.ok([...PLAN, "--web-from", webBundle(w)])).toMatch(/copies capy-web/);
+  it.each([
+    ["of the desktop app", (w) => runningWeb(w, { args: ["--origin", "http://127.0.0.1:7474"] })],
+    ["of another home", (w) => runningWeb(w, { home: join(w.base, "other") })],
+    ["with another name", (w) => runningWeb(w, { name: "capy-web.md" })],
+  ])("installs its own next to one %s, which also takes an address", (_, other) => {
+    const w = start();
+    const pid = other(w);
+    handedOff(w, ["--web-from", webBundle(w), "--web-at", "https://pi.example"]);
+    cleanups.unshift(() => { try { process.kill(pidOf(w)); } catch { /* it already stopped */ } });
+    w.fails([...PLAN, "--web"], /not installed on this machine/);
+    expect(w.ok(["handoff", "--finish"], { answer: "" })).toMatch(new RegExp(`https://pi.example/#token=0123456789abcdef-`));
+    w.ok(["back"], { answer: "yes" });
+    expect(alive(pid)).toBe(true);
   });
 
-  it("knows which addresses are already encrypted or never leave this machine", () => {
+  it("only sees the ones of its own user, home and process namespace, never the desktop's", () => {
+    const w = start();
+    const look = (path = "") => execFileSync("sh", ["-s", "--", "running"], { env: { HOME: w.remote, PATH: `${path}/usr/bin:/bin` }, input: read(join(SCRIPTS, "web.sh")), encoding: "utf8" });
+    runningWeb(w, { args: ["--origin", "http://127.0.0.1:7474"] });
+    runningWeb(w, { home: join(w.base, "other") });
+    runningWeb(w, { name: "capy-web.md" });
+    expect(look()).toBe("running=no\n");
+    runningWeb(w);
+    expect(look()).toBe("running=yes\nkey=known\n");
+    // As a Docker host sees the processes of a container.
+    write(join(w.base, "ns/readlink"), '#!/bin/sh\n[ "$1" != /proc/self/ns/pid ] || { echo "pid:[1]"; exit; }\nexec /usr/bin/readlink "$@"\n', 0o755);
+    expect(look(`${join(w.base, "ns")}:`)).toBe("running=no\n");
+    write(join(w.base, "uid/id"), "#!/bin/sh\necho 4242\n", 0o755);
+    expect(look(`${join(w.base, "uid")}:`)).toBe("running=no\n");
+  });
+
+  it("only takes a plain address that other devices can open", () => {
+    const w = start();
+    runningWeb(w);
+    for (const bad of ["100.75.1.2:7474", "ftp://a", `${AT}/x`, `${AT}/#token=a`, "http://u:p@a", "http://a;id", "http://a$(id):7474", "http://a'b", "http://localhost.:7474"]) w.fails([...PLAN, "--web-at", bad], /--web-at must be only|other devices can open/);
+    const own = Object.values(networkInterfaces()).flat().filter((i) => !i.address.startsWith("fe80")).map((i) => `http://${i.family === "IPv6" ? `[${i.address}]` : i.address}:7474`);
+    expect(() => planLib.cleanWebAddress("http://Laptop:7474", ["laptop"])).toThrow(/other devices can open/);
+    for (const here of ["http://127.0.0.1:7474", "http://localhost", "http://[::1]:7474", "http://0:7474", "http://2130706433", "http://a.localhost", "http://[::ffff:127.0.0.1]:7474", ...own]) w.fails([...PLAN, "--web-at", here], /other devices can open/);
     const clear = (a) => planLib.clearText(planLib.cleanWebAddress(a));
-    expect(["http://127.0.0.1:1", "http://localhost", "http://100.64.0.1", "http://pi.tail1.ts.net:7474", "http://[fd7a:115c:a1e0::1]:7474", "https://pi.example"].filter(clear)).toEqual([]);
+    expect(["http://100.64.0.1", "http://pi.tail1.ts.net:7474", "http://[fd7a:115c:a1e0::1]:7474", "https://pi.example"].filter(clear)).toEqual([]);
     expect(["http://100.128.0.1", "http://10.0.0.2", "http://pi.local", "http://100.64.evil.example"].filter((a) => !clear(a))).toEqual([]);
   });
 });

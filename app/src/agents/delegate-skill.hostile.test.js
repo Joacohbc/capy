@@ -1,9 +1,10 @@
 // @vitest-environment node
 // capy-delegate: what a compromised destination sends back.
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { delegated, picture, read, write } from "@/agents/delegate-skill.fixture.js";
+import { delegated, picture, read, remoteLib, world, write } from "@/agents/delegate-skill.fixture.js";
 
 describe("capy-delegate: a hostile destination", () => {
   const tamper = (w, script) => write(w.env.FAKE_TAMPER, `cd "$1" && ${script}\n`);
@@ -39,11 +40,44 @@ describe("capy-delegate: a hostile destination", () => {
     }
   });
 
+  // Sends another commit with the same files, as the work that has not been committed.
+  const otherCommit = (parent) => `h=$(sed -n s/^head_oid=//p manifest) && git init -q --bare b.git && echo "THERE/.git/objects" > b.git/objects/info/alternates && git --git-dir=b.git fetch -q ./bundle '+refs/*:refs/*' && n=$(git --git-dir=b.git commit-tree "$(sed -n s/^work_tree=//p manifest)" -p "$h" ${parent} -m other) && git --git-dir=b.git update-ref refs/capy-delegate/out/work "$n" && git --git-dir=b.git bundle create -q bundle --all && rm -rf b.git && sed -i "s#^work_commit=.*#work_commit=$n#" manifest`;
+
+  it("cannot change a commit after the answer, nor add history to it", () => {
+    const w = delegated();
+    write(join(w.there, "new.txt"), "x\n");
+    write(join(w.root, "mine.txt"), "mine\n");
+    w.fails(["back"], /ask the user/);
+    const code = w.errors.match(/--confirmed ([0-9a-f]{20})/)[1];
+    const before = w.git("for-each-ref");
+    tamper(w, otherCommit("").replace("THERE", w.there));
+    w.fails(["back", "--confirmed", code], /not what would be done now/);
+    const hidden = w.gitIn(w.there)("commit-tree", "HEAD^{tree}", "-m", "hidden").trim();
+    tamper(w, otherCommit(`-p ${hidden}`).replace("THERE", w.there));
+    w.fails(["back"], /data that does not match/, { answer: "yes" });
+    expect(w.git("for-each-ref")).toBe(before);
+  });
+
+  it("cannot fill the disk with a file that grows when it is unpacked", () => {
+    const w = world();
+    const tar = (...args) => execFileSync("tar", ["-C", w.base, ...args]);
+    write(join(w.base, "in/a b"), "x");
+    tar("-cf", join(w.base, "good.tar"), "in");
+    tar("-czf", join(w.base, "zip.tar"), "in");
+    execFileSync("truncate", ["-s", "7T", join(w.base, "in/huge")]);
+    tar("-Scf", join(w.base, "sparse.tar"), "in");
+    remoteLib.unpack(w.env, join(w.base, "good.tar"), join(w.base, "good"));
+    expect(read(join(w.base, "good/in/a b"))).toBe("x");
+    expect(() => remoteLib.unpack(w.env, join(w.base, "zip.tar"), join(w.base, "zip"))).toThrow(/not a plain tar/);
+    expect(() => remoteLib.unpack(w.env, join(w.base, "sparse.tar"), join(w.base, "sparse"))).toThrow(/does not fit/);
+    expect(existsSync(join(w.base, "sparse/in"))).toBe(false);
+  });
+
   it("cannot pass its error text for messages of this command", () => {
     const w = delegated();
     writeFileSync(join(w.there, ".git/config"), "[broken\n");
     w.fails(["back"], /./, { answer: "yes" });
-    expect(w.errors.trim().split("\n").slice(1).every((l) => l.startsWith("  server| "))).toBe(true);
+    expect(w.errors.trim().split("\n").every((l, i) => l.startsWith(i ? "  server| " : "capy-delegate: server| "))).toBe(true);
   });
 
   it("cannot write escape sequences on the terminal", () => {

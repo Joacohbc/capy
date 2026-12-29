@@ -76,32 +76,75 @@ cmd_space() {
   ) 9>> "$spaces/.lock"
 }
 
-# Reads the text that holds the address and gives its port and token.
-address() {
-  url=$(sed -n 's/^ *http:\/\/127\.0\.0\.1:\([0-9]*\)\/#token=\([A-Za-z0-9_-]*\)$/\1 \2/p' | head -n 1)
+show() {
+  url=$(sed -n 's/^ *http:\/\/127\.0\.0\.1:\([0-9]*\)\/#token=\([A-Za-z0-9_-]*\)$/\1 \2/p' "$1/web.log" 2>/dev/null | head -n 1)
   [ -n "$url" ] || return 1
   printf 'port=%s\ntoken=%s\n' "${url% *}" "${url#* }"
 }
 
-show() { [ -f "$1/web.log" ] && address < "$1/web.log"; }
+words() { tr '\0' '\n' < "$1" 2>/dev/null; }
 
-# Whether a container of devcontainer-cli runs a capy-web of its own (its `capy-web` module).
-cmd_service() {
-  if [ -x "$SERVICE" ]; then echo service=yes; else echo service=no; fi
+# Whether the process $1 is a capy-web that the user keeps running here, whoever installed it.
+theirs() {
+  [ "$(stat -c %u "/proc/$1" 2>/dev/null)" = "$(id -u)" ] || return 1
+  # Processes of another namespace can be visible here, even with the same user: not ours to use.
+  space=$(readlink "/proc/$1/ns/pid" 2>/dev/null) && [ "$space" = "$(readlink /proc/self/ns/pid)" ] || return 1
+  # The name alone could be anything, such as an editor with that file open. A script runs in a shell.
+  case $(readlink "/proc/$1/exe" 2>/dev/null) in
+    */capy-web | */capy-web' (deleted)') ;;
+    */sh | */dash | */bash | */busybox) words "/proc/$1/cmdline" | sed -n 2p | grep -q '/capy-web$' || return 1 ;;
+    *) return 1 ;;
+  esac
+  # Another home means other Spaces: what is added here would not show there.
+  home=$(words "/proc/$1/environ" | sed -n 's/^HOME=//p' | head -n 1)
+  [ -z "$home" ] || [ "$home" = "$HOME" ] || return 1
+  # The one of the desktop app accepts a single address and closes with the app.
+  ! words "/proc/$1/cmdline" | grep -qx -e --origin || return 1
+  ! ours "$1"
 }
 
-service_runs() {
-  for line in /proc/[0-9]*/cmdline; do
-    if tr '\0' '\n' < "$line" 2>/dev/null | head -n 2 | grep -qxF "$HOME/.local/bin/capy-web"; then return 0; fi
+# The value of the option $2 of the process $1.
+option() { words "/proc/$1/cmdline" | sed -n "/^$2\$/{n;p;q;}"; }
+
+# Its key, when it was given one; the option wins, as in capy-web. A random one is only printed when it starts.
+key_of() {
+  key=$(option "$1" --token)
+  [ -n "$key" ] || key=$(words "/proc/$1/environ" | sed -n 's/^CAPY_WEB_TOKEN=//p' | head -n 1)
+  printf '%s\n' "$key" | grep -x '[A-Za-z0-9_-]\{16,\}'
+}
+
+# Sets PID to the capy-web already running here, better one whose key is known.
+find_running() {
+  PID=
+  for proc in /proc/[0-9]*; do
+    theirs "${proc#/proc/}" || continue
+    PID=${proc#/proc/}
+    ! key_of "$PID" >/dev/null || return 0
   done
-  return 1
+  [ -n "$PID" ]
 }
 
-# The address of that capy-web. The container keeps it running: it is never started from here.
+# Only whether there is one, and whether its key can be known. The key itself does not leave this machine.
+cmd_running() {
+  if ! find_running; then echo running=no; return 0; fi
+  echo running=yes
+  if key_of "$PID" >/dev/null; then echo key=known; else echo key=unknown; fi
+}
+
+# Who listens on the port $1 of this machine: somebody else could pass for capy-web and get its key.
+# From 1024 up any user can take a port.
+cmd_listener() {
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v port="$(printf ':%04X' "$1")" -v me="$(id -u)" '
+    $4 == "0A" && substr($2, length($2) - 4) == port { if ($8 == me) mine = 1; else if ($8 == 0) root = 1; else other = 1 }
+    END { print "owner=" (other ? "other" : mine ? "mine" : root ? "root" : "none") }'
+}
+
+# The key goes only to a user who is looking: $1 is `show` or `hide`.
 cmd_join() {
-  [ -x "$SERVICE" ] || die "the destination no longer has the capy-web of its container"
-  service_runs || die "the capy-web of the container is not running: it may still be installing (see ~/.post-script-state/service-capy-web.sh.log there)"
-  "$SERVICE" url </dev/null | address || die "the capy-web of the container did not give its address"
+  find_running || die "the capy-web that was running on the destination is not running now: start it there, and try again"
+  bind=$(option "$PID" --bind); port=$(option "$PID" --port)
+  printf 'bind=%s\nport=%s\n' "${bind:-127.0.0.1}" "${port:-7474}"
+  [ "$1" != show ] || printf 'token=%s\n' "$(key_of "$PID" || :)"
 }
 
 # Ends the capy-web of $1, if it is ours. It keeps its pid file while it is alive.
@@ -126,8 +169,13 @@ launch() {
   exec setsid "$1/capy-web" --bind 127.0.0.1 --port "$2" --dist "$1/dist" --socket "$RUNTIME/capyd.sock"
 }
 
-# Starts the version $1, detached from this connection, keeping its files in $2.
+# Starts the version $1, detached from this connection, keeping its files in $2. $3 is as in `join`.
 cmd_start() {
+  started=$(start_web "$1" "$2")
+  if [ "$3" = show ]; then printf '%s\n' "$started"; else printf '%s\n' "$started" | grep -v '^token='; fi
+}
+
+start_web() {
   dir=$BASE/$1; run=$2
   umask 077
   if ours "$(cat "$run/web.pid" 2>/dev/null || :)" && show "$run"; then return 0; fi
@@ -174,11 +222,10 @@ main() {
   cd "${HOME:-/}"
   # Resolved, as the kernel shows it for the processes that run from here.
   BASE=$(pwd -P)/.local/share/capy-delegate
-  SERVICE=$HOME/post-script/service-capy-web.sh
   find_runtime
   command=$1; shift
   case $command in
-    has | install | join | service | space | start | stop) "cmd_$command" "$@" ;;
+    has | install | join | listener | running | space | start | stop) "cmd_$command" "$@" ;;
     *) die "unknown command $command" ;;
   esac
 }

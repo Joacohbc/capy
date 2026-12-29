@@ -161,9 +161,9 @@ describe("capy-delegate: approval", () => {
   it("takes the user's yes from the conversation, for that plan only", () => {
     const w = world();
     withClaude(w);
-    const codeOf = (text) => text.match(/approve \w+ --confirmed ([0-9a-f]{10})/)[1];
+    const codeOf = (text) => text.match(/approve \w+ --confirmed ([0-9a-f]{20})/)[1];
     const first = codeOf(w.ok(PLAN));
-    const second = codeOf(w.ok([...PLAN, "--allow-run"]));
+    const second = codeOf(w.ok(PLAN));
     w.fails(["approve", "--confirmed", first], /not what would be done now/);
     w.fails(["send"], /has not approved/);
     w.ok(["approve", "--confirmed", second]);
