@@ -132,7 +132,7 @@ En una tablet a pantalla completa se mantiene la vista normal, con la barra de t
 
 Una misma terminal puede estar abierta en varios clientes a la vez (dos equipos contra el mismo servidor SSH, o el escritorio y `capy-web`): todos ven la misma salida, el scroll y la selección son compartidos, y la terminal toma el tamaño del último cliente que escribió en ella o la abrió ([daemon.md §4.1](daemon.md#41-varios-clientes-en-una-sesión)).
 
-Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, `aider`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
+Al apagarse el sistema (`SIGTERM`/`SIGINT`/`SIGHUP`) o periódicamente mientras corren, `capyd` guarda en una única carpeta (`~/.local/state/capy/terminals/`, modo `0700`/`0600`) tanto el `conversation ID` de los agentes activos (`claude`, `agy`, `codex`, `opencode`, capturando también el comando de reanudación impreso al enviar `Ctrl+C`) como la salida ANSI de cada consola (hasta 2 000 líneas / 512 KB). Al volver a abrir `capy`:
 
 - Los paneles que tenían un agente ofrecen **Retomar `<agente>`** (o **Nueva shell**). El agente se retoma dentro de tu shell de login, con el mismo entorno que si lo abrieras a mano, y al salir de él queda la shell.
 - Las consolas restauran su salida anterior antes del prompt (desactivable con `"terminal.restoreScrollback": false`).
@@ -385,13 +385,15 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 ## Agentes
 
-- `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy`, `gemini`, `opencode`, `copilot`, `cursor` (`cursor-agent`), `cline` y `aider` (también si corren con `node`).
-- Estados: **trabajando** (imprimió algo en los últimos 3 s), **esperando** (campana, notificación OSC 9/777, un prompt conocido como «Do you want to proceed?», o se quedó en silencio), **terminó** (el agente salió; vuelve a inactivo cuando escribes).
+- `capyd` revisa cada segundo el proceso en primer plano de cada terminal y reconoce `claude`, `codex`, `agy` y `opencode` (también si corren con `node`).
+- Estados: **trabajando**, **esperando**, **terminó** e **inactivo**. El estado sale de las reglas de pantalla de cada agente del catálogo (título y texto de la terminal, con su región y prioridad); si ninguna regla coincide, deciden la salida reciente (trabajando), la campana, la notificación OSC 9/777 o uno de los `prompts` del agente (esperando), y el silencio tras una tarea tuya (terminó). El prompt inactivo de una regla tiene que verse dos veces seguidas para dar la tarea por terminada, y escribir vuelve a inactivo. Un agente propio sin reglas usa solo la actividad, la campana y sus `prompts`.
 - La lista incluye los agentes de terminales que no tienen panel en esta ventana (abiertas en otro cliente, o cuyo panel se cerró sin matar la terminal), marcados «sin panel»; clic las abre en una pestaña nueva, adjuntas a la misma sesión.
 - Para cerrar de una vez todas las terminales sin panel: el botón `>_` junto al `+` de las pestañas -> **Cerrar todas (N)**, o la paleta -> **Terminal: cerrar las sesiones en curso sin panel…** (sin atajo por defecto). Pide una confirmación en rojo que cuenta las terminales y los agentes que se cierran y avisa que también cuentan las abiertas en otra ventana o en el navegador. Solo cierra las que se mostraban y siguen sin panel al confirmar, y solo en la máquina del Space activo.
 - `Ctrl+Shift+A` muestra la lista de agentes (los que esperan, primero); clic salta a su panel. `Ctrl+Shift+W` va al siguiente agente que espera. Cada terminal muestra su agente arriba a la derecha y la pestaña un punto de color.
 - Si un agente pasa a esperar y su panel no está a la vista (o la ventana no tiene foco), llega una notificación de escritorio, como mucho una cada 30 s por agente.
-- **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, deja elegir otro Space **de la misma máquina** y abre ahí una terminal, en la misma carpeta, con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter. Solo para agentes que saben reanudar (`claude`, `codex`, `agy`, `opencode`, `aider`); el trabajo no pasa a otra máquina, porque los agentes guardan su historial en la máquina donde corren.
+- **Explicar el estado** (paleta -> **Agentes: explicar el estado del agente**, con la terminal del agente enfocada): copia al portapapeles un informe de texto plano con una línea por dato: agente, estado, regla que lo decidió (o que decidieron la actividad, la campana y los textos), versión de las reglas (o que no tiene), de dónde salió el id de conversación (registro, archivo abierto, argumentos, disco, salida de la terminal o desconocido) y si la terminal está en este equipo o en uno remoto, sin el nombre de la máquina, ni rutas, ni el texto de la pantalla, ni el id. Sirve para entender por qué un agente aparece en un estado o para reportar un fallo con las reglas.
+- Se soportan varias carpetas de configuración de Claude (`CLAUDE_CONFIG_DIR`) o de Codex (`CODEX_HOME`), una por terminal, y cada terminal guarda su propio id de conversación junto con su carpeta. Cuando hay dudas (por ejemplo, más de un candidato posible), no se guarda ningún id y, al continuar, se ofrece la última conversación del agente.
+- **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, deja elegir otro Space **de la misma máquina** y abre ahí una terminal, en la misma carpeta, con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter. Solo para agentes que saben reanudar (`claude`, `codex`, `agy`, `opencode`); el trabajo no pasa a otra máquina, porque los agentes guardan su historial en la máquina donde corren.
 - **Delegar a otra máquina** (skill [`capy-delegate`](../skills/capy-delegate/SKILL.md)): pídele al agente que mude el trabajo a un servidor. Funciona con Claude Code, Codex, opencode y Antigravity.
   - **Instalar:** desde el repo de capy, enlaza la carpeta en `~/.claude/skills/` (Claude) o `~/.agents/skills/` (Codex, opencode y Antigravity): `ln -s "$PWD/skills/capy-delegate" ~/.claude/skills/`. Necesita Node 20.11 o posterior en tu equipo, acceso SSH con llave y el mismo agente instalado y con sesión en el servidor.
   - **Ida:** el agente comprueba el servidor, analiza la tarea y propone un plan; te pregunta si lo apruebas y, con tu sí, lo ejecuta él. Luego copia el estado de git, prepara y prueba el proyecto allí, y deja una nota. Cierras el agente, ejecutas `handoff --finish` y abres un espacio SSH con el comando que te muestra.
@@ -406,14 +408,14 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 ```json
 { "agents": [
   { "name": "goose", "matches": ["goose"], "prompts": ["Approve?"], "command": "goose session" },
-  { "name": "gemini", "launch": false },
-  { "name": "aider", "disabled": true }
+  { "name": "claude", "launch": false },
+  { "name": "codex", "disabled": true }
 ] }
 ```
 
-  `command` es lo que escribe el menú «+» de las pestañas para iniciar el agente (por defecto, el primer nombre de `matches`); `"launch": false` lo saca de ese menú pero lo sigue detectando; `"disabled": true` lo quita del todo. Una entrada con el nombre de un agente incluido lo reemplaza: repite sus `prompts` si los quieres conservar.
+  `command` es lo que escribe el menú «+» de las pestañas para iniciar el agente (por defecto, el primer nombre de `matches`); `"launch": false` lo saca de ese menú pero lo sigue detectando; `"disabled": true` lo quita del todo. Una entrada con el nombre de un agente incluido lo reemplaza: repite sus `prompts` si los quieres conservar. Las reglas de estado y su versión de un agente incluido no se cambian desde `agents.json`: se conservan las del catálogo. Un agente propio no tiene reglas y usa la actividad, la campana y sus `prompts`.
 
-> Esta versión cambia el protocolo con `capyd` (v4). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
+> Esta versión cambia el protocolo con `capyd` (v5). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
 
 ## Visores
 
