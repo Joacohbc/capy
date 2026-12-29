@@ -166,11 +166,12 @@ cmd_running() {
 }
 
 # Who listens on the ports $1 to $2 of this machine: somebody else could pass for capy-web and get
-# its key. From `open` up any user can take a port.
+# its key. From `open` up any user can take a port. The system goes first, also for a user who is root:
+# a proxy is not another program of theirs.
 cmd_listener() {
   echo "open=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
   cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v from="$1" -v to="$2" -v me="$(id -u)" "$HEX"'
-    $4 == "0A" && (port = hex(substr($2, length($2) - 3))) >= from + 0 && port <= to + 0 { if ($8 == me) mine = 1; else if ($8 == 0) root = 1; else other = 1 }
+    $4 == "0A" && (port = hex(substr($2, length($2) - 3))) >= from + 0 && port <= to + 0 { if ($8 == 0) root = 1; else if ($8 == me) mine = 1; else other = 1 }
     END { print "owner=" (other ? "other" : mine ? "mine" : root ? "root" : "none") }'
 }
 

@@ -370,12 +370,16 @@ describe("a destination where capy-web already runs", () => {
     const port = webServer(w);
     write(join(w.base, "uid/id"), "#!/bin/sh\necho 4242\n", 0o755);
     const owner = (p, path = "", last = p) => execFileSync("sh", ["-s", "--", "listener", p, last], { env: { HOME: w.remote, PATH: `${path}/usr/bin:/bin` }, input: read(join(SCRIPTS, "web.sh")), encoding: "utf8" });
-    const other = process.getuid() === 0 ? "root" : "other";
+    const [mine, other] = process.getuid() === 0 ? ["root", "root"] : ["mine", "other"];
     const open = `open=${existsSync("/proc/sys/net/ipv4/ip_unprivileged_port_start") ? read("/proc/sys/net/ipv4/ip_unprivileged_port_start").trim() : 1024}\n`;
-    expect(owner("7474", "", "65535")).toMatch(/owner=(mine|other)/);
+    expect(owner("7474", "", "65535")).toMatch(/owner=(mine|other|root)/);
     const range = (path) => owner(String(Number(port) - 2), path, port);
-    expect([owner(port), owner("1"), owner(port, `${join(w.base, "uid")}:`)]).toEqual([`${open}owner=mine\n`, `${open}owner=none\n`, `${open}owner=${other}\n`]);
+    expect([owner(port), owner("1"), owner(port, `${join(w.base, "uid")}:`)]).toEqual([`${open}owner=${mine}\n`, `${open}owner=none\n`, `${open}owner=${other}\n`]);
     expect(range(`${join(w.base, "uid")}:`)).toContain(`owner=${other}`);
+    // A proxy of the system, for a user who enters as root.
+    write(join(w.base, "root/id"), "#!/bin/sh\necho 0\n", 0o755);
+    write(join(w.base, "root/cat"), '#!/bin/sh\ncase "$*" in */net/tcp*) echo "0: 00000000:01BB 00000000:0000 0A 0:0 0:0 0 0 0 1" ;; *) exec /usr/bin/cat "$@" ;; esac\n', 0o755);
+    expect(owner("443", `${join(w.base, "root")}:`)).toContain("owner=root");
   });
 
   it.each([
