@@ -142,7 +142,7 @@ El binario compilado queda en `target/release/capy`.
 | `app/src-tauri` | Proceso UI Tauri v2 (binario `capy`) |
 | `crates/` | Crates Rust del núcleo (`capy-term`, `capy-proto`, `capy-rpc`, `capyd`, `capy-core`, `capy-note`, `capy-host`, `capy-web`) |
 | `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage, Pets) |
-| `skills/` | Skills para usuarios de capy (`pet-creator`) |
+| `skills/` | Skills para usuarios de capy (`pet-creator`, `capy-delegate`) |
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas bajo Xvfb (`drive.sh`) |
 | `assets/` | Logo, íconos de la app y fuentes incluidas |
 | `.docs/` | Manual de uso y documentación técnica |
