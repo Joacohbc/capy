@@ -2,7 +2,7 @@
 // that joins its arguments and hands them to a shell exactly as OpenSSH does. The tests are split in
 // several files so they run in parallel; `delegate-skill.ssh` uses a real sshd.
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { _createServerHandle as createServerHandle, isIPv6 } from "node:net";
 import { dirname, join } from "node:path";
@@ -167,7 +167,9 @@ export const KEY = "fedcba9876543210";
  */
 export function runningWeb(w, { args = [], env = { CAPY_WEB_TOKEN: KEY }, home = w.remote, name = "capy-web", folder = "apps", bind = "127.0.0.1" } = {}) {
   const program = join(home, folder, name);
-  write(program, "#!/bin/sh\nwhile :; do sleep 0.1; done\n", 0o755);
+  // Replaced at once: a shell that was just started here may still have to read it, and an empty script ends.
+  write(`${program}.part`, "#!/bin/sh\nwhile :; do sleep 0.1; done\n", 0o755);
+  renameSync(`${program}.part`, program);
   // The script inherits a socket that is already open, because it cannot open one itself.
   const socket = bind && createServerHandle(bind, 0, isIPv6(bind) ? 6 : 4);
   const at = {};
