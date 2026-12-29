@@ -205,6 +205,17 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 
 **Abrir en navegador** (paleta -> «Web: abrir en navegador», o pegar un enlace `http(s)://` o `localhost:puerto` en la paleta y `Enter`): elige navegador Chromium, perfil, ventana normal, app (`Ctrl+Enter`) o sesión limpia. Recuerda el navegador y el perfil que usaste por última vez en cada dominio (`github.com` y `www.github.com` cuentan como el mismo) y los preselecciona la próxima vez; para un dominio nuevo usa la última elección general.
 
+**Navegador en un panel** (paleta -> «Navegador: abrir en un panel…», o el botón de panel de un puerto HTTP en **Ports**; solo en la app de escritorio): muestra dentro de capy una página `https://` o `http://localhost` con un navegador Chromium instalado (Chrome, Chromium, Brave, Vivaldi, Edge u Opera).
+
+- **Perfil:** eliges uno de capy (`default` o los que crees escribiendo un nombre) o una **sesión limpia**, que se borra al cerrar sus paneles o capy; de ella solo se guarda el sitio, no la página. El siguiente panel propone el último navegador y perfil que usaste (nunca la sesión limpia). Son aparte de tus perfiles habituales, porque el navegador no permite controlarlos.
+- **Iniciar sesión:** el botón de usuario abre ese perfil en una ventana normal; al cerrarla, el panel continúa con la sesión iniciada. Algunos sitios pueden pedirla de nuevo o rechazar el navegador sin ventana: usa entonces **Abrir en una ventana de tu navegador**.
+- **Uso:** atrás, adelante, recargar, dirección, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` con el portapapeles del sistema, y zoom con `Ctrl+rueda`. Los atajos de capy tienen prioridad sobre los de la página. Una ventana emergente, un `Ctrl+clic` o un clic central se abren en otro panel. La barra solo acepta `https://` y `http://` de esta máquina; si un enlace lleva la página a un `http://` de otra, se cambia a `https://`, pero no se abre en un panel nuevo.
+- **Límites:** sin sonido, micrófono, descargas ni pegado de imágenes; las listas desplegables nativas no se dibujan (se cambian con las flechas); `localhost` es siempre esta máquina, también en un espacio SSH; y cada perfil se usa en una sola ventana de capy a la vez. Un navegador instalado como snap puede no arrancar, porque no accede a la carpeta de perfiles de capy.
+- **Espacios SSH:** el servidor del espacio guarda solo el sitio de cada panel. Si otro equipo agrega un panel a ese espacio, aquí espera a que pulses «Cargar la página».
+- **Memoria:** el navegador ocupa entre 280 y 700 MB mientras hay un panel. Uno oculto se descarga a los 5 minutos y se vuelve a cargar al mostrarlo; lo que no enviaste se pierde. En una sesión limpia el navegador sigue abierto hasta cerrar sus paneles.
+
+**Paneles web:** direcciones guardadas que aparecen en la paleta como «Panel web: …» y en el diálogo anterior. Vienen Google Translate, Google Lens, Gemini y Claude (en una ventana de tu navegador, porque su verificación no acepta uno sin ventana). Se cambian en Ajustes -> **Paneles web** o en `"webPanels.list"`, una línea por panel: `Nombre | dirección | opciones`. Opciones: `window` (ventana de tu navegador, con el último perfil que usaste en ese dominio), `profile=trabajo` (perfil de capy; `clean` es una sesión limpia) y `browser=brave`.
+
 `~/.config/capy/aliases.json` usa este formato (`name`, `command`, `description`, `place`: `tab`/`right`/`down`/`split`, `keepOpen`) y se recarga al guardar.
 
 ## Explorador, íconos y temas
@@ -319,6 +330,7 @@ Acepta comentarios y se recarga al guardar:
   "git.scanDepth": 3,               // niveles de subcarpetas al buscar repositorios desde Cambios (1–8)
   "pets.enabled": false,            // mascotas que pasean sobre los paneles
   "pets.size": 1,                   // tamaño de las mascotas y los tiles, 0.5-3x
+  "webPanels.list": ["Gemini | https://gemini.google.com/app", "Claude | https://claude.ai | window"], // paneles web de la paleta: «Nombre | dirección | opciones»
   "web.access": null                // acceso a capy-web desde el globo: null (local), "tailscale", "tailscale-ip" o "cloudflare" (lo demás de Cloudflare va al llavero del sistema)
 }
 ```

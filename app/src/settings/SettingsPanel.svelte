@@ -87,6 +87,7 @@
                 <label for="set-{item.key}">{item.label}</label>
                 <code>{item.key}</code>
                 {#if item.description}<p>{item.description}</p>{/if}
+                {#if item.ignored?.(settings[item.key]).length}<p class="ignored">{t("No se usa (formato, dirección o nombre repetido): {lines}", { lines: item.ignored(settings[item.key]).join(" · ") })}</p>{/if}
               </div>
               <div class="control">
                 {#if item.type === "boolean"}
@@ -120,7 +121,7 @@
                 {:else if item.type === "text"}
                   <input id="set-{item.key}" class="wide" class:invalid={invalid[item.key]} type="text" spellcheck="false" placeholder={item.placeholder ?? ""} value={settings[item.key] ?? ""} title={invalid[item.key] ? t("Valor no válido: no se guardó") : ""} onchange={(e) => setText(item, e.currentTarget.value)} />
                 {:else if item.type === "list"}
-                  <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder={t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
+                  <textarea id="set-{item.key}" class="wide" class:lines={item.rows} rows={item.rows ?? 3} wrap={item.rows ? "off" : "soft"} spellcheck="false" placeholder={item.placeholder ?? t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}
                 <button class="reset" title={t("Restablecer valor por defecto")} disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="discard" size={14} /></button>
               </div>
@@ -153,6 +154,7 @@
   input, select, textarea { background: var(--bg-input, var(--bg-panel)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 4px 8px; font: inherit; outline: none; }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   input.invalid { border-color: var(--danger); }
+  p.ignored { color: var(--danger); overflow-wrap: anywhere; }
   input::placeholder { color: var(--fg-faint); }
   .switch { display: flex; margin-left: auto; border: 1px solid var(--border); border-radius: var(--radius-ctl); overflow: hidden; }
   .switch button { background: none; border: 0; color: var(--fg-muted); padding: 4px 12px; font: inherit; cursor: pointer; }
@@ -178,6 +180,7 @@
   select option { background: var(--bg-raised); color: var(--fg); }
   input[type="number"] { appearance: textfield; }
   input[type="number"]::-webkit-inner-spin-button { display: none; }
+  textarea.lines { width: 420px; white-space: pre; overflow-x: auto; }
   textarea { resize: vertical; font-family: var(--font-mono); font-size: 12px; }
   input[type="range"] { width: 140px; accent-color: var(--accent); padding: 0; border: 0; background: none; }
   .num { width: 64px; }

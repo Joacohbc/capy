@@ -75,7 +75,7 @@ export function row({ icon: iconEl = null, label, count = null, cells = [], onCl
     count != null && h("span", { class: "ck-row-count" }, count),
     h("span", { class: "ck-row-fill" }),
     ...cells.map((c) => h("span", { class: `ck-row-cell${c.strong ? " strong" : ""}${c.tone ? ` ${c.tone}` : ""}`, style: c.width ? { width: `${c.width}px` } : null }, c.text)),
-    ...actions.map((a) => h("button", { class: "ck-row-act", type: "button", title: a.title, "aria-label": a.title, onclick: (e) => { e.stopPropagation(); a.run(); } }, glyph(a.glyph, 13))),
+    actions.length > 0 && h("span", { class: "ck-row-acts" }, ...actions.map((a) => h("button", { class: "ck-row-act", type: "button", title: a.title, "aria-label": a.title, onclick: (e) => { e.stopPropagation(); a.run(); } }, glyph(a.glyph, 13)))),
   );
 }
 
@@ -146,6 +146,7 @@ export const muted = (text) => h("span", { class: "ck-muted" }, text);
 export const strong = (text) => h("span", { class: "ck-strong" }, text);
 
 const GLYPHS = {
+  panel: "M3 4h18v16H3zM12 4v16",
   cpu: "M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
   gauge: "M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",

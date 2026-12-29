@@ -5,7 +5,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { title, subtitle = "", iconFile = null, iconName = null, agentIcon = null, focused = false, zoom = null, onZoom = () => {}, controls, children, onFocusRequest = () => {} } = $props();
+  let { title, subtitle = "", subtitleIsPath = true, iconFile = null, iconName = null, agentIcon = null, focused = false, zoom = null, onZoom = () => {}, controls, children, onFocusRequest = () => {} } = $props();
 
   // WebKitGTK reports ~53px per mouse notch; trackpad pinches send small deltas that add up.
   const STEP_PIXELS = 50;
@@ -37,7 +37,7 @@
   <header class:focused onmousedown={onFocusRequest}>
     {#if agentIcon}<img src={agentIcon} alt="" width="14" height="14" />{:else if iconSrc}<img src={iconSrc} alt="" width="14" height="14" />{:else if iconName}<Icon name={iconName} size={14} />{/if}
     <span class="title" title={subtitle || title}>{title}</span>
-    {#if subtitle}<span class="subtitle" title={subtitle}>{subtitle}</span>{/if}
+    {#if subtitle}<span class="subtitle" class:path={subtitleIsPath} title={subtitle}>{subtitle}</span>{/if}
     <span class="spacer"></span>
     {#if zoom !== null}
       <span class="zoom" class:changed={zoom !== 1} title={t("Zoom del panel (Ctrl+rueda del mouse)")}>
@@ -59,7 +59,8 @@
   header { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 10px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; }
   header.focused { color: var(--fg); }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
-  .subtitle { font-family: var(--font-mono); font-size: 11px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 2; direction: rtl; text-align: left; }
+  .subtitle { font-family: var(--font-mono); font-size: 11px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 2; }
+  .subtitle.path { direction: rtl; text-align: left; }
   .spacer { flex: 1; }
   .body { position: relative; flex: 1; min-height: 0; }
   .zoom { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--fg-faint); opacity: 0; transition: opacity var(--ease); }

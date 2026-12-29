@@ -1,4 +1,5 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
+import { savedPanels } from "@/browser/webPanels.js";
 import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split, swap } from "@/layout/model.js";
 import { cleanSshHost } from "@/remote/remote.js";
 
@@ -441,7 +442,7 @@ export function setSpaceActiveGitRepo(ws, spaceId, repoPath) {
 }
 
 export function serialize(ws) {
-  return JSON.stringify(ws);
+  return JSON.stringify(ws, savedPanels(false));
 }
 
 /** Sanitizes one saved Space (from `workspace.json` or its host); null when nothing usable is left. */

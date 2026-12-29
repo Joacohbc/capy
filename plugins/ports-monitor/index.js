@@ -55,6 +55,7 @@ export function mount(_section, el, capy) {
     return e ? [{ text: tag(L("expuesto", "exposed"), e.protected === false ? "warn" : "accent") }] : [];
   };
   const exposeAction = (p) => ({ glyph: "share", title: L("Exponer el puerto (Tailscale, Cloudflare)…", "Expose the port (Tailscale, Cloudflare)…"), run: () => capy.openExpose({ port: p.port, bind: p.bind, addr: p.addr, name: p.name }) });
+  const panelAction = (p) => ({ glyph: "panel", title: L("Abrir en un panel", "Open in a panel"), run: () => capy.openPanel(`http://localhost:${p.port}`) });
   const describe = (p) => `${p.proto.toUpperCase()} :${p.port} · ${bindLabel(p)} (${BIND_HELP[p.bind] ?? p.bind})\n${p.name || L("proceso del sistema", "system process")}${p.pid ? ` (pid ${p.pid})` : ""}${p.http ? `\n${L("Clic: abrir", "Click: open")} http://localhost:${p.port}` : ""}`;
 
   function render() {
@@ -81,7 +82,7 @@ export function mount(_section, el, capy) {
           title: describe(p),
           dim: !p.pid,
           onClick: open(p),
-          actions: exposable(p) ? [exposeAction(p)] : [],
+          actions: [...(p.http && capy.canOpenPanel?.() ? [panelAction(p)] : []), ...(exposable(p) ? [exposeAction(p)] : [])],
           cells: [
             ...exposedTag(p),
             { text: p.name || L("sistema", "system") },

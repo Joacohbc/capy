@@ -1,5 +1,6 @@
 // Plugin host (.docs/plugins.md): loads trusted ES-module plugins and gives each one a `capy` API.
 // Sections mount only while visible, and their timers stop when unmounted or the window hides.
+import { isLocalPanelUrl, panelUrl } from "@/browser/webPanels.js";
 import { hasFeature } from "@/lib/platform.js";
 import { pluginUrl } from "@/plugins/url.js";
 import { openUrl } from "@/lib/links.js";
@@ -256,6 +257,16 @@ export function createApi(info, hooks, section) {
     openUrl: (url) => openUrl(url).catch((e) => hooks.notice(String(e))),
     /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */
     openWebLauncher: (url = "") => hooks.openWebLauncher?.(url),
+    /**
+     * Opens a page (`https`, or `http` on this machine) in a browser panel; desktop only. A
+     * plugin that shows another machine cannot open this one's ports by mistake.
+     */
+    openPanel: (raw) => {
+      const url = panelUrl(raw);
+      return Boolean(url) && (!isLocalPanelUrl(url) || api.canOpenPanel()) && hooks.openWebPanel(url);
+    },
+    /** Whether `openPanel` can reach this plugin's ports: on the desktop and not on a remote machine. */
+    canOpenPanel: () => api.canExpose(),
     /**
      * Ports of this machine can be exposed (Tailscale, Cloudflare): only on the desktop, and only
      * when the plugin's samples come from here, not from a remote space's machine.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLIPBOARD_URL, choiceFor, normalizeWebUrl, rememberChoice, webHost } from "@/lib/webUrl.js";
+import { CLIPBOARD_URL, choiceFor, habitualChoice, normalizeWebUrl, rememberChoice, webHost } from "@/lib/webUrl.js";
 
 describe("normalizeWebUrl", () => {
   it("adds http to local hosts and host:port, https to the rest", () => {
@@ -48,5 +48,23 @@ describe("per-domain launcher memory", () => {
     expect(Object.keys(memory)).toHaveLength(200);
     expect(choiceFor(memory, "https://d0.dev")).toBeNull();
     expect(choiceFor(memory, "https://d204.dev")).not.toBeNull();
+  });
+});
+
+describe("habitualChoice", () => {
+  const browsers = [
+    { id: "chrome", profiles: [{ id: "clean" }, { id: "Default" }, { id: "Profile 1" }] },
+    { id: "brave", profiles: [{ id: "clean" }, { id: "Default" }] },
+  ];
+  const memory = { "claude.ai": { browser: "chrome", profile: "Profile 1" } };
+
+  it("follows the domain, then the launcher, then the default profile", () => {
+    expect(habitualChoice(browsers, memory, { browser: "brave", profile: "Default" }, "https://claude.ai")).toEqual({ browser: "chrome", profile: "Profile 1" });
+    expect(habitualChoice(browsers, memory, { browser: "brave", profile: "Default" }, "https://a.b")).toEqual({ browser: "brave", profile: "Default" });
+    expect(habitualChoice(browsers, {}, { browser: "brave", profile: "gone" }, "https://a.b")).toEqual({ browser: "brave", profile: "Default" });
+    expect(habitualChoice(browsers, {}, null, "https://a.b")).toEqual({ browser: "chrome", profile: "Default" });
+    const clean = { browser: "brave", profile: "clean" };
+    expect(habitualChoice(browsers, { "a.b": clean }, clean, "https://a.b")).toEqual({ browser: "brave", profile: "Default" });
+    expect(habitualChoice([], {}, null, "https://a.b")).toBeNull();
   });
 });
