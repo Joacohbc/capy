@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
+  import WebPanelsSetting from "@/browser/WebPanelsSetting.svelte";
   import Combo from "@/lib/Combo.svelte";
   import { DEFAULT_SETTINGS, matchesQuery, settingsSchema, withBundledFonts } from "@/lib/settings.js";
   import { t } from "@/lib/i18n.js";
@@ -87,10 +88,11 @@
                 <label for="set-{item.key}">{item.label}</label>
                 <code>{item.key}</code>
                 {#if item.description}<p>{item.description}</p>{/if}
-                {#if item.ignored?.(settings[item.key]).length}<p class="ignored">{t("No se usa (formato, dirección o nombre repetido): {lines}", { lines: item.ignored(settings[item.key]).join(" · ") })}</p>{/if}
               </div>
-              <div class="control">
-                {#if item.type === "boolean"}
+              <div class="control" class:full={item.type === "webPanels"}>
+                {#if item.type === "webPanels"}
+                  <WebPanelsSetting lines={settings[item.key]} onChange={(list) => onSet(item.key, list)} />
+                {:else if item.type === "boolean"}
                   <button id="set-{item.key}" class="toggle" class:on={settings[item.key]} role="switch" aria-checked={settings[item.key]} aria-label={item.label} onclick={() => onSet(item.key, !settings[item.key])}><span></span></button>
                 {:else if item.type === "number"}
                   <input id="set-{item.key}" type="range" min={item.min} max={item.max} step={item.step} value={settings[item.key]} onchange={(e) => setNumber(item, e.currentTarget.value)} />
@@ -121,7 +123,7 @@
                 {:else if item.type === "text"}
                   <input id="set-{item.key}" class="wide" class:invalid={invalid[item.key]} type="text" spellcheck="false" placeholder={item.placeholder ?? ""} value={settings[item.key] ?? ""} title={invalid[item.key] ? t("Valor no válido: no se guardó") : ""} onchange={(e) => setText(item, e.currentTarget.value)} />
                 {:else if item.type === "list"}
-                  <textarea id="set-{item.key}" class="wide" class:lines={item.rows} rows={item.rows ?? 3} wrap={item.rows ? "off" : "soft"} spellcheck="false" placeholder={item.placeholder ?? t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
+                  <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder={item.placeholder ?? t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}
                 <button class="reset" title={t("Restablecer valor por defecto")} disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="discard" size={14} /></button>
               </div>
@@ -154,7 +156,6 @@
   input, select, textarea { background: var(--bg-input, var(--bg-panel)); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 4px 8px; font: inherit; outline: none; }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   input.invalid { border-color: var(--danger); }
-  p.ignored { color: var(--danger); overflow-wrap: anywhere; }
   input::placeholder { color: var(--fg-faint); }
   .switch { display: flex; margin-left: auto; border: 1px solid var(--border); border-radius: var(--radius-ctl); overflow: hidden; }
   .switch button { background: none; border: 0; color: var(--fg-muted); padding: 4px 12px; font: inherit; cursor: pointer; }
@@ -174,13 +175,13 @@
   .text label, .text .label { font-weight: 500; }
   code { font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted); }
   p { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
+  .control.full { flex-basis: 100%; align-items: flex-start; }
   .control { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; margin-left: auto; }
   .wide { width: 260px; max-width: 100%; min-width: 0; }
   select { appearance: none; padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%), linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%); background-position: right 13px center, right 8px center; background-size: 5px 5px; background-repeat: no-repeat; }
   select option { background: var(--bg-raised); color: var(--fg); }
   input[type="number"] { appearance: textfield; }
   input[type="number"]::-webkit-inner-spin-button { display: none; }
-  textarea.lines { width: 420px; white-space: pre; overflow-x: auto; }
   textarea { resize: vertical; font-family: var(--font-mono); font-size: 12px; }
   input[type="range"] { width: 140px; accent-color: var(--accent); padding: 0; border: 0; background: none; }
   .num { width: 64px; }

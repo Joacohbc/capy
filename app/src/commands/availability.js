@@ -12,6 +12,7 @@ export const COMMAND_FEATURES = Object.freeze({
   "space.openInVSCode": "desktopApps",
   "web.open": "desktopApps",
   "browser.open": "desktopApps",
+  "browser.edit": "desktopApps",
   "web.serve": "desktopApps",
   "config.openFolder": "desktopApps",
   "note.new": "notes",

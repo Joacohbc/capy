@@ -1,7 +1,7 @@
 // settings.json → validated settings and the CSS variables they control.
 
 import { t } from "@/lib/i18n.js";
-import { DEFAULT_WEB_PANELS, ignoredWebPanels } from "@/browser/webPanels.js";
+import { DEFAULT_WEB_PANELS } from "@/browser/webPanels.js";
 
 // Powerline/devicon glyphs live in the Private Use Area; listing the common Nerd Font families
 // after the main font lets the browser fall back per glyph so prompts render their icons.
@@ -128,7 +128,7 @@ export function applySettings(settings, root = document.documentElement) {
 /**
  * Describes every setting for the visual settings panel; settings.json stays the source of truth.
  * Types: number (min/max/step), boolean, font (mono → monospace list), theme, list (strings), text (one string, placeholder, optional validate(value) → bool),
- * choice (options: [{value, label}], "" = null).
+ * choice (options: [{value, label}], "" = null), webPanels (editor of saved web panels).
  */
 /** Built on demand so the labels use the language chosen at startup. */
 export const settingsSchema = () => [
@@ -158,7 +158,7 @@ export const settingsSchema = () => [
   { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },
   { section: "capy-web", key: "web.access", label: t("Acceso desde otro equipo"), type: "choice", options: [{ value: "", label: t("Local (túnel SSH)") }, { value: "tailscale", label: "Tailscale (HTTPS)" }, { value: "tailscale-ip", label: t("Tailscale (IP)") }, { value: "cloudflare", label: "Cloudflare Tunnel" }], description: t("Cómo se abre capy-web desde otro equipo. Se usa al iniciarlo desde el globo de la barra; también se cambia en ese diálogo.") },
-  { section: t("Paneles web"), key: "webPanels.list", label: t("Paneles web"), type: "list", rows: 6, ignored: ignoredWebPanels, placeholder: t("Nombre | dirección | opciones"), description: t("Uno por línea: «Nombre | dirección | opciones». Se abren desde la paleta («Panel web: …»). Opciones: window lo abre en una ventana de tu navegador, profile=trabajo usa ese perfil de capy (clean, una sesión limpia) y browser=brave, ese navegador.") },
+  { section: t("Paneles web"), key: "webPanels.list", label: t("Paneles web"), type: "webPanels", description: t("Páginas que se abren desde la paleta («Panel web: …»), con la dirección que quieras.") },
   { section: "Git", key: "git.scanDepth", label: t("Profundidad al buscar repositorios"), type: "number", min: 1, max: 8, step: 1, description: t("Niveles de subcarpetas que se recorren al buscar repositorios git desde el panel de Cambios.") },
 ];
 

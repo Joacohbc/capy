@@ -3,7 +3,7 @@ import { clipboardAction, isComposing, keyInput, mouseInput, wheelInput } from "
 import { panel, panels } from "@/layout/model.js";
 import { reconcile, missingSpaces, layoutChanged, spaceJson } from "@/layout/space-sync.js";
 import { newSpace, serialize } from "@/layout/workspace.js";
-import { atMostEvery, DEFAULT_WEB_PANELS, ignoredWebPanels, isLocalPanelUrl, panelBrowser, panelTitle, panelUrl, parseWebPanel, parseWebPanels, profileChoices } from "@/browser/webPanels.js";
+import { atMostEvery, DEFAULT_WEB_PANELS, isLocalPanelUrl, panelBrowser, panelTitle, panelUrl, parseWebPanel, parseWebPanels, profileChoices, panelRow, profileFrom, profileKey, profileOptions, rowLines, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
 
 const rect = { left: 100, top: 50 };
 const event = (over = {}) => ({ clientX: 300, clientY: 250, button: 0, buttons: 0, detail: 0, deltaX: 0, deltaY: 0, deltaMode: 0, key: "", code: "", keyCode: 0, repeat: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, getModifierState: () => false, ...over });
@@ -50,9 +50,9 @@ describe("browser panel input", () => {
 });
 
 describe("web panels", () => {
-  it("ships four, with Claude in the user's own browser", () => {
+  it("ships three, with Claude in the user's own browser", () => {
     const panels = parseWebPanels(DEFAULT_WEB_PANELS);
-    expect(panels.map((p) => p.name)).toEqual(["Google Translate", "Google Lens", "Gemini", "Claude"]);
+    expect(panels.map((p) => p.name)).toEqual(["Google Translate", "Gemini", "Claude"]);
     expect(panels.filter((p) => p.window).map((p) => p.name)).toEqual(["Claude"]);
   });
 
@@ -68,9 +68,45 @@ describe("web panels", () => {
     for (const bad of ["http://example.com", "http://localhost@evil.com", "file:///x", "", "javascript:alert(1)", `https://a.b/${"x".repeat(16 * 1024)}`]) expect(panelUrl(bad), bad).toBeNull();
   });
 
-  it("tells the lines that open nothing", () => {
-    expect(ignoredWebPanels(DEFAULT_WEB_PANELS)).toEqual([]);
-    expect(ignoredWebPanels(["A | https://a.b", "A | https://c.d", "Malo | http://a.b", "x"])).toEqual(["A | https://c.d", "Malo | http://a.b", "x"]);
+  it("adds, edits and deletes panels, leaving the other lines as written", () => {
+    const lines = ["Malo | http://a.b", "A |  https://a.b", "B | https://b.c | window"];
+    const docs = { name: " Mis | docs ", url: "https://d.e/?q=a|b", window: false, browser: "brave", profile: "work" };
+    const added = withWebPanel(lines, docs);
+    expect(added.slice(0, 3)).toEqual(lines);
+    expect(parseWebPanel(added[3])).toEqual({ ...docs, name: "Mis docs", url: "https://d.e/?q=a%7Cb" });
+    const edited = withWebPanel(lines, { ...parseWebPanel(lines[2]), name: "C" }, "B");
+    expect(edited).toEqual([lines[0], lines[1], "C | https://b.c/ | window"]);
+    expect(withWebPanel(["X | https://a.b"], { name: "X", url: "https://c.d/" }, "X")).toEqual(["X | https://c.d/"]);
+    expect(withoutWebPanel(lines, "A")).toEqual([lines[0], lines[2]]);
+  });
+
+  it("edits the list as rows and never loses a line that is not valid yet", () => {
+    const lines = [...DEFAULT_WEB_PANELS, "Malo | http://a.b", "Docs |  https://d.e | browser=brave profile=work"];
+    const rows = lines.map(panelRow);
+    expect(rowLines(rows)).toEqual({ lines, saved: lines, errors: [null, null, null, "url", null] });
+    rows[0].url = "deepl.com";
+    rows[4].profile = "a b";
+    rows.push(panelRow(""), { ...panelRow(""), name: "Gemini", url: "https://x.y" }, { ...panelRow(""), name: "Local", url: "localhost:3000", window: true });
+    const { lines: next, errors } = rowLines(rows);
+    expect(next).toEqual(["Google Translate | https://deepl.com/", ...lines.slice(1), "Local | http://localhost:3000/ | window"]);
+    expect(errors.slice(3)).toEqual(["url", "profile", "name", "name", null]);
+    expect(rowLines(rows.slice(4, 5).map((row) => ({ ...row, profile: "casa" }))).lines).toEqual(["Docs | https://d.e/ | browser=brave profile=casa"]);
+  });
+
+  it("offers the user's profiles for a window and capy's for a panel", () => {
+    const t = (text) => text;
+    const own = [{ id: "chrome", name: "Chrome", profiles: ["work"] }];
+    const user = [{ id: "chrome", name: "Chrome", profiles: [{ id: "clean", name: "Clean", email: "" }, { id: "Profile 1", name: "Ana", email: "a@b.c" }] }];
+    const row = panelRow("Claude | https://claude.ai | window browser=chrome profile=Profile%201");
+    expect(row).toMatchObject({ window: true, browser: "chrome", profile: "Profile 1" });
+    expect(profileOptions(row, own, user, t).map((o) => [o.value, o.label])).toEqual([["", "El último usado"], ["chrome/clean", "Sesión limpia · Chrome"], ["chrome/Profile 1", "Ana · Chrome"]]);
+    row.name = "C";
+    expect(rowLines([row]).lines).toEqual(["C | https://claude.ai/ | window browser=chrome profile=Profile%201"]);
+    const panelOptions = profileOptions({ window: false, browser: "brave", profile: "x" }, own, user, t).map((o) => o.value);
+    expect(panelOptions).toEqual(["", "chrome/default", "chrome/work", "chrome/clean", "brave/x"]);
+    for (const value of panelOptions) expect(profileKey(...Object.values(profileFrom(value)))).toBe(value);
+    expect(profileFrom("casa", "chrome")).toEqual({ browser: "chrome", profile: "casa" });
+    expect(parseWebPanel("X | https://a.b | profile=Profile%201").profile).toBeNull();
   });
 
   it("knows this machine's servers", () => {
