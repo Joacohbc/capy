@@ -1,0 +1,389 @@
+//! `capy ui …` and `capy mcp`: lets scripts and agents see and control the running window. Every
+//! command is an entry of `assets/control/commands.json`; the command line, its help, the
+//! validation and the MCP tools all come from it. A request travels as one `ctl <json>` line over
+//! `ui.sock` and the window answers it (`app/src/control/handlers.js`).
+
+mod caller;
+pub mod mcp;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+pub use caller::session_of;
+
+/// Version of the request line; both ends must match.
+pub const CONTROL_PROTOCOL: u32 = 1;
+/// Longest request line, in bytes.
+pub const MAX_REQUEST: usize = 64 * 1024;
+const MAX_TEXT: usize = 500;
+const MAX_ITEMS: usize = 200;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Catalog {
+    pub version: u32,
+    pub instructions: String,
+    pub commands: Vec<Command>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Command {
+    pub name: String,
+    pub description: String,
+    pub read_only: bool,
+    pub args: Vec<Arg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Arg {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    pub description: String,
+    #[serde(default)]
+    pub positional: bool,
+    #[serde(default)]
+    pub required: bool,
+    /// A list: repeated words on the command line, an array elsewhere.
+    #[serde(default)]
+    pub many: bool,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// An existing regular file.
+    File,
+    /// An existing folder.
+    Folder,
+    /// Any path, existing or not.
+    Path,
+    /// One line of plain text.
+    Text,
+    Integer,
+    Boolean,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub v: u32,
+    pub command: String,
+    #[serde(default)]
+    pub args: Map<String, Value>,
+    /// Space to act on (`--space`): its name or id.
+    #[serde(default)]
+    pub space: Option<String>,
+    /// Folder the caller runs in; finds its Space when its terminal is unknown.
+    #[serde(default)]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reply {
+    pub ok: bool,
+    /// The answer as text for a person or an agent.
+    #[serde(default)]
+    pub message: String,
+    /// The same answer as data.
+    #[serde(default)]
+    pub data: Value,
+}
+
+impl Reply {
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self { ok: false, message: message.into(), data: Value::Null }
+    }
+}
+
+pub fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../../../../assets/control/commands.json")).expect("bundled command catalogue"))
+}
+
+pub fn find(name: &str) -> Option<&'static Command> {
+    catalog().commands.iter().find(|command| command.name == name)
+}
+
+/// What a `capy ui` command line asks for.
+#[derive(Debug, PartialEq)]
+pub enum Parsed {
+    Help(String),
+    Send { request: Request, json: bool },
+}
+
+/// `capy ui` arguments (after `ui`) → a request with absolute paths, or an error to print.
+pub fn parse_args(args: &[String], cwd: &Path) -> Result<Parsed, String> {
+    let Some((name, rest)) = args.split_first() else {
+        return Ok(Parsed::Help(usage()));
+    };
+    if matches!(name.as_str(), "--help" | "-h" | "help") {
+        return Ok(Parsed::Help(usage()));
+    }
+    let command = find(name).ok_or_else(|| format!("unknown command {name}\n\n{}", usage()))?;
+    let (mut found, mut words) = (Map::new(), Vec::new());
+    let (mut json, mut space, mut literal) = (false, None, false);
+    let mut it = rest.iter();
+    while let Some(word) = it.next() {
+        let Some(flag) = word.strip_prefix("--").filter(|_| !literal) else {
+            words.push(word.clone());
+            continue;
+        };
+        if flag.is_empty() {
+            literal = true;
+            continue;
+        }
+        let (flag, inline) = flag.split_once('=').map_or((flag, None), |(f, v)| (f, Some(v.to_string())));
+        let mut value = || inline.clone().or_else(|| it.next().cloned()).ok_or(format!("--{flag} needs a value"));
+        match flag {
+            "help" => return Ok(Parsed::Help(command_usage(command))),
+            "json" => json = true,
+            "space" => space = Some(value()?),
+            _ => {
+                let arg = command.args.iter().find(|a| a.name == flag && !a.positional);
+                let arg = arg.ok_or_else(|| format!("unknown option --{flag}\n\n{}", command_usage(command)))?;
+                let parsed = if arg.kind == Kind::Boolean { Value::Bool(true) } else { word_value(arg, &value()?)? };
+                found.insert(arg.name.clone(), parsed);
+            }
+        }
+    }
+    take_positionals(command, words, cwd, &mut found)?;
+    let args = validate(command, found, cwd).map_err(|e| format!("{e}\n\n{}", command_usage(command)))?;
+    let request = Request { v: CONTROL_PROTOCOL, command: command.name.clone(), args, space, cwd: Some(cwd.to_path_buf()) };
+    Ok(Parsed::Send { request, json })
+}
+
+fn word_value(arg: &Arg, word: &str) -> Result<Value, String> {
+    if arg.kind != Kind::Integer {
+        return Ok(word.into());
+    }
+    word.parse::<i64>().map(Value::from).map_err(|_| format!("{} needs a whole number", arg.name))
+}
+
+fn take_positionals(command: &Command, words: Vec<String>, cwd: &Path, found: &mut Map<String, Value>) -> Result<(), String> {
+    let mut words = words.into_iter().peekable();
+    let positionals: Vec<&Arg> = command.args.iter().filter(|a| a.positional).collect();
+    for (index, arg) in positionals.iter().enumerate() {
+        if words.peek().is_none() {
+            break;
+        }
+        if arg.many {
+            found.insert(arg.name.clone(), words.by_ref().map(Value::from).collect());
+        } else if arg.kind == Kind::Text && index + 1 == positionals.len() && arg.choices.is_empty() {
+            // The last text takes the remaining words, so a sentence needs no quotes.
+            found.insert(arg.name.clone(), words.by_ref().collect::<Vec<_>>().join(" ").into());
+        } else if let Some(word) = words.next() {
+            let (word, line, column) = if arg.kind == Kind::File { split_position(command, &word, cwd) } else { (word, None, None) };
+            found.insert(arg.name.clone(), word_value(arg, &word)?);
+            for (name, number) in [("line", line), ("column", column)] {
+                if let Some(number) = number {
+                    found.entry(name).or_insert(number.into());
+                }
+            }
+        }
+    }
+    match words.next() {
+        Some(extra) => Err(format!("unexpected argument {extra}\n\n{}", command_usage(command))),
+        None => Ok(()),
+    }
+}
+
+/// `file.rs:20:3` → the file, the line and the column, unless a file has that very name.
+fn split_position(command: &Command, word: &str, cwd: &Path) -> (String, Option<i64>, Option<i64>) {
+    let whole = (word.to_string(), None, None);
+    if !command.args.iter().any(|a| a.name == "line") || cwd.join(word).exists() {
+        return whole;
+    }
+    let number = |text: &str| text.parse::<i64>().ok().filter(|n| *n > 0);
+    let Some((head, last)) = word.rsplit_once(':').and_then(|(h, l)| Some((h, number(l)?))) else {
+        return whole;
+    };
+    match head.rsplit_once(':').and_then(|(h, l)| Some((h, number(l)?))) {
+        Some((file, line)) => (file.into(), Some(line), Some(last)),
+        None => (head.into(), Some(last), None),
+    }
+}
+
+/// Checks the arguments of a command and returns them clean, with absolute paths.
+pub fn validate(command: &Command, mut args: Map<String, Value>, cwd: &Path) -> Result<Map<String, Value>, String> {
+    let mut clean = Map::new();
+    for arg in &command.args {
+        let value = match args.remove(&arg.name) {
+            None | Some(Value::Null) if arg.required => return Err(format!("{} needs {}", command.name, arg.name)),
+            None | Some(Value::Null) => continue,
+            Some(value) => value,
+        };
+        let value = if !arg.many {
+            check(arg, &value, cwd)?
+        } else {
+            let items = value.as_array().ok_or_else(|| format!("{} must be a list", arg.name))?;
+            if items.len() > MAX_ITEMS || (arg.required && items.is_empty()) {
+                return Err(format!("{} takes 1 to {MAX_ITEMS} values", arg.name));
+            }
+            items.iter().map(|item| check(arg, item, cwd)).collect::<Result<Vec<_>, _>>()?.into()
+        };
+        clean.insert(arg.name.clone(), value);
+    }
+    match args.keys().next() {
+        Some(unknown) => Err(format!("{} has no argument {unknown}", command.name)),
+        None => Ok(clean),
+    }
+}
+
+fn check(arg: &Arg, value: &Value, cwd: &Path) -> Result<Value, String> {
+    let name = &arg.name;
+    match arg.kind {
+        Kind::Boolean => value.as_bool().map(Value::from).ok_or_else(|| format!("{name} must be true or false")),
+        Kind::Integer => {
+            let number = value.as_i64().ok_or_else(|| format!("{name} must be a whole number"))?;
+            let (min, max) = (arg.min.unwrap_or(i64::MIN), arg.max.unwrap_or(i64::MAX));
+            if number < min || number > max {
+                return Err(format!("{name} must be between {min} and {max}"));
+            }
+            Ok(number.into())
+        }
+        Kind::Text => check_text(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
+        Kind::File | Kind::Folder | Kind::Path => check_path(arg, value.as_str().ok_or_else(|| format!("{name} must be a path"))?, cwd),
+    }
+}
+
+fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
+    let (name, text) = (&arg.name, text.trim());
+    if text.chars().any(is_unsafe) {
+        return Err(format!("{name} must be one line without control characters"));
+    }
+    let max = arg.max.map_or(MAX_TEXT, |max| max as usize);
+    if text.is_empty() || text.chars().count() > max {
+        return Err(format!("{name} needs 1 to {max} characters"));
+    }
+    if !arg.choices.is_empty() && !arg.choices.iter().any(|choice| choice == text) {
+        return Err(format!("{name} needs one of: {}", arg.choices.join(", ")));
+    }
+    Ok(text.into())
+}
+
+/// Control characters, and the invisible ones that reorder or break the line they are shown in.
+fn is_unsafe(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn check_path(arg: &Arg, text: &str, cwd: &Path) -> Result<Value, String> {
+    if text.is_empty() || text.len() > libc::PATH_MAX as usize || text.chars().any(is_unsafe) {
+        return Err(format!("{} is not a usable path", arg.name));
+    }
+    let path = normalize(&cwd.join(text));
+    let shown = path.display();
+    let kind = std::fs::metadata(&path).ok().map(|meta| meta.file_type());
+    match arg.kind {
+        Kind::File if !kind.is_some_and(|k| k.is_file()) => Err(format!("{shown} is not a file")),
+        Kind::Folder if !kind.is_some_and(|k| k.is_dir()) => Err(format!("{shown} is not a folder")),
+        _ => Ok(path.to_string_lossy().into()),
+    }
+}
+
+/// Resolves `.` and `..` by name, as the shell does; links stay as the user wrote them.
+fn normalize(path: &Path) -> PathBuf {
+    let mut clean = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => drop(clean.pop()),
+            other => clean.push(other),
+        }
+    }
+    clean
+}
+
+pub fn request_line(request: &Request) -> String {
+    format!("ctl {}\n", serde_json::to_string(request).unwrap_or_default())
+}
+
+/// A `ctl` line from `ui.sock` → its request, checked again because any program can write one.
+pub fn parse_request_line(line: &str) -> Result<Request, String> {
+    if line.len() > MAX_REQUEST {
+        return Err(format!("the request is larger than {} KB", MAX_REQUEST / 1024));
+    }
+    let json = line.trim_end().strip_prefix("ctl ").ok_or("unknown request")?;
+    let version = serde_json::from_str::<Value>(json).ok().and_then(|v| v.get("v")?.as_u64());
+    if version != Some(CONTROL_PROTOCOL.into()) {
+        return Err("this command and the open capy window are from different versions; restart capy".into());
+    }
+    let mut request: Request = serde_json::from_str(json).map_err(|_| "invalid request")?;
+    let command = find(&request.command).ok_or_else(|| format!("unknown command {}", request.command))?;
+    // Only absolute paths: this process runs in another folder than the caller.
+    request.cwd = request.cwd.filter(|cwd| cwd.is_absolute());
+    request.space = request.space.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(is_unsafe));
+    request.args = validate(command, request.args, request.cwd.as_deref().unwrap_or(Path::new("/")))?;
+    Ok(request)
+}
+
+/// The JSON Schema of a command's arguments, for MCP.
+pub fn schema(command: &Command) -> Value {
+    let mut properties = Map::new();
+    for arg in &command.args {
+        let mut item = match arg.kind {
+            Kind::Boolean => json!({ "type": "boolean" }),
+            Kind::Integer => json!({ "type": "integer", "minimum": arg.min, "maximum": arg.max }),
+            _ => json!({ "type": "string" }),
+        };
+        if let Value::Object(fields) = &mut item {
+            fields.retain(|_, value| !value.is_null());
+            if !arg.choices.is_empty() {
+                fields.insert("enum".into(), json!(arg.choices));
+            }
+        }
+        let mut property = if arg.many { json!({ "type": "array", "items": item, "maxItems": MAX_ITEMS }) } else { item };
+        property["description"] = arg.description.clone().into();
+        properties.insert(arg.name.clone(), property);
+    }
+    properties.insert("space".into(), json!({ "type": "string", "description": "Another Space, by name or id. Default: the one this agent runs in." }));
+    let required: Vec<&str> = command.args.iter().filter(|a| a.required).map(|a| a.name.as_str()).collect();
+    let mut schema = json!({ "type": "object", "properties": properties, "additionalProperties": false });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    schema
+}
+
+fn placeholder(arg: &Arg) -> String {
+    if !arg.choices.is_empty() {
+        return arg.choices.join("|");
+    }
+    let dots = if arg.many { "…" } else { "" };
+    format!("<{}>{dots}", arg.name)
+}
+
+fn signature(command: &Command) -> String {
+    let position = if command.args.iter().any(|a| a.name == "line") { "[:line[:column]]" } else { "" };
+    let mut text = command.name.clone();
+    for arg in &command.args {
+        let part = match (arg.positional, arg.kind) {
+            (true, Kind::File) => format!("{}{position}", placeholder(arg)),
+            (true, _) => placeholder(arg),
+            (false, Kind::Boolean) => format!("--{}", arg.name),
+            (false, _) => format!("--{} {}", arg.name, placeholder(arg)),
+        };
+        text += &if arg.required { format!(" {part}") } else { format!(" [{part}]") };
+    }
+    text
+}
+
+pub fn usage() -> String {
+    let commands: String = catalog().commands.iter().map(|c| format!("  {}\n      {}\n", signature(c), c.description)).collect();
+    format!(
+        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
+    )
+}
+
+fn command_usage(command: &Command) -> String {
+    let options: String = command.args.iter().map(|a| format!("  {:<10} {}\n", a.name, a.description)).collect();
+    format!("usage: capy ui {} [--space <name|id>] [--json]\n\n{}\n\n{options}", signature(command), command.description).trim_end().to_string()
+}

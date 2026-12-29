@@ -1,6 +1,7 @@
 mod app_icon;
 mod askpass;
 mod browser;
+mod control;
 mod daemon;
 mod files;
 mod focus;
@@ -109,10 +110,12 @@ fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
         && url.host_str() == Some("tauri.localhost")
 }
 
-const USAGE: &str = "usage: capy [--focus] | capy pet <command>
+const USAGE: &str = "usage: capy [--focus] | capy ui <command> | capy mcp | capy pet <command>
 
   (no flags)        open a new capy window
   --focus, --resume raise the capy window that is already open; open one if there is none
+  ui <command>      see and control the open window (capy ui --help)
+  mcp               the same commands as an MCP server, for agents
   pet <command>     talk to the pets of the open window (capy pet --help)
   --version         print the version
   --help            show this help
@@ -130,6 +133,11 @@ fn main() {
             return println!("{}", capy_core::petctl::USAGE);
         }
         std::process::exit(focus::pet_cli(&args[1..]));
+    }
+    match args.first().map(String::as_str) {
+        Some("ui") => std::process::exit(control::cli(&args[1..])),
+        Some("mcp") => std::process::exit(control::mcp()),
+        _ => {}
     }
     for arg in args {
         match arg.as_str() {
@@ -171,7 +179,8 @@ fn main() {
             }
         })
         .setup(|app| {
-            app.manage(std::sync::Arc::new(focus::PetReplies::default()));
+            app.manage(std::sync::Arc::new(focus::Replies::<capy_core::petctl::PetReply>::default()));
+            app.manage(std::sync::Arc::new(focus::Replies::<capy_core::control::Reply>::default()));
             focus::listen(app.handle().clone());
             app.manage(std::sync::Arc::new(capy_core::recovery::TerminalRecoveryStore::new(state_dir().join("terminals"))));
             let config = ConfigStore::new(config_dir());
@@ -239,6 +248,7 @@ fn main() {
         })
         .invoke_handler(host::invoke_handler(tauri::generate_handler![
             focus::pet_control_reply,
+            control::ui_control_reply,
             bench_config,
             bench_mark,
             app_icon::app_icon_apply,

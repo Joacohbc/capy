@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard. Nothing here runs programs or returns file contents.",
+  "commands": [
+    {
+      "name": "status",
+      "description": "Where this agent is in capy: version, Space, tab and terminal.",
+      "readOnly": true,
+      "args": []
+    },
+    {
+      "name": "open",
+      "description": "Show a file to the user in a background tab of this Space, optionally at a line.",
+      "readOnly": false,
+      "args": [
+        { "name": "path", "type": "file", "positional": true, "required": true, "description": "File to show." },
+        { "name": "line", "type": "integer", "min": 1, "max": 10000000, "description": "Line to put the cursor on (opens the editor)." },
+        { "name": "column", "type": "integer", "min": 1, "max": 100000, "description": "Column of that line." },
+        { "name": "preview", "type": "boolean", "description": "Open the rendered preview instead of the editor (Markdown, HTML, JSON…)." }
+      ]
+    }
+  ]
+}

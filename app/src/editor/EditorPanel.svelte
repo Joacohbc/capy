@@ -372,13 +372,13 @@
   }
 
   /** Moves the cursor to a 1-based line and column and centers it. */
-  export function gotoPosition(line, col = 1) {
+  export function gotoPosition(line, col = 1, { focus = true } = {}) {
     if (!view) return;
     const doc = view.state.doc;
     const target = doc.line(Math.max(1, Math.min(doc.lines, line)));
     const pos = Math.min(target.to, target.from + Math.max(0, col - 1));
     view.dispatch({ selection: EditorSelection.single(pos), effects: EditorView.scrollIntoView(pos, { y: "center" }) });
-    view.focus();
+    if (focus) view.focus();
   }
 
   export function isDirty() {

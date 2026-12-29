@@ -1073,4 +1073,5 @@ export default {
   "Nombre": "Name",
   "Ventana": "Window",
   "Guardar y abrir": "Save and open",
+  "Un agente te muestra {what} · Ver": "An agent shows you {what} · View",
 };

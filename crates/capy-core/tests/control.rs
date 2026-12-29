@@ -1,0 +1,166 @@
+use capy_core::control::{self, mcp, Kind, Parsed, Reply, Request};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("capy-control-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for file in ["a.rs", "b.rs:7"] {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        Self(dir)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn parse(line: &str, cwd: &Path) -> Result<Parsed, String> {
+    control::parse_args(&line.split(' ').map(String::from).collect::<Vec<_>>(), cwd)
+}
+
+fn request(line: &str, cwd: &Path) -> Request {
+    match parse(line, cwd) {
+        Ok(Parsed::Send { request, .. }) => request,
+        other => panic!("{line}: {other:?}"),
+    }
+}
+
+#[test]
+fn the_catalogue_is_consistent() {
+    let commands = &control::catalog().commands;
+    for (i, command) in commands.iter().enumerate() {
+        assert!(commands[..i].iter().all(|other| other.name != command.name), "{} twice", command.name);
+        assert!(!command.description.is_empty() && command.description.len() < 200, "{}", command.name);
+        let positionals: Vec<_> = command.args.iter().filter(|a| a.positional).collect();
+        assert!(positionals.iter().rev().skip(1).all(|a| !a.many), "{}: only the last can be a list", command.name);
+        for arg in &command.args {
+            assert!(!["space", "json", "help"].contains(&arg.name.as_str()), "{}: reserved {}", command.name, arg.name);
+            assert!(!arg.positional || arg.kind != Kind::Boolean, "{}", command.name);
+        }
+        assert!(control::usage().contains(&format!("\n  {}", command.name)));
+    }
+}
+
+#[test]
+fn a_command_line_becomes_a_request() {
+    let dir = Dir::new("parse");
+    let file = dir.0.join("a.rs").display().to_string();
+    let args = |line: &str| Value::Object(request(line, &dir.0).args);
+    assert_eq!(args("open a.rs"), json!({ "path": file }));
+    assert_eq!(args("open a.rs:20"), json!({ "path": file, "line": 20 }));
+    assert_eq!(args("open sub/../a.rs:20:3 --preview"), json!({ "path": file, "line": 20, "column": 3, "preview": true }));
+    assert_eq!(args("open --line=5 a.rs:20"), json!({ "path": file, "line": 5 }));
+    assert_eq!(args("open b.rs:7"), json!({ "path": dir.0.join("b.rs:7") }), "a file with that very name wins");
+    assert_eq!(request("status --space work", &dir.0).space.as_deref(), Some("work"));
+    assert!(matches!(parse("status --json", &dir.0), Ok(Parsed::Send { json: true, .. })));
+    assert!(matches!(parse("open --help", &dir.0), Ok(Parsed::Help(text)) if text.contains("[:line[:column]]")));
+    for wrong in ["fly", "open", "open a.rs extra", "open missing.rs", "open sub", "open a.rs:0", "open a.rs --line x", "open a.rs --line", "open a.rs --what", "status --path a"] {
+        assert!(parse(wrong, &dir.0).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_request_line_is_checked_again_by_the_window() {
+    let dir = Dir::new("line");
+    let good = request("open a.rs:2", &dir.0);
+    assert_eq!(control::parse_request_line(&control::request_line(&good)), Ok(good));
+    let refused = |request: Value| control::parse_request_line(&format!("ctl {request}\n")).unwrap_err();
+    assert!(refused(json!({ "v": 2, "command": "status" })).contains("versions"));
+    assert!(refused(json!({ "v": 1, "command": "fly" })).contains("unknown command"));
+    assert!(refused(json!({ "v": 1, "command": "status", "session": 7 })).contains("invalid"));
+    assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": "a.rs" } })).contains("not a file"), "no folder to resolve it");
+    assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": "/a\nb" } })).contains("usable path"));
+    assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": dir.0.join("a.rs"), "line": 0 } })).contains("between"));
+    assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": dir.0.join("a.rs"), "x": 1 } })).contains("no argument x"));
+    assert!(control::parse_request_line(&format!("ctl {}\n", "x".repeat(control::MAX_REQUEST))).unwrap_err().contains("64 KB"));
+    assert!(control::parse_request_line("hello\n").is_err());
+}
+
+fn talk(lines: &[Value], cwd: &Path, reply: Reply) -> (Vec<Value>, Vec<Request>) {
+    let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let (mut output, mut sent) = (Vec::new(), Vec::new());
+    mcp::serve(input.as_bytes(), &mut output, cwd, |request| {
+        sent.push(request.clone());
+        reply.clone()
+    })
+    .unwrap();
+    (String::from_utf8(output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect(), sent)
+}
+
+fn call(id: i64, name: &str, arguments: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
+}
+
+#[test]
+fn a_client_with_a_handshake_lists_and_calls_tools() {
+    let dir = Dir::new("legacy");
+    let reply = Reply { ok: true, message: "opened".into(), data: json!({ "tab": "t1" }) };
+    let (answers, sent) = talk(
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {} } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": "two", "method": "tools/list" }),
+            call(3, "open", json!({ "path": "a.rs", "line": 4, "space": "work" })),
+            json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" }),
+            json!({ "jsonrpc": "2.0", "id": 5, "method": "initialize", "params": { "protocolVersion": "1999-01-01" } }),
+        ],
+        &dir.0,
+        reply,
+    );
+    assert_eq!(answers.len(), 5, "a notification has no answer");
+    assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(answers[1]["id"], "two");
+    let tools = answers[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), control::catalog().commands.len());
+    let open = tools.iter().find(|t| t["name"] == "open").unwrap();
+    assert_eq!(open["inputSchema"]["required"], json!(["path"]));
+    assert_eq!(open["annotations"]["readOnlyHint"], false);
+    assert_eq!(answers[2]["result"], json!({ "content": [{ "type": "text", "text": "opened" }], "isError": false, "structuredContent": { "tab": "t1" } }));
+    let mut from_cli = request("open a.rs:4 --space work", &dir.0);
+    from_cli.cwd = Some(dir.0.clone());
+    assert_eq!(sent, [from_cli], "the console and MCP send the same request");
+    assert_eq!(answers[3]["result"], json!({}));
+    assert_eq!(answers[4]["result"]["protocolVersion"], "2025-11-25");
+}
+
+#[test]
+fn a_client_without_a_handshake_is_served_too() {
+    let meta = |version: &str| json!({ "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} });
+    let ask = |id: i64, method: &str, version: &str| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": { "_meta": meta(version) } });
+    let reply = Reply::refused("");
+    let (answers, _) = talk(&[ask(1, "server/discover", "2026-07-28"), ask(2, "tools/list", "2026-07-28"), ask(3, "tools/list", "1900-01-01")], Path::new("/"), reply);
+    assert_eq!(answers[0]["result"]["supportedVersions"][0], "2026-07-28");
+    assert_eq!(answers[0]["result"]["resultType"], "complete");
+    assert_eq!(answers[1]["result"]["resultType"], "complete");
+    assert!(answers[1]["result"]["ttlMs"].is_number() && answers[1]["result"]["cacheScope"].is_string());
+    assert_eq!(answers[2]["error"]["code"], -32022);
+    assert_eq!(answers[2]["error"]["data"]["requested"], "1900-01-01");
+}
+
+#[test]
+fn mistakes_are_answered_and_the_server_goes_on() {
+    let dir = Dir::new("wrong");
+    let mut input = b"{broken\n[1]\n\n".to_vec();
+    for message in [
+        call(1, "fly", json!({})),
+        call(2, "open", json!({ "path": "missing.rs" })),
+        call(3, "open", json!([1])),
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "resources/list" }),
+        json!({ "jsonrpc": "2.0", "id": 9, "result": {} }),
+        call(5, "status", json!({})),
+    ] {
+        input.extend(format!("{message}\n").bytes());
+    }
+    let mut output = Vec::new();
+    mcp::serve(&input[..], &mut output, &dir.0, |_| Reply::refused("capy is not running")).unwrap();
+    let answers: Vec<Value> = String::from_utf8(output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let codes: Vec<_> = answers.iter().map(|a| a["error"]["code"].as_i64()).collect();
+    assert_eq!(codes, [Some(-32700), Some(-32600), Some(-32602), None, Some(-32602), Some(-32601), None]);
+    assert_eq!(answers[3]["result"]["isError"], true, "the model can correct a wrong argument");
+    assert_eq!(answers[6]["result"], json!({ "content": [{ "type": "text", "text": "capy is not running" }], "isError": true }));
+}

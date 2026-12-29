@@ -31,6 +31,7 @@
   import { emptyHistory, record, redo, undo } from "@/pets/history.js";
   import { emptyWorld, eraseDrawn, foodSpots, liquidFloors, worldArea, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { handlePetRequest } from "@/pets/control.js";
+  import { handleControl } from "@/control/handlers.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -1216,6 +1217,31 @@
     invoke("pet_control_reply", { id, reply: result.reply }).catch(() => {});
   }
 
+  /** What agents opened through `capy ui` or MCP: the tab each caller got, and the last notice. */
+  let controlShown = {};
+  let controlNotice = $state.raw(null);
+  let controlNoticeTimer;
+  const CONTROL_NOTICE_MS = 8000;
+
+  function showControlNotice(next) {
+    clearTimeout(controlNoticeTimer);
+    controlNotice = next;
+    controlNoticeTimer = setTimeout(() => (controlNotice = null), CONTROL_NOTICE_MS);
+  }
+
+  /** A `capy ui` or MCP request (.docs/domain-model.md §7): applies it and answers the caller. */
+  function onUiControl({ id, request }) {
+    const result = latestWs
+      ? handleControl({ ws: latestWs, request, shown: controlShown, isUnsaved: unsaved, viewerFor, previewFor })
+      : { reply: { ok: false, message: "capy is still starting", data: null } };
+    if (result.replaced) stateCache.drop(result.replaced);
+    if (result.shown) controlShown = result.shown;
+    if (result.ws) setWs(result.ws);
+    if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false });
+    if (result.notice) showControlNotice(result.notice);
+    invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
+  }
+
   /** Picks the agent terminal a pet follows: it walks while the agent works and calls you when it waits. */
   function pickAgentFor(id) {
     if (!agentEntries.length) return (notice = t("No hay ninguna terminal con un agente"));
@@ -1962,6 +1988,7 @@
     }
     const stopGit = await listen("git-changed", () => refreshGit());
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
+    const stopUiControl = await listen("ui-control", (ev) => onUiControl(ev.payload));
     const onWindowFocus = () => {
       refreshGit(0);
       if (hasFeature("desktopApps")) invoke("web_serve_status").then((r) => (webServing = !!r)).catch(() => {});
@@ -1969,7 +1996,7 @@
       countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); stopPetControl(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopPetControl(); stopUiControl(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -2464,6 +2491,10 @@
       {/if}
       {#if askpassRequest}
         <AskpassModal request={askpassRequest} onClose={() => (askpassRequest = null)} />
+      {/if}
+      {#if controlNotice && !notice}
+        {@const shownTab = controlNotice.tabId}
+        <button class="notice" onclick={() => { controlNotice = null; setWs(W.selectTab(latestWs, shownTab)); focusTick++; }}>{t("Un agente te muestra {what} · Ver", { what: controlNotice.text })}</button>
       {/if}
       {#if notice}
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>

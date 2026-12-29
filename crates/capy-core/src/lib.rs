@@ -4,6 +4,7 @@ pub mod appicons;
 pub mod backups;
 pub mod browser;
 pub mod config;
+pub mod control;
 pub mod env;
 pub mod exec;
 pub mod files;
