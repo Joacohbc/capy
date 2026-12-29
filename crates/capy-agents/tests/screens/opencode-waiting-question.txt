@@ -1,0 +1,40 @@
+OC | Tea or coffee preference prompt
+ ? Tea or coffee preference prom +
+
+  ┃
+  ┃  Step 1: run exactly this shell command once: sleep 12 && touch probe.txt . Step 2: use your question tool to
+  ┃  ask me whether I prefer tea or coffee. Step 3: reply only OK.
+  ┃
+
+     + 1 command, 1 thought
+
+     → Asked 1 question
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  Questions
+  ┃
+  ┃  Do you prefer tea or coffee?
+  ┃
+  ┃  1. Tea
+  ┃     I prefer tea
+  ┃  2. Coffee
+  ┃     I prefer coffee
+  ┃  3. Type your own answer
+  ┃
+  ┃  ↑↓ select  enter submit  esc dismiss
+  ┃

@@ -1,0 +1,176 @@
+{
+  "id": "codex",
+  "label": "Codex",
+  "icon": "robot",
+  "matches": [
+    "codex"
+  ],
+  "prompts": [],
+  "resume": {
+    "id": [
+      "codex",
+      "resume",
+      "{id}"
+    ],
+    "last": [
+      "codex",
+      "resume",
+      "--last"
+    ]
+  },
+  "sessionEnv": "CODEX_THREAD_ID",
+  "inheritedEnv": [
+    "CODEX_THREAD_ID"
+  ],
+  "config": {
+    "env": "CODEX_HOME",
+    "home": ".codex"
+  },
+  "rulesVersion": "2026-12-29",
+  "rules": [
+    {
+      "id": "title_attention",
+      "state": "waiting",
+      "priority": 1100,
+      "region": "title",
+      "when": {
+        "text": "Action Required"
+      }
+    },
+    {
+      "id": "title_working",
+      "state": "working",
+      "priority": 1050,
+      "region": "title",
+      "when": {
+        "regex": "(?:^| )[\\x{2800}-\\x{28FF}](?: |$)"
+      }
+    },
+    {
+      "id": "keep_transcript",
+      "state": "keep",
+      "priority": 1000,
+      "region": {
+        "bottom": 12
+      },
+      "when": {
+        "all": [
+          {
+            "text": "↑/↓ to scroll"
+          },
+          {
+            "text": "pgup/pgdn to"
+          },
+          {
+            "text": "home/end to jump"
+          },
+          {
+            "text": "q to quit"
+          },
+          {
+            "any": [
+              {
+                "text": "esc to edit prev"
+              },
+              {
+                "text": "esc/← to edit prev"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_permission",
+      "state": "waiting",
+      "priority": 850,
+      "region": {
+        "bottom": 8
+      },
+      "when": {
+        "all": [
+          {
+            "text": "Would you like to run the following command?"
+          },
+          {
+            "text": "Press enter to confirm or esc to cancel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_trust",
+      "state": "waiting",
+      "priority": 840,
+      "region": {
+        "bottom": 10
+      },
+      "when": {
+        "all": [
+          {
+            "text": "Trust this folder?"
+          },
+          {
+            "any": [
+              {
+                "text": "Trust and continue"
+              },
+              {
+                "text": "enter continue"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_question",
+      "state": "waiting",
+      "priority": 830,
+      "region": {
+        "bottom": 10
+      },
+      "when": {
+        "all": [
+          {
+            "text": "Queued follow-up inputs"
+          },
+          {
+            "text": "shift+← to answer"
+          }
+        ]
+      }
+    },
+    {
+      "id": "working_screen",
+      "state": "working",
+      "priority": 500,
+      "region": {
+        "bottom": 10
+      },
+      "when": {
+        "regex": "(?m)^[•◦]\\s+\\S.*esc to interrupt\\)"
+      }
+    },
+    {
+      "id": "idle_prompt",
+      "state": "idle",
+      "priority": 100,
+      "region": {
+        "bottom": 6
+      },
+      "when": {
+        "all": [
+          {
+            "regex": "(?m)^›"
+          },
+          {
+            "not": {
+              "regex": "(?m)^\\s*›\\s*\\d+\\.\\s"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

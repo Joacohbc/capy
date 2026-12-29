@@ -4,12 +4,40 @@ import { MAX_USED_AGENTS, launchCommand, launchMenu, launchProgram, launchProgra
 
 describe("agents config", () => {
   it("extends, overrides and disables defaults", () => {
+    expect(DEFAULT_AGENTS.map((a) => a.name)).toEqual(["claude", "codex", "agy", "opencode"]);
     expect(parseAgents(null)).toEqual(DEFAULT_AGENTS);
-    const agents = parseAgents({ agents: [{ name: "goose" }, { name: "claude", matches: ["claude", "cc"] }, { name: "aider", disabled: true }, { bogus: 1 }] });
+    const agents = parseAgents({
+      agents: [
+        { name: "goose" },
+        { name: "gemini", matches: ["gemini-cli"], prompts: ["Proceed?"] },
+        { name: "claude", matches: ["claude", "cc"] },
+        { name: "codex", disabled: true },
+        { bogus: 1 },
+      ],
+    });
     expect(agents.find((a) => a.name === "goose")).toEqual({ name: "goose", matches: ["goose"], prompts: [], icon: undefined });
+    expect(agents.find((a) => a.name === "gemini")).toMatchObject({ name: "gemini", matches: ["gemini-cli"], prompts: ["Proceed?"], icon: undefined });
+    expect(agentIconUrl(agents, "gemini")).toBe("/icons/robot.svg");
     expect(agents.find((a) => a.name === "claude").matches).toEqual(["claude", "cc"]);
-    expect(agents.some((a) => a.name === "aider")).toBe(false);
+    expect(agents.some((a) => a.name === "codex")).toBe(false);
     expect(parseAgents([{ name: "x", prompts: ["> ", 3] }]).at(-1).prompts).toEqual(["> "]);
+  });
+
+  it("keeps the built-in label and rules when a built-in agent is overridden", () => {
+    const builtIn = DEFAULT_AGENTS.find((a) => a.name === "claude");
+    const agents = parseAgents({ agents: [{ name: "claude", matches: ["cc"], prompts: ["Sure?"], rules: [], rulesVersion: "user" }] });
+    expect(agents.find((a) => a.name === "claude")).toMatchObject({ label: builtIn.label, rules: builtIn.rules, rulesVersion: builtIn.rulesVersion, matches: ["cc"], prompts: ["Sure?"] });
+    const [custom] = parseAgents({ agents: [{ name: "custom", rules: builtIn.rules, rulesVersion: "user" }] }).filter((a) => a.name === "custom");
+    expect(custom).not.toHaveProperty("label");
+    expect(custom).not.toHaveProperty("rules");
+    expect(custom).not.toHaveProperty("rulesVersion");
+  });
+
+  it("sends rules and version in specs, empty for custom agents", () => {
+    const builtIn = DEFAULT_AGENTS[0];
+    const agents = parseAgents({ agents: [{ name: "custom" }] });
+    expect(toSpecs([builtIn])[0]).toEqual({ name: builtIn.name, matches: builtIn.matches, prompts: builtIn.prompts, rules_version: builtIn.rulesVersion, rules: builtIn.rules });
+    expect(toSpecs(agents).find((s) => s.name === "custom")).toEqual({ name: "custom", matches: ["custom"], prompts: [], rules_version: "", rules: [] });
   });
 
   it("normalizes daemon states", () => {
@@ -43,7 +71,7 @@ describe("notifications", () => {
     expect(agentIconUrl(agents, "goose")).toBe("/icons/robots.svg");
     expect(agentIconUrl(agents, "evil")).toBe("/icons/robot.svg");
     expect(agentIconUrl(agents, "unknown")).toBe("/icons/robot.svg");
-    expect(Object.keys(toSpecs(agents)[0])).toEqual(["name", "matches", "prompts"]);
+    expect(Object.keys(toSpecs(agents)[0])).toEqual(["name", "matches", "prompts", "rules_version", "rules"]);
   });
 });
 
@@ -58,19 +86,19 @@ describe("closing terminals with running agents", () => {
 });
 
 describe("new-tab launch menu", () => {
-  const agents = parseAgents({ agents: [{ name: "aider", launch: false }, { name: "goose", command: "goose session" }] });
+  const agents = parseAgents({ agents: [{ name: "goose", command: "goose session", launch: false }, { name: "kestrel", matches: ["kestrel-agent"] }] });
 
   it("reads command and launch from agents.json without touching detection", () => {
     expect(launchCommand(agents.find((a) => a.name === "goose"))).toBe("goose session");
-    expect(launchCommand(agents.find((a) => a.name === "cursor"))).toBe("cursor-agent");
+    expect(launchCommand(agents.find((a) => a.name === "kestrel"))).toBe("kestrel-agent");
     expect(launchCommand({ name: "x" })).toBe("x");
     expect(toSpecs(agents).every((s) => !("command" in s) && !("launch" in s))).toBe(true);
   });
 
   it("offers agents used on the machine first, the rest after, never launch:false", () => {
-    const { used, more } = launchMenu(agents, ["codex", "aider", "missing", "claude", "codex"]);
+    const { used, more } = launchMenu(agents, ["codex", "goose", "missing", "gemini", "claude", "codex"]);
     expect(used.map((a) => a.name)).toEqual(["codex", "claude"]);
-    expect(more.map((a) => a.name)).not.toContain("aider");
+    expect(more.map((a) => a.name)).not.toContain("goose");
     expect(more.map((a) => a.name)).not.toContain("claude");
     expect(more[0].name).toBe("agy");
     expect(launchMenu(agents).used).toEqual([]);
@@ -79,11 +107,11 @@ describe("new-tab launch menu", () => {
 
   it("offers only agents whose program is installed on the machine", () => {
     expect(launchProgram(agents.find((a) => a.name === "goose"))).toBe("goose");
-    expect(launchPrograms(agents)).toContain("cursor-agent");
-    expect(launchPrograms(agents)).not.toContain("aider");
-    const { used, more } = launchMenu(agents, ["cursor", "claude"], ["claude", "codex", "goose"]);
-    expect(used.map((a) => a.name)).toEqual(["claude"]);
-    expect(more.map((a) => a.name)).toEqual(["codex", "goose"]);
+    expect(launchPrograms(agents)).toContain("kestrel-agent");
+    expect(launchPrograms(agents)).not.toContain("goose");
+    const { used, more } = launchMenu(agents, ["ghost", "kestrel", "claude"], ["claude", "codex", "kestrel-agent"]);
+    expect(used.map((a) => a.name)).toEqual(["kestrel", "claude"]);
+    expect(more.map((a) => a.name)).toEqual(["codex"]);
     expect(launchMenu(agents, [], []).more).toEqual([]);
     expect(launchMenu(agents, [], null).more.length).toBeGreaterThan(3);
   });

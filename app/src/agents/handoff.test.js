@@ -7,6 +7,10 @@ describe("handoffLine", () => {
     expect(handoffLine("codex", null)).toBe("codex resume --last");
   });
 
+  it("keeps the configuration folder of the origin", () => {
+    expect(handoffLine("claude", "abc-1", "/home/u/.claude2")).toBe("env CLAUDE_CONFIG_DIR='/home/u/.claude2' claude --resume abc-1");
+  });
+
   it("drops unsafe ids and has nothing for agents that cannot resume", () => {
     expect(handoffLine("claude", "x; rm -rf ~")).toBe("claude --continue");
     expect(handoffLine("mystery", "x")).toBeNull();

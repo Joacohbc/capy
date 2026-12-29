@@ -1,0 +1,144 @@
+{
+  "id": "claude",
+  "label": "Claude Code",
+  "icon": "claude",
+  "matches": [
+    "claude"
+  ],
+  "prompts": [
+    "Do you want to proceed?",
+    "Do you want to make this edit"
+  ],
+  "resume": {
+    "id": [
+      "claude",
+      "--resume",
+      "{id}"
+    ],
+    "last": [
+      "claude",
+      "--continue"
+    ]
+  },
+  "sessionEnv": "CLAUDE_CODE_SESSION_ID",
+  "inheritedEnv": [
+    "CLAUDECODE",
+    "AI_AGENT",
+    "CLAUDE_CODE_*",
+    "CLAUDE_PID",
+    "CLAUDE_JOB_DIR",
+    "CLAUDE_EFFORT"
+  ],
+  "config": {
+    "env": "CLAUDE_CONFIG_DIR",
+    "home": ".claude"
+  },
+  "rulesVersion": "2026-12-29",
+  "rules": [
+    {
+      "id": "title_working",
+      "state": "working",
+      "priority": 1000,
+      "region": "title",
+      "when": {
+        "regex": "^[\\x{2800}-\\x{28FF}\\x{25D0}-\\x{25D3}] "
+      }
+    },
+    {
+      "id": "keep_transcript",
+      "state": "keep",
+      "priority": 950,
+      "region": {
+        "bottom": 3
+      },
+      "when": {
+        "text": "Showing detailed transcript"
+      }
+    },
+    {
+      "id": "keep_model_picker",
+      "state": "keep",
+      "priority": 900,
+      "region": {
+        "bottom": 20
+      },
+      "when": {
+        "all": [
+          {
+            "regex": "(?m)^\\s*Select model$"
+          },
+          {
+            "text": "esc to cancel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_dialog",
+      "state": "waiting",
+      "priority": 800,
+      "region": "afterLastRule",
+      "when": {
+        "all": [
+          {
+            "text": "esc to cancel"
+          },
+          {
+            "any": [
+              {
+                "text": "enter to confirm"
+              },
+              {
+                "text": "enter to select"
+              },
+              {
+                "text": "tab to amend"
+              },
+              {
+                "text": "Do you want to proceed?"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "working_screen",
+      "state": "working",
+      "priority": 700,
+      "region": {
+        "bottom": 12
+      },
+      "when": {
+        "any": [
+          {
+            "regex": "(?m)^\\s*[⏸⏵].*esc to interrupt"
+          },
+          {
+            "regex": "(?m)^\\s*[*·✢✳✶✻✽]\\s+\\S.*…\\s+\\([0-9]+[smh]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "idle_prompt",
+      "state": "idle",
+      "priority": 100,
+      "region": {
+        "bottom": 6
+      },
+      "when": {
+        "all": [
+          {
+            "regex": "(?m)^\\s*❯"
+          },
+          {
+            "not": {
+              "regex": "(?m)^\\s*❯\\s*\\d+\\.\\s"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

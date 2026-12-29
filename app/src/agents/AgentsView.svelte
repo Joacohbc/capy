@@ -33,7 +33,7 @@
       </div>
     </div>
   {:else}
-    <p class="empty">{#each t("Ningún agente detectado. Inicia {examples} en una terminal; agrega otros en {file}.").split(/(\{\w+\})/) as part}{#if part === "{examples}"}<code>claude</code>, <code>codex</code>, <code>gemini</code>…{:else if part === "{file}"}<code>agents.json</code>{:else}{part}{/if}{/each}</p>
+    <p class="empty">{#each t("Ningún agente detectado. Inicia {examples} en una terminal; agrega otros en {file}.").split(/(\{\w+\})/) as part}{#if part === "{examples}"}<code>claude</code>, <code>codex</code>, <code>opencode</code>…{:else if part === "{file}"}<code>agents.json</code>{:else}{part}{/if}{/each}</p>
   {/each}
 </div>
 {/if}

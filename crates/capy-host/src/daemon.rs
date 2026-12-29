@@ -491,7 +491,8 @@ fn request_id(msg: &DaemonMsg) -> Option<RequestId> {
         | DaemonMsg::SelectionText { req, .. }
         | DaemonMsg::Cwd { req, .. }
         | DaemonMsg::SavedSession { req, .. }
-        | DaemonMsg::ClearedRecovery { req, .. } => Some(*req),
+        | DaemonMsg::ClearedRecovery { req, .. }
+        | DaemonMsg::AgentExplained { req, .. } => Some(*req),
         DaemonMsg::Error { req, .. } => *req,
         _ => None,
     }

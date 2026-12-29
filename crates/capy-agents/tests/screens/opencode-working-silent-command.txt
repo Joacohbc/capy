@@ -1,0 +1,40 @@
+OC | Tea or coffee preference prompt
+ ⠏ Tea or coffee preference prom +
+
+  ┃
+  ┃  Step 1: run exactly this shell command once: sleep 12 && touch probe.txt . Step 2: use your question tool to
+  ┃  ask me whether I prefer tea or coffee. Step 3: reply only OK.
+  ┃
+
+     ⠏ 1 thought
+
+     Press ctrl+b to move running work to the background
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · DeepSeek V4.1 Flash 1214 Fast OpenCode Go · low
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                                                   ↓ 1 shell  ctrl+p commands

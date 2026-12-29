@@ -1,0 +1,7 @@
+OC | Hostname file access request
+  ┃  Read the file /etc/hostname
+  ┃
+  ┃  △ Permission required
+  ┃    → Read /etc/hostname
+  ┃
+  ┃   Allow once   Allow always   Reject                    ⇆ select  enter confirm

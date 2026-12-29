@@ -1,0 +1,106 @@
+{
+  "id": "opencode",
+  "label": "OpenCode",
+  "icon": "opencode",
+  "matches": [
+    "opencode"
+  ],
+  "prompts": [],
+  "resume": {
+    "id": [
+      "opencode",
+      "--session",
+      "{id}"
+    ],
+    "last": [
+      "opencode",
+      "--continue"
+    ]
+  },
+  "sessionEnv": "OPENCODE_SESSION_ID",
+  "inheritedEnv": [
+    "OPENCODE_SESSION_ID"
+  ],
+  "config": null,
+  "rulesVersion": "2026-12-29",
+  "rules": [
+    {
+      "id": "waiting_permission",
+      "state": "waiting",
+      "priority": 850,
+      "region": {
+        "bottom": 8
+      },
+      "when": {
+        "any": [
+          {
+            "text": "△ Permission required"
+          },
+          {
+            "all": [
+              {
+                "text": "Allow once"
+              },
+              {
+                "text": "Reject"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "waiting_question",
+      "state": "waiting",
+      "priority": 840,
+      "region": {
+        "bottom": 6
+      },
+      "when": {
+        "all": [
+          {
+            "text": "↑↓ select"
+          },
+          {
+            "text": "esc dismiss"
+          },
+          {
+            "any": [
+              {
+                "text": "enter submit"
+              },
+              {
+                "text": "enter confirm"
+              },
+              {
+                "text": "enter toggle"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "working_screen",
+      "state": "working",
+      "priority": 500,
+      "region": {
+        "bottom": 6
+      },
+      "when": {
+        "text": "esc interrupt"
+      }
+    },
+    {
+      "id": "idle_prompt",
+      "state": "idle",
+      "priority": 100,
+      "region": {
+        "bottom": 2
+      },
+      "when": {
+        "text": "ctrl+p commands"
+      }
+    }
+  ]
+}

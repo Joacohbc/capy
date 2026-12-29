@@ -23,6 +23,8 @@ pub struct SavedTerminalSession {
     pub cwd: Option<PathBuf>,
     pub agent: Option<String>,
     pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<PathBuf>,
     pub saved_unix: u64,
     #[serde(default)]
     pub has_scrollback: bool,
@@ -60,6 +62,7 @@ impl TerminalRecoveryStore {
                 cwd: None,
                 agent: None,
                 conversation_id: None,
+                config_dir: None,
                 saved_unix: 0,
                 has_scrollback: true,
             });
@@ -166,6 +169,7 @@ mod tests {
             cwd: Some(PathBuf::from("/tmp")),
             agent: Some("claude".into()),
             conversation_id: Some("abc-123".into()),
+            config_dir: None,
             saved_unix: 100,
             has_scrollback: false,
         };
@@ -174,6 +178,7 @@ mod tests {
             cwd: Some(PathBuf::from("/tmp")),
             agent: Some("agy".into()),
             conversation_id: Some("def-456".into()),
+            config_dir: Some(PathBuf::from("/data/agy")),
             saved_unix: 101,
             has_scrollback: false,
         };
@@ -212,6 +217,32 @@ mod tests {
         fs::write(dir.join(SESSIONS_FILE), "{broken").unwrap();
         assert!(store.load_all().is_empty());
         assert!(store.get(1).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_old_sessions_without_config_dir_and_skips_it_when_none() {
+        let (store, dir) = temp_store();
+        fs::write(
+            dir.join(SESSIONS_FILE),
+            r#"[{"session_id":42,"cwd":"/tmp","agent":"claude","conversation_id":"abc-123","saved_unix":100,"has_scrollback":false}]"#,
+        )
+        .unwrap();
+        let old = store.get(42).expect("old session is read");
+        assert_eq!(old.conversation_id.as_deref(), Some("abc-123"));
+        assert_eq!(old.config_dir, None);
+        let without = SavedTerminalSession {
+            session_id: 50,
+            cwd: None,
+            agent: Some("claude".into()),
+            conversation_id: None,
+            config_dir: None,
+            saved_unix: 1,
+            has_scrollback: false,
+        };
+        assert!(!serde_json::to_string(&without).unwrap().contains("config_dir"));
+        let with = SavedTerminalSession { config_dir: Some(PathBuf::from("/data/claude")), ..without };
+        assert!(serde_json::to_string(&with).unwrap().contains("config_dir"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

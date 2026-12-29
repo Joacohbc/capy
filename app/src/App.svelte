@@ -56,6 +56,7 @@
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
   import { agentIconUrl, closeAgentsPrompt, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
+  import { explainReport } from "@/agents/explain.js";
   import SshConnectModal from "@/remote/SshConnectModal.svelte";
   import HandoffModal from "@/agents/HandoffModal.svelte";
   import WebServeModal from "@/lib/WebServeModal.svelte";
@@ -369,6 +370,21 @@
       return;
     }
     handoff = { spaceId: space.id, host, cwd: await focusedCwd(), agent, sessionId: p.state.sessionId };
+  }
+
+  async function explainAgentState() {
+    const p = findPanel(tab.tree, tab.focus);
+    const host = space.host ?? null;
+    const agent = p?.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)]?.agent : null;
+    if (!agent) return (notice = t("Enfoca la terminal de un agente para explicar su estado."));
+    try {
+      const report = await invoke("agent_explain", { host, id: p.state.sessionId });
+      if (!report) return (notice = t("La terminal enfocada no tiene un agente en primer plano."));
+      await writeText(explainReport(report, { host }));
+      notice = t("Informe del agente copiado al portapapeles");
+    } catch (e) {
+      notice = String(e);
+    }
   }
 
   async function openTerminal(cwd) {
@@ -697,14 +713,16 @@
   const agentIcon = (name) => agentIconUrl(agentConfig, name);
 
   async function loadAgents() {
+    let next = DEFAULT_AGENTS;
     try {
       const text = await invoke("config_read", { name: "agents" });
-      agentConfig = text ? parseAgents(JSON.parse(text)) : DEFAULT_AGENTS;
-      installedPrograms = {};
-      if (text) await invoke("agents_set", { agents: toSpecs(agentConfig) });
+      next = text ? parseAgents(JSON.parse(text)) : DEFAULT_AGENTS;
     } catch (e) {
       notice = t("agents.json inválido: {error}", { error: e });
     }
+    agentConfig = next;
+    installedPrograms = {};
+    await invoke("agents_set", { agents: toSpecs(agentConfig) }).catch(() => {});
   }
 
   const agentEntries = $derived.by(() => {
@@ -1638,6 +1656,7 @@
     commands.register("terminal.attach", t("Terminal: abrir una sesión en curso…"), pickSession);
     commands.register("terminal.closeDetached", t("Terminal: cerrar las sesiones en curso sin panel…"), () => closeDetachedSessions());
     commands.register("agents.handoff", t("Agentes: continuar en otro Space…"), startHandoff);
+    commands.register("agents.explain", t("Agentes: explicar el estado del agente"), explainAgentState);
     commands.register("agents.nextWaiting", t("Agentes: ir al siguiente que espera"), () => {
       const waiting = agentEntries.filter((e) => e.state === "waiting");
       if (!waiting.length) return;

@@ -1,0 +1,7 @@
+[ . ] Action Required | Run probe | probe
+• Working (4s • esc to interrupt)
+  Would you like to run the following command?
+  $ sleep 12 && touch probe.txt
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel

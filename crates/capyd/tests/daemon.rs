@@ -237,7 +237,7 @@ fn agents_are_detected_in_the_foreground_and_forgotten_when_they_leave() {
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 
     let mut c = Client::connect(&daemon.socket);
-    c.send(ClientMsg::SetAgents { agents: vec![capy_proto::AgentSpec { name: "fake".into(), matches: vec!["fakeagent".into()], prompts: vec![] }] });
+    c.send(ClientMsg::SetAgents { agents: vec![capy_proto::AgentSpec { name: "fake".into(), matches: vec!["fakeagent".into()], ..Default::default() }] });
     let spec = SpawnSpec { cwd: None, argv: vec!["sh".into()], env: vec![], cols: 40, rows: 10 };
     c.send(ClientMsg::Spawn { req: 1, spec });
     let id = c.recv_until(|m| match m {
@@ -282,7 +282,7 @@ fn an_agent_spawned_as_the_session_root_is_detected() {
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 
     let mut c = Client::connect(&daemon.socket);
-    c.send(ClientMsg::SetAgents { agents: vec![capy_proto::AgentSpec { name: "fake".into(), matches: vec!["fakeagent".into()], prompts: vec![] }] });
+    c.send(ClientMsg::SetAgents { agents: vec![capy_proto::AgentSpec { name: "fake".into(), matches: vec!["fakeagent".into()], ..Default::default() }] });
     let spec = SpawnSpec { cwd: None, argv: vec![fake.display().to_string()], env: vec![], cols: 40, rows: 10 };
     c.send(ClientMsg::Spawn { req: 1, spec });
     let id = c.recv_until(|m| match m {
@@ -705,4 +705,220 @@ fn asking_for_help_never_starts_a_daemon() {
         assert!(!socket.exists(), "{flag} must not take the socket");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn fake_agent(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("fakeagent");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn rules_sent_by_the_client_decide_the_state_and_are_explained() {
+    use capy_agents::{Condition, Region, Rule, RuleState};
+    use capy_proto::{AgentSpec, AgentState};
+
+    let daemon = start_daemon(60);
+    let dir = std::env::temp_dir().join(format!("capyd-rules-{}", rand_suffix()));
+    // Works in silence for longer than the activity window, asks, and ends at its prompt.
+    let fake = fake_agent(&dir, "printf 'BUSY secret'; sleep 4; printf '\\033[2J\\033[HASK'; read x; printf '\\033[2J\\033[HREADY'; sleep 30");
+    let rule = |id: &str, state, text: &str| Rule { id: id.into(), state, priority: 1, region: Region::Screen, when: Condition::Text(text.into()) };
+    let broken = Rule { when: Condition::Regex("(".into()), ..rule("broken", RuleState::Waiting, "x") };
+    let agent = AgentSpec {
+        name: "fake".into(),
+        matches: vec!["fakeagent".into()],
+        rules_version: "7".into(),
+        rules: vec![broken, rule("busy", RuleState::Working, "BUSY"), rule("ask", RuleState::Waiting, "ASK"), rule("ready", RuleState::Idle, "READY")],
+        ..AgentSpec::default()
+    };
+
+    let mut c = Client::connect(&daemon.socket);
+    c.send(ClientMsg::SetAgents { agents: vec![agent] });
+    c.send(ClientMsg::Spawn { req: 1, spec: SpawnSpec { cwd: None, argv: vec!["sh".into()], env: vec![], cols: 60, rows: 10 } });
+    let id = c.recv_until(|m| match m {
+        DaemonMsg::Spawned { info, .. } => Some(info.id),
+        _ => None,
+    });
+    c.send(ClientMsg::ExplainAgent { req: 2, id });
+    let before = c.recv_until(|m| match m {
+        DaemonMsg::AgentExplained { req: 2, report } => Some(report),
+        _ => None,
+    });
+    assert_eq!(before, None, "a plain shell has nothing to explain");
+
+    c.send(ClientMsg::Input { id, bytes: format!("{}\r", fake.display()).into_bytes() });
+    let mut states = Vec::new();
+    while states.last() != Some(&AgentState::Waiting) {
+        states.push(c.recv_until(|m| match m {
+            DaemonMsg::Agent { state, .. } => Some(state),
+            _ => None,
+        }));
+    }
+    assert_eq!(states, [AgentState::Working, AgentState::Waiting], "silence is not the end of the turn");
+
+    c.send(ClientMsg::ExplainAgent { req: 3, id });
+    let report = c.recv_until(|m| match m {
+        DaemonMsg::AgentExplained { req: 3, report } => report,
+        _ => None,
+    });
+    assert_eq!((report.agent.as_str(), report.state), ("fake", AgentState::Waiting));
+    assert_eq!((report.rule.as_deref(), report.rules_version.as_str()), (Some("ask"), "7"));
+    assert_eq!(report.conversation_source, None);
+
+    c.send(ClientMsg::Input { id, bytes: b"yes\r".to_vec() });
+    c.recv_until(|m| matches!(m, DaemonMsg::Agent { state: AgentState::Idle | AgentState::Done, .. }).then_some(()));
+    c.send(ClientMsg::ExplainAgent { req: 4, id: 9999 });
+    let error = c.recv_until(|m| match m {
+        DaemonMsg::Error { req: Some(4), message } => Some(message),
+        _ => None,
+    });
+    assert!(!error.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const ID_A: &str = "11111111-aaaa-4aaa-8aaa-111111111111";
+const ID_B: &str = "22222222-bbbb-4bbb-8bbb-222222222222";
+const ID_C: &str = "33333333-cccc-4ccc-8ccc-333333333333";
+
+fn program(dir: &Path, name: &str, body: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    path
+}
+
+fn spawn_in(c: &mut Client, req: u64, cwd: &Path, program: &Path, env: &[(&str, &str)]) -> SessionId {
+    let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    c.send(ClientMsg::Spawn { req, spec: SpawnSpec { cwd: Some(cwd.into()), argv: vec![program.display().to_string()], env, cols: 40, rows: 10 } });
+    c.recv_until(|m| match m {
+        DaemonMsg::Spawned { req: r, info } if r == req => Some(info.id),
+        _ => None,
+    })
+}
+
+/// (conversation, configuration folder) saved for a live terminal.
+fn saved(c: &mut Client, id: SessionId) -> (Option<String>, Option<PathBuf>) {
+    c.send(ClientMsg::SavedSession { req: 900 + id, id });
+    let session = c.recv_until(|m| match m {
+        DaemonMsg::SavedSession { req, session } if req == 900 + id => Some(session),
+        _ => None,
+    });
+    session.map(|s| (s.conversation_id, s.config_dir)).unwrap_or_default()
+}
+
+fn wait_saved(c: &mut Client, id: SessionId, conversation: &str, within: Duration) {
+    let start = Instant::now();
+    while saved(c, id).0.as_deref() != Some(conversation) {
+        assert!(start.elapsed() < within, "terminal {id} has {:?}, not {conversation}", saved(c, id));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn source_of(c: &mut Client, id: SessionId) -> Option<String> {
+    c.send(ClientMsg::ExplainAgent { req: 800, id });
+    c.recv_until(|m| match m {
+        DaemonMsg::AgentExplained { req: 800, report } => Some(report),
+        _ => None,
+    })
+    .and_then(|report| report.conversation_source)
+}
+
+#[test]
+fn two_claudes_in_one_folder_keep_their_own_conversation_and_configuration() {
+    let daemon = start_daemon(60);
+    let dir = TempDir(std::env::temp_dir().join(format!("capyd-claudes-{}", rand_suffix())));
+    // Registers itself like Claude Code, and again with another conversation when it reads a line.
+    let register = r#"register() { set -- "$1" $(cat /proc/$$/stat); printf '{"pid":%s,"sessionId":"%s","procStart":"%s"}' "$$" "$1" "${23}" > "$CLAUDE_CONFIG_DIR/sessions/$$.json"; }"#;
+    let body = format!("{register}\nmkdir -p \"$CLAUDE_CONFIG_DIR/sessions\"\nregister \"$FIRST\"\nread line\nregister \"$SECOND\"\nsleep 60");
+    let claude = program(&dir.0, "claude", &body);
+    let (one, two) = (dir.0.join("one"), dir.0.join("it's two"));
+
+    let mut c = Client::connect(&daemon.socket);
+    let a = spawn_in(&mut c, 1, &dir.0, &claude, &[("CLAUDE_CONFIG_DIR", one.to_str().unwrap()), ("FIRST", ID_A), ("SECOND", ID_C)]);
+    let b = spawn_in(&mut c, 2, &dir.0, &claude, &[("CLAUDE_CONFIG_DIR", two.to_str().unwrap()), ("FIRST", ID_B), ("SECOND", ID_B)]);
+    wait_saved(&mut c, a, ID_A, Duration::from_secs(15));
+    wait_saved(&mut c, b, ID_B, Duration::from_secs(15));
+    assert_eq!(saved(&mut c, a).1, Some(one));
+    assert_eq!(saved(&mut c, b).1, Some(two));
+    assert_eq!(source_of(&mut c, a).as_deref(), Some("registry"));
+
+    c.send(ClientMsg::Input { id: a, bytes: b"/clear\r".to_vec() });
+    wait_saved(&mut c, a, ID_C, Duration::from_secs(15));
+    assert_eq!(saved(&mut c, b).0.as_deref(), Some(ID_B));
+}
+
+#[test]
+fn a_conversation_deduced_from_disk_belongs_to_one_terminal() {
+    let daemon = start_daemon(60);
+    let dir = TempDir(std::env::temp_dir().join(format!("capyd-codexes-{}", rand_suffix())));
+    let codex = program(&dir.0, "codex", "sleep 60");
+    let home = dir.0.join("home");
+    let day = home.join("sessions/2026/12/29");
+    std::fs::create_dir_all(&day).unwrap();
+    let env = [("CODEX_HOME", home.to_str().unwrap())];
+
+    let mut c = Client::connect(&daemon.socket);
+    let a = spawn_in(&mut c, 1, &dir.0, &codex, &env);
+    let rollout = day.join(format!("rollout-2026-12-29T10-00-00-{ID_A}.jsonl"));
+    let first_line = format!(r#"{{"type":"session_meta","payload":{{"id":"{ID_A}","cwd":"{}"}}}}"#, dir.0.canonicalize().unwrap().display());
+    std::fs::write(&rollout, format!("{first_line}\n")).unwrap();
+    wait_saved(&mut c, a, ID_A, Duration::from_secs(15));
+    assert_eq!(source_of(&mut c, a).as_deref(), Some("disk"));
+
+    std::thread::sleep(Duration::from_secs(1));
+    let b = spawn_in(&mut c, 2, &dir.0, &codex, &env);
+    std::fs::write(&rollout, format!("{first_line}\n{{}}\n")).unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        assert_eq!(saved(&mut c, b).0, None, "it is the conversation of the other terminal");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(saved(&mut c, a).0.as_deref(), Some(ID_A));
+}
+
+#[test]
+fn an_agent_started_again_does_not_keep_the_conversation_of_the_previous_one() {
+    let daemon = start_daemon(60);
+    let dir = TempDir(std::env::temp_dir().join(format!("capyd-restart-{}", rand_suffix())));
+    let pid_file = dir.0.join("pid");
+    let opencode = program(&dir.0, "opencode", &format!("echo $$ > {}; sleep 60", pid_file.display()));
+    let shell = program(&dir.0, "shell", &format!("set -m; {0} -s ses_first; {0} -s ses_second; {0}", opencode.display()));
+    let mut c = Client::connect(&daemon.socket);
+    let id = spawn_in(&mut c, 1, &dir.0, &shell, &[]);
+    wait_saved(&mut c, id, "ses_first", Duration::from_secs(10));
+    for next in [Some("ses_second"), None] {
+        // Kills the agent, as when it crashes: the next one starts before a second goes by.
+        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        let start = Instant::now();
+        while saved(&mut c, id).0.as_deref() != next {
+            assert!(start.elapsed() < Duration::from_secs(4), "{:?} instead of {next:?}", saved(&mut c, id));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[test]
+fn a_quiet_agent_does_not_take_the_conversation_its_neighbour_starts() {
+    let daemon = start_daemon(60);
+    let dir = TempDir(std::env::temp_dir().join(format!("capyd-neighbours-{}", rand_suffix())));
+    let codex = program(&dir.0, "codex", "sleep 60");
+    let home = dir.0.join("home");
+    let day = home.join("sessions/2026/12/29");
+    std::fs::create_dir_all(&day).unwrap();
+    let env = [("CODEX_HOME", home.to_str().unwrap())];
+    let mut c = Client::connect(&daemon.socket);
+    let quiet = spawn_in(&mut c, 1, &dir.0, &codex, &env);
+    let busy = spawn_in(&mut c, 2, &dir.0, &codex, &env);
+    std::thread::sleep(Duration::from_millis(2500));
+    let line = format!(r#"{{"type":"session_meta","payload":{{"id":"{ID_B}","cwd":"{}"}}}}"#, dir.0.canonicalize().unwrap().display());
+    std::fs::write(day.join(format!("rollout-2026-12-29T10-00-00-{ID_B}.jsonl")), line).unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        assert_eq!((saved(&mut c, quiet).0, saved(&mut c, busy).0), (None, None), "nothing says whose it is");
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }

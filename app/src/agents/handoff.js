@@ -16,6 +16,6 @@ export function handoffTargets(spaces, from) {
 }
 
 /** The resume line to type, or `null` when the agent has no resume command. */
-export function handoffLine(agent, conversationId) {
-  return resumeCommand(agent, cleanConversationId(conversationId));
+export function handoffLine(agent, conversationId, configDir = null) {
+  return resumeCommand(agent, cleanConversationId(conversationId), configDir);
 }

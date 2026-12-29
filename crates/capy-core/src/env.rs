@@ -1,10 +1,6 @@
 //! Environment hygiene for processes capy starts on the user's behalf.
 
-/// Variables that identify a parent agent session rather than the user's environment. When capy
-/// itself runs under an agent, they must not reach programs it starts.
-pub fn is_inherited_agent_marker(key: &str) -> bool {
-    key == "CLAUDECODE" || key == "AI_AGENT" || key.starts_with("CLAUDE_CODE_") || matches!(key, "CLAUDE_PID" | "CLAUDE_JOB_DIR" | "CLAUDE_EFFORT")
-}
+use capy_agents::is_inherited_agent_marker;
 
 /// `cloudflared` reads its flags from `TUNNEL_*` too (`TUNNEL_FORCE_PROVISIONING_DNS` is
 /// `--overwrite-dns`, `TUNNEL_TOKEN` runs another tunnel): only capy's argv may decide.

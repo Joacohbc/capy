@@ -1,0 +1,41 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.5
+     ▀▀▀▀▀▀       user@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Helium (Medium)
+   ▄▀▀    ▀▀▄     /home/user/probe
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Step 1: run exactly this shell command once: sleep 12 && touch probe.txt . Step 2: use your question tool, if you
+  have one, to ask me whether I prefer tea or coffee. Step 3: reply only OK.
+
+● Bash(sleep 12 && touch probe.txt) (ctrl+o to expand)
+
+? Do you prefer tea or coffee?
+> Tea
+
+  OK
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Switch Model
+
+  Search:
+          ────────────────────
+
+  Gemini Neon
+  Gemini Carbon
+> Gemini Helium     (current)
+  Gemini Hydrogen
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂      ●━━━━━━━━━━◉──────────○──────────○      ▸
+                low      medium      high       xhigh
+            Balanced speed and reasoning quality for most tasks
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+󰚩 READY ╱ 🤖  Gemini Helium (Medium) ╱  master  │  🧠  ▌········· 5.4% · 󰈙 0 · 󰒋 0 · 󰥔 98.1% (5h) · 󰃭 98.1% (7d) · 󰌾 OFF

@@ -1,0 +1,9 @@
+⚑ 1 needs you · Antigravity CLI · Run sleep command
+> Run the command
+○ Bash(sleep 12 && touch probe.txt) (ctrl+o to expand)
+────────────────────────────────────────────────────────────
+Requesting permission for: sleep 12 && touch probe.txt
+Do you want to proceed?
+> 1. Yes
+  2. No
+  ↑/↓ Navigate · tab Amend · e Edit command
