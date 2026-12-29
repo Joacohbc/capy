@@ -44,10 +44,18 @@ node "$D" plan <host> --task "Finish the login; two tests are left" \
 
 - `--dir` changes the destination folder. Antigravity needs the same absolute path on both machines.
 - `--note-only` starts a new conversation there from the note.
-- `--web` also leaves capy-web running there, so the user goes on from a browser or a phone. Offer it when they do not have capy on the machine they will use, or want to follow the work from elsewhere. It sends the capy-web installed here; `--web-from <folder>` uses another one: a release `capy-web-<version>-linux-<arch>.tar.gz` unpacked (needed for another architecture or C library), or a capy build (`target/release`, after building the interface).
+- `--web` also leaves capy-web running there, so the user goes on from a browser or a phone. Offer it when they do not have capy on the machine they will use, or want to follow the work from elsewhere. If the destination is a container that already runs capy-web (see below), it uses that one; if not, it sends the capy-web installed here; `--web-from <folder>` uses another one: a release `capy-web-<version>-linux-<arch>.tar.gz` unpacked (needed for another architecture or C library), or a capy build (`target/release`, after building the interface).
 - `--allow-run` lets you run commands outside the plan. Ask for it only if you expect to need it: it gives you a shell on that machine as the user.
 
 Show the plan to the user with what you recommend and why, including anything that looks like a secret. They approve it by running `approve` **in their own terminal**. Never run it for them, simulate a terminal, or edit the saved plan. If something changes, make a new plan.
+
+### A devcontainer as the destination
+
+A container of `devcontainer-cli` is one more SSH host. `devcontainer-cli access ssh --help` (or `access ssh via --help`, for a container on another machine) shows how to create its alias; that changes the user's SSH configuration, so ask first. If it was created with the `capy-web` module, `--web` sends nothing: it adds the project to the capy-web that is already running, which also comes back when the container starts again.
+
+- **An address that works with this machine off:** add `--web-at http://<address>:<port>`, the published port of 7474 on the machine that runs the container (`docker port <container> 7474` there). Prefer its Tailscale address. If it is published only on `127.0.0.1`, it opens only through a tunnel from this machine: tell the user, and that the port has to be published on another address to follow the work with this machine off.
+- The agent needs its own sign-in inside the container: the user does it there.
+- What is inside the container, outside its mounted folders, is lost if it is created again. Bring the work back, or push it, before that.
 
 ## 4. Send and prepare
 
@@ -75,7 +83,7 @@ node "$D" handoff --note <file>
 
 Then finish your turn. Give the user the two steps it prints: close this agent, and run `handoff --finish` in their terminal. A conversation cannot be copied while you are still writing it. Do not keep working on this copy.
 
-`handoff --finish` first asks the agent on the destination whether it can resume the conversation, without a model request. If it cannot, it stops and the work stays here. With `--web` it then starts capy-web and shows the user an SSH tunnel command and an address. That address holds a key that controls their terminals there: never ask for it, read it from the destination, or repeat it. The user can see it again with `node "$D" web` in a terminal; `web --stop` stops it, and so does `back`.
+`handoff --finish` first asks the agent on the destination whether it can resume the conversation, without a model request. If it cannot, it stops and the work stays here. With `--web` it then starts capy-web and shows the user an address, with an SSH tunnel command unless the plan has `--web-at`. That address holds a key that controls their terminals there: never ask for it, read it from the destination, or repeat it. The user can see it again with `node "$D" web` in a terminal; `web --stop` stops it, and so does `back`, except for the capy-web of a container, which is not ours to stop.
 
 ## 6. Bring it back
 

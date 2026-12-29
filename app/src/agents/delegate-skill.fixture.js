@@ -1,7 +1,7 @@
 // The `capy-delegate` skill, end to end: two "machines" are two home folders, and `ssh` is a stand-in
 // that joins its arguments and hands them to a shell exactly as OpenSSH does. The tests are split in
 // several files so they run in parallel; `delegate-skill.ssh` uses a real sshd.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -154,6 +154,17 @@ export function webBundle(w, files = {}) {
   write(join(dir, "dist/index.html"), "<html></html>");
   write(join(dir, "dist/assets/app.js"), "1");
   return dir;
+}
+
+/** A destination that is a devcontainer with the `capy-web` module, whose service keeps it running. */
+export function webService(w, { running = true } = {}) {
+  write(join(w.remote, "post-script/service-capy-web.sh"), '#!/bin/sh\n[ "$1" = url ] && echo "http://127.0.0.1:7474/#token=fedcba9876543210"\n', 0o755);
+  const program = join(w.remote, ".local/bin/capy-web");
+  write(program, "#!/bin/sh\nwhile :; do sleep 0.1; done\n", 0o755);
+  if (!running) return null;
+  const child = spawn(program, [], { stdio: "ignore" });
+  cleanups.unshift(() => child.kill());
+  return child.pid;
 }
 
 export const picture = (w, dir) => {

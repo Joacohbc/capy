@@ -73,6 +73,23 @@ export function checkDir(dir) {
   return dir.replace(/\/+$/, "");
 }
 
+/** The address where a browser reaches the capy-web of the destination: only scheme, host and port. */
+export function cleanWebAddress(text) {
+  const url = URL.canParse(text) ? new URL(text) : null;
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.pathname !== "/" || /[?#]/.test(text)) fail("--web-at must be only http(s)://<host>[:<port>], without a path or a key");
+  return url.origin;
+}
+
+/** Whether only the machine that opens this address can reach it. */
+export const loopback = (address) => /^(localhost|\[::1\]|127(\.\d+){3})$/.test(new URL(address).hostname);
+
+/** Whether the key of capy-web would cross a network in clear text: Tailscale encrypts by itself. */
+export function clearText(address) {
+  const { protocol, hostname } = new URL(address);
+  const [a, b] = /^\d+(\.\d+){3}$/.test(hostname) ? hostname.split(".").map(Number) : [];
+  return protocol === "http:" && !loopback(address) && !hostname.startsWith("[fd7a:115c:a1e0:") && !(a === 100 && b >= 64 && b < 128) && !hostname.endsWith(".ts.net");
+}
+
 /** Claude's folder for a working directory; any other name works too, for paths it would shorten. */
 export function claudeProject(dir, id) {
   const name = dir.replace(/[^A-Za-z0-9]/g, "-");
@@ -163,7 +180,8 @@ export function renderPlan(plan) {
     ]),
     ...(plan.setup.length ? row("Set up", plan.setup) : []),
     ...row("Verify", plan.verify.length ? plan.verify : "nothing: no --verify command was given"),
-    ...(plan.web ? row("capy-web", [`copies capy-web, capyd and the interface (${size(plan.web.bytes)}) from ${plan.web.bin} to ~/.local/share/capy-delegate there`, "and leaves it running for a browser, reachable only through SSH and with a key, until the work comes back"]) : []),
+    ...(plan.web?.service ? row("capy-web", ["uses the one this container already runs, and adds the project to it; nothing is installed or stopped", plan.web.at ? `opened at ${plan.web.at}` : "opened only from this machine, through SSH: --web-at gives an address that works with it off"]) : []),
+    ...(plan.web && !plan.web.service ? row("capy-web", [`copies capy-web, capyd and the interface (${size(plan.web.bytes)}) from ${plan.web.bin} to ~/.local/share/capy-delegate there`, "and leaves it running for a browser, reachable only through SSH and with a key, until the work comes back"]) : []),
     ...(plan.allowRun ? row("Commands", "the agent may run ANY other command in that folder as your user") : []),
     ...row("Stays here", ["credentials, caches, dependencies, Docker images and volumes", ...s.staysHere]),
     ...(plan.warnings.length ? row("Warnings", plan.warnings) : []),

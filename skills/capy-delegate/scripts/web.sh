@@ -76,10 +76,32 @@ cmd_space() {
   ) 9>> "$spaces/.lock"
 }
 
-show() {
-  url=$(sed -n 's/^ *http:\/\/127\.0\.0\.1:\([0-9]*\)\/#token=\([A-Za-z0-9_-]*\)$/\1 \2/p' "$1/web.log" 2>/dev/null | head -n 1)
+# Reads the text that holds the address and gives its port and token.
+address() {
+  url=$(sed -n 's/^ *http:\/\/127\.0\.0\.1:\([0-9]*\)\/#token=\([A-Za-z0-9_-]*\)$/\1 \2/p' | head -n 1)
   [ -n "$url" ] || return 1
   printf 'port=%s\ntoken=%s\n' "${url% *}" "${url#* }"
+}
+
+show() { [ -f "$1/web.log" ] && address < "$1/web.log"; }
+
+# Whether a container of devcontainer-cli runs a capy-web of its own (its `capy-web` module).
+cmd_service() {
+  if [ -x "$SERVICE" ]; then echo service=yes; else echo service=no; fi
+}
+
+service_runs() {
+  for line in /proc/[0-9]*/cmdline; do
+    if tr '\0' '\n' < "$line" 2>/dev/null | head -n 2 | grep -qxF "$HOME/.local/bin/capy-web"; then return 0; fi
+  done
+  return 1
+}
+
+# The address of that capy-web. The container keeps it running: it is never started from here.
+cmd_join() {
+  [ -x "$SERVICE" ] || die "the destination no longer has the capy-web of its container"
+  service_runs || die "the capy-web of the container is not running: it may still be installing (see ~/.post-script-state/service-capy-web.sh.log there)"
+  "$SERVICE" url </dev/null | address || die "the capy-web of the container did not give its address"
 }
 
 # Ends the capy-web of $1, if it is ours. It keeps its pid file while it is alive.
@@ -152,10 +174,11 @@ main() {
   cd "${HOME:-/}"
   # Resolved, as the kernel shows it for the processes that run from here.
   BASE=$(pwd -P)/.local/share/capy-delegate
+  SERVICE=$HOME/post-script/service-capy-web.sh
   find_runtime
   command=$1; shift
   case $command in
-    has | install | space | start | stop) "cmd_$command" "$@" ;;
+    has | install | join | service | space | start | stop) "cmd_$command" "$@" ;;
     *) die "unknown command $command" ;;
   esac
 }
