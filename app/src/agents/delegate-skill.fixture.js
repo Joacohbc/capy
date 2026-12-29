@@ -4,6 +4,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { _createServerHandle as createServerHandle, isIPv6 } from "node:net";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, vi } from "vitest";
@@ -160,20 +161,31 @@ export function webBundle(w, files = {}) {
 
 export const KEY = "fedcba9876543210";
 
-/** A capy-web that somebody keeps running on the destination, installed by other means. */
-export function runningWeb(w, { args = [], env = { CAPY_WEB_TOKEN: KEY }, home = w.remote, name = "capy-web" } = {}) {
-  const program = join(home, "apps", name);
+/**
+ * A capy-web that somebody keeps running on the destination, installed by other means. It listens
+ * on `bind` (null: it does not), on a free port, whatever its options say.
+ */
+export function runningWeb(w, { args = [], env = { CAPY_WEB_TOKEN: KEY }, home = w.remote, name = "capy-web", folder = "apps", bind = "127.0.0.1" } = {}) {
+  const program = join(home, folder, name);
   write(program, "#!/bin/sh\nwhile :; do sleep 0.1; done\n", 0o755);
-  const child = spawn(program, args, { stdio: "ignore", env: { HOME: home, PATH: "/usr/bin:/bin", ...env } });
+  // The script inherits a socket that is already open, because it cannot open one itself.
+  const socket = bind && createServerHandle(bind, 0, isIPv6(bind) ? 6 : 4);
+  const at = {};
+  if (socket) {
+    socket.listen(1);
+    socket.getsockname(at);
+  }
+  const child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", ...(socket ? [socket.fd] : [])], env: { HOME: home, PATH: "/usr/bin:/bin", ...env } });
+  if (socket) socket.close();
   cleanups.unshift(() => child.kill());
   // Until the shell replaces the forked process, its command line is still the one of the tests.
   const deadline = Date.now() + 5000;
   while (!readFileSync(`/proc/${child.pid}/cmdline`, "utf8").includes(program) && Date.now() < deadline);
-  return child.pid;
+  return { pid: child.pid, port: at.port };
 }
 
 /** Where other devices reach the capy-web of the destination. Whether it answers is `w.answers`. */
-export const AT = "http://100.75.1.2:7474";
+export const AT = "http://100.75.1.2:9";
 
 /** A web server on this machine, in another process because the command does not yield. Returns its port. */
 export function webServer(w, { status = 405, marked = true } = {}) {

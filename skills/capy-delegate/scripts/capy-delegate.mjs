@@ -13,8 +13,8 @@ import { machine, unpack } from "./lib/remote.mjs";
 import { describeBundle, findBundle, freePort, packArgs, spaceFile, spaceId } from "./lib/web.mjs";
 
 const MAX_NOTE = 256 * 1024;
-/** The first port that capy-web tries. */
-const WEB_PORT = 7474;
+/** The ports that `web.sh` tries for a capy-web of its own. */
+const [WEB_PORT, LAST_WEB_PORT] = [7474, 7493];
 const MAX_LISTED = 40;
 const REMOTE_STATE = ".local/state/capy/delegate";
 const CACHES = /^(node_modules|target|dist|build|out|\.venv|venv|__pycache__|\.next|\.turbo|\.cache|\.gradle|\.pytest_cache|\.mypy_cache|coverage)$/;
@@ -513,18 +513,18 @@ export function addressProblem(ctx, there, at, port) {
   if (owner === "other" && Number(wanted) >= Number(open)) return `Port ${wanted} there belongs to another user, who would receive your key at ${at}`;
   if (owner === "mine" && wanted !== port) return `At ${at} there is another program of yours: this capy-web listens on port ${port}, publish that one`;
   // A proxy: nothing says to which port it leads, and somebody else can hold one that capy-web used before.
-  if (wanted !== port && Number(port) > WEB_PORT && there.web("listener", String(WEB_PORT), String(Number(port) - 1)).owner === "other") {
-    return `Another user there listens on a port between ${WEB_PORT} and ${Number(port) - 1}, and would receive your key if ${at} leads to it. This capy-web listens on port ${port}`;
+  const last = Math.min(Number(port) - 1, LAST_WEB_PORT);
+  if (wanted !== port && last >= WEB_PORT && there.web("listener", String(WEB_PORT), String(last)).owner === "other") {
+    return `Another user there listens on a port between ${WEB_PORT} and ${last}, and would receive your key if ${at} leads to it. This capy-web listens on port ${port}`;
   }
   return ctx.answers(at) ? null : `No capy-web answers at ${at}: check that port ${port} is published there`;
 }
 
 /** Where the tunnel goes, on the destination, to reach a server bound to that address. */
 function tunnelTarget(bind) {
-  const host = bind.replace(/^\[|\]$/g, "");
-  if (host === "0.0.0.0") return "127.0.0.1";
-  if (host === "::") return "[::1]";
-  return host.includes(":") ? `[${host}]` : host;
+  if (bind === "0.0.0.0") return "127.0.0.1";
+  if (bind === "::") return "[::1]";
+  return bind.includes(":") ? `[${bind}]` : bind;
 }
 
 /** Starts capy-web there and tells the user, and only the user, how to open it. */
@@ -540,7 +540,7 @@ function openWeb(ctx, state, at = state.plan.web.at) {
   // The key opens a shell there: it must not end in the agent's conversation, nor leave that machine for nothing.
   const reveal = ctx.ask ? "show" : "hide";
   const { bind = "127.0.0.1", port, token = "" } = p.web.running ? there.web("join", reveal) : there.web("start", p.web.hash, `${remoteDir(state)}/web`, reveal);
-  if (!/^[1-9]\d{0,4}$/.test(port ?? "") || Number(port) > 65535 || !/^([A-Za-z0-9.-]+|\[?[0-9A-Fa-f:.]+\]?)$/.test(bind) || !(/^[\w-]{16,}$/.test(token) || (!token && (p.web.running || !ctx.ask)))) fail(`unexpected answer from the capy-web of ${p.host}`);
+  if (!/^[1-9]\d{0,4}$/.test(port ?? "") || Number(port) > 65535 || !/^[0-9a-f:.]+$/.test(bind) || !(/^[\w-]{16,}$/.test(token) || (!token && (p.web.running || !ctx.ask)))) fail(`unexpected answer from the capy-web of ${p.host}`);
   if (!ctx.ask) return [`capy-web is running on ${p.host}. Its address holds a key, so it is only shown to the user, in a terminal:`, `  ${ctx.self} web${at && at !== p.web.at ? ` --web-at ${quote(at)}` : ""}`];
   const key = token ? `/#token=${token}` : "/";
   const care = token ? "which gives control of your terminals there (do not share it)" : "with the key you already use for that capy-web, which is not known here";

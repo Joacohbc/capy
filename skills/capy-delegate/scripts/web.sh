@@ -82,6 +82,9 @@ show() {
   printf 'port=%s\ntoken=%s\n' "${url% *}" "${url#* }"
 }
 
+# A function of awk, which cannot read hexadecimal by itself.
+HEX='function hex(s,  i, n) { for (i = 1; i <= length(s); i++) n = n * 16 + index("123456789ABCDEF", substr(s, i, 1)); return n + 0 }'
+
 words() { tr '\0' '\n' < "$1" 2>/dev/null; }
 
 # Whether the process $1 is a capy-web that the user keeps running here, whoever installed it.
@@ -89,18 +92,20 @@ theirs() {
   [ "$(stat -c %u "/proc/$1" 2>/dev/null)" = "$(id -u)" ] || return 1
   # Processes of another namespace can be visible here, even with the same user: not ours to use.
   space=$(readlink "/proc/$1/ns/pid" 2>/dev/null) && [ "$space" = "$(readlink /proc/self/ns/pid)" ] || return 1
+  # Read once: a process that is ending, or turning into another one, must not pass for lack of data.
+  exe=$(readlink "/proc/$1/exe" 2>/dev/null) && line=$(words "/proc/$1/cmdline") && [ -n "$line" ] || return 1
   # The name alone could be anything, such as an editor with that file open. A script runs in a shell.
-  case $(readlink "/proc/$1/exe" 2>/dev/null) in
+  case $exe in
     */capy-web | */capy-web' (deleted)') ;;
-    */sh | */dash | */bash | */busybox) words "/proc/$1/cmdline" | sed -n 2p | grep -q '/capy-web$' || return 1 ;;
+    */sh | */dash | */bash | */busybox) printf '%s\n' "$line" | sed -n 2p | grep -q '/capy-web$' || return 1 ;;
     *) return 1 ;;
   esac
   # Another home means other Spaces: what is added here would not show there.
-  home=$(words "/proc/$1/environ" | sed -n 's/^HOME=//p' | head -n 1)
-  [ -z "$home" ] || [ "$home" = "$HOME" ] || return 1
+  [ "$(words "/proc/$1/environ" | sed -n 's/^HOME=//p' | head -n 1)" = "$HOME" ] || return 1
   # The one of the desktop app accepts a single address and closes with the app.
-  ! words "/proc/$1/cmdline" | grep -qx -e --origin || return 1
-  ! ours "$1"
+  ! printf '%s\n' "$line" | grep -qx -e --origin || return 1
+  ! printf '%s\n' "$line" | head -n 2 | grep -q "^$BASE/[0-9a-f]*/capy-web$" || return 1
+  [ "$(readlink "/proc/$1/exe" 2>/dev/null)" = "$exe" ]
 }
 
 # The value of the option $2 of the process $1.
@@ -113,12 +118,30 @@ key_of() {
   printf '%s\n' "$key" | grep -x '[A-Za-z0-9_-]\{16,\}'
 }
 
-# Sets PID to the capy-web already running here, better one whose key is known.
+# The numeric address and the port where the process $1 listens. Its options do not say it: a script
+# can start the real one with others, and a name can lead to the server of another user.
+socket_of() {
+  sockets=$(ls -l "/proc/$1/fd" 2>/dev/null | sed -n 's/.*socket:\[\([0-9]*\)\]$/\1/p' | tr '\n' ' ')
+  cat "/proc/$1/net/tcp" "/proc/$1/net/tcp6" 2>/dev/null | awk -v sockets=" $sockets" "$HEX"'
+    # The kernel writes each group of 4 bytes backwards.
+    function ip4(s) { return hex(substr(s, 7, 2)) "." hex(substr(s, 5, 2)) "." hex(substr(s, 3, 2)) "." hex(substr(s, 1, 2)) }
+    function ip6(s,  i, w, out) {
+      if (s ~ /^0+$/) return "::"
+      if (s ~ /^0+FFFF0000[0-9A-F]+$/ && substr(s, 17, 8) == "FFFF0000") return ip4(substr(s, 25))
+      for (i = 1; i <= 25; i += 8) { w = substr(s, i, 8); out = out (i > 1 ? ":" : "") substr(w, 7, 2) substr(w, 5, 2) ":" substr(w, 3, 2) substr(w, 1, 2) }
+      return tolower(out)
+    }
+    $4 == "0A" && index(sockets, " " $10 " ") { split($2, at, ":"); print (length(at[1]) == 8 ? ip4(at[1]) : ip6(at[1])), hex(at[2]); exit }'
+}
+
+# Sets PID to the capy-web already running here, and SOCKET to where it listens; better one whose key is known.
 find_running() {
   PID=
   for proc in /proc/[0-9]*; do
     theirs "${proc#/proc/}" || continue
-    PID=${proc#/proc/}
+    found=$(socket_of "${proc#/proc/}")
+    [ -n "$found" ] || continue
+    PID=${proc#/proc/}; SOCKET=$found
     ! key_of "$PID" >/dev/null || return 0
   done
   [ -n "$PID" ]
@@ -135,17 +158,15 @@ cmd_running() {
 # its key. From `open` up any user can take a port.
 cmd_listener() {
   echo "open=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
-  ports=$(for p in $(seq "$1" "$2"); do printf ':%04X ' "$p"; done)
-  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v ports="$ports" -v me="$(id -u)" '
-    $4 == "0A" && index(ports, substr($2, length($2) - 4)) { if ($8 == me) mine = 1; else if ($8 == 0) root = 1; else other = 1 }
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v from="$1" -v to="$2" -v me="$(id -u)" "$HEX"'
+    $4 == "0A" && (port = hex(substr($2, length($2) - 3))) >= from + 0 && port <= to + 0 { if ($8 == me) mine = 1; else if ($8 == 0) root = 1; else other = 1 }
     END { print "owner=" (other ? "other" : mine ? "mine" : root ? "root" : "none") }'
 }
 
 # The key goes only to a user who is looking: $1 is `show` or `hide`.
 cmd_join() {
   find_running || die "the capy-web that was running on the destination is not running now: start it there, and try again"
-  bind=$(option "$PID" --bind); port=$(option "$PID" --port)
-  printf 'bind=%s\nport=%s\n' "${bind:-127.0.0.1}" "${port:-7474}"
+  printf 'bind=%s\nport=%s\n' "${SOCKET% *}" "${SOCKET#* }"
   [ "$1" != show ] || printf 'token=%s\n' "$(key_of "$PID" || :)"
 }
 
