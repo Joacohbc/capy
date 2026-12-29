@@ -165,6 +165,8 @@ fetch_bundle() {
   check_incoming "$1"
   g fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no "$1/bundle" '+refs/capy-delegate/out/*:refs/capy-delegate/in/*' || die "could not unpack the repository"
   work=$(value work_commit "$1/manifest"); index=$(value index_commit "$1/manifest"); head=$(value head_oid "$1/manifest")
+  # One parent each: another one would bring history that nobody was shown.
+  if g rev-parse -q --verify "$work^2" >/dev/null || g rev-parse -q --verify "$index^2" >/dev/null; then drop_incoming; die "the other side sent data that does not match; nothing was changed"; fi
   got=$(g rev-parse "$work^{tree}" "$index^{tree}" "$work^1" "$index^1" "$head^{commit}" 2>/dev/null | tr '\n' ' ') || :
   [ "$got" = "$(value work_tree "$1/manifest") $(value index_tree "$1/manifest") $head $head $head " ] || { drop_incoming; die "the other side sent data that does not match; nothing was changed"; }
   while read -r oid _; do
@@ -346,7 +348,7 @@ cmd_target() {
     echo target=ours; return
   fi
   if ! g cat-file -e "$root_commit^{commit}" 2>/dev/null; then echo 'target=blocked:it is another repository'; return; fi
-  if [ -n "$(g status --porcelain | head -n 1)" ]; then echo 'target=blocked:that clone has uncommitted changes'; return; fi
+  if [ -n "$(GIT_OPTIONAL_LOCKS=0 g status --porcelain | head -n 1)" ]; then echo 'target=blocked:that clone has uncommitted changes'; return; fi
   echo target=clone
 }
 

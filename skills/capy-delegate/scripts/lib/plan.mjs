@@ -73,6 +73,28 @@ export function checkDir(dir) {
   return dir.replace(/\/+$/, "");
 }
 
+/**
+ * The address where a browser reaches the capy-web of the destination: only scheme, host and port.
+ * `own` are the names and IP addresses of this machine.
+ */
+export function cleanWebAddress(text, own = []) {
+  const url = URL.canParse(text) ? new URL(text) : null;
+  if (!url || !/^https?:$/.test(url.protocol) || !/^([a-z0-9.-]*[a-z0-9-]|\[[0-9a-f:.]+\])$/.test(url.hostname) || url.username || url.password || url.pathname !== "/" || /[?#]/.test(text)) fail("--web-at must be only http(s)://<host>[:<port>], without a path or a key");
+  // Its page would share the browser origin, and the stored key, of this machine's own capy-web.
+  if (loopback(url.origin) || own.includes(url.hostname.replace(/^\[|\]$/g, ""))) fail("--web-at is for an address other devices can open: for this machine, leave it out and a tunnel is given");
+  return url.origin;
+}
+
+/** Whether an address only reaches the machine that opens it. */
+const loopback = (address) => /^((.*\.)?localhost|\[::(1|ffff:.*)?\]|0\.0\.0\.0|127(\.\d+){3})$/.test(new URL(address).hostname);
+
+/** Whether the key of capy-web would cross a network in clear text: Tailscale encrypts by itself. */
+export function clearText(address) {
+  const { protocol, hostname } = new URL(address);
+  const [a, b] = /^\d+(\.\d+){3}$/.test(hostname) ? hostname.split(".").map(Number) : [];
+  return protocol === "http:" && !loopback(address) && !hostname.startsWith("[fd7a:115c:a1e0:") && !(a === 100 && b >= 64 && b < 128) && !hostname.endsWith(".ts.net");
+}
+
 /** Claude's folder for a working directory; any other name works too, for paths it would shorten. */
 export function claudeProject(dir, id) {
   const name = dir.replace(/[^A-Za-z0-9]/g, "-");
@@ -163,7 +185,9 @@ export function renderPlan(plan) {
     ]),
     ...(plan.setup.length ? row("Set up", plan.setup) : []),
     ...row("Verify", plan.verify.length ? plan.verify : "nothing: no --verify command was given"),
-    ...(plan.web ? row("capy-web", [`copies capy-web, capyd and the interface (${size(plan.web.bytes)}) from ${plan.web.bin} to ~/.local/share/capy-delegate there`, "and leaves it running for a browser, reachable only through SSH and with a key, until the work comes back"]) : []),
+    ...(plan.web?.running ? row("capy-web", ["uses the one already running there, and adds the project to it; nothing is installed or stopped"]) : []),
+    ...(plan.web && !plan.web.running ? row("capy-web", [`copies capy-web, capyd and the interface (${size(plan.web.bytes)}) from ${plan.web.bin} to ~/.local/share/capy-delegate there`, "and leaves it running with a key, listening only on that machine, until the work comes back"]) : []),
+    ...(plan.web ? row("Open it", plan.web.at ? `at ${plan.web.at}, also with this machine off` : "through this machine, with an SSH tunnel: with it off, only --web-at gives an address") : []),
     ...(plan.allowRun ? row("Commands", "the agent may run ANY other command in that folder as your user") : []),
     ...row("Stays here", ["credentials, caches, dependencies, Docker images and volumes", ...s.staysHere]),
     ...(plan.warnings.length ? row("Warnings", plan.warnings) : []),

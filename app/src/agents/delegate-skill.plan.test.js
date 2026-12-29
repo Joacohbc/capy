@@ -146,15 +146,28 @@ describe("capy-delegate: what would travel by surprise", () => {
 });
 
 describe("capy-delegate: approval", () => {
-  it("does nothing without the user's approval, given in a terminal", () => {
+  it("does nothing without the user's approval", () => {
     const w = world();
     withClaude(w);
     w.ok(PLAN);
     for (const args of [["send"], ["run"], ["handoff", "--finish"], ["back"]]) w.fails(args, /has not approved this plan/);
-    w.fails(["approve"], /interactive terminal/);
+    w.fails(["approve"], /This copies the project.*ask the user, and only after they say yes/s);
+    w.fails(["approve", "--confirmed", "0123456789"], /not what would be done now/);
     w.fails(["approve"], /not accepted/, { answer: "yes" });
     w.fails(["send"], /has not approved/);
     expect(existsSync(w.there)).toBe(false);
+  });
+
+  it("takes the user's yes from the conversation, for that plan only", () => {
+    const w = world();
+    withClaude(w);
+    const codeOf = (text) => text.match(/approve \w+ --confirmed ([0-9a-f]{20})/)[1];
+    const first = codeOf(w.ok(PLAN));
+    const second = codeOf(w.ok(PLAN));
+    w.fails(["approve", "--confirmed", first], /not what would be done now/);
+    w.fails(["send"], /has not approved/);
+    w.ok(["approve", "--confirmed", second]);
+    w.ok(["send"]);
   });
 
   it("a plan edited after the approval is not approved", () => {

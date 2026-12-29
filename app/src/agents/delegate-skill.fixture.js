@@ -1,9 +1,10 @@
 // The `capy-delegate` skill, end to end: two "machines" are two home folders, and `ssh` is a stand-in
 // that joins its arguments and hands them to a shell exactly as OpenSSH does. The tests are split in
 // several files so they run in parallel; `delegate-skill.ssh` uses a real sshd.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { _createServerHandle as createServerHandle, isIPv6 } from "node:net";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, vi } from "vitest";
@@ -12,8 +13,10 @@ vi.setConfig({ testTimeout: 60_000 });
 
 export const SCRIPTS = join(import.meta.dirname, "../../../skills/capy-delegate/scripts");
 const load = (file) => import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, file)).href);
-export const { main, returnPlan, separateRefs } = await load("capy-delegate.mjs");
+export const command = await load("capy-delegate.mjs");
+export const { main, returnPlan, separateRefs } = command;
 export const planLib = await load("lib/plan.mjs");
+export const remoteLib = await load("lib/remote.mjs");
 
 export const ID = "11111111-2222-4333-8444-555555555555";
 export const cleanups = [];
@@ -83,11 +86,11 @@ export function world({ agents = ["claude", "codex", "opencode", "agy"], remoteA
   const gitIn = (dir) => (...args) => execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
   let clock = Date.UTC(2026, 0, 1);
   const w = {
-    base, local, remote, root, env, there: join(remote, project), git: gitIn(root), gitIn, output: "", errors: "",
+    base, local, remote, root, env, there: join(remote, project), git: gitIn(root), gitIn, answers: true, output: "", errors: "",
     run(args, { answer = null, cwd = root, extra = {} } = {}) {
       w.output = "";
       w.errors = "";
-      return main(args, { env: { ...env, ...extra }, cwd, out: (t) => (w.output += `${t}\n`), err: (t) => (w.errors += `${t}\n`), ask: answer === null ? null : () => (typeof answer === "function" ? answer() : answer), now: () => (clock += 1000), self: "capy-delegate" });
+      return main(args, { env: { ...env, ...extra }, cwd, out: (t) => (w.output += `${t}\n`), err: (t) => (w.errors += `${t}\n`), ask: answer === null ? null : () => (typeof answer === "function" ? answer() : answer), now: () => (clock += 1000), self: "capy-delegate", answers: () => w.answers });
     },
     ok(args, options) {
       const code = w.run(args, options);
@@ -154,6 +157,45 @@ export function webBundle(w, files = {}) {
   write(join(dir, "dist/index.html"), "<html></html>");
   write(join(dir, "dist/assets/app.js"), "1");
   return dir;
+}
+
+export const KEY = "fedcba9876543210";
+
+/**
+ * A capy-web that somebody keeps running on the destination, installed by other means. It listens
+ * on `bind` (null: it does not), on a free port, whatever its options say.
+ */
+export function runningWeb(w, { args = [], env = { CAPY_WEB_TOKEN: KEY }, home = w.remote, name = "capy-web", folder = "apps", bind = "127.0.0.1" } = {}) {
+  const program = join(home, folder, name);
+  write(program, "#!/bin/sh\nwhile :; do sleep 0.1; done\n", 0o755);
+  // The script inherits a socket that is already open, because it cannot open one itself.
+  const socket = bind && createServerHandle(bind, 0, isIPv6(bind) ? 6 : 4);
+  const at = {};
+  if (socket) {
+    socket.listen(1);
+    socket.getsockname(at);
+  }
+  const child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", ...(socket ? [socket.fd] : [])], env: { HOME: home, PATH: "/usr/bin:/bin", ...env } });
+  if (socket) socket.close();
+  cleanups.unshift(() => child.kill());
+  // Until the shell replaces the forked process, its command line is still the one of the tests.
+  const deadline = Date.now() + 5000;
+  while (!readFileSync(`/proc/${child.pid}/cmdline`, "utf8").includes(program) && Date.now() < deadline);
+  return { pid: child.pid, port: at.port };
+}
+
+/** Where other devices reach the capy-web of the destination. Whether it answers is `w.answers`. */
+export const AT = "http://100.64.1.2:9";
+
+/** A web server on this machine, in another process because the command does not yield. Returns its port. */
+export function webServer(w, { status = 405, marked = true } = {}) {
+  const file = join(w.base, `port-${status}-${marked}`);
+  const code = `const s = require("http").createServer((q, r) => { r.writeHead(${status}, ${marked ? '{ "X-Capy-Web": "1" }' : "{}"}); r.end(); }).listen(0, "127.0.0.1", () => { require("fs").writeFileSync(process.argv[1] + ".part", String(s.address().port)); require("fs").renameSync(process.argv[1] + ".part", process.argv[1]); })`;
+  const child = spawn(process.execPath, ["-e", code, file], { stdio: "ignore" });
+  cleanups.unshift(() => child.kill());
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(file) && Date.now() < deadline) execFileSync("sleep", ["0.05"]);
+  return read(file);
 }
 
 export const picture = (w, dir) => {

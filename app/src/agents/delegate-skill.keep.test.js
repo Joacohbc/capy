@@ -18,7 +18,7 @@ describe("capy-delegate: coming back without losing anything", () => {
   it("a repeated `back` brings what was done there since the first attempt", () => {
     const w = delegated();
     commitThere(w, "one.txt", "1\n");
-    write(w.env.FAKE_BREAK, "return-note.md");
+    write(w.env.FAKE_BREAK, " returned");
     w.fails(["back"], /could not connect/, { answer: "yes" });
     rmSync(w.env.FAKE_BREAK);
     commitThere(w, "two.txt", "2\n");
@@ -31,7 +31,7 @@ describe("capy-delegate: coming back without losing anything", () => {
     const w = delegated();
     write(join(w.root, "mine.txt"), "mine\n");
     commitThere(w, "one.txt", "1\n");
-    write(w.env.FAKE_BREAK, "return-note.md");
+    write(w.env.FAKE_BREAK, " returned");
     w.fails(["back"], /could not connect/, { answer: "yes" });
     rmSync(w.env.FAKE_BREAK);
     commitThere(w, "two.txt", "2\n");

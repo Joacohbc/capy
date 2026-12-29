@@ -1,11 +1,11 @@
 // @vitest-environment node
 // capy-delegate over a real SSH server.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PLAN, cleanups, mess, picture, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
+import { PLAN, cleanups, mess, picture, remoteLib, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
 
 const SSHD = "/usr/sbin/sshd";
 describe.skipIf(!existsSync(SSHD))("capy-delegate over a real SSH server", () => {
@@ -35,6 +35,13 @@ describe.skipIf(!existsSync(SSHD))("capy-delegate over a real SSH server", () =>
     w.ok(["approve"], { answer: "server" });
     w.ok(["send"]);
     expect(readdirSync(w.env.XDG_RUNTIME_DIR)).toHaveLength(1);
+    // The limit of a download holds also when another process writes it, the one of the shared connection.
+    write(join(w.remote, "big"), "x".repeat(300_000));
+    const there = remoteLib.machine(w.env, "server");
+    expect(() => there.get("big", join(w.base, "got"), 1000)).toThrow(/server sent more than/);
+    expect(statSync(join(w.base, "got")).size).toBe(1001);
+    there.get("big", join(w.base, "got"), 300_000);
+    expect(() => there.get("missing", join(w.base, "got"))).toThrow(/No such file/);
     w.ok(["run"]);
     expect(picture(w, w.there)).toEqual(picture(w, w.root));
     write(join(w.base, "n"), "note");

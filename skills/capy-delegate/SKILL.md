@@ -44,10 +44,25 @@ node "$D" plan <host> --task "Finish the login; two tests are left" \
 
 - `--dir` changes the destination folder. Antigravity needs the same absolute path on both machines.
 - `--note-only` starts a new conversation there from the note.
-- `--web` also leaves capy-web running there, so the user goes on from a browser or a phone. Offer it when they do not have capy on the machine they will use, or want to follow the work from elsewhere. It sends the capy-web installed here; `--web-from <folder>` uses another one: a release `capy-web-<version>-linux-<arch>.tar.gz` unpacked (needed for another architecture or C library), or a capy build (`target/release`, after building the interface).
+- `--web` also leaves capy-web running there, so the user goes on from a browser or a phone. Offer it when they do not have capy on the machine they will use, or want to follow the work from elsewhere. It uses the capy-web already running there; if there is none, it sends the capy-web installed here; `--web-from <folder>` uses another one: a release `capy-web-<version>-linux-<arch>.tar.gz` unpacked (needed for another architecture or C library), or a capy build (`target/release`, after building the interface).
 - `--allow-run` lets you run commands outside the plan. Ask for it only if you expect to need it: it gives you a shell on that machine as the user.
 
-Show the plan to the user with what you recommend and why, including anything that looks like a secret. They approve it by running `approve` **in their own terminal**. Never run it for them, simulate a terminal, or edit the saved plan. If something changes, make a new plan.
+Show the plan to the user with what you recommend and why, including anything that looks like a secret. **Ask them in the conversation whether they approve it, and wait for the answer.** After a clear yes, run the `approve … --confirmed <code>` that `plan` printed. The code belongs to that exact plan: if something changes, make a new plan and ask again. Never approve on your own, take silence or an earlier yes as an answer, or edit the saved plan.
+
+**The user decides; you run the commands.** Do the same at every step that needs their answer: explain, ask, and run it yourself. Ask them to run a command only when your permissions block it, when it has to happen after this agent is closed, or when it shows a key.
+
+### Which of the two uses it is
+
+| The user wants to | Plan | How they follow it |
+| --- | --- | --- |
+| Leave the work on another machine and use this one for something else | without `--web` | from capy here, with an SSH Space |
+| Turn this machine off and go on from another device | `--web --web-at <address>` | from a browser |
+
+The destination is always the same thing: a machine reachable by SSH. It makes no difference what kind.
+
+- `--web-at http(s)://<host>[:<port>]` is where the other device reaches capy-web there: the Tailscale address of that machine, or a domain with a proxy. It opens no port: ask the user which one it is, or look at how it is published there. The script checks that a capy-web answers before giving it.
+- Without `--web-at`, or if nothing answers, the user gets an SSH tunnel, which ends when this machine is turned off. The agent goes on anyway. Tell them.
+- If a capy-web is already running there, it is used and never stopped. If its key is not known, the user opens it with the one they already have.
 
 ## 4. Send and prepare
 
@@ -73,13 +88,13 @@ Write the note to a temporary file outside the repository, for a reader who has 
 node "$D" handoff --note <file>
 ```
 
-Then finish your turn. Give the user the two steps it prints: close this agent, and run `handoff --finish` in their terminal. A conversation cannot be copied while you are still writing it. Do not keep working on this copy.
+Then finish your turn. Give the user the two steps it prints: close this agent, and run `handoff --finish` in their terminal. A conversation cannot be copied while you are still writing it. With `--note-only` there is nothing to close: ask the user and run `handoff --finish` yourself; if the agent being moved to is the one you are, add `--agent-closed`. Do not keep working on this copy.
 
-`handoff --finish` first asks the agent on the destination whether it can resume the conversation, without a model request. If it cannot, it stops and the work stays here. With `--web` it then starts capy-web and shows the user an SSH tunnel command and an address. That address holds a key that controls their terminals there: never ask for it, read it from the destination, or repeat it. The user can see it again with `node "$D" web` in a terminal; `web --stop` stops it, and so does `back`.
+`handoff --finish` first asks the agent on the destination whether it can resume the conversation, without a model request. If it cannot, it stops and the work stays here. With `--web` it then starts capy-web and shows the user an address, with an SSH tunnel command unless the plan has a `--web-at` that answers. That address holds a key that controls their terminals there: never ask for it, read it from the destination, or repeat it. The user can see it again with `node "$D" web` in a terminal; `web --stop` stops it, and so does `back`, except for one that was already running, which is not ours to stop.
 
 ## 6. Bring it back
 
-On the original machine, with the agent closed on the destination, the user runs `back` in a terminal:
+On the original machine, with the agent closed on the destination, run `back`. It shows what would come and changes nothing: show that to the user, ask, and after their yes repeat it with the `--confirmed <code>` it printed. The code is for exactly what was shown: if anything changed there in the meantime, it gives another one, and you ask again. If this same conversation comes back, the agent has to be closed here too, so the user runs it in a terminal. If it stops because of you, an agent with another conversation, add `--agent-closed`; `--agent-closed-there` skips the check on the destination, only when the user says that agent is not the delegated one.
 
 - **This copy did not change:** it is updated to match, and the previous state is kept in `refs/capy-delegate/backup`.
 - **It changed too, or history was rewritten:** nothing here is touched. The work arrives in the branch `delegate/<id>` (`-2`, `-3`… if repeated), with what was only staged in `delegate/<id>-staged-changes`; help the user merge it.
