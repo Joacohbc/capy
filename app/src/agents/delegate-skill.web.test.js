@@ -327,6 +327,17 @@ describe("a destination where capy-web already runs", () => {
     expect(w.ok(["handoff", "--finish"], { answer: "" })).toMatch(new RegExp(`:${port} -- server.*#token=${KEY}`, "s"));
   });
 
+  it("leaves the Space where that capy-web looks for them, and takes it back from there", () => {
+    const w = start();
+    runningWeb(w, { env: { CAPY_WEB_TOKEN: KEY, XDG_STATE_HOME: join(w.remote, "x state") } });
+    handedOff(w);
+    w.ok(["handoff", "--finish"]);
+    const file = join(w.remote, "x state/capy/spaces", `delegate-${stateOf(w).id}.json`);
+    expect([existsSync(file), existsSync(spaceOf(w))]).toEqual([true, false]);
+    w.ok(["back"], { answer: "yes" });
+    expect(existsSync(file)).toBe(false);
+  });
+
   it("uses the key that capy-web uses when it has both", () => {
     const w = start();
     runningWeb(w, { args: ["--token", "option-key-0123456789"] });
@@ -368,12 +379,12 @@ describe("a destination where capy-web already runs", () => {
   });
 
   it.each([
-    ["another user", "http://100.75.1.2:7474", { 7474: "other" }, /belongs to another user/],
-    ["another program of the user", "http://100.75.1.2:7474", { 7474: "mine" }, /another program of yours: this capy-web listens on port 7475/],
+    ["another user", "http://100.64.1.2:7474", { 7474: "other" }, /belongs to another user/],
+    ["another program of the user", "http://100.64.1.2:7474", { 7474: "mine" }, /another program of yours: this capy-web listens on port 7475/],
     ["another user, where anybody can take a low port", "https://pi.example", { 443: "other", open: "0" }, /belongs to another user/],
     ["a proxy that may lead to another user", "https://pi.example", { 443: "root", 7474: "other" }, /would receive your key if https:\/\/pi\.example leads to it/],
     ["a proxy with a user of its own", "https://pi.example", { 443: "other" }, null],
-    ["the system", "http://100.75.1.2:7474", { 7474: "root" }, null],
+    ["the system", "http://100.64.1.2:7474", { 7474: "root" }, null],
   ])("knows whether to give the key to an address served by %s", (_, at, { open = "1024", ...owners }, problem) => {
     const web = (command_, from, to) => {
       expect(command_).toBe("listener");
@@ -433,9 +444,11 @@ describe("a destination where capy-web already runs", () => {
     expect(look()).toBe("running=no\n");
     runningWeb(w);
     expect(look()).toBe("running=yes\nkey=known\n");
-    // As a Docker host sees the processes of a container.
-    write(join(w.base, "ns/readlink"), '#!/bin/sh\n[ "$1" != /proc/self/ns/pid ] || { echo "pid:[1]"; exit; }\nexec /usr/bin/readlink "$@"\n', 0o755);
-    expect(look(`${join(w.base, "ns")}:`)).toBe("running=no\n");
+    // In another namespace: of processes, as a Docker host sees those of a container, or of network.
+    for (const kind of ["pid", "net"]) {
+      write(join(w.base, kind, "readlink"), `#!/bin/sh\n[ "$1" != /proc/self/ns/${kind} ] || { echo "${kind}:[1]"; exit; }\nexec /usr/bin/readlink "$@"\n`, 0o755);
+      expect(look(`${join(w.base, kind)}:`)).toBe("running=no\n");
+    }
     write(join(w.base, "uid/id"), "#!/bin/sh\necho 4242\n", 0o755);
     expect(look(`${join(w.base, "uid")}:`)).toBe("running=no\n");
   });
@@ -465,7 +478,7 @@ describe("a destination where capy-web already runs", () => {
   it("only takes a plain address that other devices can open", () => {
     const w = start();
     runningWeb(w);
-    for (const bad of ["100.75.1.2:7474", "ftp://a", `${AT}/x`, `${AT}/#token=a`, "http://u:p@a", "http://a;id", "http://a$(id):7474", "http://a'b", "http://localhost.:7474"]) w.fails([...PLAN, "--web-at", bad], /--web-at must be only|other devices can open/);
+    for (const bad of ["100.64.1.2:7474", "ftp://a", `${AT}/x`, `${AT}/#token=a`, "http://u:p@a", "http://a;id", "http://a$(id):7474", "http://a'b", "http://localhost.:7474"]) w.fails([...PLAN, "--web-at", bad], /--web-at must be only|other devices can open/);
     const own = Object.values(networkInterfaces()).flat().filter((i) => !i.address.startsWith("fe80")).map((i) => `http://${i.family === "IPv6" ? `[${i.address}]` : i.address}:7474`);
     expect(() => planLib.cleanWebAddress("http://Laptop:7474", ["laptop"])).toThrow(/other devices can open/);
     for (const here of ["http://127.0.0.1:7474", "http://localhost", "http://[::1]:7474", "http://0:7474", "http://2130706433", "http://a.localhost", "http://[::ffff:127.0.0.1]:7474", ...own]) w.fails([...PLAN, "--web-at", here], /other devices can open/);

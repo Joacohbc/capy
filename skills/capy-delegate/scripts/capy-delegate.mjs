@@ -536,7 +536,7 @@ function openWeb(ctx, state, at = state.plan.web.at) {
   const space = join(stateDir(ctx.env), state.id, "space.json");
   writeFileSync(space, spaceFile({ id: state.id, dir: p.dir, command: state.resume }), { mode: 0o600 });
   there.put(space, `${remoteDir(state)}/space.json`);
-  there.web("space", spaceId(state.id), `${remoteDir(state)}/space.json`);
+  there.web("space", spaceId(state.id), `${remoteDir(state)}/space.json`, p.web.running ? "join" : "own");
   // The key opens a shell there: it must not end in the agent's conversation, nor leave that machine for nothing.
   const reveal = ctx.ask ? "show" : "hide";
   const { bind = "127.0.0.1", port, token = "" } = p.web.running ? there.web("join", reveal) : there.web("start", p.web.hash, `${remoteDir(state)}/web`, reveal);

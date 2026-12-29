@@ -185,7 +185,7 @@ export function runningWeb(w, { args = [], env = { CAPY_WEB_TOKEN: KEY }, home =
 }
 
 /** Where other devices reach the capy-web of the destination. Whether it answers is `w.answers`. */
-export const AT = "http://100.75.1.2:9";
+export const AT = "http://100.64.1.2:9";
 
 /** A web server on this machine, in another process because the command does not yield. Returns its port. */
 export function webServer(w, { status = 405, marked = true } = {}) {

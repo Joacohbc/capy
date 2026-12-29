@@ -65,11 +65,18 @@ cmd_install() {
   printf 'version=%s\n' "$version"
 }
 
-# Leaves the Space $1 (the file $2) where every capy of that machine looks for them (D41, D45).
+# Leaves the Space $1 (the file $2) where capy looks for them (D41, D45). With $3 = `join`, where the one
+# already running does: it can have been started with another state folder. `stop` needs to know it later.
 cmd_space() {
-  spaces=${XDG_STATE_HOME:-$HOME/.local/state}/capy/spaces
+  state=${XDG_STATE_HOME:-$HOME/.local/state}
+  if [ "$3" = join ]; then
+    must_run
+    state=${STATE:-$HOME/.local/state}
+  fi
+  spaces=$state/capy/spaces
   umask 077
   mkdir -p "$spaces"
+  printf '%s\n' "$spaces" > "$(dirname "$2")/spaces"
   (
     flock -w 5 9 || die "the Spaces of the destination are busy; try again"
     if [ -e "$spaces/$1.json" ]; then rm -f "$2"; else mv "$2" "$spaces/$1.json"; fi
@@ -91,7 +98,10 @@ words() { tr '\0' '\n' < "$1" 2>/dev/null; }
 theirs() {
   [ "$(stat -c %u "/proc/$1" 2>/dev/null)" = "$(id -u)" ] || return 1
   # Processes of another namespace can be visible here, even with the same user: not ours to use.
-  space=$(readlink "/proc/$1/ns/pid" 2>/dev/null) && [ "$space" = "$(readlink /proc/self/ns/pid)" ] || return 1
+  # In another network, its address leads here to a different server, which would get the key.
+  for kind in pid net; do
+    space=$(readlink "/proc/$1/ns/$kind" 2>/dev/null) && [ "$space" = "$(readlink "/proc/self/ns/$kind")" ] || return 1
+  done
   # Read once: a process that is ending, or turning into another one, must not pass for lack of data.
   exe=$(readlink "/proc/$1/exe" 2>/dev/null) && line=$(words "/proc/$1/cmdline") && [ -n "$line" ] || return 1
   # The name alone could be anything, such as an editor with that file open. A script runs in a shell.
@@ -111,13 +121,6 @@ theirs() {
 # The value of the option $2 of the process $1.
 option() { words "/proc/$1/cmdline" | sed -n "/^$2\$/{n;p;q;}"; }
 
-# Its key, when it was given one; the option wins, as in capy-web. A random one is only printed when it starts.
-key_of() {
-  key=$(option "$1" --token)
-  [ -n "$key" ] || key=$(words "/proc/$1/environ" | sed -n 's/^CAPY_WEB_TOKEN=//p' | head -n 1)
-  printf '%s\n' "$key" | grep -x '[A-Za-z0-9_-]\{16,\}'
-}
-
 # The numeric address and the port where the process $1 listens. Its options do not say it: a script
 # can start the real one with others, and a name can lead to the server of another user.
 socket_of() {
@@ -134,24 +137,32 @@ socket_of() {
     $4 == "0A" && index(sockets, " " $10 " ") { split($2, at, ":"); print (length(at[1]) == 8 ? ip4(at[1]) : ip6(at[1])), hex(at[2]); exit }'
 }
 
-# Sets PID to the capy-web already running here, and SOCKET to where it listens; better one whose key is known.
+# Looks for the capy-web already running here, better one whose key is known, and sets SOCKET to where it
+# listens, STATE to its state folder and KEY to its key, when it was given one: a random one is only
+# printed when it starts. All is read at once, because this can be a copy of it that is about to end.
 find_running() {
-  PID=
+  SOCKET=
   for proc in /proc/[0-9]*; do
     theirs "${proc#/proc/}" || continue
-    found=$(socket_of "${proc#/proc/}")
-    [ -n "$found" ] || continue
-    PID=${proc#/proc/}; SOCKET=$found
-    ! key_of "$PID" >/dev/null || return 0
+    socket=$(socket_of "${proc#/proc/}"); given=$(words "$proc/environ")
+    [ -n "$socket" ] && [ -n "$given" ] || continue
+    # The option wins, as in capy-web.
+    key=$(option "${proc#/proc/}" --token)
+    [ -n "$key" ] || key=$(printf '%s\n' "$given" | sed -n 's/^CAPY_WEB_TOKEN=//p' | head -n 1)
+    KEY=$(printf '%s\n' "$key" | grep -x '[A-Za-z0-9_-]\{16,\}' || :)
+    SOCKET=$socket; STATE=$(printf '%s\n' "$given" | sed -n 's/^XDG_STATE_HOME=//p' | head -n 1)
+    [ -z "$KEY" ] || return 0
   done
-  [ -n "$PID" ]
+  [ -n "$SOCKET" ]
 }
+
+must_run() { find_running || die "the capy-web that was running on the destination is not running now: start it there, and try again"; }
 
 # Only whether there is one, and whether its key can be known. The key itself does not leave this machine.
 cmd_running() {
   if ! find_running; then echo running=no; return 0; fi
   echo running=yes
-  if key_of "$PID" >/dev/null; then echo key=known; else echo key=unknown; fi
+  if [ -n "$KEY" ]; then echo key=known; else echo key=unknown; fi
 }
 
 # Who listens on the ports $1 to $2 of this machine: somebody else could pass for capy-web and get
@@ -165,9 +176,9 @@ cmd_listener() {
 
 # The key goes only to a user who is looking: $1 is `show` or `hide`.
 cmd_join() {
-  find_running || die "the capy-web that was running on the destination is not running now: start it there, and try again"
+  must_run
   printf 'bind=%s\nport=%s\n' "${SOCKET% *}" "${SOCKET#* }"
-  [ "$1" != show ] || printf 'token=%s\n' "$(key_of "$PID" || :)"
+  [ "$1" != show ] || printf 'token=%s\n' "$KEY"
 }
 
 # Ends the capy-web of $1, if it is ours. It keeps its pid file while it is alive.
@@ -234,7 +245,7 @@ cmd_stop() {
   [ "$ENDED" = no ] || echo stopped=yes
   rm -f "$1/web.pid" "$1/web.log"
   [ -n "${2:-}" ] || return 0
-  file=${XDG_STATE_HOME:-$HOME/.local/state}/capy/spaces/$2.json
+  file=$(cat "$(dirname "$1")/spaces" 2>/dev/null || printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/capy/spaces")/$2.json
   if grep -q '"rev":1,"savedUnix":0,' "$file" 2>/dev/null; then rm -f "$file"; fi
 }
 
