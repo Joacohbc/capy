@@ -383,14 +383,16 @@ describe("a destination where capy-web already runs", () => {
     ["another program of the user", "http://100.64.1.2:7474", { 7474: "mine" }, /another program of yours: this capy-web listens on port 7475/],
     ["another user, where anybody can take a low port", "https://pi.example", { 443: "other", open: "0" }, /belongs to another user/],
     ["a proxy that may lead to another user", "https://pi.example", { 443: "root", 7474: "other" }, /would receive your key if https:\/\/pi\.example leads to it/],
+    ["a proxy on its own port that may lead to another user", "http://100.64.1.2:7475", { 7474: "other", 7475: "mine" }, /would receive your key/],
+    ["itself, next to another user", "http://100.64.1.2:7475", { 7474: "other", 7475: "mine", bind: "0.0.0.0" }, null],
     ["a proxy with a user of its own", "https://pi.example", { 443: "other" }, null],
     ["the system", "http://100.64.1.2:7474", { 7474: "root" }, null],
-  ])("knows whether to give the key to an address served by %s", (_, at, { open = "1024", ...owners }, problem) => {
+  ])("knows whether to give the key to an address served by %s", (_, at, { open = "1024", bind = "127.0.0.1", ...owners }, problem) => {
     const web = (command_, from, to) => {
       expect(command_).toBe("listener");
       return { open, owner: Object.entries(owners).find(([p]) => Number(p) >= Number(from) && Number(p) <= Number(to))?.[1] ?? "none" };
     };
-    const found = command.addressProblem({ answers: () => true }, { web }, at, "7475");
+    const found = command.addressProblem({ answers: () => true }, { web }, at, "7475", bind);
     if (problem) expect(found).toMatch(problem);
     else expect(found).toBe(null);
   });
@@ -451,6 +453,14 @@ describe("a destination where capy-web already runs", () => {
     }
     write(join(w.base, "uid/id"), "#!/bin/sh\necho 4242\n", 0o755);
     expect(look(`${join(w.base, "uid")}:`)).toBe("running=no\n");
+  });
+
+  it("hides the key in the errors of the destination", () => {
+    const w = start();
+    handedOff(w, ["--web-from", webBundle(w, { web: `#!/bin/sh\ncase "$*" in *--port*) ;; *) echo "capy-web: usage"; exit 0 ;; esac\necho "at #token=${KEY} it broke" >&2\nexit 1\n` })]);
+    w.run(["handoff", "--finish"], { answer: "" });
+    expect(w.errors).toMatch(/capy-web did not start.*token=….* it broke/s);
+    expect(w.output + w.errors).not.toContain(KEY);
   });
 
   it("does not take a process that ends while it looks at it", () => {

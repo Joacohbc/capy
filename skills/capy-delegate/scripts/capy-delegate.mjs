@@ -505,16 +505,17 @@ function installWeb(ctx, state, there) {
 }
 
 /** Why that address cannot be given together with the key of the capy-web that listens on `port` there, if so. */
-export function addressProblem(ctx, there, at, port) {
+export function addressProblem(ctx, there, at, port, bind) {
   const url = new URL(at);
   const wanted = url.port || (url.protocol === "https:" ? "443" : "80");
   const { owner, open } = there.web("listener", wanted, wanted);
   // Below `open` only the system can put a server, such as a proxy with a user of its own.
   if (owner === "other" && Number(wanted) >= Number(open)) return `Port ${wanted} there belongs to another user, who would receive your key at ${at}`;
   if (owner === "mine" && wanted !== port) return `At ${at} there is another program of yours: this capy-web listens on port ${port}, publish that one`;
-  // A proxy: nothing says to which port it leads, and somebody else can hold one that capy-web used before.
+  // A proxy, also on the same port if capy-web only listens inside: nothing says to which port it leads, and somebody else can hold one that capy-web used before.
   const last = Math.min(Number(port) - 1, LAST_WEB_PORT);
-  if (wanted !== port && last >= WEB_PORT && there.web("listener", String(WEB_PORT), String(last)).owner === "other") {
+  const inside = bind.startsWith("127.") || tunnelTarget(bind) === "[0000:0000:0000:0000:0000:0000:0000:0001]";
+  if ((wanted !== port || inside) && last >= WEB_PORT && there.web("listener", String(WEB_PORT), String(last)).owner === "other") {
     return `Another user there listens on a port between ${WEB_PORT} and ${last}, and would receive your key if ${at} leads to it. This capy-web listens on port ${port}`;
   }
   return ctx.answers(at) ? null : `No capy-web answers at ${at}: check that port ${port} is published there`;
@@ -545,7 +546,7 @@ function openWeb(ctx, state, at = state.plan.web.at) {
   const key = token ? `/#token=${token}` : "/";
   const care = token ? "which gives control of your terminals there (do not share it)" : "with the key you already use for that capy-web, which is not known here";
   const resumes = `The Space "${basename(p.dir)}" resumes the agent the first time it is opened. The agent may ask there whether you trust the folder.`;
-  const problem = at ? addressProblem(ctx, there, at, port) : null;
+  const problem = at ? addressProblem(ctx, there, at, port, bind) : null;
   if (at && !problem) return [`capy-web is running on ${p.host} and goes on when this machine is off. Open this address, ${care}:`, `  ${at}${key}`, resumes];
   const tables = ["tcp", "tcp6"].map((t) => (existsSync(`/proc/net/${t}`) ? readFileSync(`/proc/net/${t}`, "utf8") : "")).join("\n");
   const local = freePort(tables);
