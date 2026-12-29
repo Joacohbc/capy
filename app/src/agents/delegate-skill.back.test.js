@@ -1,7 +1,7 @@
 // @vitest-environment node
 // capy-delegate: the way back, and every agent there and back.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ID, PLAN, SCRIPTS, claudeFile, cleanups, delegated, picture, planLib, read, world, write } from "@/agents/delegate-skill.fixture.js";
@@ -20,9 +20,14 @@ describe("capy-delegate: coming back", () => {
   it("updates an untouched copy to match the destination, keeping what it replaces", () => {
     const w = delegated();
     const old = picture(w, w.root);
+    write(join(w.there, "a.txt"), "stashed there\n");
+    w.gitIn(w.there)("stash", "push", "-qm", "new there");
     work(w);
     w.fails(["back"], /ask the user, and only after they say yes/);
     expect(w.output).toMatch(/Bring back server/);
+    expect(w.output).toMatch(/stash from there: On [^\n]*: new there\n/);
+    expect(w.output).not.toMatch(/second stash/);
+    expect(w.output).toMatch(/Also the note left there \(13 B\)/);
     const code = w.errors.match(/--confirmed ([0-9a-f]{20})/)[1];
     write(join(w.there, "later.txt"), "after the question\n");
     w.fails(["back", "--confirmed", code], /not what would be done now.*--confirmed/s);
@@ -237,7 +242,20 @@ describe("capy-delegate: the other agents, there and back", () => {
     w.fails([...args, "--confirmed", code], /not what would be done now/);
     expect(read(join(w.root, ".env"))).toBe("SECRET=1\n");
     expect(read(claudeFile(w.local, w.root))).toBe('{"n":1}\n');
+    const later = codeOf();
+    chmodSync(join(w.there, ".env"), 0o755);
+    w.fails([...args, "--confirmed", later], /not what would be done now/);
     w.ok([...args, "--confirmed", codeOf()]);
+  });
+
+  it("without a conversation there is no agent to close: the agent asks and runs it", () => {
+    const w = world();
+    write(join(w.base, "note.md"), "note");
+    w.ok(["plan", "server", "--agent", "claude", "--note-only", "--task", "x"]);
+    w.ok(["approve"], { answer: "server" });
+    w.ok(["send"]);
+    expect(w.ok(["handoff", "--note", join(w.base, "note.md")])).toMatch(/Ask the user whether .*after they say yes, run/);
+    w.ok(["handoff", "--finish"]);
   });
 
   it("opencode asks again before running among files that already came back", () => {

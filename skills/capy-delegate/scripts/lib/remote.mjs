@@ -39,6 +39,15 @@ const room = (dir) => {
 /** Unpacks a downloaded tar. One that is compressed, or holds more than what fits, is refused before writing. */
 export function unpack(env, tar, dir) {
   const here = machine(env);
+  // Through stdin, because tar opens a compressed file by itself when it gets its name.
+  const read = (args) => {
+    const stdin = openSync(tar, "r");
+    try {
+      return here.sh(["tar", ...args, "-f", "-"], { stdin });
+    } finally {
+      closeSync(stdin);
+    }
+  };
   const magic = Buffer.alloc(5);
   const fd = openSync(tar, "r");
   try {
@@ -48,9 +57,10 @@ export function unpack(env, tar, dir) {
   }
   if (magic.toString("latin1") !== "ustar") fail("the other side sent a file that is not a plain tar; nothing was changed");
   mkdirSync(dir, { mode: 0o700 });
-  const bytes = here.sh(["tar", "--numeric-owner", "-tvf", tar]).split("\n").reduce((sum, line) => sum + (Number(line.split(/\s+/)[2]) || 0), 0);
+  // An empty file takes space too.
+  const bytes = read(["--numeric-owner", "-tv"]).split("\n").reduce((sum, line) => sum + Math.max(4096, Number(line.split(/\s+/)[2]) || 0), 0);
   if (bytes > room(dir)) fail("what the other side sent does not fit on this disk; nothing was changed");
-  here.sh(["tar", "-C", dir, "-xf", tar]);
+  read(["-C", dir, "-x"]);
 }
 
 export function machine(env, host = null) {

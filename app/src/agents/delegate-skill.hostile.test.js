@@ -1,7 +1,7 @@
 // @vitest-environment node
 // capy-delegate: what a compromised destination sends back.
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { delegated, picture, read, remoteLib, world, write } from "@/agents/delegate-skill.fixture.js";
@@ -64,11 +64,18 @@ describe("capy-delegate: a hostile destination", () => {
     write(join(w.base, "in/a b"), "x");
     tar("-cf", join(w.base, "good.tar"), "in");
     tar("-czf", join(w.base, "zip.tar"), "in");
+    // A gzip with a stored name that puts the mark of a plain tar where it is looked for.
+    const zip = readFileSync(join(w.base, "zip.tar"));
+    const name = Buffer.from(`${"n".repeat(247)}ustar\0`);
+    write(join(w.base, "disguised.tar"), Buffer.concat([zip.subarray(0, 3), Buffer.from([8]), zip.subarray(4, 10), name, zip.subarray(10)]));
     execFileSync("truncate", ["-s", "7T", join(w.base, "in/huge")]);
     tar("-Scf", join(w.base, "sparse.tar"), "in");
     remoteLib.unpack(w.env, join(w.base, "good.tar"), join(w.base, "good"));
     expect(read(join(w.base, "good/in/a b"))).toBe("x");
     expect(() => remoteLib.unpack(w.env, join(w.base, "zip.tar"), join(w.base, "zip"))).toThrow(/not a plain tar/);
+    expect(readFileSync(join(w.base, "disguised.tar")).toString("latin1", 257, 262)).toBe("ustar");
+    expect(() => remoteLib.unpack(w.env, join(w.base, "disguised.tar"), join(w.base, "disguised"))).toThrow(/compressed/i);
+    expect(existsSync(join(w.base, "disguised/in"))).toBe(false);
     expect(() => remoteLib.unpack(w.env, join(w.base, "sparse.tar"), join(w.base, "sparse"))).toThrow(/does not fit/);
     expect(existsSync(join(w.base, "sparse/in"))).toBe(false);
   });

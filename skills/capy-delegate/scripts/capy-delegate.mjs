@@ -13,6 +13,8 @@ import { machine, unpack } from "./lib/remote.mjs";
 import { describeBundle, findBundle, freePort, packArgs, spaceFile, spaceId } from "./lib/web.mjs";
 
 const MAX_NOTE = 256 * 1024;
+/** The first port that capy-web tries. */
+const WEB_PORT = 7474;
 const MAX_LISTED = 40;
 const REMOTE_STATE = ".local/state/capy/delegate";
 const CACHES = /^(node_modules|target|dist|build|out|\.venv|venv|__pycache__|\.next|\.turbo|\.cache|\.gradle|\.pytest_cache|\.mypy_cache|coverage)$/;
@@ -264,9 +266,9 @@ const ownAddresses = () => [hostname().toLowerCase(), ...Object.values(networkIn
  * Whether a capy-web answers at that address, asked from this machine and without its key. Not if
  * the name leads back to this machine, nor if it only serves another address (421).
  */
-export function webAnswers(at, env, own = ownAddresses()) {
-  const ask = 'const [at, own] = process.argv.slice(1); const host = new URL(at).hostname.replace(/^\\[|\\]$/g, ""); require("dns").promises.lookup(host, { all: true }).then((found) => (found.some((f) => JSON.parse(own).includes(f.address)) ? null : fetch(at, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5000) }))).then((r) => process.exit(r?.headers.get("x-capy-web") === "1" && r.status !== 421 ? 0 : 1), () => process.exit(1))';
-  return spawnSync(process.execPath, ["-e", ask, at, JSON.stringify(own)], { env, stdio: "ignore", timeout: 8000 }).status === 0;
+export function webAnswers(at, env, own = ownAddresses(), loopback = "^(::ffff:)?(127\\.|0\\.0\\.0\\.0$)|^::1?$") {
+  const ask = 'const [at, own, loopback] = process.argv.slice(1); const host = new URL(at).hostname.replace(/^\\[|\\]$/g, ""); require("dns").promises.lookup(host, { all: true }).then((found) => (found.some((f) => JSON.parse(own).includes(f.address) || new RegExp(loopback).test(f.address)) ? null : fetch(at, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5000) }))).then((r) => process.exit(r?.headers.get("x-capy-web") === "1" && r.status !== 421 ? 0 : 1), () => process.exit(1))';
+  return spawnSync(process.execPath, ["-e", ask, at, JSON.stringify(own), loopback], { env, stdio: "ignore", timeout: 8000 }).status === 0;
 }
 
 // ---------------------------------------------------------------- commands
@@ -506,9 +508,14 @@ function installWeb(ctx, state, there) {
 export function addressProblem(ctx, there, at, port) {
   const url = new URL(at);
   const wanted = url.port || (url.protocol === "https:" ? "443" : "80");
-  const { owner } = there.web("listener", wanted);
-  if (owner === "other" && Number(wanted) >= 1024) return `Port ${wanted} there belongs to another user, who would receive your key at ${at}`;
+  const { owner, open } = there.web("listener", wanted, wanted);
+  // Below `open` only the system can put a server, such as a proxy with a user of its own.
+  if (owner === "other" && Number(wanted) >= Number(open)) return `Port ${wanted} there belongs to another user, who would receive your key at ${at}`;
   if (owner === "mine" && wanted !== port) return `At ${at} there is another program of yours: this capy-web listens on port ${port}, publish that one`;
+  // A proxy: nothing says to which port it leads, and somebody else can hold one that capy-web used before.
+  if (wanted !== port && Number(port) > WEB_PORT && there.web("listener", String(WEB_PORT), String(Number(port) - 1)).owner === "other") {
+    return `Another user there listens on a port between ${WEB_PORT} and ${Number(port) - 1}, and would receive your key if ${at} leads to it. This capy-web listens on port ${port}`;
+  }
   return ctx.answers(at) ? null : `No capy-web answers at ${at}: check that port ${port} is published there`;
 }
 
@@ -583,7 +590,8 @@ function handoffNote(ctx, state, options) {
   const note = readNote(resolve(ctx.cwd, options.note));
   writeFileSync(join(stateDir(ctx.env), state.id, "note.md"), `${note}\n`, { mode: 0o600 });
   save(ctx, { ...state, phase: "ready" });
-  ctx.out(`The note is saved. Finish your turn and ask the user to close this agent and run, in ${state.root}:\n  ${ctx.self} handoff --finish`);
+  const next = state.plan.conversation ? "Finish your turn and ask the user to close this agent and run" : "Ask the user whether to hand the work over and, after they say yes, run";
+  ctx.out(`The note is saved. ${next}, in ${state.root}:\n  ${ctx.self} handoff --finish`);
   return 0;
 }
 
@@ -789,7 +797,9 @@ function fetchBack(ctx, state, here, there, work) {
   // The commits too: their message and author come back when the work arrives in a branch.
   const commits = readFileSync(join(snap, "manifest"), "utf8").split("\n").filter((l) => /^(index|work)_commit=/.test(l)).sort();
   const seen = createHash("sha256").update(JSON.stringify([theirs, commits, remoteRefs, readFileSync(join(snap, "stashes"), "utf8")])).digest("hex");
-  return { snap, theirs, remoteRefs, nowState, nowRefs, decision, seen };
+  const mine = new Set(gitLines(state.root, ctx.env, ["stash", "list", "-z", "--format=%H"]));
+  const stashes = readFileSync(join(snap, "stashes"), "utf8").split("\n").filter((l) => l && !mine.has(l.split(" ")[0]));
+  return { snap, theirs, remoteRefs, nowState, nowRefs, decision, stashes, seen };
 }
 
 /** Brings the git state in and remembers it at once, so repeating `back` neither redoes it nor misses newer work. */
@@ -841,14 +851,14 @@ function fileHash(path) {
   return hash.digest("hex");
 }
 
-/** What a downloaded folder or file holds, by name and content. */
+/** What a downloaded folder or file holds, by name, content and whether it can run. */
 function contentOf(path) {
   if (!path) return [];
-  if (!statSync(path).isDirectory()) return [fileHash(path)];
+  if (!statSync(path).isDirectory()) return [fileHash(path), statSync(path).mode & 0o111];
   return readdirSync(path).sort().map((name) => [name, contentOf(join(path, name))]);
 }
 
-function describeBack(state, { decision }, { done, base, conversation, include, among }) {
+function describeBack(state, { decision, stashes }, { done, base, conversation, include, among, noteBytes }) {
   const { plan: p } = state;
   const git = done
     ? ["The files and branches are already here from an earlier attempt; the rest is missing."]
@@ -859,6 +869,7 @@ function describeBack(state, { decision }, { done, base, conversation, include, 
       ...some(decision.update, ([, ref]) => `  from there: ${printable(ref)}`),
       ...some(decision.conflicts, ([, ref]) => `  both sides: ${printable(ref)}`),
       ...some(decision.deleted, (ref) => `  deleted there, kept here: ${printable(ref)}`),
+      ...some(stashes, (s) => `  stash from there: ${printable(s.slice(s.indexOf(" ") + 1))}`),
     ];
   return [
     `Bring back ${p.host}:${p.dir} to ${state.root}`,
@@ -866,6 +877,7 @@ function describeBack(state, { decision }, { done, base, conversation, include, 
     conversation ? "The conversation comes back too; the copy here is kept as a backup." : "The conversation does not come back.",
     ...(among ? [`The conversation changed there since the last attempt. opencode has to run inside ${state.root} to import it, and that folder already has the files from ${p.host}: review them first, above all opencode.json and .opencode.`] : []),
     ...include.map((i) => `Also ${printable(i)}, which git ignores; a different one here is kept as a backup.`),
+    ...(noteBytes ? [`Also the note left there (${size(noteBytes)}), which the agent here will be told to read.`] : []),
   ].join("\n");
 }
 
@@ -900,7 +912,7 @@ function back(ctx, argv) {
       if (hasNote) there.get(returned, incomingNote, MAX_NOTE);
 
       const among = Boolean(talk && state.landed && p.agent === "opencode");
-      const summary = describeBack(state, found, { done, base, conversation, include, among });
+      const summary = describeBack(state, found, { done, base, conversation, include, among, noteBytes: hasNote ? statSync(incomingNote).size : 0 });
       ctx.out(summary);
       confirm(ctx, "", among ? "import" : "yes", JSON.stringify([state.id, found.seen, summary, contentOf(talk?.local), contentOf(files), contentOf(incomingNote)]), options.confirmed);
 

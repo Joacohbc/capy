@@ -286,6 +286,16 @@ describe("a destination where capy-web already runs", () => {
     expect(w.ok(["web", "--web-at", AT])).toMatch(new RegExp(`capy-delegate web --web-at ${AT}\n$`));
   });
 
+  it("warns when the key would cross a network unencrypted, in the plan and later", () => {
+    const w = start();
+    runningWeb(w);
+    handedOff(w, ["--web-at", "http://10.0.0.2:7474"]);
+    expect(w.shown).toMatch(/10\.0\.0\.2:7474 is not encrypted/);
+    w.ok(["handoff", "--finish"]);
+    w.ok(["web", "--web-at", "http://10.0.0.3:7474"]);
+    expect(w.output + w.errors).toMatch(/10\.0\.0\.3:7474 is not encrypted/);
+  });
+
   it("gives the tunnel when the address is not the one of a capy-web", () => {
     const w = start();
     runningWeb(w);
@@ -348,18 +358,27 @@ describe("a destination where capy-web already runs", () => {
     const w = start();
     const port = webServer(w);
     write(join(w.base, "uid/id"), "#!/bin/sh\necho 4242\n", 0o755);
-    const owner = (p, path = "") => execFileSync("sh", ["-s", "--", "listener", p], { env: { HOME: w.remote, PATH: `${path}/usr/bin:/bin` }, input: read(join(SCRIPTS, "web.sh")), encoding: "utf8" });
+    const owner = (p, path = "", last = p) => execFileSync("sh", ["-s", "--", "listener", p, last], { env: { HOME: w.remote, PATH: `${path}/usr/bin:/bin` }, input: read(join(SCRIPTS, "web.sh")), encoding: "utf8" });
     const other = process.getuid() === 0 ? "root" : "other";
-    expect([owner(port), owner("1"), owner(port, `${join(w.base, "uid")}:`)]).toEqual(["owner=mine\n", "owner=none\n", `owner=${other}\n`]);
+    const open = `open=${existsSync("/proc/sys/net/ipv4/ip_unprivileged_port_start") ? read("/proc/sys/net/ipv4/ip_unprivileged_port_start").trim() : 1024}\n`;
+    const range = (path) => owner(String(Number(port) - 2), path, port);
+    expect([owner(port), owner("1"), owner(port, `${join(w.base, "uid")}:`)]).toEqual([`${open}owner=mine\n`, `${open}owner=none\n`, `${open}owner=${other}\n`]);
+    expect(range(`${join(w.base, "uid")}:`)).toContain(`owner=${other}`);
   });
 
   it.each([
-    ["another user", AT, "other", /belongs to another user/],
-    ["another program of the user", AT, "mine", /another program of yours: this capy-web listens on port 7475/],
-    ["a proxy that only root can open", "https://pi.example", "other", null],
-    ["the system", AT, "root", null],
-  ])("does not give the key to an address served by %s", (_, at, owner, problem) => {
-    const found = command.addressProblem({ answers: () => true }, { web: () => ({ owner }) }, at, "7475");
+    ["another user", AT, { 7474: "other" }, /belongs to another user/],
+    ["another program of the user", AT, { 7474: "mine" }, /another program of yours: this capy-web listens on port 7475/],
+    ["another user, where anybody can take a low port", "https://pi.example", { 443: "other", open: "0" }, /belongs to another user/],
+    ["a proxy that may lead to another user", "https://pi.example", { 443: "root", 7474: "other" }, /would receive your key if https:\/\/pi\.example leads to it/],
+    ["a proxy with a user of its own", "https://pi.example", { 443: "other" }, null],
+    ["the system", AT, { 7474: "root" }, null],
+  ])("knows whether to give the key to an address served by %s", (_, at, { open = "1024", ...owners }, problem) => {
+    const web = (command_, from, to) => {
+      expect(command_).toBe("listener");
+      return { open, owner: Object.entries(owners).find(([p]) => Number(p) >= Number(from) && Number(p) <= Number(to))?.[1] ?? "none" };
+    };
+    const found = command.addressProblem({ answers: () => true }, { web }, at, "7475");
     if (problem) expect(found).toMatch(problem);
     else expect(found).toBe(null);
   });
@@ -367,12 +386,14 @@ describe("a destination where capy-web already runs", () => {
   it("only takes for capy-web an answer with its mark, from another machine, that serves that address", () => {
     const w = world();
     const at = (options) => `http://127.0.0.1:${webServer(w, options)}`;
-    const answers = (address, own = []) => command.webAnswers(address, w.env, own);
+    const answers = (address, own = [], loopback = "^$") => command.webAnswers(address, w.env, own, loopback);
     expect(answers(at())).toBe(true);
     expect(answers(at({ marked: false }))).toBe(false);
     expect(answers(at({ status: 421 }))).toBe(false);
     expect(answers("http://127.0.0.1:1")).toBe(false);
     expect(answers(at(), ["127.0.0.1"])).toBe(false);
+    // As a name that the hosts file of this machine sends to 127.0.1.1.
+    expect(command.webAnswers(at(), w.env, [])).toBe(false);
   });
 
   it("moves the work and says how to retry when it stopped in the meantime", () => {

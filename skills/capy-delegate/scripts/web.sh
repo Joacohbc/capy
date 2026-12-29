@@ -131,11 +131,13 @@ cmd_running() {
   if key_of "$PID" >/dev/null; then echo key=known; else echo key=unknown; fi
 }
 
-# Who listens on the port $1 of this machine: somebody else could pass for capy-web and get its key.
-# From 1024 up any user can take a port.
+# Who listens on the ports $1 to $2 of this machine: somebody else could pass for capy-web and get
+# its key. From `open` up any user can take a port.
 cmd_listener() {
-  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v port="$(printf ':%04X' "$1")" -v me="$(id -u)" '
-    $4 == "0A" && substr($2, length($2) - 4) == port { if ($8 == me) mine = 1; else if ($8 == 0) root = 1; else other = 1 }
+  echo "open=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
+  ports=$(for p in $(seq "$1" "$2"); do printf ':%04X ' "$p"; done)
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v ports="$ports" -v me="$(id -u)" '
+    $4 == "0A" && index(ports, substr($2, length($2) - 4)) { if ($8 == me) mine = 1; else if ($8 == 0) root = 1; else other = 1 }
     END { print "owner=" (other ? "other" : mine ? "mine" : root ? "root" : "none") }'
 }
 
