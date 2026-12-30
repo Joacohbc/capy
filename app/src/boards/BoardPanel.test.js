@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isWebMode: () => false, isTauriRuntime: () => true, listen: async (_, hear) => void (mocks.hear = hear) }));
 vi.mock("@/viewers/MarkdownViewer.svelte", async () => import("@/questions/FakeAnswerEditor.test.svelte"));
 // happy-dom runs the scripts of a parsed document in this window; `document.test.js` covers it.
-vi.mock("@/boards/document.js", () => ({ boardDocument: (html) => html, fontCss: async () => "", themeCss: () => "" }));
+vi.mock("@/boards/document.js", () => ({ boardDocument: (html) => html, fontFaces: () => [], fontFamilies: () => [], themeCss: () => "" }));
 
 import { featuresFromHello, setFeatures } from "@/lib/platform.js";
 import BoardPanel from "@/boards/BoardPanel.svelte";
@@ -37,7 +37,7 @@ afterEach(() => {
 
 it("loads the live part in its own view", async () => {
   const { panel } = show();
-  await vi.waitFor(() => expect(calls("board_open")).toEqual([{ panel, load: expect.any(Number), document: "<p>live</p>" }]));
+  await vi.waitFor(() => expect(calls("board_open")).toEqual([{ panel, load: expect.any(Number), document: "<p>live</p>", fonts: [] }]));
 });
 
 it("is seen in its place without anything having to move", async () => {
@@ -115,7 +115,7 @@ it("runs nothing without the desktop, nor in a Space of another machine", async 
 
 it("asks for a click after capy started again", async () => {
   const { target } = show({}, { isNew: false });
-  await vi.waitFor(() => expect(target.textContent).toContain("Este tablero es de antes de abrir capy"));
+  await vi.waitFor(() => expect(target.textContent).toContain("Este tablero no está cargado"));
   await Promise.resolve();
   expect(calls("board_open")).toEqual([]);
   target.querySelector("button").click();

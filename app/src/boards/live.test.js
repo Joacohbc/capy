@@ -4,6 +4,7 @@ import { LiveBoards, MAX_LIVE, PING_MS, UNLOAD_MS } from "@/boards/live.js";
 /** The number of the last load of a panel, which the native side repeats in what it tells. */
 const loadOf = (panel) => called("board_open").findLast((args) => args.panel === panel)?.load;
 const tell = (panel, event, load = loadOf(panel)) => boards.receive({ panel, load, ...event });
+const READ = { document: "x", fonts: [], families: "A,B" };
 const RECT = { x: 1, y: 2, width: 3, height: 4 };
 let invoke, boards;
 
@@ -11,7 +12,7 @@ const called = (name) => invoke.mock.calls.filter(([command]) => command === nam
 const lastPlace = (panel) => called("board_place").filter((args) => args.panel === panel).at(-1);
 async function open(panel, id = `b-${panel}`) {
   boards.allow(id);
-  const load = vi.fn(async () => `<p>${id}</p>`);
+  const load = vi.fn(async () => ({ document: `<p>${id}</p>`, fonts: [], families: "A,B" }));
   const loading = boards.show(panel, id, load);
   boards.place(panel, RECT);
   await loading;
@@ -28,17 +29,17 @@ afterEach(() => vi.useRealTimers());
 
 describe("the boards that run", () => {
   it("run by themselves only when an agent opened them since capy started", async () => {
-    const load = vi.fn(async () => "x");
+    const load = vi.fn(async () => READ);
     expect(boards.statusOf("p", "old")).toBe("asks");
     await boards.show("p", "old", load);
     expect([load.mock.calls.length, called("board_open").length]).toEqual([0, 0]);
     await boards.show("p", "old", load, { click: true });
-    expect(called("board_open")).toEqual([{ panel: "p", load: expect.any(Number), document: "x" }]);
+    expect(called("board_open")).toEqual([{ panel: "p", load: expect.any(Number), document: "x", fonts: [] }]);
   });
 
   it("are seen only once loaded, in their last place", async () => {
     boards.allow("b");
-    const loading = boards.show("p", "b", async () => "x");
+    const loading = boards.show("p", "b", async () => READ);
     boards.place("p", RECT, 2);
     await loading;
     expect(lastPlace("p").rect).toBeNull();
@@ -49,7 +50,7 @@ describe("the boards that run", () => {
   it("are seen where their panel said before they were known", async () => {
     boards.allow("b");
     boards.place("p", RECT, 1.5);
-    await boards.show("p", "b", async () => "x");
+    await boards.show("p", "b", async () => READ);
     tell("p", { kind: "ready" });
     expect(lastPlace("p")).toEqual({ panel: "p", rect: RECT, zoom: 1.5, turn: expect.any(Number) });
   });
@@ -68,7 +69,7 @@ describe("the boards that run", () => {
     let opened;
     invoke.mockImplementation((command) => (command === "board_open" ? new Promise((resolve) => (opened = resolve)) : Promise.resolve(null)));
     boards.allow("b");
-    const loading = boards.show("p", "b", async () => "x");
+    const loading = boards.show("p", "b", async () => READ);
     await vi.waitFor(() => expect(opened).toBeDefined());
     boards.stop("p");
     opened();
@@ -192,12 +193,33 @@ describe("a board that fails", () => {
     expect([boards.statusOf("p", "b-p"), load.mock.calls.length]).toEqual(["ended", 1]);
   });
 
+  it("gets its fonts again only when they are others", async () => {
+    await open("p");
+    const fonts = [{ family: "C" }];
+    boards.theme("css", fonts, "A,B");
+    boards.theme("css", fonts, "C,B");
+    boards.theme("css", fonts, "C,B");
+    expect(called("board_theme").map((args) => args.fonts)).toEqual([[], fonts, []]);
+  });
+
+  it("is not asked whether it answers while the window is hidden", async () => {
+    await open("p");
+    vi.stubGlobal("document", { hidden: true });
+    await vi.advanceTimersByTimeAsync(PING_MS);
+    expect(called("board_ping")).toHaveLength(0);
+    vi.unstubAllGlobals();
+    await vi.advanceTimersByTimeAsync(PING_MS);
+    expect(called("board_ping")).toHaveLength(1);
+  });
+
   it("shows the error that kept it from loading", async () => {
     invoke.mockImplementation(async (command) => {
       if (command === "board_open") throw "no hay ventana";
     });
     await open("p");
     expect([boards.statusOf("p", "b-p"), boards.whyOf("p")]).toEqual(["ended", "no hay ventana"]);
+    // It may open later, when nobody waits for it.
+    expect(called("board_close")).toEqual([{ panel: "p", load: loadOf("p") }]);
   });
 
   it("is placed in order, and capy can add to its log", async () => {
@@ -218,7 +240,7 @@ describe("a board that fails", () => {
     expect(["p", "q", "gone"].map((panel) => boards.reportOf(panel, `b-${panel}`).errors)).toEqual([["boom"], [], []]);
     expect(boards.reportOf("p", "another"), "not the ones of the board before").toEqual({ status: "asks", errors: [] });
     boards.stop("p");
-    await boards.show("p", "b-p", async () => "x", { click: true });
+    await boards.show("p", "b-p", async () => READ, { click: true });
     expect(boards.reportOf("p", "b-p")).toEqual({ status: "loading", errors: [] });
   });
 });

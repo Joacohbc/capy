@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { LAYERS, rectFor } from "@/boards/place.js";
 
-const styles = { ...import.meta.glob("@/**/*.{svelte,css}", { query: "?raw", import: "default", eager: true }), ...import.meta.glob("@plugins/**/*.{css,js}", { query: "?raw", import: "default", eager: true }) };
+const notes = import.meta.glob("../../../../capynote/packages/editor/src/**/*.{svelte,css}", { query: "?raw", import: "default", eager: true });
+const styles = { ...notes, ...import.meta.glob("@/**/*.{svelte,css}", { query: "?raw", import: "default", eager: true }), ...import.meta.glob("@plugins/**/*.{css,js}", { query: "?raw", import: "default", eager: true }) };
 /** Fixed, but not over the panels: the page itself and the edges of the window. */
 const UNDER = new Set(["html.web-touch #app", ".edge"]);
 
@@ -63,5 +64,6 @@ describe("the place of a board", () => {
         .map((selector) => `${file}: ${selector}`));
     expect(Object.keys(styles).length).toBeGreaterThan(50);
     expect(missing).toEqual([]);
+    expect(known).toContain(".cm-tooltip");
   });
 });

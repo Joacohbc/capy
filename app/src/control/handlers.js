@@ -401,6 +401,12 @@ function ask(context, caller) {
   return done(tabId, change);
 }
 
+/** The last board of the caller's terminal, not of another that had its number before `capyd` started again. */
+function ownBoard(ws, { session, started }) {
+  const last = boardOf(ws, session);
+  return last?.panel.state.started === started ? last : null;
+}
+
 /** Shows a board in a panel; a new one takes the place of the last one of that terminal. */
 function board(context, caller) {
   const { ws, request } = context;
@@ -408,9 +414,9 @@ function board(context, caller) {
   if (!isLocal(caller.space)) return fail(ELSEWHERE);
   const { title } = request.args;
   const { id, text = null, html = null } = request.board;
-  const state = { id, terminal: request.session, title, text, html };
+  const state = { id, terminal: request.session, started: request.started, title, text, html };
   const done = (tabId, change) => ok(`${title} is shown${html ? "; its live part runs when the user opens it, and then board-log tells if its code failed" : ""}`, { tab: tabId }, { ...change, board: id, notice: noticeUnlessSeen(change.ws, tabId, state, request.args, { kind: "file", text: title }) });
-  const last = boardOf(ws, request.session);
+  const last = ownBoard(ws, request);
   if (last) return done(last.tab.id, showInstead(ws, last, state, title));
   const refusal = dockOf(context, caller) ? null : whyNoTab(caller);
   if (refusal) return fail(refusal);
@@ -430,7 +436,7 @@ const BOARD_STATES = {
 
 /** Only the caller's own board: its terminal comes from the kernel. */
 function boardLog({ ws, request, boardReportOf }, caller) {
-  const shown = caller.panel && boardOf(ws, request.session);
+  const shown = caller.panel && ownBoard(ws, request);
   if (!shown) return fail("you have no board open");
   if (!shown.panel.state.html) return ok("your board has no live part", { status: "none", errors: [] });
   const { status, errors } = boardReportOf(shown.panel.id, shown.panel.state.id);
@@ -517,8 +523,10 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
 
 /**
  * Handles one request. `context` holds what the window shows:
- * - `ws`, `request` (`{ command, args, session, space, cwd, repo, version }`), `now`
+ * - `ws`, `request` (`{ command, args, session, space, cwd, repo, version }`; `board` or `question`: the files
+ *   already kept; `components`: the text of `board-components`; `from`: the panel that asks, when it is a board), `now`
  * - `agentEntries`, `agentOf(host, sessionId)`, `labelFor(tab)`, `isUnsaved(panel)`
+ * - `boardReportOf(panel, id)`: whether a board runs, and the errors of its code
  * - `viewerFor(path)`, `previewFor(path)`, `paletteCommands`
  * - `busy`: a dialog or the palette is open
  * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `reports`,
@@ -526,7 +534,7 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
  *
  * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `reports`,
  * `notified`, `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
- * `asked` (`{ terminal, id }` of a new question), `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
+ * `asked` (`{ terminal, id }` of a new question), `board` (the id of a new one, which may run), `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
  * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "question" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {

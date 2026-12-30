@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use capy_core::control::board::{children, resident_mb, Inbox, Message, Received, CSP};
+use capy_core::control::board::{children, end_child, give_up_first, memory_mb, Inbox, Message, Received, CSP};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -27,7 +27,9 @@ const TURNED_OFF: &[&str] = &[
 ];
 /// In MB. A board that needs more ends.
 const MAX_MEMORY: u64 = 512;
-const MEMORY_EVERY: Duration = Duration::from_secs(2);
+/// A board can take gigabytes in a second, so its processes are asked often; looking for new ones costs more.
+const MEMORY_EVERY: Duration = Duration::from_millis(200);
+const LOOK_EVERY: u32 = 25;
 const WEB_PROCESS: &str = "WebKitWebProcess";
 const NETWORK_PROCESS: &str = "WebKitNetworkProcess";
 /// `bridge.js`, and the world of its own where it runs.
@@ -77,6 +79,8 @@ struct Stage {
     own: Vec<u32>,
     network_mb: u64,
     is_watching: bool,
+    /// The processes of the boards.
+    watched: Vec<u32>,
     /// Where each view goes, in the window.
     places: Rc<RefCell<HashMap<gtk::Widget, gdk::Rectangle>>>,
 }
@@ -152,7 +156,7 @@ fn build_stage(main: WebView) -> Result<Stage, String> {
         }
     });
     overlay.connect_get_child_position(move |_, child| known.borrow().get(child).copied());
-    Ok(Stage { main, overlay, boards: HashMap::new(), own: Vec::new(), network_mb: 0, is_watching: false, places })
+    Ok(Stage { main, overlay, boards: HashMap::new(), own: Vec::new(), network_mb: 0, is_watching: false, watched: Vec::new(), places })
 }
 
 fn build_view(voice: &Voice, main: &WebView) -> WebView {
@@ -165,6 +169,8 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
     // Some formats open connections of their own, outside the policy and the proxy. Web Audio decodes them too.
     settings.set_enable_media(false);
     settings.set_enable_webaudio(false);
+    // The card is shared with capy and the desktop: a drawing without end stops them all.
+    settings.set_enable_webgl(false);
     settings.set_enable_developer_extras(false);
     settings.set_enable_html5_database(false);
     settings.set_enable_html5_local_storage(false);
@@ -320,23 +326,29 @@ fn each_feature(settings: Option<&webkit2gtk::Settings>, mut stays: impl FnMut(&
 fn watch_memory(stage: &mut Stage) {
     if stage.boards.is_empty() {
         stage.own = children(WEB_PROCESS);
-        stage.network_mb = children(NETWORK_PROCESS).into_iter().map(resident_mb).sum();
+        stage.network_mb = children(NETWORK_PROCESS).into_iter().map(memory_mb).sum();
     }
     if std::mem::replace(&mut stage.is_watching, true) {
         return;
     }
-    glib::timeout_add_local(MEMORY_EVERY, || {
+    let mut turns = 0;
+    glib::timeout_add_local(MEMORY_EVERY, move || {
         STAGE.with_borrow_mut(|stage| {
             let Some(stage) = stage else { return glib::ControlFlow::Break };
             if stage.boards.is_empty() {
                 stage.is_watching = false;
+                stage.watched.clear();
                 return glib::ControlFlow::Break;
             }
-            for pid in children(WEB_PROCESS).into_iter().filter(|pid| !stage.own.contains(pid) && resident_mb(*pid) > MAX_MEMORY) {
-                // SAFETY: a child of capy that it has not waited for yet, so its number is still its own.
-                unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            turns += 1;
+            let is_turn = turns % LOOK_EVERY == 0;
+            if is_turn || stage.watched.len() < stage.boards.len() {
+                let known = std::mem::take(&mut stage.watched);
+                stage.watched = children(WEB_PROCESS).into_iter().filter(|pid| !stage.own.contains(pid)).collect();
+                stage.watched.iter().filter(|pid| !known.contains(pid)).for_each(|pid| give_up_first(*pid));
             }
-            if children(NETWORK_PROCESS).into_iter().map(resident_mb).sum::<u64>() > stage.network_mb + MAX_MEMORY {
+            stage.watched.iter().filter(|pid| memory_mb(**pid) > MAX_MEMORY).for_each(|pid| end_child(*pid, WEB_PROCESS));
+            if is_turn && children(NETWORK_PROCESS).into_iter().map(memory_mb).sum::<u64>() > stage.network_mb + MAX_MEMORY {
                 for (panel, board) in stage.boards.iter().map(|(panel, board)| (panel.clone(), board.voice.clone())).collect::<Vec<_>>() {
                     board.say(Event::Ended { flood: true });
                     remove(stage, &panel);
@@ -373,9 +385,32 @@ fn is_for_capy(state: gdk::ModifierType, key: gdk::keys::Key) -> bool {
     !(edits && state.contains(M::CONTROL_MASK) && !state.intersects(M::MOD1_MASK | M::SUPER_MASK | M::MOD4_MASK))
 }
 
+/// Where `document.js` leaves room for the fonts.
+const FONTS_SLOT: &str = r#"<style id="capy-fonts"></style>"#;
+
+/// A face of capy's fonts: `path` is that of its file among the ones of the page.
+#[derive(Deserialize)]
+pub struct Font {
+    family: String,
+    weight: String,
+    path: String,
+}
+
+/// The faces with their data inside. They are read here, so megabytes do not cross from capy's page.
+fn font_css(app: &AppHandle, fonts: &[Font]) -> String {
+    let files = app.asset_resolver();
+    fonts.iter().filter_map(|font| Some(face_css(font, &files.get(font.path.clone())?.bytes))).collect()
+}
+
+fn face_css(Font { family, weight, .. }: &Font, data: &[u8]) -> String {
+    format!("@font-face{{font-family:\"{family}\";font-weight:{weight};src:url(\"data:font/woff2;base64,{}\")}}", glib::base64_encode(data))
+}
+
+
 /// Loads a document in the view of that panel, a new one or in place of the last one.
 #[tauri::command]
-pub async fn board_open(app: AppHandle, panel: String, load: u64, document: String) -> Result<(), String> {
+pub async fn board_open(app: AppHandle, panel: String, load: u64, document: String, fonts: Vec<Font>) -> Result<(), String> {
+    let document = document.replacen(FONTS_SLOT, &format!("<style id=\"capy-fonts\">{}</style>", font_css(&app, &fonts)), 1);
     on_stage(&app, move |app, stage| {
         if stage.boards.get(&panel).is_some_and(|board| board.voice.load > load) {
             return Ok(());
@@ -416,11 +451,15 @@ pub async fn board_place(app: AppHandle, panel: String, rect: Option<Rect>, zoom
 
 /// Runs in the board only what capy writes: its theme.
 #[tauri::command]
-pub async fn board_theme(app: AppHandle, panel: String, css: String) -> Result<(), String> {
+pub async fn board_theme(app: AppHandle, panel: String, css: String, fonts: Vec<Font>) -> Result<(), String> {
+    let faces = font_css(&app, &fonts);
     on_stage(&app, move |_, stage| {
         let Some(Board { view: board, .. }) = stage.boards.get(&panel) else { return Ok(()) };
-        let css = serde_json::to_string(&css).map_err(|e| e.to_string())?;
-        let script = format!("document.getElementById('capy-theme').textContent={css}");
+        let quoted = |css: &str| serde_json::to_string(css).map_err(|e| e.to_string());
+        let mut script = format!("document.getElementById('capy-theme').textContent={};", quoted(&css)?);
+        if !faces.is_empty() {
+            script += &format!("document.getElementById('capy-fonts').textContent={};", quoted(&faces)?);
+        }
         board.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |_| {});
         Ok(())
     })
@@ -503,6 +542,14 @@ mod tests {
         });
         let missing: Vec<_> = TURNED_OFF.iter().filter(|name| !known.iter().any(|one| one == *name)).collect();
         assert!(missing.is_empty(), "a new version renamed or removed them: {missing:?}");
+    }
+
+    #[test]
+    fn a_font_goes_inside_the_board() {
+        let font = Font { family: "Fira Code".into(), weight: "700".into(), path: "/a.woff2".into() };
+        assert_eq!(face_css(&font, b"abc"), r#"@font-face{font-family:"Fira Code";font-weight:700;src:url("data:font/woff2;base64,YWJj")}"#);
+        let page = include_str!("../../src/boards/document.js");
+        assert!(page.contains(FONTS_SLOT), "the slot the document leaves");
     }
 
     #[test]

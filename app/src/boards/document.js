@@ -1,6 +1,7 @@
-// The document of a board's live part (D69): the agent's HTML, rebuilt through an inert parse like
-// the HTML preview (D46), with capy's look, runtime and components around it. The engine applies
-// the same policy again whatever this says (`capy_core::control::board::CSP`).
+// The document of a board's live part (D69): the agent's HTML as it is, after capy's look, runtime
+// and components. It is only joined as text: reading it here would let a few kilobytes of nested
+// tags take the memory of capy's window. The engine applies the policy whatever the HTML says
+// (`capy_core::control::board::CSP`), and refuses to go anywhere else.
 
 import runtime from "@/boards/runtime.js?raw";
 import look from "@/boards/board.css?raw";
@@ -18,7 +19,7 @@ export const COMPONENTS = Object.values(sources).map((source) => {
 /** What `board-components` answers. */
 export const componentsText = () =>
   [
-    "HTML elements ready to use in a board, with capy's look. Plain HTML has it too, and these CSS variables follow the theme: --bg-app --bg-card --bg-raised --line --fg --fg-muted --accent --accent-fg --success --warning --danger --font-ui --font-mono.",
+    "HTML elements ready to use in a board, with capy's look. Plain HTML has it too, and these CSS variables follow the theme: --bg-app --bg-card --bg-raised --line --fg --fg-muted --accent --accent-fg --success --warning --danger --font-ui --font-mono. A board has no network, sound, video nor WebGL.",
     ...COMPONENTS.map(({ tag, description, example }) => `${tag}: ${description}\n  ${example}`),
   ].join("\n\n");
 
@@ -35,56 +36,35 @@ export function themeCss(root = document.documentElement) {
 
 const USES_MONO = /<(?:pre|code|kbd|capy-code|capy-file)\b|--font-mono/i;
 
-/** The faces of capy's fonts that a board uses, as CSS with their data inside: it can load nothing. */
-export async function fontCss(html, root = document.documentElement) {
-  const style = getComputedStyle(root);
-  const families = [["--font-ui", ["400", "700"]], ...(USES_MONO.test(html) ? [["--font-mono", ["400"]]] : [])].map(([name, weights]) => [style.getPropertyValue(name).split(",")[0].trim().replaceAll('"', ""), weights]);
+/** The families a board can use. When they change, a running board needs its faces again. */
+export const fontFamilies = (root = document.documentElement) => ["--font-ui", "--font-mono"].map((name) => getComputedStyle(root).getPropertyValue(name).split(",")[0].trim().replaceAll('"', ""));
+
+/** The faces of capy's fonts that a board uses, as `{ family, weight, path }`. It can load nothing: `board.rs` puts their data inside. */
+export function fontFaces(html = "--font-mono", root = document.documentElement) {
+  const [ui, mono] = fontFamilies(root);
+  const wanted = [[ui, ["400", "700"]], ...(USES_MONO.test(html) ? [[mono, ["400"]]] : [])];
   const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).filter((rule) => rule.type === CSSRule.FONT_FACE_RULE);
-  const faces = families.flatMap(([family, weights]) => rules.filter(({ style: face }) => face.getPropertyValue("font-family").replaceAll('"', "") === family && weights.includes(face.getPropertyValue("font-weight"))));
-  return (await Promise.all([...new Set(faces)].map(withData))).join("");
-}
-
-async function withData(face) {
-  const source = face.style.getPropertyValue("src");
-  const [whole, address] = source.match(/url\("?([^")]+)"?\)/);
-  const blob = await (await fetch(new URL(address, face.parentStyleSheet.href ?? document.baseURI))).blob();
-  const data = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
+  const faces = rules.flatMap(({ style, parentStyleSheet }) => {
+    const [family, weight] = [style.getPropertyValue("font-family").replaceAll('"', ""), style.getPropertyValue("font-weight")];
+    if (!wanted.some(([name, weights]) => name === family && weights.includes(weight))) return [];
+    const [, address] = style.getPropertyValue("src").match(/url\("?([^")]+)"?\)/);
+    return [{ family, weight, path: new URL(address, parentStyleSheet.href ?? document.baseURI).pathname }];
   });
-  const of = (name) => face.style.getPropertyValue(name);
-  return `@font-face{font-family:${of("font-family")};font-weight:${of("font-weight")};src:${source.replace(whole, () => `url("${data}")`)}}`;
+  return faces;
 }
 
-/** What a board that is running needs when the theme or the fonts of capy change. */
-export async function liveCss() {
-  const font = await fontCss("--font-mono").catch(() => "");
-  return themeCss() + font;
-}
-
-export function boardDocument(html, { theme = "", font = "", title = "" } = {}, parser = new DOMParser()) {
-  const doc = parser.parseFromString(String(html ?? ""), "text/html");
-  for (const el of doc.querySelectorAll("meta[http-equiv], base, link")) el.remove();
-  const make = (tag, text, attributes = {}) => {
-    const el = doc.createElement(tag);
-    for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
-    el.textContent = text;
-    return el;
-  };
+export function boardDocument(html, { theme = "", title = "" } = {}) {
+  const source = String(html ?? "");
   const labels = JSON.stringify({ previous: t("Anterior"), next: t("Siguiente"), filter: t("Filtrar"), recommended: t("Recomendada") });
-  doc.documentElement.lang ||= document.documentElement.lang;
-  doc.head.prepend(
-    make("meta", "", { "http-equiv": "Content-Security-Policy", content: BOARD_CSP }),
-    make("meta", "", { charset: "utf-8" }),
-    make("title", title),
-    make("style", font),
-    make("style", theme, { id: "capy-theme" }),
-    make("style", look),
-    make("script", runtime.replace("/* capy:text */ {}", () => labels)),
-  );
-  // Last, so each component finds its children.
-  doc.body.append(make("script", COMPONENTS.map(({ source }) => `{${source}}`).join("\n")));
-  return `<!doctype html>${doc.documentElement.outerHTML}`;
+  const hasLang = /<html\b[^>]*\blang=/i.test(source.slice(0, 2000));
+  const text = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+  return [
+    `<!doctype html><html${hasLang ? "" : ` lang="${document.documentElement.lang}"`}><head>`,
+    `<meta http-equiv="Content-Security-Policy" content="${BOARD_CSP}"><meta charset="utf-8"><title>${text(title)}</title>`,
+    `<style id="capy-fonts"></style><style id="capy-theme">${theme.replaceAll("<", "")}</style><style>${look}</style>`,
+    `<script>${runtime.replace("/* capy:text */ {}", () => labels)}</script>`,
+    // When everything is read, so each component finds its children, and before the modules of the board.
+    `<script>document.addEventListener("readystatechange", () => {${COMPONENTS.map((one) => `{${one.source}}`).join("\n")}}, { once: true });</script>`,
+    source,
+  ].join("\n");
 }

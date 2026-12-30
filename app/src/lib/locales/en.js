@@ -1103,7 +1103,7 @@ export default {
   "En esa terminal ahora hay otro agente": "Another agent is in that terminal now",
   "{agent} todavía no terminó su turno": "{agent} has not finished its turn yet",
   "{agent} muestra un aviso en su terminal: respóndelo primero": "{agent} shows a prompt in its terminal: answer it first",
-  "Este tablero es de antes de abrir capy": "This board is from before capy opened",
+  "Este tablero no está cargado": "This board is not loaded",
   "Ya hay tres tableros a la vista: oculta uno para cargar este": "Three boards are already in view: hide one to load this one",
   "El tablero envió demasiados datos y se detuvo": "The board sent too much data and stopped",
   "El tablero pidió un archivo que no se puede abrir": "The board asked for a file that cannot be opened",

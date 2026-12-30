@@ -1390,7 +1390,10 @@
     // The user reads nothing the board wrote; the reason goes to its agent.
     const args = await invoke("board_file", { path, line, end, folder: place.space.cwd }).catch((e) => void boards.note(panelId, `capy-file: ${e?.message ?? e}`));
     const isOpen = args && (await onUiControl({ id: null, request: { command: "open", from: panelId, args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
-    if (!isOpen) notice = t("El tablero pidió un archivo que no se puede abrir");
+    if (isOpen) return;
+    // It leaves by itself: a board hides under what covers it.
+    const text = (notice = t("El tablero pidió un archivo que no se puede abrir"));
+    setTimeout(() => notice === text && (notice = ""), 6000);
   }
 
   /** Loads the page of an agent whose panel is not in view: the panel takes it over when it is shown. */
@@ -1677,7 +1680,7 @@
     }
     applySettings(settings);
     themeTick++;
-    if (boardModule) import("@/boards/document.js").then(({ liveCss }) => liveCss()).then((css) => boards.theme(css));
+    if (boardModule) import("@/boards/document.js").then(({ fontFaces, fontFamilies, themeCss }) => boards.theme(themeCss(), fontFaces(), String(fontFamilies())));
   }
 
   async function loadSettings() {

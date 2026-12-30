@@ -43,7 +43,7 @@ export const boardOf = (ws, terminal) => lastPanelOf(ws, "board", terminal);
 
 /** What covers the gap of a board that is not in use: the text, and the button that loads it. */
 export function noticeOf(status, why) {
-  if (status === "asks") return { text: t("Este tablero es de antes de abrir capy"), action: t("Cargar") };
+  if (status === "asks") return { text: t("Este tablero no está cargado"), action: t("Cargar") };
   if (status === "full") return { text: t("Ya hay tres tableros a la vista: oculta uno para cargar este"), action: t("Cargar") };
   if (status !== "ended") return null;
   const text = why === "flood" ? t("El tablero envió demasiados datos y se detuvo") : t("El tablero se detuvo");

@@ -1,5 +1,6 @@
 //! What the live part of an agent's board (D69) may do and say. Its code is not trusted.
 
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -79,22 +80,44 @@ impl Inbox {
 
 /// The processes of that name that this one started. The kernel keeps 15 characters of a name.
 pub fn children(name: &str) -> Vec<u32> {
-    let (name, parent) = (&name[..name.len().min(15)], std::process::id().to_string());
     let pids = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok());
-    pids.filter(|pid: &u32| {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let Some((start, rest)) = stat.rsplit_once(") ") else { return false };
-        // `rest`: state, parent, …
-        start.split_once(" (").is_some_and(|(_, comm)| comm == name) && rest.split(' ').nth(1) == Some(&parent) && !rest.starts_with('Z')
-    })
-    .collect()
+    pids.filter(|pid| is_child(*pid, name)).collect()
 }
 
-/// Memory a process has in use now, 0 when it is gone.
-pub fn resident_mb(pid: u32) -> u64 {
+fn is_child(pid: u32, name: &str) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let Some((start, rest)) = stat.rsplit_once(") ") else { return false };
+    // `rest`: state, parent, …
+    let is_mine = rest.split(' ').nth(1).and_then(|parent| parent.parse().ok()) == Some(std::process::id());
+    is_mine && !rest.starts_with('Z') && start.split_once(" (").is_some_and(|(_, comm)| comm == &name[..name.len().min(15)])
+}
+
+/// Ends that child at once, if it still is one.
+pub fn end_child(pid: u32, name: &str) {
+    // SAFETY: both calls only take numbers and a null `siginfo`. The number of a process that ended can
+    // pass to another one; the descriptor cannot, so what is checked is what is ended.
+    unsafe {
+        let fd = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0);
+        if fd < 0 {
+            return;
+        }
+        let fd = OwnedFd::from_raw_fd(fd as i32);
+        if is_child(pid, name) {
+            libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0);
+        }
+    }
+}
+
+/// If the machine runs out of memory, the kernel ends this one before any other.
+pub fn give_up_first(pid: u32) {
+    let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), "1000");
+}
+
+/// Memory a process has in use now, swapped out or not. 0 when it is gone.
+pub fn memory_mb(pid: u32) -> u64 {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-    let line = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
-    line.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024
+    let sizes = status.lines().filter_map(|line| line.strip_prefix("VmRSS:").or(line.strip_prefix("VmSwap:"))?.split_whitespace().next()?.parse::<u64>().ok());
+    sizes.sum::<u64>() / 1024
 }
 
 #[cfg(test)]
@@ -161,10 +184,14 @@ mod tests {
         assert!(found);
         assert!(children(&name[..name.len() - 1]).is_empty(), "the whole name");
         assert!(children(&format!("{name}-long")).is_empty());
-        assert!(resident_mb(child.id()) < 100 && resident_mb(std::process::id()) > 0);
-        child.kill().unwrap();
+        assert!(memory_mb(child.id()) < 100 && memory_mb(std::process::id()) > 0);
+        give_up_first(child.id());
+        assert_eq!(std::fs::read_to_string(format!("/proc/{}/oom_score_adj", child.id())).unwrap().trim(), "1000");
+        end_child(child.id(), "another");
+        assert_eq!(children(name), [child.id()]);
+        end_child(child.id(), name);
         child.wait().unwrap();
-        assert_eq!((children(name), resident_mb(child.id())), (vec![], 0));
+        assert_eq!((children(name), memory_mb(child.id())), (vec![], 0));
         std::fs::remove_file(&link).unwrap();
     }
 

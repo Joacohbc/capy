@@ -2,7 +2,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BOARD_CSP, boardDocument, COMPONENTS, componentsText, liveCss } from "@/boards/document.js";
+import { BOARD_CSP, boardDocument, COMPONENTS, componentsText, fontFaces } from "@/boards/document.js";
 
 // A browser does not run what it parses; happy-dom does unless told.
 window.happyDOM.settings.disableJavaScriptEvaluation = true;
@@ -18,13 +18,21 @@ describe("the document of a board", () => {
     expect(doc.head.firstElementChild.getAttribute("content")).toBe(BOARD_CSP);
     const scripts = [...doc.querySelectorAll("script")].map((el) => el.textContent);
     expect(scripts.findIndex((text) => text.includes("new CustomEvent(\"capy\""))).toBeLessThan(scripts.findIndex((text) => text.includes("first()")));
-    expect(scripts.at(-1)).toContain('capy.define("capy-tabs"');
+    expect(scripts.findIndex((text) => text.includes('capy.define("capy-tabs"'))).toBeLessThan(scripts.findIndex((text) => text.includes("first()")));
   });
 
-  it("removes what could change its policy or its address", () => {
-    const doc = parse('<meta http-equiv="refresh" content="0;url=data:,"><base href="data:,"><link rel="preconnect" href="data:,"><p>hi</p>');
-    expect(doc.querySelectorAll("meta[http-equiv]")).toHaveLength(1);
-    expect(doc.querySelectorAll("base, link")).toHaveLength(0);
+  it("never reads the HTML of the agent in capy's window", () => {
+    const nested = `<p>${"<b>".repeat(50)}${"<p>x".repeat(50)}`;
+    const reads = [vi.spyOn(DOMParser.prototype, "parseFromString"), vi.spyOn(document, "createElement"), vi.spyOn(Range.prototype, "createContextualFragment")];
+    expect(boardDocument(nested).endsWith(nested)).toBe(true);
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the language the page says", () => {
+    document.documentElement.lang = "es";
+    expect(boardDocument("<p>x</p>")).toMatch(/^<!doctype html><html lang="es">/);
+    expect(boardDocument('<!doctype html><html lang="fr"><p>x</p>')).toMatch(/^<!doctype html><html><head>/);
   });
 
   it("has the title as text and the theme where it can be changed", () => {
@@ -50,6 +58,8 @@ describe("the components", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const scripts = parse("").querySelectorAll("script");
     for (const { textContent } of scripts) (0, eval)(textContent);
+    expect(customElements.get("capy-tabs")).toBeUndefined();
+    document.dispatchEvent(new Event("readystatechange"));
   });
   beforeEach(() => {
     sent.length = 0;
@@ -139,17 +149,31 @@ describe("the components", () => {
   });
 });
 
-it("sends a running board the faces of the font that capy uses now", async () => {
+it("names the faces of the fonts that capy uses now, without their data", () => {
   const style = document.createElement("style");
-  style.textContent = '@font-face{font-family:"One";font-weight:400;src:url("/one.woff2")} @font-face{font-family:"Two";font-weight:400;src:url("/two.woff2")}';
+  style.textContent = '@font-face{font-family:"One";font-weight:400;src:local("One"),url("/one.woff2")} @font-face{font-family:"Two";font-weight:400;src:local("Two"),url("/two.woff2")} @font-face{font-family:"Two";font-weight:700;src:url("/bold.woff2")}';
   document.head.append(style);
-  vi.stubGlobal("fetch", async (url) => ({ blob: async () => new Blob([String(url)]) }));
-  document.documentElement.style.setProperty("--font-ui", '"Two", sans-serif');
+  document.documentElement.style.setProperty("--font-ui", '"One", sans-serif');
   document.documentElement.style.setProperty("--font-mono", '"Two", monospace');
-  const css = await liveCss();
-  expect(css).toMatch(/^:root\{.*--font-ui:"Two", sans-serif/);
-  expect(css.match(/@font-face/g)).toHaveLength(1);
-  expect(css).toMatch(/font-family:"?Two"?;font-weight:400;src:url\("data:/);
-  vi.unstubAllGlobals();
+  const one = { family: "One", weight: "400", path: "/one.woff2" };
+  expect(fontFaces("<p>x</p>")).toEqual([one]);
+  expect(fontFaces("<pre>x</pre>")).toEqual([one, { family: "Two", weight: "400", path: "/two.woff2" }]);
+  expect(fontFaces()).toHaveLength(2);
   style.remove();
+});
+
+it("leaves room for the fonts before anything of the agent", () => {
+  const html = boardDocument('<head><style id="capy-fonts"></style></head><p>x</p>');
+  expect(html.indexOf('<style id="capy-fonts"></style>')).toBeLessThan(html.indexOf("<script>"));
+});
+
+it("has no muted text over the tint of a callout, where it is hard to read", () => {
+  const look = readFileSync(join(process.cwd(), "src/boards/board.css"), "utf8");
+  const rules = [...look.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body]);
+  // These have a background of their own.
+  const onTheirOwn = ["::placeholder", "capy-table th > button::after", "capy-code span[data-line]::before"];
+  const muted = rules.filter(([, body]) => /(^|[\s;])color: var\(--fg-muted\)/.test(body)).map(([selector]) => selector).filter((one) => !onTheirOwn.includes(one));
+  const [[inCallout]] = rules.filter(([selector, body]) => selector.startsWith("capy-callout") && body.includes("color: var(--fg);"));
+  expect(muted).toContain("small");
+  for (const selector of muted) expect(inCallout, selector).toContain(selector);
 });

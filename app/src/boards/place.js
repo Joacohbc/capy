@@ -5,6 +5,8 @@
 export const LAYERS = [
   ".backdrop", ".menu", ".popup", ".pc-menu", ".scrim", ".token-gate", ".drag-ghost", ".drop-zone", ".md-expand", ".row.editing",
   ".mode", ".notice", ".slot.floating", ".window.compact > aside", ".tiles.editing", ".tile-menu", ".tile-bar",
+  // Of CodeMirror and of the notes, which can leave their panel.
+  ".cm-tooltip", ".preview", ".tip", ".excalidraw-tooltip", ".Modal__background",
 ].join(", ");
 
 const DRAGGING = /\bdragging\b|\bdragging-/;
@@ -44,7 +46,7 @@ export function followGap(gap, onRect) {
   for (const name of events) addEventListener(name, soon, { capture: true, passive: true });
   addEventListener("resize", soon);
   // Floating panels and splits can also move without any of those.
-  const timer = setInterval(soon, 500);
+  const timer = setInterval(() => document.hidden || soon(), 500);
   check();
   return () => {
     cancelAnimationFrame(frame);

@@ -7,7 +7,7 @@
   import { hasFeature } from "@/lib/platform.js";
   import { t } from "@/lib/i18n.js";
   import { boards, forgetClick, isClicked, noticeOf, watchBoards } from "@/boards/boards.js";
-  import { boardDocument, fontCss, themeCss } from "@/boards/document.js";
+  import { boardDocument, fontFaces, fontFamilies, themeCss } from "@/boards/document.js";
   import { followGap } from "@/boards/place.js";
 
   let {
@@ -31,8 +31,7 @@
 
   async function load() {
     const html = await read(board.html);
-    const font = await fontCss(html).catch(() => "");
-    return boardDocument(html, { theme: themeCss(), font, title: board.title });
+    return { document: boardDocument(html, { theme: themeCss(), title: board.title }), fonts: fontFaces(html), families: String(fontFamilies()) };
   }
   const show = (options) => boards.show(panelId, board.id, load, options);
 
@@ -108,6 +107,8 @@
   .board { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-card); outline: none; }
   .text { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .text:has(+ .gap) { flex: 0 1 auto; max-height: 50%; border-bottom: 1px solid var(--line); }
+  .text:has(+ .gap) :global(.md) { --md-col: calc(100cqw - 24px); max-width: none; padding: 12px; }
+  .text:has(+ .gap) :global(.md > :last-child) { margin-bottom: 0; }
   .note { margin: 12px; font-size: 12px; color: var(--fg-muted); }
   /* The native view is a rectangle: it ends before the round corners of the card, and the grip of a floating panel. */
   .gap { margin-bottom: var(--radius-card); flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 12px; color: var(--fg-muted); overflow: hidden; }

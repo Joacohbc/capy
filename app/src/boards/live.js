@@ -57,7 +57,7 @@ export class LiveBoards {
     return { status: this.statusOf(panel, id), errors: board?.id === id ? board.log : [] };
   }
 
-  /** The panel is on the screen. `read` gives the document. `click`: the user asked for it. */
+  /** The panel is on the screen. `read` gives `{ document, fonts, families }`. `click`: the user asked for it. */
   async show(panel, id, read, { click = false } = {}) {
     const known = this.#boards.get(panel);
     if (known && known.id !== id) this.close(panel);
@@ -73,14 +73,17 @@ export class LiveBoards {
     const isLast = () => this.#boards.get(panel) === board && board.load === load && this.#isRunning(board);
     this.#set(panel, board, "loading");
     try {
-      const document = await read();
+      const { document, fonts, families } = await read();
       if (!isLast()) return;
-      await this.#invoke("board_open", { panel, load, document });
+      board.families = families;
+      await this.#invoke("board_open", { panel, load, document, fonts });
       if (!isLast()) return this.#end(panel, load);
       if (board.leftAt === null) this.#send(panel, board);
       this.#watch();
     } catch (e) {
       if (!isLast()) return;
+      // The window may only be late, and open it after all.
+      this.#end(panel, load);
       board.why = String(e?.message ?? e);
       this.#set(panel, board, "ended");
     }
@@ -101,8 +104,13 @@ export class LiveBoards {
     this.#watch();
   }
 
-  theme(css) {
-    for (const [panel, board] of this.#boards) if (this.#isRunning(board)) this.#invoke("board_theme", { panel, css }).catch(() => {});
+  /** The look of capy changed. Fonts weigh megabytes, so they go only to a board that has others. */
+  theme(css, fonts, families) {
+    for (const [panel, board] of this.#boards) {
+      if (!this.#isRunning(board)) continue;
+      this.#invoke("board_theme", { panel, css, fonts: board.families === families ? [] : fonts }).catch(() => {});
+      board.families = families;
+    }
   }
 
   /** Ends the board. It loads again when the panel is shown. */
@@ -188,7 +196,7 @@ export class LiveBoards {
     for (const [panel, board] of [...this.#boards]) {
       if (!this.#isRunning(board)) continue;
       if (board.leftAt !== null && now - board.leftAt >= UNLOAD_MS) this.close(panel);
-      else if (board.leftAt === null && board.status !== "stuck") this.#ping(panel, board);
+      else if (board.leftAt === null && board.status !== "stuck" && !globalThis.document?.hidden) this.#ping(panel, board);
     }
     if (![...this.#boards.values()].some((board) => this.#isRunning(board))) {
       clearInterval(this.#timer);

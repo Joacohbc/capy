@@ -37,7 +37,7 @@ const agentOf = (host, id) => AGENTS.find((a) => a.host === (host ?? null) && a.
 const PALETTE = [{ id: "git.history", title: "Git: history" }, { id: "tab.close", title: "Close" }];
 
 const run = (command, args = {}, { session = 7, ...more } = {}, ws = workspace()) =>
-  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { from: more.from, web: more.web, question: more.question, board: more.board, components: more.components, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
+  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { from: more.from, web: more.web, question: more.question, board: more.board, started: more.started, components: more.components, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
 
 const front = (ws) => [ws.activeSpace, ...ws.spaces.map((s) => s.activeTab)];
 
@@ -315,6 +315,16 @@ describe("board", () => {
     expect(run("board-log", {}, {}, show("Flow", "b1", { board: made("b1", { html: null }) }).ws).reply.message).toMatch(/no live part/);
     const other = { ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.tree.kind === "board" ? { ...t, tree: { ...t.tree, state: { ...t.tree.state, terminal: 99 } } } : t)) })) };
     expect(run("board-log", {}, { boardReportOf }, other).reply.ok).toBe(false);
+  });
+
+  it("belongs to one terminal, although another gets its number later", () => {
+    const { ws } = show("Flow", "b1", { started: 5 });
+    const boardReportOf = () => ({ status: "live", errors: ["x"] });
+    expect(run("board-log", {}, { boardReportOf, started: 5 }, ws).reply.ok).toBe(true);
+    expect(run("board-log", {}, { boardReportOf, started: 9 }, ws).reply.ok).toBe(false);
+    const next = show("New", "b2", { started: 9 }, ws).ws;
+    expect(shown(next).map((p) => p.state.id).sort()).toEqual(["b1", "b2"]);
+    expect(shown(show("Newer", "b3", { started: 9 }, next).ws).map((p) => p.state.id).sort()).toEqual(["b1", "b3"]);
   });
 
   it("answers the elements of capy from anywhere", () => {

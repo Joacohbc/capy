@@ -35,12 +35,14 @@ struct Asked {
     question: Option<Question>,
     /// For `board`: where its parts are.
     board: Option<Board>,
+    /// For `board` and `board-log`: when the caller's terminal started. Another one may get its number one day.
+    started: Option<u64>,
     version: &'static str,
 }
 
 impl Asked {
     fn new(request: Request, session: Option<u64>, repo: Option<PathBuf>) -> Self {
-        Self { request, session, repo, web: None, question: None, board: None, version: env!("CARGO_PKG_VERSION") }
+        Self { request, session, repo, web: None, question: None, board: None, started: None, version: env!("CARGO_PKG_VERSION") }
     }
 }
 
@@ -92,6 +94,10 @@ pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply 
     }
     if request.command == "board" {
         return board(app, &replies, request, session).unwrap_or_else(Reply::refused);
+    }
+    if request.command == "board-log" {
+        let asked = started_of(app, session).map(|started| Asked { started, ..Asked::new(request, session, None) });
+        return asked.and_then(|asked| Ok(replies.ask(app, "ui-control", asked, REPLY_TIMEOUT)?)).unwrap_or_else(Reply::refused);
     }
     if request.command.starts_with("web-") {
         return use_web(app, &replies, request, session, repo).unwrap_or_else(Reply::refused);
@@ -149,12 +155,13 @@ fn board(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request,
     if text.is_none() && html.is_none() {
         return Err("a board needs text, html or both".into());
     }
+    let started = started_of(app, session)?;
     replies.admit()?;
     let shelf = Shelf::boards();
     let id = shelf.add(&[text.as_deref().unwrap_or_default(), html.as_deref().unwrap_or_default()]).map_err(|e| e.to_string())?;
     let path = |part: Option<String>, extension| part.and_then(|_| shelf.path(&id, extension).ok());
     let board = Board { id: id.clone(), text: path(text, "md"), html: path(html, "html") };
-    show(app, replies, &shelf, &id, Asked { board: Some(board), ..Asked::new(request, session, None) })
+    show(app, replies, &shelf, &id, Asked { board: Some(board), started, ..Asked::new(request, session, None) })
 }
 
 /// Hands the window something written in `shelf`. What is not shown leaves no files, and
@@ -175,6 +182,10 @@ fn may_show(reply: &Result<Reply, &'static str>) -> bool {
         Ok(reply) => reply.ok,
         Err(why) => *why == crate::focus::NO_ANSWER,
     }
+}
+
+fn started_of(app: &tauri::AppHandle, session: Option<u64>) -> Result<Option<u64>, String> {
+    Ok(session.map(|session| terminal_of(app, session)).transpose()?.flatten().map(|terminal| terminal.started_unix))
 }
 
 fn terminal_of(app: &tauri::AppHandle, session: u64) -> Result<Option<SessionInfo>, String> {
