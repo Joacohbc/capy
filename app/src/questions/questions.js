@@ -25,8 +25,15 @@ export function questionOf(ws, terminal) {
   return last;
 }
 
-/** Whether that panel, in any tab, still shows the question `id`. */
-export const isQuestion = (ws, panelId, id) => ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).some((p) => p.id === panelId && p.state.id === id);
+/**
+ * Whether the state of that panel, in any tab, takes `patch` from the question `id`: it still shows
+ * it, and what the agent received does not change, although its editor closes later.
+ */
+export function takesPatch(ws, panelId, id, patch) {
+  const panel = ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).find((p) => p.id === panelId && p.state.id === id);
+  if (!panel) return false;
+  return "answered" in patch || !panel.state.answered || panel.state.answered === "taken";
+}
 
 /** Whether `agent` waits for the answer to a question in this local terminal. */
 export function hasOpenQuestion(ws, terminal, agent) {

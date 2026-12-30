@@ -34,7 +34,7 @@ impl Shelf {
         // Sorted by name they are sorted by age.
         let id = format!("{millis:013}-{:08x}-{}", NEXT.fetch_add(1, Ordering::Relaxed), std::process::id());
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.file(&id, self.extension)?)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(text.as_bytes()).inspect_err(|_| self.remove(&id))?;
         Ok(id)
     }
 

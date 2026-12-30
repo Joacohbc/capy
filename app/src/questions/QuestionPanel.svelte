@@ -71,7 +71,18 @@
     refused = setTimeout(() => asked.isWriting && change({ isWriting: false }), NO_TEXT_AFTER_MS);
   }
 
+  /** The text the editor was opened with or gave. Another one comes from another window. */
+  let known = untrack(() => longTexts.get(id) ?? asked.draft ?? "");
+  let opened = $state.raw({ draft: known });
+  $effect(() => {
+    const { draft = "", isWriting } = asked;
+    if (draft === known || isWriting || longTexts.has(id)) return;
+    known = draft;
+    opened = { draft };
+  });
+
   function keep(draft) {
+    known = draft;
     if (bytesOf(draft) > MAX_ANSWER_BYTES) longTexts.set(id, draft);
     else longTexts.delete(id);
     change(draftPatch(draft));
@@ -120,7 +131,10 @@
     if (!focused) wasFocused = false;
     if (!focused || !root || (wasFocused && isBusy(document.activeElement)) || (root.contains(document.activeElement) && document.activeElement !== root)) return;
     const find = (selector) => root.querySelector(selector);
-    (find(".options input:checked") ?? find(".options input") ?? find(".write [contenteditable='true']") ?? root).focus({ preventScroll: true });
+    const control = find(".options input:checked") ?? find(".options input") ?? find(".write [contenteditable='true']") ?? root;
+    control.focus({ preventScroll: true });
+    // Only the options scroll: the browser would also move the panels.
+    if (control.matches("input")) control.closest("label").scrollIntoView({ block: "nearest" });
   });
 
   function onKeyDown(e) {
@@ -177,7 +191,9 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div class="write" role="group" aria-label={t("Tu respuesta")} onclick={onWriteClick} onbeforeinputcapture={write} onpastecapture={write} ondropcapture={write}>
               {#await import("@/questions/AnswerEditor.svelte") then { default: AnswerEditor }}
-                <AnswerEditor bind:this={editor} draft={longTexts.get(id) ?? asked.draft ?? ""} onDraft={keep} {onNotice} {zoom} />
+                {#key opened}
+                  <div class="sheet"><AnswerEditor bind:this={editor} draft={opened.draft} onDraft={(draft) => keep(draft)} {onNotice} {zoom} /></div>
+                {/key}
               {/await}
             </div>
           </div>
@@ -196,6 +212,7 @@
 {/if}
 
 <style>
+  .sheet { display: contents; }
   .elsewhere { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; text-align: center; font-size: 12px; color: var(--fg-muted); }
   .question { position: absolute; inset: 0; outline: none; display: flex; flex-direction: column; background: var(--bg-card); }
   .context { display: flex; flex-direction: column; flex: 0 1 auto; max-height: 50%; min-height: 0; border-bottom: 1px solid var(--line); }

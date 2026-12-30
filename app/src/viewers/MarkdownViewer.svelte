@@ -308,7 +308,7 @@
       scale = applySvgZoom(viewport, svgEl, natW, natH, next, scale, pointer);
       pctBtn.textContent = `${Math.round(scale * 100)}%`;
     };
-    const fit = () => setScale(fitDiagramZoom(natW, Math.max(200, block.clientWidth - 28)));
+    const fit = () => setScale(fitDiagramZoom(natW, Math.max(isBare ? 40 : 200, block.clientWidth - 28)));
 
     bar.append(
       mkBtn("−", t("Alejar"), () => setScale(stepDiagramZoom(scale, -1))),
@@ -1622,6 +1622,10 @@
   /* Next to a terminal the diagram is narrow: its bar only covers it when it is wanted. */
   .md.bare :global(.mmd-toolbar) { max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: flex-end; opacity: 0; }
   .md.bare :global(.mermaid-block:is(:hover, :focus-within) .mmd-toolbar) { opacity: 1; }
+  .md.bare :global(.mermaid-block) { container-type: inline-size; }
+  @container (max-width: 240px) {
+    .md.bare :global(.mmd-toolbar button:not(:last-child)) { display: none; }
+  }
   .md :global(.mmd-toolbar button), .md-expand-bar button {
     border: 0;
     border-radius: var(--radius-chip);

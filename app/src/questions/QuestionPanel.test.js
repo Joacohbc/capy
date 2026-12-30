@@ -8,7 +8,7 @@ vi.mock("@/viewers/MarkdownViewer.svelte", async () => import("@/questions/FakeA
 vi.mock("@/questions/AnswerEditor.svelte", async () => import("@/questions/FakeAnswerEditor.test.svelte"));
 
 import { featuresFromHello, setFeatures } from "@/lib/platform.js";
-import FocusHost from "@/questions/FocusHost.test.svelte";
+import QuestionHost from "@/questions/QuestionHost.test.svelte";
 import QuestionPanel from "@/questions/QuestionPanel.svelte";
 
 const DESKTOP = featuresFromHello({ features: { agentPanels: true } });
@@ -189,7 +189,7 @@ it("leaves the keyboard where the user types when the agent asks again", async (
 it("takes the keyboard from a terminal when the user comes back to the panel", () => {
   const terminal = document.body.appendChild(document.createElement("textarea"));
   terminal.focus();
-  shown = mount(FocusHost, { target: document.body, props: { question: asked } });
+  shown = mount(QuestionHost, { target: document.body, props: { question: asked } });
   flushSync();
   expect(document.activeElement).toBe(terminal);
   for (const value of [false, true]) {
@@ -207,6 +207,40 @@ it("records the answer that was sent, not what changed meanwhile", async () => {
   await settle();
   deliver("sent");
   await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent", option: 1, draft: "text" }, "q1"));
+});
+
+it("shows and sends the text that another window wrote", async () => {
+  shown = mount(QuestionHost, { target: document.body, props: { question: asked } });
+  const editor = () => document.querySelector("[data-draft]");
+  await vi.waitFor(() => expect(editor()).not.toBeNull());
+  const first = editor();
+  first.dispatchEvent(new CustomEvent("draft", { detail: "mine" }));
+  flushSync();
+  expect(editor(), "its own text does not open it again").toBe(first);
+  shown.patch({ draft: "from the other window" });
+  flushSync();
+  expect(editor().dataset.draft).toBe("from the other window");
+  [...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Enviar respuesta")).click();
+  await settle();
+  expect(mocks.invoke.mock.calls[0][1].text).toContain("from the other window");
+});
+
+it("does not lose a text over the limit when another window wrote", async () => {
+  shown = mount(QuestionHost, { target: document.body, props: { question: { ...asked, id: "long" } } });
+  await vi.waitFor(() => expect(document.querySelector("[data-draft]")).not.toBeNull());
+  const editor = document.querySelector("[data-draft]");
+  editor.dispatchEvent(new CustomEvent("draft", { detail: "x".repeat(20_001) }));
+  shown.patch({ draft: "other" });
+  flushSync();
+  expect(document.querySelector("[data-draft]")).toBe(editor);
+});
+
+it("does not open the editor again while the user writes in it", async () => {
+  shown = mount(QuestionHost, { target: document.body, props: { question: asked } });
+  await vi.waitFor(() => expect(document.querySelector("[data-draft]")).not.toBeNull());
+  shown.patch({ isWriting: true, draft: "other" });
+  flushSync();
+  expect(document.querySelector("[data-draft]").dataset.draft).toBe("");
 });
 
 it("does nothing in a Space of another machine", () => {

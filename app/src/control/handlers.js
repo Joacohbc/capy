@@ -148,9 +148,9 @@ function addBehind(ws, caller, panel, title) {
   return { ws: W.addTabBehind(ws, caller.space.id, tab, caller.tab?.id), tabId: tab.id };
 }
 
-/** Why the caller's Space cannot take a tab from an agent, if it cannot. */
 const ELSEWHERE = "that Space is on another machine; this only works in Spaces of this one";
 
+/** Why the caller's Space cannot take a tab from an agent, if it cannot. */
 function whyNoTab({ space }) {
   if (!isLocal(space)) return ELSEWHERE;
   return space.tabs.length >= MAX_TABS ? `that Space already has ${MAX_TABS} tabs; close some first` : null;

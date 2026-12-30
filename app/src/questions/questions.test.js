@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { panel } from "@/layout/model.js";
-import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, isQuestion, MAX_ANSWER_BYTES, mergeAnswer, questionOf, savedAnswer, stillAsked, whyNotSend } from "@/questions/questions.js";
+import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, MAX_ANSWER_BYTES, mergeAnswer, questionOf, savedAnswer, stillAsked, takesPatch, whyNotSend } from "@/questions/questions.js";
 
 const asked = { agent: "claude", question: "Which one?", options: ["Postgres", "SQLite"], terminal: 7 };
 const at = (state, extra = {}) => ({ ...asked, ...extra, ...state });
@@ -57,7 +57,12 @@ describe("the answer to a question", () => {
 
   it("is found in any tab, by its panel and its question", () => {
     const ws = { spaces: [{ tabs: [{ tree: { type: "panel", id: "a", state: {} } }, { tree: { type: "split", a: { type: "panel", id: "p", state: { id: "q1" } }, b: { type: "panel", id: "b", state: {} } } }] }] };
-    expect([isQuestion(ws, "p", "q1"), isQuestion(ws, "p", "q2"), isQuestion(ws, "gone", "q1")]).toEqual([true, false, false]);
+    const takes = (panelId, id, patch = { draft: "a" }) => takesPatch(ws, panelId, id, patch);
+    expect([takes("p", "q1"), takes("p", "q2"), takes("gone", "q1")]).toEqual([true, false, false]);
+    for (const [answered, does] of [["sent", false], ["typed", false], ["taken", true]]) {
+      ws.spaces[0].tabs[1].tree.a.state.answered = answered;
+      expect([takes("p", "q1"), takes("p", "q1", { answered: "sent" })], "what the agent received stays").toEqual([does, true]);
+    }
   });
 
   it("is followed by Enter only while the agent that asked stays in sight", () => {

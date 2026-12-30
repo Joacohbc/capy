@@ -373,18 +373,23 @@ fn is_unsafe(c: char) -> bool {
 }
 
 /// Characters that are not seen but an agent reads: a question could carry an order the user sends
-/// back without knowing. The selectors of emoji stay.
+/// back without knowing. For the joiners and selectors, see [`seen`].
 fn is_hidden(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fe00}'..='\u{fe0d}' | '\u{e0000}'..='\u{e0fff}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fe00}'..='\u{fe0d}' | '\u{fff9}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// `text` without what the user cannot see. A joiner stays where emoji and scripts use it: after
-/// one character of theirs.
+/// `text` without what the user cannot see. A joiner or a selector stays where emoji and scripts
+/// use it: one after a character of theirs, or of a keycap.
 fn seen(text: &str) -> String {
     let is_joiner = |c| matches!(c, '\u{200c}' | '\u{200d}');
+    let is_selector = |c| matches!(c, '\u{fe0e}' | '\u{fe0f}');
     let mut before = ' ';
     let mut stays = |c: char| {
-        let stays = !is_hidden(c) && !(is_joiner(c) && (before.is_ascii() || is_joiner(before)));
+        let stays = match c {
+            _ if is_joiner(c) => !before.is_ascii() && !is_joiner(before),
+            _ if is_selector(c) => !is_joiner(before) && !is_selector(before) && (!before.is_ascii() || matches!(before, '0'..='9' | '#' | '*')),
+            _ => !is_hidden(c),
+        };
         if stays {
             before = c;
         }

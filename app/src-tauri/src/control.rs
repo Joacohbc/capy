@@ -115,12 +115,13 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     let nobody = "only an agent in a capy terminal can ask: run this from that terminal";
     let terminal = terminal_of(app, session.ok_or(nobody)?)?.ok_or(nobody)?;
     let agent = terminal.agent.ok_or(nobody)?;
+    replies.admit()?;
     let shelf = Shelf::questions();
     let text = request.args.remove("text");
     let id = shelf.add(text.as_ref().and_then(|text| text.as_str()).unwrap_or_default()).map_err(|e| e.to_string())?;
     let context = text.and_then(|_| shelf.path(&id).ok());
     let question = Question { id: id.clone(), context, agent, started: terminal.started_unix };
-    let reply = replies.ask(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
+    let reply = replies.send(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
     // A question that is not shown leaves nothing, and does not push out the older ones.
     if may_show(&reply) {
         shelf.prune(&id);

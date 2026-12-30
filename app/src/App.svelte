@@ -33,7 +33,7 @@
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
-  import { hasOpenQuestion, isQuestion, questionOf, stillAsked } from "@/questions/questions.js";
+  import { hasOpenQuestion, questionOf, stillAsked, takesPatch } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -352,7 +352,7 @@
   }
 
   /** Its editor gives the last text, and the answer arrives, when another tab may be in view. */
-  const patchQuestion = (panelId, id, patch) => latestWs && isQuestion(latestWs, panelId, id) && patchPanelState(panelId, patch);
+  const patchQuestion = (panelId, id, patch) => latestWs && takesPatch(latestWs, panelId, id, patch) && patchPanelState(panelId, patch);
 
   const ZOOM_MIN = 0.5;
   const ZOOM_MAX = 3;

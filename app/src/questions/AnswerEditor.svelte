@@ -6,7 +6,8 @@
 
   let { draft, onDraft, onNotice, zoom = 1 } = $props();
   let editor;
-  const host = untrack(() => createAnswerHost({ draft, onDraft: (text) => onDraft(text), onNotice: (text) => onNotice(text) }));
+  // When it closes it gives its last text to whoever opened it, not to the one that takes its place.
+  const host = untrack(() => createAnswerHost({ draft, onDraft, onNotice: (text) => onNotice(text) }));
 
   /** Gives the last edits to `onDraft`. */
   export const flush = () => host.flush(() => editor.saveNow());

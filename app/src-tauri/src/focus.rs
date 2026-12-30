@@ -52,9 +52,18 @@ pub const NO_ANSWER: &str = "capy did not answer";
 impl<R> Replies<R> {
     /// Sends `request` to the window as `event` and waits for its [`Self::answer`].
     pub fn ask<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
-        if !self.recent.lock().unwrap_or_else(|e| e.into_inner()).allow(Instant::now()) {
-            return Err("too many commands; try again in a second");
-        }
+        self.admit()?;
+        self.send(app, event, request, timeout)
+    }
+
+    /// Counts one more request, unless there were too many in the last second.
+    pub fn admit(&self) -> Result<(), &'static str> {
+        let is_allowed = self.recent.lock().unwrap_or_else(|e| e.into_inner()).allow(Instant::now());
+        if is_allowed { Ok(()) } else { Err("too many commands; try again in a second") }
+    }
+
+    /// [`Self::ask`] for a request already counted by [`Self::admit`].
+    pub fn send<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.waiting().insert(id, tx);
