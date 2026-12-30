@@ -129,7 +129,7 @@ async fn on_stage<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle,
 /// Puts capy's view inside a `GtkOverlay`, once, the first time a board opens.
 fn build_stage(main: WebView) -> Result<Stage, String> {
     let parent = main.parent().and_then(|p| p.downcast::<gtk::Box>().ok()).ok_or("la ventana no admite tableros")?;
-    let had_focus = main.has_focus();
+    let had_focus = main.is_focus();
     let overlay = gtk::Overlay::new();
     parent.remove(&main);
     overlay.add(&main);
@@ -162,8 +162,9 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
     let settings = webkit2gtk::Settings::new();
     settings.set_enable_webrtc(false);
     settings.set_enable_media_stream(false);
-    // Some formats open connections of their own, outside the policy and the proxy.
+    // Some formats open connections of their own, outside the policy and the proxy. Web Audio decodes them too.
     settings.set_enable_media(false);
+    settings.set_enable_webaudio(false);
     settings.set_enable_developer_extras(false);
     settings.set_enable_html5_database(false);
     settings.set_enable_html5_local_storage(false);
@@ -469,7 +470,8 @@ fn pixels(rect: Rect) -> Option<(i32, i32, i32, i32)> {
 }
 
 fn hide(main: &WebView, board: &Board) {
-    let had_focus = board.view.has_focus();
+    // `has_focus` is false while the user is in another window, and the keyboard would be lost on return.
+    let had_focus = board.view.is_focus();
     board.view.hide();
     if had_focus {
         main.grab_focus();

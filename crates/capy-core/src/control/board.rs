@@ -146,19 +146,26 @@ mod tests {
 
     #[test]
     fn knows_its_children_and_their_memory() {
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        // Until it runs `sleep`, it has the name of this process.
+        use std::os::unix::process::CommandExt;
+        // A name of its own: other tests start `sleep` at the same time.
+        let link = std::env::temp_dir().join(format!("kid-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/usr/bin/sleep", &link).unwrap();
+        let name = link.file_name().unwrap().to_str().unwrap();
+        let mut child = std::process::Command::new(&link).arg0("sleep").arg("30").spawn().unwrap();
+        // Until it runs, it has the name of this process.
         let found = (0..200).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
-            children("sleep") == [child.id()]
+            children(name) == [child.id()]
         });
         assert!(found);
-        assert!(children("slee").is_empty(), "the whole name");
-        assert!(children("sleep-with-a-long-name").is_empty());
+        assert!(children(&name[..name.len() - 1]).is_empty(), "the whole name");
+        assert!(children(&format!("{name}-long")).is_empty());
         assert!(resident_mb(child.id()) < 100 && resident_mb(std::process::id()) > 0);
         child.kill().unwrap();
         child.wait().unwrap();
-        assert_eq!((children("sleep"), resident_mb(child.id())), (vec![], 0));
+        assert_eq!((children(name), resident_mb(child.id())), (vec![], 0));
+        std::fs::remove_file(&link).unwrap();
     }
 
     #[test]

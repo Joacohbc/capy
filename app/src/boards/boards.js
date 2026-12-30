@@ -2,7 +2,7 @@
 // `live.js`, without capy around it.
 
 import { invoke, listen } from "@/lib/ipc.js";
-import { panels } from "@/layout/model.js";
+import { lastPanelOf } from "@/layout/workspace.js";
 import { t } from "@/lib/i18n.js";
 import { LiveBoards } from "@/boards/live.js";
 
@@ -39,13 +39,7 @@ export function hearBoards({ onFocus, onOpen, onZoom }) {
 }
 
 /** The board panel of a local terminal → `{ tab, panel }`. */
-export function boardOf(ws, terminal) {
-  for (const tab of ws.spaces.filter((s) => !s.host).flatMap((s) => s.tabs)) {
-    const panel = panels(tab.tree).find((p) => p.kind === "board" && p.state.terminal === terminal);
-    if (panel) return { tab, panel };
-  }
-  return null;
-}
+export const boardOf = (ws, terminal) => lastPanelOf(ws, "board", terminal);
 
 /** What covers the gap of a board that is not in use: the text, and the button that loads it. */
 export function noticeOf(status, why) {

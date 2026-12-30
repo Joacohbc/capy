@@ -1677,7 +1677,7 @@
     }
     applySettings(settings);
     themeTick++;
-    if (boardModule) import("@/boards/document.js").then(({ themeCss }) => boards.theme(themeCss()));
+    if (boardModule) import("@/boards/document.js").then(({ liveCss }) => liveCss()).then((css) => boards.theme(css));
   }
 
   async function loadSettings() {

@@ -2,7 +2,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BOARD_CSP, boardDocument, COMPONENTS, componentsText } from "@/boards/document.js";
+import { BOARD_CSP, boardDocument, COMPONENTS, componentsText, liveCss } from "@/boards/document.js";
 
 // A browser does not run what it parses; happy-dom does unless told.
 window.happyDOM.settings.disableJavaScriptEvaluation = true;
@@ -137,4 +137,19 @@ describe("the components", () => {
     console.error("bad", 1);
     expect(sent).toEqual([{ type: "error", text: "boom (line 3)" }, { type: "error", text: "bad 1" }]);
   });
+});
+
+it("sends a running board the faces of the font that capy uses now", async () => {
+  const style = document.createElement("style");
+  style.textContent = '@font-face{font-family:"One";font-weight:400;src:url("/one.woff2")} @font-face{font-family:"Two";font-weight:400;src:url("/two.woff2")}';
+  document.head.append(style);
+  vi.stubGlobal("fetch", async (url) => ({ blob: async () => new Blob([String(url)]) }));
+  document.documentElement.style.setProperty("--font-ui", '"Two", sans-serif');
+  document.documentElement.style.setProperty("--font-mono", '"Two", monospace');
+  const css = await liveCss();
+  expect(css).toMatch(/^:root\{.*--font-ui:"Two", sans-serif/);
+  expect(css.match(/@font-face/g)).toHaveLength(1);
+  expect(css).toMatch(/font-family:"?Two"?;font-weight:400;src:url\("data:/);
+  vi.unstubAllGlobals();
+  style.remove();
 });

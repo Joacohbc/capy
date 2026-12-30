@@ -58,6 +58,12 @@ async function withData(face) {
   return `@font-face{font-family:${of("font-family")};font-weight:${of("font-weight")};src:${source.replace(whole, () => `url("${data}")`)}}`;
 }
 
+/** What a board that is running needs when the theme or the fonts of capy change. */
+export async function liveCss() {
+  const font = await fontCss("--font-mono").catch(() => "");
+  return themeCss() + font;
+}
+
 export function boardDocument(html, { theme = "", font = "", title = "" } = {}, parser = new DOMParser()) {
   const doc = parser.parseFromString(String(html ?? ""), "text/html");
   for (const el of doc.querySelectorAll("meta[http-equiv], base, link")) el.remove();
