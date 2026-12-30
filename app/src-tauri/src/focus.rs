@@ -1,10 +1,12 @@
-//! `ui.sock`: the first capy window listens on it, next to capyd's socket, for two requests, each
-//! one line from a process of the same user (`SO_PEERCRED`):
+//! `ui.sock`: the first capy window listens on it, next to capyd's socket, for these requests,
+//! each one line from a process of the same user (`SO_PEERCRED`):
 //! - `focus` (`capy --focus`): raise the window instead of opening another one (for a desktop
 //!   shortcut); `--focus` opens a new window when nothing answers. A plain `capy` always opens one.
 //! - `pet <json>` (`capy pet …`, `capy_core::petctl`): a command for the pets. The window gets it as
 //!   the `pet-control` event and answers through `pet_control_reply`.
+//! - `ctl <json>` (`capy ui …` and `capy mcp`): see `control.rs`.
 
+use capy_core::control::MAX_REQUEST;
 use capy_core::petctl::{self, PetReply, PetRequest};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -13,71 +15,86 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 
-/// How long a pet command waits for the window to answer, and how many it takes per second.
+/// How long a pet command waits for the window to answer.
 const PET_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
-const PET_RATE: usize = 20;
-/// A request line longer than this is dropped (a `say` is at most 140 characters).
-const MAX_LINE: u64 = 4096;
+/// Requests of one kind the window takes per second.
+const RATE: usize = 20;
+/// A `focus` or `pet` line longer than this is refused (a `say` is at most 140 characters).
+const MAX_LINE: usize = 4096;
 
-/// Pet commands waiting for the window's answer, by id, and when the last ones arrived.
-#[derive(Default)]
-pub struct PetReplies {
+/// Requests from `ui.sock` waiting for the window's answer, by id, and when the last ones arrived.
+pub struct Replies<R> {
     next: AtomicU64,
-    waiting: Mutex<HashMap<u64, Sender<PetReply>>>,
-    recent: Mutex<Option<petctl::RateWindow>>,
+    waiting: Mutex<HashMap<u64, Sender<R>>>,
+    recent: Mutex<petctl::RateWindow>,
+}
+
+impl<R> Default for Replies<R> {
+    fn default() -> Self {
+        let recent = Mutex::new(petctl::RateWindow::new(RATE, Duration::from_secs(1)));
+        Self { next: AtomicU64::default(), waiting: Mutex::default(), recent }
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
-struct PetControl {
+struct Asked<T> {
     id: u64,
-    request: PetRequest,
+    request: T,
+}
+
+impl<R> Replies<R> {
+    /// Sends `request` to the window as `event` and waits for its [`Self::answer`].
+    pub fn ask<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
+        if !self.recent.lock().unwrap_or_else(|e| e.into_inner()).allow(Instant::now()) {
+            return Err("too many commands; try again in a second");
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.waiting().insert(id, tx);
+        let sent = app.emit(event, Asked { id, request });
+        let reply = match sent {
+            Ok(()) => rx.recv_timeout(timeout).map_err(|_| "capy did not answer"),
+            Err(_) => Err("capy could not reach its window"),
+        };
+        self.waiting().remove(&id);
+        reply
+    }
+
+    pub fn answer(&self, id: u64, reply: R) {
+        if let Some(tx) = self.waiting().remove(&id) {
+            let _ = tx.send(reply);
+        }
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, HashMap<u64, Sender<R>>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// The window's answer to a `pet-control` event.
 #[tauri::command]
-pub fn pet_control_reply(replies: State<Arc<PetReplies>>, id: u64, reply: PetReply) {
-    if let Some(tx) = replies.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
-        let _ = tx.send(reply);
-    }
+pub fn pet_control_reply(replies: State<Arc<Replies<PetReply>>>, id: u64, reply: PetReply) {
+    replies.answer(id, reply);
 }
 
 fn refused(message: &str) -> PetReply {
     PetReply { ok: false, message: message.into(), pets: Vec::new() }
 }
 
-/// Whether one more pet command fits in the last second's budget.
-fn within_rate(replies: &PetReplies) -> bool {
-    let mut recent = replies.recent.lock().unwrap_or_else(|e| e.into_inner());
-    recent.get_or_insert_with(|| petctl::RateWindow::new(PET_RATE, Duration::from_secs(1))).allow(Instant::now())
-}
-
 /// Connects to `ui.sock` only if a process of this same user serves it: another local user who
 /// planted the folder (no `XDG_RUNTIME_DIR`, so it is under /tmp) must not get our requests.
-fn connect_own() -> Option<UnixStream> {
+pub fn connect_own() -> Option<UnixStream> {
     let stream = UnixStream::connect(socket()).ok()?;
     crate::askpass::same_user(&stream).then_some(stream)
 }
 
 /// Hands a pet command to the window and waits for its answer.
 fn ask_window(app: &tauri::AppHandle, request: PetRequest) -> PetReply {
-    let replies = app.state::<Arc<PetReplies>>();
-    if !within_rate(&replies) {
-        return refused("too many pet commands; try again in a second");
-    }
-    let id = replies.next.fetch_add(1, Ordering::Relaxed);
-    let (tx, rx) = mpsc::channel();
-    replies.waiting.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
-    if app.emit("pet-control", PetControl { id, request }).is_err() {
-        replies.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        return refused("capy could not reach its window");
-    }
-    let reply = rx.recv_timeout(PET_REPLY_TIMEOUT);
-    replies.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    reply.unwrap_or_else(|_| refused("capy did not answer"))
+    app.state::<Arc<Replies<PetReply>>>().ask(app, "pet-control", request, PET_REPLY_TIMEOUT).unwrap_or_else(refused)
 }
 
 /// `capy pet …`: sends one command to the running window and prints its answer. Returns the exit code.
@@ -182,7 +199,13 @@ fn activate_window() -> Result<bool, Box<dyn std::error::Error>> {
 fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut line = String::new();
-    if BufReader::new(&stream).take(MAX_LINE).read_line(&mut line).is_err() {
+    // One byte over the limit, so a request that is too long is told apart from one that fits.
+    if BufReader::new(&stream).take(MAX_REQUEST as u64 + 1).read_line(&mut line).is_err() {
+        return;
+    }
+    if line.starts_with("ctl ") {
+        let reply = crate::control::answer(&app, &stream, &line);
+        let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
         return;
     }
     if line.trim() == "focus" {
@@ -191,14 +214,14 @@ fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
         let _ = stream.write_all(b"ok\n");
         return;
     }
-    let reply = match petctl::parse_request_line(&line) {
+    let reply = match Some(line).filter(|l| l.len() <= MAX_LINE).and_then(|l| petctl::parse_request_line(&l)) {
         Some(request) => ask_window(&app, request),
         None => refused("unknown request"),
     };
     let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
 }
 
-/// Serves focus and pet requests while this window lives. Only the first capy window listens; later
+/// Serves focus, pet and control requests while this window lives. Only the first capy window listens; later
 /// ones leave the socket to it (and take over if it was left behind by a window that died).
 pub fn listen(app: tauri::AppHandle) {
     let path = socket();

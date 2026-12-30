@@ -122,6 +122,8 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Agua | `liquid: true` del tile, `liquidFloors`, estado `swim` | Tile cuya superficie es un piso al que solo entran las mascotas con `"swims": true`; las demás la evitan y, si caen, nadan a la orilla. |
 | Tile de descanso | `rest: true` del tile, `restSpots`, estado `curl` | Almohadón, canasta o alfombra donde las mascotas van a acurrucarse. |
 | `capy pet` | `capy_core::petctl`, `app/src/pets/control.js`, evento `pet-control` | CLI para que un agente o el usuario hable con las mascotas desde una terminal: listar, hacerlas hablar, emotes, vincular. |
+| `capy ui` / `capy mcp` | `assets/control/commands.json`, `capy_core::control`, `app/src/control/handlers.js`, evento `ui-control` | Las dos entradas, consola y MCP, para que un agente o script muestre cosas en la ventana ([domain-model.md §7](domain-model.md#7-control-desde-la-consola-y-por-mcp)). |
+| Marca | `app/src/control/marks.js`, `MarksBar.svelte` | Archivo que un agente señala en el explorador, con color y nota. |
 | Mascota que sigue a un agente | `link` de la mascota, `linkPet`, `mood` | Mascota vinculada a una terminal: camina mientras el agente trabaja, salta con un «!» cuando espera y festeja cuando termina. |
 | Acariciar | `pets.petting`, `petGesture`, estado `pet` | Modo en el que pasar el mouse de un lado a otro sobre una mascota la acaricia. |
 | Mascota voladora | `"flies": true`, estado `fly` | Mascota que a veces despega, recorre unos puntos en el aire y aterriza en otro piso. Ninguna de las incluidas vuela; la usan las mascotas propias. |

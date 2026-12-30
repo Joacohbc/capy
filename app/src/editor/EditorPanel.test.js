@@ -68,3 +68,22 @@ describe("saving a file that cannot be written", () => {
     expect(target.querySelector(".banner.danger")).not.toBeNull();
   });
 });
+
+describe("opening at a line", () => {
+  it("moves the cursor also when the hidden editor was kept in memory", async () => {
+    mocks.invoke.mockImplementation(async (cmd) => (cmd === "file_read" ? { text: "one\ntwo\nthree", version, size: 13, read_only: false, highlight: true, lossy: false } : null));
+    const show = async (goto) => {
+      const target = document.createElement("div");
+      document.body.append(target);
+      let view = null;
+      const panel = mount(EditorPanel, { target, props: { panelId: "parked", path: "/w/a.txt", relativePath: "a.txt", goto, settings: DEFAULT_SETTINGS, tokenColors: [], onDirty: () => {}, onViewState: (v) => (view = v), onFocusRequest: () => {} } });
+      await vi.waitFor(() => expect(target.querySelector(".cm-content")?.textContent).toBeTruthy());
+      await tick();
+      unmount(panel);
+      target.remove();
+      return view;
+    };
+    expect((await show(null)).head).toBe(0);
+    expect((await show({ line: 3, col: 2 })).head).toBe(9);
+  });
+});

@@ -9,6 +9,11 @@ Inyectar input en una terminal equivale a ejecutar código como el usuario.
 - Carpeta `$XDG_RUNTIME_DIR/capy/` con `0700`, socket `0600`.
 - Cada conexión se verifica con `SO_PEERCRED`: solo el mismo uid (`same_user` en `crates/capyd/src/main.rs`).
 - `ui.sock` (foco de ventana y `capy pet …`) vive en la misma carpeta, con `0600` y el mismo control `SO_PEERCRED` (`askpass::same_user`). Acepta una línea de hasta 4 KB: `focus` o `pet <json>`. Los pedidos `pet` se validan en Rust (`capy_core::petctl`: versión, emotes de una lista fija, texto sin caracteres de control y de hasta 140 caracteres), tienen un tope de 20 por segundo y esperan la respuesta de la ventana 2 s como máximo. Lo que dice una mascota se muestra como texto plano, nunca como HTML. Solo mueven mascotas: no tocan archivos, terminales ni procesos. La CLI solo habla con un `ui.sock` servido por el mismo usuario (`SO_PEERCRED` también del lado cliente) y limpia caracteres de control de todo lo que imprime; la ventana no escucha si la carpeta del socket es de otro usuario o la pueden escribir otros (el caso `/tmp/capy-<uid>/` sin `XDG_RUNTIME_DIR`).
+- **`capy ui` y `capy mcp` (D57)** usan `ui.sock` con los mismos controles y una línea `ctl <json>` de hasta 64 KB, 20 por segundo y 5 s de espera. Un agente con permisos limitados puede llegar a este socket, así que:
+  - Ningún comando ejecuta un programa, pulsa Enter, devuelve el contenido de un archivo o de una terminal, borra, usa git para cambiar algo ni cambia ajustes. `spaces` no incluye la dirección de los paneles web, que puede llevar un token.
+  - Rust valida cada argumento contra el catálogo (tipo, largo, opciones, rutas que existen) y rechaza caracteres de control y de dirección de texto. `terminal --type` no admite saltos de línea: el texto queda escrito y lo ejecuta el usuario.
+  - `run` solo acepta los comandos de `app/src/commands/controlled.js`, que muestran u ocultan partes de la ventana. Uno nuevo no está permitido hasta agregarlo ahí.
+  - La terminal de quien llama sale de sus procesos padres, desde el pid que da el kernel (`SO_PEERCRED`), no de una variable. Sirve para no equivocarse de Space, no como autorización: cualquier proceso del usuario puede pedir otro con `--space`.
 - El protocolo tiene tope de 16 MB por mensaje.
 
 ## 2. Ejecución de procesos

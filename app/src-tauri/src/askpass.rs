@@ -158,7 +158,8 @@ fn random_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) fn same_user(stream: &UnixStream) -> bool {
+/// The process at the other end of a local socket, as the kernel saw it.
+pub(crate) fn peer(stream: &UnixStream) -> Option<libc::ucred> {
     let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let ok = unsafe {
@@ -170,5 +171,9 @@ pub(crate) fn same_user(stream: &UnixStream) -> bool {
             &mut len,
         )
     } == 0;
-    ok && cred.uid == unsafe { libc::getuid() }
+    ok.then_some(cred)
+}
+
+pub(crate) fn same_user(stream: &UnixStream) -> bool {
+    peer(stream).is_some_and(|cred| cred.uid == unsafe { libc::getuid() })
 }

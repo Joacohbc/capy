@@ -33,6 +33,10 @@
     "env": "CLAUDE_CONFIG_DIR",
     "home": ".claude"
   },
+  "mcp": {
+    "add": ["claude", "mcp", "add", "--scope", "user", "capy", "--", "{capy}", "mcp"],
+    "remove": ["claude", "mcp", "remove", "--scope", "user", "capy"]
+  },
   "rulesVersion": "2026-12-29",
   "rules": [
     {

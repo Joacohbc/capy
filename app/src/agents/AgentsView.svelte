@@ -30,6 +30,10 @@
       <div class="text">
         <span class="name">{e.agent} <span class="state {e.state}">{LABELS[e.state] ?? e.state}</span></span>
         <span class="meta">{e.space} › {e.label}</span>
+        {#if e.progress}
+          <span class="progress" role="progressbar" aria-valuenow={e.progress.percent} aria-valuemin="0" aria-valuemax="100"><span style="width:{e.progress.percent}%"></span></span>
+          <span class="meta">{e.progress.percent} %{e.progress.text ? ` · ${e.progress.text}` : ""}</span>
+        {/if}
       </div>
     </div>
   {:else}
@@ -57,6 +61,8 @@
   .state { font-weight: normal; font-size: 11px; color: var(--fg-muted); }
   .state.waiting { color: var(--warning); }
   .meta { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .progress { height: 3px; margin: 3px 0; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .progress span { display: block; height: 100%; background: var(--accent); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
   code { font-family: var(--font-mono); }
 </style>

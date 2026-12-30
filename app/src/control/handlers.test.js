@@ -1,0 +1,276 @@
+import { describe, expect, it } from "vitest";
+import catalog from "@assets/control/commands.json";
+import { HANDLERS, handleControl, resolveCaller } from "@/control/handlers.js";
+import { panel, panels } from "@/layout/model.js";
+import * as W from "@/layout/workspace.js";
+import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
+import { MAX_TABS } from "@/control/handlers.js";
+import { MAX_MARKS, pruneOwners } from "@/control/marks.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { previewFor, viewerFor } from "@/viewers/kinds.js";
+
+const tabOf = (id, tree) => ({ id, title: null, tree, focus: tree.id, zoom: false });
+const terminal = (id, sessionId) => ({ ...panel("terminal", { cwd: "/w", sessionId }), id });
+const editor = (id, path) => ({ ...panel("editor", { path }), id });
+const space = (id, name, cwd, tabs, host) => ({ id, name, cwd, ...(host ? { host } : {}), tabs, activeTab: tabs[0].id, mru: tabs.map((t) => t.id), explorer: [], ui: {} });
+
+/** The user is in «other»; the agent runs in terminal 7 of «Work». */
+function workspace() {
+  return {
+    version: 1,
+    activeSpace: "s2",
+    closedTabs: [],
+    spaces: [
+      space("s1", "Work", "/w", [tabOf("t1", terminal("p1", 7)), tabOf("t2", editor("p2", "/w/a.rs"))]),
+      space("s2", "other", "/w/inner", [tabOf("t3", terminal("p3", 8))]),
+      space("s3", "Pi", "/w", [tabOf("t4", terminal("p4", 9))], "pi"),
+    ],
+  };
+}
+
+const AGENTS = [
+  { agent: "claude", state: "working", sessionId: 7, host: null, space: "Work", spaceId: "s1", label: "t1" },
+  { agent: "codex", state: "waiting", sessionId: 7, host: "pi", space: "Pi", spaceId: "s3", label: "t4" },
+];
+const agentOf = (host, id) => AGENTS.find((a) => a.host === (host ?? null) && a.sessionId === id) ?? null;
+const PALETTE = [{ id: "git.history", title: "Git: history" }, { id: "tab.close", title: "Close" }];
+
+const run = (command, args = {}, { session = 7, ...more } = {}, ws = workspace()) =>
+  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
+
+const front = (ws) => [ws.activeSpace, ...ws.spaces.map((s) => s.activeTab)];
+
+describe("capy ui catalogue", () => {
+  it("has one handler per command", () => {
+    expect(Object.keys(HANDLERS).sort()).toEqual(catalog.commands.map((c) => c.name).sort());
+    expect(run("fly").reply.ok).toBe(false);
+    expect(run("toString").reply.ok).toBe(false);
+  });
+});
+
+describe("the caller's Space", () => {
+  const find = (request) => resolveCaller(workspace(), request);
+  it("is the one of its terminal, only on this machine", () => {
+    expect(find({ session: 7, cwd: "/w/inner" }).tab.id).toBe("t1");
+    expect(find({ session: 9 }).error).toMatch(/--space/);
+  });
+
+  it("is the deepest local folder around the caller when the terminal is unknown", () => {
+    expect(find({ cwd: "/w/src" }).space.id).toBe("s1");
+    expect(find({ cwd: "/w/inner/x" }).space.id).toBe("s2");
+    expect(find({ cwd: "/w/inner-not" }).space.id).toBe("s1");
+    expect(find({ cwd: "/elsewhere" }).error).toMatch(/--space/);
+    const twice = workspace();
+    twice.spaces[1].cwd = "/w";
+    expect(resolveCaller(twice, { cwd: "/w" }).error).toMatch(/--space/);
+  });
+
+  it("is never an archived one", () => {
+    const ws = workspace();
+    ws.spaces[1].archived = true;
+    expect(resolveCaller(ws, { cwd: "/w/inner/x" }).space.id).toBe("s1");
+    for (const request of [{ session: 7, space: "other" }, { session: 7, space: "s2" }, { session: 8 }]) expect(resolveCaller(ws, request).error).toMatch(/no Space|archived/);
+    expect(resolveCaller(ws, { session: 8, space: "Work" }).space.id).toBe("s1");
+  });
+
+  it("is the named one, by id or name", () => {
+    expect(find({ session: 7, space: "OTHER" })).toMatchObject({ space: { id: "s2" } });
+    expect(find({ session: 7, space: "s1" }).tab.id).toBe("t1");
+    expect(find({ session: 7, space: "nope" }).error).toMatch(/no Space/);
+  });
+});
+
+describe("status", () => {
+  it("says where the caller is", () => {
+    const { reply, ws } = run("status");
+    expect(reply.data).toEqual({ version: "1.2.3", space: { id: "s1", name: "Work", folder: "/w", active: false }, tab: { id: "t1", title: null }, terminal: 7 });
+    expect(reply.message).toContain("Work");
+    expect(ws).toBeUndefined();
+  });
+});
+
+describe("open", () => {
+  it("adds a tab next to the caller's without moving the user", () => {
+    const before = workspace();
+    const { reply, ws, notice } = run("open", { path: "/w/b.rs", line: 20 }, {}, before);
+    expect(reply).toMatchObject({ ok: true, data: { space: "s1", path: "/w/b.rs", viewer: "editor" } });
+    expect(front(ws)).toEqual(front(before));
+    expect(ws.spaces[0].tabs.map((t) => t.id)).toEqual(["t1", reply.data.tab, "t2"]);
+    expect(panels(ws.spaces[0].tabs[1].tree)[0].state).toEqual({ path: "/w/b.rs", goto: { line: 20, col: 1 } });
+    expect(notice).toEqual({ kind: "file", text: "b.rs:20", tabId: reply.data.tab });
+    expect(W.deserialize(W.serialize(ws), "/w").spaces[0].tabs.map((t) => t.id)).toEqual(ws.spaces[0].tabs.map((t) => t.id));
+  });
+
+  it("uses its own tab again, but not one the user changed, split or is looking at", () => {
+    const first = run("open", { path: "/w/b.rs" });
+    const again = (change = {}, ws = first.ws) => run("open", { path: "/w/c.rs" }, { shown: first.shown, ...change }, ws);
+    const id = first.reply.data.tab;
+    const reused = again();
+    expect(reused.reply.data.tab).toBe(id);
+    expect(reused.ws.spaces[0].tabs).toHaveLength(3);
+    expect(reused.replaced).toBe(panels(first.ws.spaces[0].tabs[1].tree)[0].id);
+    expect(again({ isUnsaved: () => true }).reply.data.tab).not.toBe(id);
+    expect(again({}, W.selectTab(first.ws, id)).reply.data.tab).not.toBe(id);
+    const split = W.selectSpace(W.splitFocused(W.selectTab(first.ws, id), editor("p9", "/w/z.rs"), "row"), "s2");
+    expect(again({}, split).reply.data.tab).not.toBe(id);
+    expect(again({ session: 70, space: "Work" }).reply.data.tab).not.toBe(id);
+  });
+
+  it("forgets the tabs that were closed", () => {
+    const { shown, reply } = run("open", { path: "/w/b.rs" }, { shown: { "9@s1": "gone", "8@s1": "t2" } });
+    expect(shown).toEqual({ "8@s1": "t2", "7@s1": reply.data.tab });
+  });
+
+  it("points at a file that is already open", () => {
+    const hidden = run("open", { path: "/w/a.rs", line: 3, column: 2 });
+    expect(hidden.reply.data.tab).toBe("t2");
+    expect(panels(hidden.ws.spaces[0].tabs[1].tree)[0]).toMatchObject({ id: "p2", state: { goto: { line: 3, col: 2 } } });
+    expect(front(hidden.ws)).toEqual(front(workspace()));
+
+    const looking = W.selectTab(workspace(), "t2");
+    const focused = run("open", { path: "/w/a.rs", line: 3 }, {}, looking);
+    expect([focused.ws, focused.reveal]).toEqual([undefined, null]);
+    const beside = W.splitFocused(looking, editor("p9", "/w/z.rs"), "row");
+    expect(run("open", { path: "/w/a.rs", line: 3 }, {}, beside).reveal).toEqual({ panelId: "p2", line: 3, col: 1 });
+  });
+
+  it("picks the viewer as capy does", () => {
+    const viewer = (args) => run("open", args).reply;
+    expect(viewer({ path: "/w/n.md" }).data.viewer).toBe("markdown");
+    expect(viewer({ path: "/w/n.md", line: 2 }).data.viewer).toBe("editor");
+    expect(viewer({ path: "/w/n.html" }).data.viewer).toBe("editor");
+    expect(viewer({ path: "/w/n.html", preview: true }).data.viewer).toBe("html");
+    expect(viewer({ path: "/w/n.rs", preview: true })).toMatchObject({ ok: false });
+  });
+
+  it("refuses a Space of another machine", () => {
+    expect(run("open", { path: "/w/a.rs" }, { space: "Pi" }).reply).toMatchObject({ ok: false, message: expect.stringMatching(/another machine/) });
+  });
+});
+
+describe("spaces and agents", () => {
+  it("lists what is open, wherever the caller is, without web addresses", () => {
+    const ws = workspace();
+    ws.spaces[0].tabs.push(tabOf("t9", { ...panel("browser", { url: "https://user:secret@example.com/?token=1" }), id: "p9" }));
+    ws.spaces.push({ ...ws.spaces[1], id: "s9", archived: true });
+    const { reply } = run("spaces", {}, { session: null, cwd: "/elsewhere" }, ws);
+    expect(reply.data.spaces.map((s) => [s.name, s.machine, s.active])).toEqual([["Work", null, false], ["other", null, true], ["Pi", "pi", false]]);
+    expect(reply.data.spaces[0].tabs[0]).toEqual({ id: "t1", title: "t1", active: true, panels: [{ kind: "terminal", terminal: 7, folder: "/w", agent: "claude", state: "working" }] });
+    expect(reply.data.spaces[0].tabs[1].panels).toEqual([{ kind: "editor", path: "/w/a.rs" }]);
+    expect(JSON.stringify(reply)).not.toMatch(/secret|token/);
+  });
+
+  it("tells the caller apart from an agent of another machine with the same terminal number", () => {
+    const { reply } = run("agents", {}, { progress: { 7: { percent: 40, text: "tests" } } });
+    expect(reply.data.agents).toEqual([
+      { agent: "claude", state: "working", terminal: 7, machine: null, space: "Work", tab: "t1", you: true, progress: { percent: 40, text: "tests" } },
+      { agent: "codex", state: "waiting", terminal: 7, machine: "pi", space: "Pi", tab: "t4", you: false, progress: null },
+    ]);
+    expect(reply.message).toContain("40% tests");
+    expect(run("agents", {}, { agentEntries: [] }).reply).toMatchObject({ ok: true, data: { agents: [] } });
+  });
+});
+
+describe("diff and compare", () => {
+  const state = (result) => panels(result.ws.spaces[0].tabs[1].tree)[0].state;
+  it("show changes behind the user, relative to the repository", () => {
+    const result = run("diff", { path: "/w/src/a.rs" }, { repo: "/w" });
+    expect(state(result)).toEqual({ root: "/w", path: "src/a.rs", orig: null, staged: false });
+    expect(front(result.ws)).toEqual(front(workspace()));
+    expect(state(run("compare", { base: "main" }, { repo: "/w" }))).toEqual({ root: "/w", multi: true, baseRef: "main", headRef: ":local:", threeDot: true });
+    expect(state(run("compare", { base: "main", head: "feat" }, { repo: "/w" })).headRef).toBe("feat");
+  });
+
+  it("refuse a file outside of a repository and an option as a branch", () => {
+    expect(run("diff", { path: "/w/a.rs" }, { repo: null }).reply.ok).toBe(false);
+    expect(run("diff", { path: "/w" }, { repo: "/w" }).reply.ok).toBe(false);
+    expect(run("compare", { base: "main" }, { repo: null }).reply.message).toMatch(/--repo/);
+    expect(run("compare", { base: "--output=x" }, { repo: "/w" }).reply.ok).toBe(false);
+  });
+});
+
+describe("terminal", () => {
+  it("leaves the command typed in its own tab and never in a run", () => {
+    const { ws, reply, shown } = run("terminal", { type: "npm test" });
+    expect(panels(ws.spaces[0].tabs[1].tree)[0].state).toEqual({ cwd: "/w", sessionId: null, draft: "npm test" });
+    expect(front(ws)).toEqual(front(workspace()));
+    expect(shown).toBeUndefined();
+    expect(reply.message).toMatch(/user decides/);
+  });
+
+  it("stops at a number of tabs", () => {
+    const ws = workspace();
+    while (ws.spaces[0].tabs.length < MAX_TABS) ws.spaces[0].tabs.push(tabOf(`x${ws.spaces[0].tabs.length}`, terminal("p", null)));
+    for (const command of ["terminal", "open"]) expect(run(command, { path: "/w/z.rs" }, {}, ws).reply.message).toMatch(/tabs/);
+  });
+});
+
+describe("marks", () => {
+  it("are replaced per file, capped, and removed by owner or by file", () => {
+    const first = run("mark", { paths: ["/w/a", "/w/b"], note: "look" }).marks;
+    expect(first[0]).toEqual({ path: "/w/a", color: "info", note: "look", owner: 7, spaceId: "s1" });
+    const second = run("mark", { paths: ["/w/b"], color: "danger" }, { marks: first, session: 8 }).marks;
+    expect(second.map((m) => [m.path, m.color, m.owner])).toEqual([["/w/a", "info", 7], ["/w/b", "danger", 8]]);
+    expect(run("unmark", {}, { marks: second }).marks.map((m) => m.path)).toEqual(["/w/b"]);
+    expect(run("unmark", { paths: ["/w/b"] }, { marks: second }).marks.map((m) => m.path)).toEqual(["/w/a"]);
+    const many = Array.from({ length: MAX_MARKS }, (_, i) => `/w/${i}`);
+    const full = run("mark", { paths: many }).marks;
+    expect(full).toHaveLength(MAX_MARKS);
+    expect(run("mark", { paths: ["/w/more"] }, { marks: full }).reply.ok).toBe(false);
+    expect(run("mark", { paths: ["/w/0"] }, { marks: full }).reply.ok).toBe(true);
+  });
+
+  it("go away with the terminal that sent them, as its progress does", () => {
+    const marks = [{ path: "/a", owner: 7 }, { path: "/b", owner: 8 }, { path: "/c", owner: "folder:/w" }];
+    const progress = { 7: { percent: 1 }, 8: { percent: 2 } };
+    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } } });
+    const same = pruneOwners({ marks, progress }, new Set([7, 8]));
+    expect([same.marks, same.progress]).toEqual([marks, progress]);
+    expect(same.marks).toBe(marks);
+  });
+});
+
+describe("notify and progress", () => {
+  it("notify once every ten seconds per caller", () => {
+    const first = run("notify", { text: "ready" }, { now: 1000 });
+    expect(first.notice).toEqual({ kind: "message", text: "ready", from: "claude › Work › t1", tabId: "t1" });
+    expect(run("notify", { text: "x" }, { now: 10_999, notified: first.notified }).reply.ok).toBe(false);
+    expect(run("notify", { text: "x" }, { now: 11_000, notified: first.notified }).reply.ok).toBe(true);
+    expect(run("notify", { text: "x" }, { now: 1001, notified: first.notified, session: 8 }).reply.ok).toBe(true);
+    expect(Object.keys(run("notify", { text: "x" }, { now: 50_000, notified: first.notified, session: 8 }).notified)).toEqual(["8"]);
+  });
+
+  it("share one limit between callers without a terminal, whatever folder they claim", () => {
+    const outside = (cwd, more) => run("notify", { text: "x" }, { session: null, space: "Work", cwd, ...more });
+    const first = outside("/tmp/1", { now: 0 });
+    expect(first.reply.ok).toBe(true);
+    expect(outside("/tmp/2", { now: 1, notified: first.notified }).reply.ok).toBe(false);
+  });
+
+  it("keep the last progress of each terminal until it is done", () => {
+    const at = (value, more) => run("progress", { value, text: "tests" }, more);
+    expect(at("60").progress).toEqual({ 7: { percent: 60, text: "tests" } });
+    expect(at("100%").progress[7].percent).toBe(100);
+    expect(at("done", { progress: { 7: { percent: 60 }, 8: { percent: 1 } } }).progress).toEqual({ 8: { percent: 1 } });
+    for (const wrong of ["101", "-1", "half", "1.5"]) expect(at(wrong).reply.ok).toBe(false);
+  });
+
+  it("go to the only agent of the Space when the terminal is unknown", () => {
+    expect(run("progress", { value: "5" }, { session: null, cwd: "/w" }).progress).toEqual({ 7: { percent: 5, text: "" } });
+    expect(run("progress", { value: "5" }, { session: null, cwd: "/w/inner" }).reply.ok).toBe(false);
+  });
+});
+
+describe("palette commands", () => {
+  it("list and run only the allowed ones", () => {
+    expect(run("commands").reply.data.commands).toEqual([{ id: "git.history", title: "Git: history" }]);
+    expect(run("run", { id: "git.history" }).runCommand).toBe("git.history");
+    for (const id of ["tab.close", "git.stash", "nope"]) expect(run("run", { id }).runCommand).toBeUndefined();
+  });
+
+  it("allow only commands that exist", () => {
+    const app = readFileSync(join(import.meta.dirname, "../App.svelte"), "utf8");
+    for (const id of CONTROLLED_COMMANDS) expect(app).toContain(`commands.register("${id}"`);
+  });
+});

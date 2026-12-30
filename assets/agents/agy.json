@@ -23,6 +23,10 @@
     "ANTIGRAVITY_CONVERSATION_ID"
   ],
   "config": null,
+  "mcp": {
+    "add": ["agy", "mcp", "add", "capy", "{capy}", "mcp"],
+    "remove": ["agy", "mcp", "remove", "capy"]
+  },
   "rulesVersion": "2026-12-29",
   "rules": [
     {

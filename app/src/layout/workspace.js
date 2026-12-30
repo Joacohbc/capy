@@ -97,6 +97,19 @@ export function newTab(cwd, title = null) {
   return { id: newId("t"), title, tree: first, focus: first.id, zoom: false };
 }
 
+export function updateTabById(ws, tabId, fn) {
+  return { ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === tabId ? fn(t) : t)) })) };
+}
+
+/** Adds a tab to a Space without selecting the tab or the Space: after `afterId`, or at the end. */
+export function addTabBehind(ws, spaceId, tab, afterId = null) {
+  return mapSpace(ws, spaceId, (s) => {
+    const at = s.tabs.findIndex((t) => t.id === afterId);
+    const index = at < 0 ? s.tabs.length : at + 1;
+    return { ...s, tabs: [...s.tabs.slice(0, index), tab, ...s.tabs.slice(index)], mru: [...s.mru, tab.id] };
+  });
+}
+
 /** A new tab in `spaceId` with one terminal panel of `state` (`cwd`, `draft`…), selected. */
 export function addTerminalTab(ws, spaceId, state) {
   if (!ws.spaces.some((s) => s.id === spaceId)) return ws;
