@@ -462,8 +462,8 @@ capy ui --help                             # todos los comandos
 - **Preguntas de un agente (`ask`):** se abren en un panel con el contexto (Markdown y diagramas), las opciones y un editor. Elige una opción, escribe o haz ambas cosas, y pulsa **Enviar respuesta**: llega a la terminal del agente que preguntó, como si la hubieras escrito tú.
   - Solo se envía cuando el agente terminó su turno. Si está trabajando o muestra un permiso, el panel lo dice y espera.
   - Si reiniciaste capy después de la pregunta, la respuesta queda escrita en la terminal y Enter lo pulsas tú.
-  - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes.
-  - `Ctrl+Enter` envía desde el editor.
+  - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes; un texto más largo no se envía ni sobrevive al reinicio.
+  - `Ctrl+Enter` envía desde el editor. `Esc` y después `Tab` salen de él con el teclado.
   - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.

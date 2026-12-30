@@ -221,6 +221,23 @@ fn read_request(stream: impl Read, limit: Duration) -> Option<String> {
     }
 }
 
+/// One line within `limit` as a whole: a client that does not read must not hold its thread.
+fn write_reply(stream: &UnixStream, reply: &impl serde::Serialize, limit: Duration) {
+    let end = std::time::Instant::now() + limit;
+    let text = format!("{}\n", serde_json::to_string(reply).unwrap_or_default());
+    let mut left = text.as_bytes();
+    while !left.is_empty() {
+        let Some(time) = end.checked_duration_since(std::time::Instant::now()).filter(|time| !time.is_zero()) else { return };
+        let _ = stream.set_write_timeout(Some(time));
+        match (&*stream).write(left) {
+            Ok(sent) if sent > 0 => left = &left[sent..],
+            _ => return,
+        }
+    }
+}
+
+const WRITE_TIME: Duration = Duration::from_secs(5);
+
 /// Requests served at once; more wait in the socket.
 const MAX_SERVED: usize = 16;
 
@@ -229,8 +246,7 @@ fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     let Some(line) = read_request(&stream, Duration::from_secs(5)) else { return };
     if line.starts_with("ctl ") {
         let reply = crate::control::answer(&app, &stream, &line);
-        let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
-        return;
+        return write_reply(&stream, &reply, WRITE_TIME);
     }
     if line.trim() == "focus" {
         let handle = app.clone();
@@ -242,7 +258,7 @@ fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
         Some(request) => ask_window(&app, request),
         None => refused("unknown request"),
     };
-    let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
+    write_reply(&stream, &reply, WRITE_TIME);
 }
 
 /// Serves focus, pet and control requests while this window lives. Only the first capy window listens; later
@@ -302,6 +318,18 @@ mod tests {
         let long = read(format!("pet {}\n", "x".repeat(MAX_REQUEST))).unwrap();
         assert!(long > MAX_LINE && long < 64 * 1024, "{long}");
         assert!(read(format!("ctl {}\n", "x".repeat(MAX_REQUEST))).unwrap() > MAX_REQUEST);
+    }
+
+    #[test]
+    fn a_client_that_does_not_read_is_left() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let start = std::time::Instant::now();
+        write_reply(&ours, &"x".repeat(4 << 20), Duration::from_millis(200));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(theirs);
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        write_reply(&ours, &"hi", Duration::from_secs(1));
+        assert_eq!(read_request(&theirs, Duration::from_secs(1)).as_deref(), Some("\"hi\"\n"));
     }
 
     #[test]

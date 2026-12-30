@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { panel } from "@/layout/model.js";
-import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, MAX_ANSWER_BYTES, mergeAnswer, stillAsked, whyNotSend } from "@/questions/questions.js";
+import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, isQuestion, MAX_ANSWER_BYTES, mergeAnswer, savedAnswer, stillAsked, whyNotSend } from "@/questions/questions.js";
 
 const asked = { agent: "claude", question: "Which one?", options: ["Postgres", "SQLite"], terminal: 7 };
 const at = (state, extra = {}) => ({ ...asked, ...extra, ...state });
@@ -41,6 +41,11 @@ describe("the answer to a question", () => {
     expect(whyNotSend(at({ draft: "old text", ...draftPatch(long) }), claude("done"))).toMatch(/larga/);
   });
 
+  it("is found in any tab, by its panel and its question", () => {
+    const ws = { spaces: [{ tabs: [{ tree: { type: "panel", id: "a", state: {} } }, { tree: { type: "split", a: { type: "panel", id: "p", state: { id: "q1" } }, b: { type: "panel", id: "b", state: {} } } }] }] };
+    expect([isQuestion(ws, "p", "q1"), isQuestion(ws, "p", "q2"), isQuestion(ws, "gone", "q1")]).toEqual([true, false, false]);
+  });
+
   it("is followed by Enter only while the agent that asked stays in sight", () => {
     const asked = { 7: "q1", 8: "q2" };
     expect(stillAsked(asked, 7, "claude", "claude")).toBe(asked);
@@ -49,12 +54,22 @@ describe("the answer to a question", () => {
     expect(stillAsked(asked, 9, "claude", null)).toBe(asked);
   });
 
+  it("takes from the other client what did not change here", () => {
+    const base = at({ id: "q1", option: 1, draft: "abc" });
+    const theirs = at({ id: "q1", option: 0, draft: "abc def" });
+    expect(mergeAnswer(base, theirs, base)).toMatchObject({ option: 0, draft: "abc def" });
+    expect(mergeAnswer({ ...base, draft: "here" }, theirs, base)).toMatchObject({ option: 0, draft: "here" });
+    expect(mergeAnswer({ ...base, option: null }, base, base).option).toBeNull();
+    expect(savedAnswer(at({ draft: "a", isWriting: true, isTooLong: true }))).toEqual(at({ draft: "a" }));
+  });
+
   it("is not lost when another client saves the same Space", () => {
     const mine = at({ id: "q1", option: 1, draft: "mine", answered: "sent" });
     expect(mergeAnswer(mine, at({ id: "q1" }))).toEqual(mine);
     expect(mergeAnswer(at({ id: "q1", draft: "mine" }), at({ id: "q1", draft: "old", answered: "sent" }))).toMatchObject({ draft: "mine", answered: "sent" });
     const newer = at({ id: "q2" });
     expect(mergeAnswer(mine, newer)).toBe(newer);
+    expect(mergeAnswer(newer, mine), "asked here since the other client read the Space").toBe(newer);
   });
 });
 

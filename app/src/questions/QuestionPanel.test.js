@@ -108,6 +108,47 @@ it("writes after a click in the empty room of the editor", () => {
   expect(document.activeElement).toBe(line);
 });
 
+it("sends once however the gesture is repeated", async () => {
+  const press = (target, repeat = false) => target.querySelector(".question").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, repeat, bubbles: true, cancelable: true }));
+  for (const answered of ["sent", "typed", "taken"]) {
+    press(show({ option: 0, answered }).target);
+    unmount(shown);
+  }
+  press(show({ option: 0 }).target, true);
+  unmount(shown);
+  await Promise.resolve();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  mocks.invoke.mockResolvedValueOnce("taken");
+  const { button, onState } = show({ option: 0 });
+  button("Enviar respuesta").click();
+  await vi.waitFor(() => expect(onState).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve));
+  flushSync();
+  expect(button("Enviar respuesta").disabled, "the second click of a double one").toBe(true);
+});
+
+it("leaves the editor with Escape and Tab, and writes with Tab alone", () => {
+  const { target } = show();
+  const line = target.querySelector(".write").appendChild(document.createElement("div"));
+  const reached = vi.fn();
+  line.addEventListener("keydown", (e) => reached(e.key));
+  for (const key of ["Tab", "Escape", "Shift", "Tab", "Escape", "a", "Tab"]) line.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  expect(reached.mock.calls.flat()).toEqual(["Tab", "Escape", "Shift", "Escape", "a", "Tab"]);
+});
+
+it("keeps a text over the limit while the window lives", async () => {
+  const long = "a".repeat(20_001);
+  const first = show();
+  await vi.waitFor(() => expect(first.target.querySelector("[data-draft]")).not.toBeNull());
+  first.target.querySelector("[data-draft]").dispatchEvent(new CustomEvent("draft", { detail: long }));
+  expect(first.onState).toHaveBeenLastCalledWith({ isWriting: false, isTooLong: true }, "q1");
+  unmount(shown);
+  const again = show({ isTooLong: true, draft: "old" });
+  await vi.waitFor(() => expect(again.target.querySelector("[data-draft]").dataset.draft).toBe(long));
+  again.target.querySelector("[data-draft]").dispatchEvent(new CustomEvent("draft", { detail: "short" }));
+  expect(again.onState).toHaveBeenLastCalledWith({ draft: "short", isWriting: false, isTooLong: false }, "q1");
+});
+
 it("takes the keyboard only when the panel has the focus", () => {
   const { target } = show({ option: 1 }, { focused: false });
   expect(target.contains(document.activeElement)).toBe(false);

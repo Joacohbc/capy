@@ -33,7 +33,7 @@
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
-  import { hasOpenQuestion, stillAsked } from "@/questions/questions.js";
+  import { hasOpenQuestion, isQuestion, stillAsked } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -350,6 +350,9 @@
     const walk = (n) => (n.type === "panel" ? (n.id === panelId ? { ...n, state: { ...n.state, ...patch } } : n) : { ...n, a: walk(n.a), b: walk(n.b) });
     setWs({ ...current, spaces: current.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === owner.id ? { ...t, tree: walk(t.tree) } : t)) })) });
   }
+
+  /** Its editor gives the last text, and the answer arrives, when another tab may be in view. */
+  const patchQuestion = (panelId, id, patch) => latestWs && isQuestion(latestWs, panelId, id) && patchPanelState(panelId, patch);
 
   const ZOOM_MIN = 0.5;
   const ZOOM_MAX = 3;
@@ -2486,7 +2489,7 @@
                 {themeTick}
                 {tokenColors}
                 zoom={p.state.zoom ?? 1}
-                onState={(patch, id) => findPanel(tab.tree, p.id)?.state.id === id && patchPanelState(p.id, patch)}
+                onState={(patch, id) => patchQuestion(p.id, id, patch)}
                 onNotice={(text) => (notice = text)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenPath={(path) => openFile(path)}

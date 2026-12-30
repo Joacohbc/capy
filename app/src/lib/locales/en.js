@@ -860,6 +860,7 @@ export default {
   "Precaución": "Caution",
   "Copiar": "Copy",
   "Copiado": "Copied",
+  "Este diagrama contiene una dirección, así que se muestra como código": "This diagram contains an address, so it is shown as code",
   "Diagrama demasiado grande para renderizar": "Diagram too large to render",
   "No se pudo renderizar el diagrama Mermaid": "Could not render the Mermaid diagram",
   "Volver": "Back",

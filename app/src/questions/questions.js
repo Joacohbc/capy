@@ -20,6 +20,9 @@ export function questionOf(ws, terminal) {
   return null;
 }
 
+/** Whether that panel, in any tab, still shows the question `id`. */
+export const isQuestion = (ws, panelId, id) => ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).some((p) => p.id === panelId && p.state.id === id);
+
 /** Whether `agent` waits for the answer to a question in this local terminal. */
 export function hasOpenQuestion(ws, terminal, agent) {
   const found = ws && questionOf(ws, terminal);
@@ -32,11 +35,23 @@ export const isHalfAnswered = ({ state, ...panel }) => isOpen({ state, ...panel 
 /** The change of a panel's state for a new text. One that is too long is not kept with the layout. */
 export const draftPatch = (draft) => (bytesOf(draft) > MAX_ANSWER_BYTES ? { isWriting: false, isTooLong: true } : { draft, isWriting: false, isTooLong: false });
 
-/** The same question in the layout of this window (`mine`) and in one saved by another client. */
-export function mergeAnswer(mine, theirs) {
-  if (mine.id !== theirs.id) return theirs;
+/** Each window's own: whether its editor holds a text that the panel does not have. Never saved. */
+export function savedAnswer({ isWriting: _w, isTooLong: _l, ...state }) {
+  return state;
+}
+
+/**
+ * The question of a panel in this window (`mine`) and in the copy another client saved. `base` is the
+ * last copy both had: what this window did not change since then comes from the other one.
+ */
+export function mergeAnswer(mine, theirs, base) {
+  // Ids sort by age, and a new question takes the panel of the last one.
+  if (mine.id !== theirs.id) return mine.id > theirs.id ? mine : theirs;
+  const known = base?.id === mine.id ? base : {};
+  const merged = { ...theirs, ...mine };
+  for (const key of ["option", "draft", "zoom"]) if ((mine[key] ?? null) === (known[key] ?? null)) merged[key] = theirs[key];
   const answered = mine.answered ?? theirs.answered;
-  return { ...theirs, ...mine, ...(answered ? { answered } : {}) };
+  return answered ? { ...merged, answered } : merged;
 }
 
 /**

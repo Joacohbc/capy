@@ -77,6 +77,9 @@ fn a_request_line_is_checked_again_by_the_window() {
     assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": "/a\nb" } })).contains("usable path"));
     assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": dir.0.join("a.rs"), "line": 0 } })).contains("between"));
     assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": dir.0.join("a.rs"), "x": 1 } })).contains("no argument x"));
+    let long = "x".repeat(100_000);
+    assert!(refused(json!({ "v": 1, "command": long.clone() })).len() < 200, "a reply never repeats a long name");
+    assert!(refused(json!({ "v": 1, "command": "spaces", "args": { (long.clone()): 1 } })).len() < 200);
     assert!(control::parse_request_line(&format!("ctl {}\n", "x".repeat(control::MAX_REQUEST))).unwrap_err().contains("2048 KB"));
     assert!(control::parse_request_line("hello\n").is_err());
 }

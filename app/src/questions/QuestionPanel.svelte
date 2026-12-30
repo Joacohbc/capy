@@ -1,12 +1,17 @@
+<script module>
+  /** Question → a text over the limit, which the layout does not keep. It lasts as long as the window. */
+  const longTexts = new Map();
+</script>
+
 <script>
   // What an agent asks with `ask`: its context, the options and an editor for the answer, which
   // goes to the terminal of that agent and nowhere else.
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import MarkdownViewer from "@/viewers/MarkdownViewer.svelte";
   import { invoke } from "@/lib/ipc.js";
   import { hasFeature } from "@/lib/platform.js";
   import { t } from "@/lib/i18n.js";
-  import { answerText, draftPatch, whyNotSend } from "@/questions/questions.js";
+  import { answerText, bytesOf, draftPatch, MAX_ANSWER_BYTES, whyNotSend } from "@/questions/questions.js";
 
   let {
     state: asked,
@@ -26,6 +31,8 @@
     onOpenPath = () => {},
   } = $props();
 
+  const AGAIN_AFTER_MS = 1000;
+
   const isHere = $derived(isLocal && hasFeature("agentPanels"));
   // The editor gives its last text when it closes, and by then the panel may show another question.
   const id = untrack(() => asked.id);
@@ -35,19 +42,28 @@
   let isContextGone = $state(false);
   let isSending = $state(false);
   let error = $state("");
+  /** Escape was the last key in the editor, so Tab leaves it. */
+  let isLeaving = false;
   const wasTaken = $derived(asked.answered === "taken");
   const refusal = $derived(whyNotSend(asked, agent));
 
   onMount(() => {
     if (!isHere) return;
     // The editor starts again from the last text that was kept.
-    if (asked.isWriting || asked.isTooLong) change({ isWriting: false, isTooLong: false });
+    const isTooLong = longTexts.has(id);
+    if (asked.isWriting || Boolean(asked.isTooLong) !== isTooLong) change({ isWriting: false, isTooLong });
     if (!asked.context) return;
     invoke("file_read", { path: asked.context, host: null }).catch(() => (isContextGone = true));
   });
 
   // The editor gives its text a while after the last key, and handles these events itself.
   const write = () => asked.isWriting || change({ isWriting: true });
+
+  function keep(draft) {
+    if (bytesOf(draft) > MAX_ANSWER_BYTES) longTexts.set(id, draft);
+    else longTexts.delete(id);
+    change(draftPatch(draft));
+  }
 
   // The editor only takes the keyboard on its own lines, not on the empty room below them.
   function onWriteClick(e) {
@@ -58,7 +74,7 @@
   const choose = (index) => change({ option: asked.option === index ? null : index });
 
   async function send({ again = false } = {}) {
-    if (isSending || whyNotSend(asked, agent)) return;
+    if (isSending || (asked.answered && !again) || whyNotSend(asked, agent)) return;
     isSending = true;
     error = "";
     try {
@@ -69,6 +85,11 @@
       const { terminal, started, agent: name } = asked;
       const answered = await invoke("question_answer", { asker: { id, terminal, started, agent: name }, text: answerText(asked), enter: isKnown, again });
       change({ answered });
+      // The control that had the keyboard is gone.
+      await tick();
+      if (focused && root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+      // The button now sends it again: the second click of a double one must not.
+      if (answered === "taken") await new Promise((resolve) => setTimeout(resolve, AGAIN_AFTER_MS));
     } catch (e) {
       error = String(e?.message ?? e);
     }
@@ -76,16 +97,24 @@
   }
 
   // Going to the panel with a shortcut takes the keyboard to the answer, as a click would.
+  // The editor arrives later, so it is tried again then.
   $effect(() => {
-    if (!focused || !root || root.contains(document.activeElement)) return;
-    (root.querySelector("input:checked, input") ?? root.querySelector("[contenteditable='true']") ?? root).focus({ preventScroll: true });
+    void editor;
+    if (!focused || !root || (root.contains(document.activeElement) && document.activeElement !== root)) return;
+    const find = (selector) => root.querySelector(selector);
+    (find(".options input:checked") ?? find(".options input") ?? find(".write [contenteditable='true']") ?? root).focus({ preventScroll: true });
   });
 
   function onKeyDown(e) {
+    // Tab writes in the editor; after Escape it goes to the next control.
+    if (e.target.closest?.(".write")) {
+      if (e.key === "Tab" && isLeaving) e.stopPropagation();
+      if (e.key !== "Shift") isLeaving = e.key === "Escape";
+    }
     if (e.key !== "Enter" || !e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
     e.preventDefault();
     e.stopPropagation();
-    send({ again: wasTaken });
+    if (!e.repeat) send();
   }
   // Space only chooses in a radio button; here it also takes the option back, like a click.
   function onOptionKey(e, index) {
@@ -110,9 +139,11 @@
         {#if isContextGone}<p class="note">{t("El contexto de esta pregunta ya no está")}</p>{/if}
         <h2>{asked.question}</h2>
         {#if asked.answered && !wasTaken}
-          {#if asked.answered === "sent"}<p class="note" role="status">{t("Respuesta enviada a {agent}", { agent: asked.agent })}</p>
-          {:else}<p class="pending" role="status">{t("La respuesta quedó escrita en la terminal de {agent}: pulsa Enter allí para enviarla", { agent: asked.agent })}</p>{/if}
-          <pre>{answerText(asked)}</pre>
+          <div class="form">
+            {#if asked.answered === "sent"}<p class="note" role="status">{t("Respuesta enviada a {agent}", { agent: asked.agent })}</p>
+            {:else}<p class="pending" role="status">{t("La respuesta quedó escrita en la terminal de {agent}: pulsa Enter allí para enviarla", { agent: asked.agent })}</p>{/if}
+            <pre>{answerText(asked)}</pre>
+          </div>
         {:else}
           <div class="form">
             {#if asked.options?.length}
@@ -128,7 +159,7 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div class="write" role="group" aria-label={t("Tu respuesta")} onclick={onWriteClick} onbeforeinputcapture={write} onpastecapture={write} ondropcapture={write}>
               {#await import("@/questions/AnswerEditor.svelte") then { default: AnswerEditor }}
-                <AnswerEditor bind:this={editor} draft={asked.draft ?? ""} onDraft={(draft) => change(draftPatch(draft))} {onNotice} {zoom} />
+                <AnswerEditor bind:this={editor} draft={longTexts.get(id) ?? asked.draft ?? ""} onDraft={keep} {onNotice} {zoom} />
               {/await}
             </div>
           </div>
@@ -139,7 +170,7 @@
           <span class="status" class:failed={Boolean(error) && !refusal} role="status">
             {#if refusal}{refusal}{:else if error}{error}{:else if wasTaken}{t("Ya se respondió")}{:else if !isKnown}{t("Se escribirá en su terminal sin pulsar Enter")}{/if}
           </span>
-          <button class:primary={!wasTaken} title="Ctrl+Enter" aria-keyshortcuts="Control+Enter" onclick={() => send({ again: wasTaken })} disabled={isSending || Boolean(refusal)}>{wasTaken ? t("Volver a enviar") : t("Enviar respuesta")} <kbd>Ctrl+Enter</kbd></button>
+          <button class:primary={!wasTaken} title={wasTaken ? undefined : "Ctrl+Enter"} aria-keyshortcuts={wasTaken ? undefined : "Control+Enter"} onclick={() => send({ again: wasTaken })} disabled={isSending || Boolean(refusal)}>{wasTaken ? t("Volver a enviar") : t("Enviar respuesta")}{#if !wasTaken}<kbd>Ctrl+Enter</kbd>{/if}</button>
         </footer>
       {/if}
     </div>
@@ -150,7 +181,7 @@
   .elsewhere { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; text-align: center; font-size: 12px; color: var(--fg-muted); }
   .question { position: absolute; inset: 0; outline: none; display: flex; flex-direction: column; background: var(--bg-card); }
   .context { display: flex; flex-direction: column; flex: 0 1 auto; max-height: 50%; min-height: 0; border-bottom: 1px solid var(--line); }
-  .ask { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; color: var(--fg); }
+  .ask { container-type: inline-size; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; color: var(--fg); }
   .scroll { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; }
   h2 { margin: 0; font-size: 1.1em; font-weight: 600; overflow-wrap: anywhere; }
   .pending { margin: 0; padding: 8px 10px; border: 1px solid var(--warning); border-radius: var(--radius-ctl); }
@@ -161,9 +192,10 @@
   .options label { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-ctl); cursor: pointer; transition: background var(--ease), border-color var(--ease); }
   .options label:hover { background: var(--bg-hover); }
   .options label.on { background: var(--bg-selected); border-color: var(--accent); }
-  .options input { appearance: none; align-self: center; flex-shrink: 0; width: 1.1em; height: 1.1em; margin: 0; border: 1px solid var(--fg-muted); border-radius: 50%; }
+  .options input { appearance: none; font: inherit; align-self: center; flex-shrink: 0; width: 1.1em; height: 1.1em; margin: 0; border: 1px solid var(--fg-muted); border-radius: 50%; }
   .options input:checked { border: 0.3em solid var(--accent); }
-  .options input:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  /* Not `:focus-visible`: WebKitGTK forgets it after an arrow key. */
+  .options input:focus { outline: 1px solid var(--accent); outline-offset: 2px; }
   .options span { min-width: 0; overflow-wrap: anywhere; }
   .write { flex: 1 0 150px; height: 150px; display: flex; border: 1px solid var(--line); border-radius: var(--radius-ctl); overflow: hidden; }
   .write:focus-within { border-color: var(--accent); }
@@ -172,7 +204,8 @@
   .status.failed { color: var(--danger); }
   footer button { min-height: 2.35em; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; font-size: 0.92em; cursor: pointer; }
   footer button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-  kbd { margin-left: 4px; font-family: var(--font-mono); font-size: 0.85em; opacity: 0.75; }
+  kbd { margin-left: 10px; font-family: var(--font-mono); font-size: 0.85em; }
+  @container (max-width: 280px) { kbd { display: none; } }
   footer button:hover:not(:disabled) { background: var(--bg-hover); }
   footer button:disabled { opacity: 0.4; cursor: default; }
   footer .primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); font-weight: 600; }

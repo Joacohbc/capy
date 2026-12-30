@@ -469,8 +469,8 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
  *
  * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `reports`,
  * `notified`, `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
- * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
- * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "message", text, from?, tabId }`).
+ * `asked` (`{ terminal, id }` of a new question), `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
+ * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "question" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {
   const name = context.request?.command;

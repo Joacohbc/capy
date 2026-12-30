@@ -12,6 +12,8 @@
     hasSelection,
     MAX_MERMAID,
     MAX_MERMAID_CHARS,
+    linkRemoteImages,
+    mayLoad,
     mermaidConfig,
     parseViewBox,
     renderMarkdown,
@@ -154,6 +156,7 @@
   async function loadImages() {
     if (!article) return;
     releaseImages();
+    if (isBare) linkRemoteImages(article);
     const images = [...article.querySelectorAll("img[data-src]")].slice(0, MAX_IMAGES);
     for (const img of images) {
       const src = img.dataset.src;
@@ -788,10 +791,11 @@
       block.dataset.source = raw;
       block.querySelector(".mermaid-err")?.remove();
 
-      if (raw.length > MAX_MERMAID_CHARS) {
+      const isTooLarge = raw.length > MAX_MERMAID_CHARS;
+      if (isTooLarge || (isBare && mayLoad(raw))) {
         const note = document.createElement("p");
         note.className = "mermaid-err";
-        note.textContent = t("Diagrama demasiado grande para renderizar");
+        note.textContent = isTooLarge ? t("Diagrama demasiado grande para renderizar") : t("Este diagrama contiene una dirección, así que se muestra como código");
         block.appendChild(note);
         continue;
       }

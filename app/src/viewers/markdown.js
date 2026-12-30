@@ -345,6 +345,21 @@ export function selectAllContents(container, doc = document, win = window) {
 }
 
 /** Strict, theme-synced Mermaid configuration derived from capy's CSS tokens. */
+/** Whether drawing this diagram could ask the network for something: an image, or CSS with an address. */
+export const mayLoad = (diagram) => /\/\/|url\s*\(|@import|\\[/xu]/i.test(diagram);
+
+/** The remote images of a document that must not use the network, as links. */
+export function linkRemoteImages(root) {
+  for (const img of root.querySelectorAll("img[data-src]")) {
+    if (!/^https:/i.test(img.dataset.src)) continue;
+    const link = document.createElement("a");
+    link.href = img.dataset.src;
+    link.textContent = img.alt || img.dataset.src;
+    // An image inside a link already leads somewhere.
+    img.replaceWith(img.closest("a") ? link.textContent : link);
+  }
+}
+
 export function mermaidConfig(tokens, isLight) {
   const { bg, raised, fg, muted, border, accent, font } = tokens;
   return {

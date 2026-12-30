@@ -291,7 +291,7 @@ pub fn validate(command: &Command, mut args: Map<String, Value>, cwd: &Path) -> 
         clean.insert(arg.name.clone(), value);
     }
     match args.keys().next() {
-        Some(unknown) => Err(format!("{} has no argument {unknown}", command.name)),
+        Some(unknown) => Err(format!("{} has no argument {}", command.name, short(unknown))),
         None => Ok(clean),
     }
 }
@@ -409,6 +409,11 @@ pub fn request_line(request: &Request) -> String {
     format!("ctl {}\n", serde_json::to_string(request).unwrap_or_default())
 }
 
+/// A name to repeat in an error: whatever the caller sent, the reply stays small.
+fn short(name: &str) -> String {
+    name.chars().take(60).collect()
+}
+
 /// A `ctl` line from `ui.sock` → its request, checked again because any program can write one.
 pub fn parse_request_line(line: &str) -> Result<Request, String> {
     if line.len() > MAX_REQUEST {
@@ -420,7 +425,7 @@ pub fn parse_request_line(line: &str) -> Result<Request, String> {
         return Err("this command and the open capy window are from different versions; restart capy".into());
     }
     let mut request: Request = serde_json::from_str(json).map_err(|_| "invalid request")?;
-    let command = find(&request.command).ok_or_else(|| format!("unknown command {}", request.command))?;
+    let command = find(&request.command).ok_or_else(|| format!("unknown command {}", short(&request.command)))?;
     // Only absolute paths: this process runs in another folder than the caller.
     request.cwd = request.cwd.filter(|cwd| cwd.is_absolute());
     request.space = request.space.as_deref().map(check_space).transpose()?;

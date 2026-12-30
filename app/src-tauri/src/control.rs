@@ -121,11 +121,12 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     let context = text.and_then(|_| shelf.path(&id).ok());
     let question = Question { id: id.clone(), context, agent, started: terminal.started_unix };
     let reply = replies.ask(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
-    // A question that is not shown leaves nothing, and does not push out the older ones.
-    if reply.as_ref().is_ok_and(|reply| reply.ok) {
-        shelf.prune(&id);
-    } else {
+    // A question that the window refused leaves nothing, and does not push out the older ones. With
+    // no reply in time, the window may still show it.
+    if reply.as_ref().is_ok_and(|reply| !reply.ok) {
         shelf.remove(&id);
+    } else {
+        shelf.prune(&id);
     }
     Ok(reply?)
 }
