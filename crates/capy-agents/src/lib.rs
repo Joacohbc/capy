@@ -25,6 +25,7 @@ pub struct Agent {
     pub session_env: String,
     pub inherited_env: Vec<String>,
     pub config: Option<AgentConfig>,
+    pub mcp: McpCommands,
     /// Date the rules were last checked against real screens.
     pub rules_version: String,
     pub rules: Vec<Rule>,
@@ -35,6 +36,15 @@ pub struct Agent {
 pub struct Resume {
     pub id: Vec<String>,
     pub last: Vec<String>,
+}
+
+/// How the agent registers an MCP server for all projects; `{capy}` is capy's own program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpCommands {
+    pub add: Vec<String>,
+    /// `None` when the agent has no command for it.
+    pub remove: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

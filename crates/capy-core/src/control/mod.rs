@@ -4,6 +4,7 @@
 //! `ui.sock` and the window answers it (`app/src/control/handlers.js`).
 
 mod caller;
+pub mod connect;
 pub mod mcp;
 
 use serde::{Deserialize, Serialize};
@@ -250,16 +251,21 @@ fn check(arg: &Arg, value: &Value, cwd: &Path) -> Result<Value, String> {
             }
             Ok(number.into())
         }
-        Kind::Text => check_text(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
+        // A model may send `50` where `"50"` is expected.
+        Kind::Text => match value {
+            Value::Number(number) => check_text(arg, &number.to_string()),
+            _ => check_text(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
+        },
         Kind::File | Kind::Folder | Kind::Path => check_path(arg, value.as_str().ok_or_else(|| format!("{name} must be a path"))?, cwd),
     }
 }
 
 fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
-    let (name, text) = (&arg.name, text.trim());
+    let name = &arg.name;
     if text.chars().any(is_unsafe) {
         return Err(format!("{name} must be one line without control characters"));
     }
+    let text = text.trim();
     let max = arg.max.map_or(MAX_TEXT, |max| max as usize);
     if text.is_empty() || text.chars().count() > max {
         return Err(format!("{name} needs 1 to {max} characters"));
@@ -300,6 +306,13 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     clean
+}
+
+/// The repository around a request's file, its `repo` or the caller's folder.
+pub fn repo_of(request: &Request) -> Option<PathBuf> {
+    let named = ["path", "repo"].iter().find_map(|name| request.args.get(*name)?.as_str()).map(PathBuf::from);
+    let start = named.or_else(|| request.cwd.clone())?;
+    start.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_path_buf)
 }
 
 pub fn request_line(request: &Request) -> String {

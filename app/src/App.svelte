@@ -32,6 +32,7 @@
   import { emptyWorld, eraseDrawn, foodSpots, liquidFloors, worldArea, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
+  import { pruneOwners, removeMarks } from "@/control/marks.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -226,6 +227,7 @@
       for (const space of hostedSpaces(latestWs)) queueSpaceSync(() => pushSpace(space.id));
     }, SAVE_DEBOUNCE_MS);
     countDetached();
+    pruneControl();
   }
 
   // Running terminals of the current machine with no panel here: the tab bar offers them only
@@ -1217,27 +1219,64 @@
     invoke("pet_control_reply", { id, reply: result.reply }).catch(() => {});
   }
 
-  /** What agents opened through `capy ui` or MCP: the tab each caller got, and the last notice. */
+  /**
+   * What agents left through `capy ui` or MCP (.docs/domain-model.md §7): the tab each caller got,
+   * when each last notified, the files marked and the progress of each local terminal.
+   */
   let controlShown = {};
+  let controlNotified = {};
+  let controlMarks = $state.raw([]);
+  let controlProgress = $state.raw({});
   let controlNotice = $state.raw(null);
   let controlNoticeTimer;
   const CONTROL_NOTICE_MS = 8000;
+
+  const controlNoticeText = ({ kind, text, from }) => {
+    if (kind === "message") return `${from}: ${text}`;
+    return kind === "terminal" ? t("Un agente preparó una terminal: {what} · Ver", { what: text }) : t("Un agente te muestra {what} · Ver", { what: text });
+  };
 
   function showControlNotice(next) {
     clearTimeout(controlNoticeTimer);
     controlNotice = next;
     controlNoticeTimer = setTimeout(() => (controlNotice = null), CONTROL_NOTICE_MS);
+    // The summary, unlike the body, is never read as markup.
+    if (next.kind === "message" && !document.hasFocus()) invoke("notify_desktop", { title: next.text, body: "capy" }).catch(() => {});
   }
 
-  /** A `capy ui` or MCP request (.docs/domain-model.md §7): applies it and answers the caller. */
+  function openControlNotice() {
+    const { tabId } = controlNotice;
+    controlNotice = null;
+    setWs(W.selectTab(latestWs, tabId));
+    focusTick++;
+  }
+
+  /** Forgets what closed terminals left. */
+  function pruneControl() {
+    if (!controlMarks.length && !Object.keys(controlProgress).length) return;
+    const live = new Set(latestWs.spaces.filter((s) => !s.host).flatMap((s) => s.tabs.flatMap((tb) => panels(tb.tree).map((p) => p.state.sessionId))));
+    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress }, live);
+    controlMarks = kept.marks;
+    controlProgress = kept.progress;
+  }
+
   function onUiControl({ id, request }) {
     const result = latestWs
-      ? handleControl({ ws: latestWs, request, shown: controlShown, isUnsaved: unsaved, viewerFor, previewFor })
+      ? handleControl({
+          ws: latestWs, request, now: Date.now(),
+          agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
+          labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
+          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress,
+        })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
     if (result.shown) controlShown = result.shown;
+    if (result.notified) controlNotified = result.notified;
+    if (result.marks) controlMarks = result.marks;
+    if (result.progress) controlProgress = result.progress;
     if (result.ws) setWs(result.ws);
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false });
+    if (result.runCommand) commands.run(result.runCommand);
     if (result.notice) showControlNotice(result.notice);
     invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
   }
@@ -2068,7 +2107,7 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId] }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
@@ -2154,6 +2193,8 @@
             exclude={settings["explorer.exclude"]}
             compact={settings["explorer.compactFolders"]}
             decorations={(path) => gitColors.get(path)}
+            marks={controlMarks.filter((m) => m.spaceId === space.id)}
+            onUnmark={(paths) => (controlMarks = removeMarks(controlMarks, paths))}
             {iconsReady}
             onExpandedChange={(paths) => !filesFollowing && setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, explorer: paths })))}
             onOpen={(path) => openFile(path)}
@@ -2493,8 +2534,7 @@
         <AskpassModal request={askpassRequest} onClose={() => (askpassRequest = null)} />
       {/if}
       {#if controlNotice && !notice}
-        {@const shownTab = controlNotice.tabId}
-        <button class="notice" onclick={() => { controlNotice = null; setWs(W.selectTab(latestWs, shownTab)); focusTick++; }}>{t("Un agente te muestra {what} · Ver", { what: controlNotice.text })}</button>
+        <button class="notice" onclick={openControlNotice}>{controlNoticeText(controlNotice)}</button>
       {/if}
       {#if notice}
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>

@@ -164,3 +164,52 @@ fn mistakes_are_answered_and_the_server_goes_on() {
     assert_eq!(answers[3]["result"]["isError"], true, "the model can correct a wrong argument");
     assert_eq!(answers[6]["result"], json!({ "content": [{ "type": "text", "text": "capy is not running" }], "isError": true }));
 }
+
+#[test]
+fn every_kind_of_argument_is_checked() {
+    let dir = Dir::new("kinds");
+    let args = |line: &str| Value::Object(request(line, &dir.0).args);
+    assert_eq!(args("notify all tests pass"), json!({ "text": "all tests pass" }));
+    assert_eq!(args("progress 60 running tests"), json!({ "value": "60", "text": "running tests" }));
+    assert_eq!(args("compare main"), json!({ "base": "main" }));
+    assert_eq!(args("mark a.rs gone.rs --color danger"), json!({ "paths": [dir.0.join("a.rs"), dir.0.join("gone.rs")], "color": "danger" }));
+    assert_eq!(args("terminal --type=ls --cwd sub"), json!({ "type": "ls", "cwd": dir.0.join("sub") }));
+    assert_eq!(args("mark -- --odd"), json!({ "paths": [dir.0.join("--odd")] }));
+    for wrong in ["mark", "mark a.rs --color pink", "terminal --cwd a.rs", "run", "terminal ls"] {
+        assert!(parse(wrong, &dir.0).is_err(), "{wrong}");
+    }
+
+    let check = |name: &str, args: Value| control::validate(control::find(name).unwrap(), args.as_object().unwrap().clone(), &dir.0);
+    for typed in ["ls\nrm -rf x", "ls\r", "\u{1b}[31mls", "ls\u{202e}", "ls\u{2028}rm", "", " "] {
+        assert!(check("terminal", json!({ "type": typed })).is_err(), "{typed:?}");
+    }
+    assert_eq!(Value::Object(check("progress", json!({ "value": 50 })).unwrap()), json!({ "value": "50" }), "a number is fine as text");
+    assert!(check("mark", json!({ "paths": "a.rs" })).is_err());
+    assert!(check("mark", json!({ "paths": vec!["a"; 201] })).is_err());
+    assert!(check("diff", json!({ "path": "a.rs", "staged": "yes" })).is_err());
+}
+
+#[test]
+fn the_repository_is_the_one_around_the_file() {
+    let dir = Dir::new("repo");
+    std::fs::create_dir_all(dir.0.join("sub/.git")).unwrap();
+    let repo = |line: &str| control::repo_of(&request(line, &dir.0));
+    assert_eq!(repo("diff sub/deep/gone.rs"), Some(dir.0.join("sub")));
+    assert_eq!(repo("compare main --repo sub"), Some(dir.0.join("sub")));
+    assert_eq!(repo("diff a.rs"), None);
+}
+
+#[test]
+fn connecting_shows_the_command_of_each_agent() {
+    let show = |line: &str, capy: &str| control::connect::run(&line.split(' ').map(String::from).collect::<Vec<_>>(), Path::new(capy));
+    for agent in capy_agents::catalog() {
+        let shown = show(&format!("install {} --print", agent.id), "/opt/capy").unwrap();
+        assert!(shown.starts_with(&format!("{} mcp add", agent.id)) && shown.ends_with("/opt/capy mcp"), "{shown}");
+    }
+    assert!(show("install claude --print", "/my apps/it's").unwrap().ends_with(r"'/my apps/it'\''s' mcp"));
+    assert_eq!(show("uninstall codex --print", "/opt/capy").unwrap(), "codex mcp remove capy");
+    assert!(show("uninstall opencode", "/opt/capy").unwrap_err().contains("no command"));
+    for wrong in ["install", "install aider", "remove claude", "install claude codex"] {
+        assert!(show(wrong, "/opt/capy").unwrap_err().contains("usage"), "{wrong}");
+    }
+}

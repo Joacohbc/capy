@@ -5,7 +5,13 @@
 
 import { panel as makePanel, panels, replacePanel } from "@/layout/model.js";
 import * as W from "@/layout/workspace.js";
+import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
+import { addMarks, MAX_MARKS, parseProgress, removeMarks } from "@/control/marks.js";
+import { compareLabel, LOCAL_REF } from "@/git/model.js";
 
+/** A Space with this many tabs takes no more from agents. */
+export const MAX_TABS = 50;
+export const NOTIFY_INTERVAL_MS = 10_000;
 const ok = (message, data = null, change = {}) => ({ reply: { ok: true, message, data }, ...change });
 const fail = (message) => ({ reply: { ok: false, message, data: null } });
 
@@ -50,6 +56,9 @@ export function resolveCaller(ws, { session = null, space = null, cwd = null }) 
   return { error: `cannot tell which Space this is for: pass --space <name> (${ws.spaces.map((s) => s.name).join(", ")})` };
 }
 
+/** Who marks, progress and tabs belong to: a terminal, or a folder when it is unknown. */
+const ownerOf = ({ session, cwd }) => session ?? `folder:${cwd ?? ""}`;
+
 const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
 
 /**
@@ -58,15 +67,26 @@ const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
  */
 function showBehind(context, caller, panel, title) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
-  const key = `${request.session ?? request.cwd ?? ""}@${caller.space.id}`;
+  const key = `${ownerOf(request)}@${caller.space.id}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
   if (only && !others.length && !isShown(ws, previous) && !isUnsaved(only)) {
     const tab = { ...previous, title, tree: replacePanel(previous.tree, only.id, panel), focus: panel.id, zoom: false };
     return { ws: W.updateTabById(ws, tab.id, () => tab), tabId: tab.id, shown, replaced: only.id };
   }
+  const added = addBehind(ws, caller, panel, title);
+  return { ...added, shown: { ...shown, [key]: added.tabId } };
+}
+
+function addBehind(ws, caller, panel, title) {
   const tab = { ...W.newTab(caller.space.cwd), title, tree: panel, focus: panel.id };
-  return { ws: W.addTabBehind(ws, caller.space.id, tab, caller.tab?.id), tabId: tab.id, shown: { ...shown, [key]: tab.id } };
+  return { ws: W.addTabBehind(ws, caller.space.id, tab, caller.tab?.id), tabId: tab.id };
+}
+
+/** Why the caller's Space cannot take a tab from an agent, if it cannot. */
+function whyNoTab({ space }) {
+  if (!isLocal(space)) return "that Space is on another machine; this only works in Spaces of this one";
+  return space.tabs.length >= MAX_TABS ? `that Space already has ${MAX_TABS} tabs; close some first` : null;
 }
 
 function status({ ws, request: { version } }, caller) {
@@ -92,7 +112,8 @@ function openedFile(space, kind, path) {
 
 function open(context, caller) {
   const { ws, request, viewerFor, previewFor } = context;
-  if (!isLocal(caller.space)) return fail("that Space is on another machine; only files of this one can be opened");
+  const refusal = whyNoTab(caller);
+  if (refusal) return fail(refusal);
   const { path, line = null, column = 1, preview = false } = request.args;
   const viewer = preview ? previewFor(path) : line ? null : viewerFor(path);
   if (preview && !viewer) return fail("this kind of file has no preview");
@@ -117,18 +138,162 @@ function open(context, caller) {
   return done(tab.id, `${where} was already open in another tab`, { ws: next, notice: { kind: "file", text: where, tabId: tab.id } });
 }
 
+function describePanel(panel, { agentOf }, host) {
+  const { path, cwd, sessionId } = panel.state;
+  const agent = panel.kind === "terminal" && sessionId != null ? agentOf(host, sessionId) : null;
+  // A web panel's address may hold a password or a token, so only its kind is told.
+  return {
+    kind: panel.kind,
+    ...(path ? { path } : {}),
+    ...(panel.kind === "terminal" ? { terminal: sessionId ?? null, folder: cwd ?? null } : {}),
+    ...(agent ? { agent: agent.agent, state: agent.state } : {}),
+  };
+}
+
+function spaces(context) {
+  const { ws, labelFor } = context;
+  const describe = (space) => ({
+    id: space.id,
+    name: space.name,
+    folder: space.cwd,
+    machine: space.host ?? null,
+    active: space.id === ws.activeSpace,
+    tabs: space.tabs.map((tab) => ({
+      id: tab.id,
+      title: labelFor(tab),
+      active: tab.id === space.activeTab,
+      panels: panels(tab.tree).map((panel) => describePanel(panel, context, space.host ?? null)),
+    })),
+  });
+  const data = { spaces: ws.spaces.filter((s) => !s.archived).map(describe) };
+  const line = (space) => `${space.active ? "* " : "  "}${space.name}  ${space.machine ? `${space.machine}:` : ""}${space.folder}`;
+  const tabLine = (tab) => `    ${tab.active ? "* " : "  "}${tab.title}  [${tab.panels.map((p) => p.agent ?? p.kind).join(", ")}]`;
+  return ok(data.spaces.map((space) => [line(space), ...space.tabs.map(tabLine)].join("\n")).join("\n"), data);
+}
+
+function agents({ request, agentEntries, progress = {} }) {
+  const describe = (entry) => ({
+    agent: entry.agent,
+    state: entry.state,
+    terminal: entry.sessionId,
+    machine: entry.host ?? null,
+    space: entry.space,
+    tab: entry.label,
+    you: !entry.host && request.session != null && entry.sessionId === request.session,
+    progress: entry.host ? null : (progress[entry.sessionId] ?? null),
+  });
+  const list = agentEntries.map(describe);
+  const line = (a) => `${a.you ? "* " : "  "}${a.agent}  ${a.state}  ${a.machine ? `${a.machine}: ` : ""}${a.space} › ${a.tab}${a.progress ? `  ${a.progress.percent}% ${a.progress.text}`.trimEnd() : ""}`;
+  return ok(list.map(line).join("\n") || "no agents are running", { agents: list });
+}
+
+/** Shows a diff panel in the background. */
+function showDiff(context, caller, state, title) {
+  const refusal = whyNoTab(caller);
+  if (refusal) return fail(refusal);
+  const { tabId, ...change } = showBehind(context, caller, makePanel("diff", state), title);
+  return ok(`${title} opened in the background`, { space: caller.space.id, tab: tabId, repo: state.root }, { ...change, notice: { kind: "file", text: title, tabId } });
+}
+
+function diff(context, caller) {
+  const { repo, args } = context.request;
+  if (!repo || !holds(repo, args.path) || repo === args.path) return fail(`${args.path} is not a file of a git repository`);
+  const path = args.path.slice(repo.endsWith("/") ? repo.length : repo.length + 1);
+  return showDiff(context, caller, { root: repo, path, orig: null, staged: args.staged ?? false }, `${path.split("/").pop()} (diff)`);
+}
+
+function compare(context, caller) {
+  const { repo, args } = context.request;
+  if (!repo) return fail("this folder is not in a git repository: pass --repo <folder>");
+  const { base, head = LOCAL_REF } = args;
+  if ([base, head].some((ref) => ref.startsWith("-"))) return fail("a branch or commit cannot start with -");
+  return showDiff(context, caller, { root: repo, multi: true, baseRef: base, headRef: head, threeDot: true }, compareLabel(base, head, true));
+}
+
+function mark({ request, marks = [] }, caller) {
+  if (!isLocal(caller.space)) return fail("that Space is on another machine; only files of this one can be marked");
+  const { paths, color, note } = request.args;
+  const next = addMarks(marks, paths, { color, note, owner: ownerOf(request), spaceId: caller.space.id });
+  if (!next) return fail(`capy shows up to ${MAX_MARKS} marks; remove some with unmark`);
+  return ok(`${paths.length} marked`, { marked: paths }, { marks: next });
+}
+
+function unmark({ request, marks = [] }) {
+  const next = removeMarks(marks, request.args.paths, ownerOf(request));
+  return ok(`${marks.length - next.length} removed`, { removed: marks.length - next.length }, { marks: next });
+}
+
+function notify({ request, notified = {}, now, labelFor, agentOf }, caller) {
+  const owner = ownerOf(request);
+  if (now - (notified[owner] ?? -Infinity) < NOTIFY_INTERVAL_MS) return fail("one notice every 10 seconds; try again later");
+  const { space, tab = null } = caller;
+  const agent = request.session == null ? null : agentOf(null, request.session)?.agent;
+  const from = [agent, space.name, tab && labelFor(tab)].filter(Boolean).join(" › ");
+  const change = { notified: { ...notified, [owner]: now }, notice: { kind: "message", text: request.args.text, from, tabId: tab?.id ?? space.activeTab } };
+  return ok("the user was notified", null, change);
+}
+
+/** The terminal a progress belongs to: the caller's, else the only agent of its Space. */
+function progressTerminal({ request, agentEntries }, caller) {
+  if (caller.panel) return request.session;
+  const here = agentEntries.filter((entry) => entry.spaceId === caller.space.id && !entry.host);
+  return here.length === 1 ? here[0].sessionId : null;
+}
+
+function progress(context, caller) {
+  const { request, progress: current = {} } = context;
+  const percent = parseProgress(request.args.value);
+  if (percent === undefined) return fail("progress needs a number from 0 to 100, or done");
+  const terminal = progressTerminal(context, caller);
+  if (terminal == null) return fail("cannot tell which agent this progress is for: run it in its terminal");
+  const { [terminal]: _, ...others } = current;
+  const text = request.args.text ?? "";
+  if (percent === null) return ok("done", { terminal, progress: null }, { progress: others });
+  return ok(`${percent}%`, { terminal, progress: { percent, text } }, { progress: { ...others, [terminal]: { percent, text } } });
+}
+
+function terminal({ ws, request }, caller) {
+  const refusal = whyNoTab(caller);
+  if (refusal) return fail(refusal);
+  const { cwd = caller.space.cwd, type = null } = request.args;
+  const panel = makePanel("terminal", { cwd, sessionId: null, ...(type ? { draft: type } : {}) });
+  const { ws: next, tabId } = addBehind(ws, caller, panel, null);
+  const message = type ? "a terminal is ready with the command typed; the user decides whether to run it" : "a terminal is ready in the background";
+  return ok(message, { space: caller.space.id, tab: tabId }, { ws: next, notice: { kind: "terminal", text: type ?? cwd, tabId } });
+}
+
+function commands({ paletteCommands }) {
+  const list = paletteCommands.filter((c) => CONTROLLED_COMMANDS.has(c.id)).map(({ id, title }) => ({ id, title }));
+  return ok(list.map((c) => `${c.id.padEnd(24)} ${c.title}`).join("\n"), { commands: list });
+}
+
+function run({ request, paletteCommands }) {
+  const { id } = request.args;
+  if (!CONTROLLED_COMMANDS.has(id) || !paletteCommands.some((c) => c.id === id)) return fail(`${id} is not a command that can be run from here (capy ui commands)`);
+  return ok(`${id} done`, { id }, { runCommand: id });
+}
+
 /** One function per command of `assets/control/commands.json`. */
-export const HANDLERS = { status, open };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, terminal, commands, run };
+
+/** Commands about the whole window, which work without knowing the caller's Space. */
+const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark"]);
 
 /**
- * Handles one request. `context`: `ws`, `request` (`{ command, args, session, space, cwd, version }`),
- * `shown` (caller → the tab it got), `isUnsaved(panel)`, `viewerFor(path)`, `previewFor(path)`.
- * Returns `reply` and, when something changes, `ws`, `shown`, `replaced` (a panel that is gone),
- * `reveal` (a position in a visible editor) and `notice` (`{ kind, text, tabId }`).
+ * Handles one request. `context` holds what the window shows:
+ * - `ws`, `request` (`{ command, args, session, space, cwd, repo, version }`), `now`
+ * - `agentEntries`, `agentOf(host, sessionId)`, `labelFor(tab)`, `isUnsaved(panel)`
+ * - `viewerFor(path)`, `previewFor(path)`, `paletteCommands`
+ * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`
+ *
+ * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress` and `notified`;
+ * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand` and
+ * `notice` (`{ kind: "file" | "terminal" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {
   const name = context.request?.command;
   if (!Object.hasOwn(HANDLERS, name)) return fail(`unknown command ${name}`);
+  if (ANYWHERE.has(name)) return HANDLERS[name](context, null);
   const caller = resolveCaller(context.ws, context.request);
   return caller.error ? fail(caller.error) : HANDLERS[name](context, caller);
 }

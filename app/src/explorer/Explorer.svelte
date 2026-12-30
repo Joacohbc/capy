@@ -9,6 +9,8 @@
   import { iconUrl } from "@/icons/icons.js";
   import { collapse, expand, flatten, formatSearchHits, MAX_COMPACT, parentOf, prune, relativeTo, singleChildDir } from "@/explorer/tree.js";
   import Confirm from "@/lib/Confirm.svelte";
+  import MarksBar from "@/control/MarksBar.svelte";
+  import { MARK_COLORS } from "@/control/marks.js";
   import Icon from "@/lib/Icon.svelte";
   import { excludeMatcher } from "@/lib/settings.js";
   import { fitMenu } from "@/lib/menuPosition.js";
@@ -17,7 +19,8 @@
   const ROW_HEIGHT = listRowHeight(26);
   const OVERSCAN = 10;
 
-  let { root, remoteHost = null, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, showHidden = true, exclude = [], compact = true } = $props();
+  let { root, remoteHost = null, initialExpanded = [], onExpandedChange = () => {}, onOpen = () => {}, onOpenTerminal = () => {}, onNotice = () => {}, iconsReady = false, decorations = null, marks = [], onUnmark = () => {}, showHidden = true, exclude = [], compact = true } = $props();
+  const markByPath = $derived(new Map(marks.map((m) => [m.path, m])));
 
   let expanded = $state(new Set(initialExpanded));
   let listings = new Map();
@@ -326,6 +329,11 @@
 
 <svelte:window onmousedown={() => (menu = null)} />
 
+{#snippet markOf(path)}
+  {@const mark = markByPath.get(path)}
+  {#if mark}<span class="mark-dot" style="background:{MARK_COLORS[mark.color]}" title={mark.note}></span>{/if}
+{/snippet}
+
 <div class="wrap">
   <div class="filter-bar">
     <Icon name="search" size={13} />
@@ -341,6 +349,9 @@
       <button type="button" class="filter-clear" title={t("Limpiar búsqueda")} onclick={() => clearSearch()}><Icon name="close" size={12} /></button>
     {/if}
   </div>
+  {#if marks.length}
+    <MarksBar {marks} {onOpen} onRemove={(path) => onUnmark([path])} onClear={() => onUnmark(marks.map((m) => m.path))} />
+  {/if}
 
   {#if filtering}
     <div class="explorer results" role="listbox">
@@ -360,6 +371,7 @@
         >
           {#if iconsReady}<img class="icon" src={iconUrl(row.name)} alt="" width="16" height="16" loading="lazy" />{/if}
           <span class="name" style={decorations?.(row.path) ? `color:${decorations(row.path)}` : ""}>{row.name}</span>
+          {@render markOf(row.path)}
           {#if row.dir}<span class="hit-dir">{row.dir}</span>{/if}
         </div>
       {:else}
@@ -407,6 +419,7 @@
               <input class="edit" bind:value={editing.value} use:autofocus onkeydown={editKey} onblur={commitEdit} onclick={(e) => e.stopPropagation()} />
             {:else}
               <span class="name" class:link={row.is_symlink} style={decorations?.(row.path) ? `color:${decorations(row.path)}` : ""}>{row.name}</span>
+              {@render markOf(row.path)}
             {/if}
           </div>
           {#if editing && editing.mode !== "rename" && editing.parent === row.path && row.expanded}
@@ -446,6 +459,7 @@
 {/if}
 
 <style>
+  .mark-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; margin-left: 6px; }
   .wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .filter-bar { display: flex; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 0 8px; height: 26px; flex-shrink: 0; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-ctl); color: var(--fg-faint); }
   .filter-bar:focus-within { border-color: var(--accent); color: var(--fg-muted); }

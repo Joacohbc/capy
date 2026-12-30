@@ -18,6 +18,95 @@
         { "name": "column", "type": "integer", "min": 1, "max": 100000, "description": "Column of that line." },
         { "name": "preview", "type": "boolean", "description": "Open the rendered preview instead of the editor (Markdown, HTML, JSON…)." }
       ]
+    },
+    {
+      "name": "spaces",
+      "description": "The Spaces open in capy, with their tabs and panels.",
+      "readOnly": true,
+      "args": []
+    },
+    {
+      "name": "agents",
+      "description": "The coding agents running in capy: state (working, waiting, idle, done), place and progress.",
+      "readOnly": true,
+      "args": []
+    },
+    {
+      "name": "diff",
+      "description": "Show the uncommitted changes of a file in a background tab.",
+      "readOnly": false,
+      "args": [
+        { "name": "path", "type": "path", "positional": true, "required": true, "description": "Changed file." },
+        { "name": "staged", "type": "boolean", "description": "Show the staged changes." }
+      ]
+    },
+    {
+      "name": "compare",
+      "description": "Show the changes between two branches or commits in a background tab.",
+      "readOnly": false,
+      "args": [
+        { "name": "base", "type": "text", "positional": true, "required": true, "max": 200, "description": "Branch or commit to compare with." },
+        { "name": "head", "type": "text", "positional": true, "max": 200, "description": "Branch or commit with the changes. Default: the files as they are now." },
+        { "name": "repo", "type": "folder", "description": "Folder of the repository. Default: the current one." }
+      ]
+    },
+    {
+      "name": "mark",
+      "description": "Point out files to the user in the explorer, with a color and a note.",
+      "readOnly": false,
+      "args": [
+        { "name": "paths", "type": "path", "positional": true, "required": true, "many": true, "description": "Files or folders to mark." },
+        { "name": "color", "type": "text", "choices": ["info", "success", "warning", "danger"], "description": "What the mark means. Default: info." },
+        { "name": "note", "type": "text", "max": 200, "description": "Why these files matter, in a few words." }
+      ]
+    },
+    {
+      "name": "unmark",
+      "description": "Remove the marks of some files, or all of yours when no file is given.",
+      "readOnly": false,
+      "args": [
+        { "name": "paths", "type": "path", "positional": true, "many": true, "description": "Marked files." }
+      ]
+    },
+    {
+      "name": "notify",
+      "description": "Send the user a short notice. Use it only when they must know now.",
+      "readOnly": false,
+      "args": [
+        { "name": "text", "type": "text", "positional": true, "required": true, "max": 200, "description": "The notice." }
+      ]
+    },
+    {
+      "name": "progress",
+      "description": "Show how far your task is, next to this agent. Finish with done.",
+      "readOnly": false,
+      "args": [
+        { "name": "value", "type": "text", "positional": true, "required": true, "max": 4, "description": "0 to 100, or done." },
+        { "name": "text", "type": "text", "positional": true, "max": 120, "description": "What you are doing now." }
+      ]
+    },
+    {
+      "name": "terminal",
+      "description": "Open a background terminal with a command typed but not run: the user reviews it and presses Enter.",
+      "readOnly": false,
+      "args": [
+        { "name": "cwd", "type": "folder", "description": "Folder of the terminal. Default: the Space's." },
+        { "name": "type", "type": "text", "max": 2000, "description": "Command to type, on one line." }
+      ]
+    },
+    {
+      "name": "commands",
+      "description": "The palette commands that run accepts.",
+      "readOnly": true,
+      "args": []
+    },
+    {
+      "name": "run",
+      "description": "Run a palette command that shows or hides part of the window. See commands.",
+      "readOnly": false,
+      "args": [
+        { "name": "id", "type": "text", "positional": true, "required": true, "max": 100, "description": "Command id, like git.history." }
+      ]
     }
   ]
 }

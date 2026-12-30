@@ -115,7 +115,8 @@ const USAGE: &str = "usage: capy [--focus] | capy ui <command> | capy mcp | capy
   (no flags)        open a new capy window
   --focus, --resume raise the capy window that is already open; open one if there is none
   ui <command>      see and control the open window (capy ui --help)
-  mcp               the same commands as an MCP server, for agents
+  mcp               the same commands as an MCP server; capy mcp install <agent>
+                    connects one
   pet <command>     talk to the pets of the open window (capy pet --help)
   --version         print the version
   --help            show this help
@@ -136,7 +137,7 @@ fn main() {
     }
     match args.first().map(String::as_str) {
         Some("ui") => std::process::exit(control::cli(&args[1..])),
-        Some("mcp") => std::process::exit(control::mcp()),
+        Some("mcp") => std::process::exit(control::mcp(&args[1..])),
         _ => {}
     }
     for arg in args {

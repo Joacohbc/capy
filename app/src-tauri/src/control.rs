@@ -20,6 +20,8 @@ struct Asked {
     request: Request,
     /// The local capy terminal the caller runs in, found from its processes.
     session: Option<u64>,
+    /// The git repository the request is about.
+    repo: Option<PathBuf>,
     version: &'static str,
 }
 
@@ -35,9 +37,9 @@ pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply 
         Ok(request) => request,
         Err(message) => return Reply::refused(message),
     };
-    let session = caller_session(stream);
+    let (session, repo) = (caller_session(stream), control::repo_of(&request));
     let replies = app.state::<Arc<Replies<Reply>>>();
-    replies.ask(app, "ui-control", Asked { request, session, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT).unwrap_or_else(Reply::refused)
+    replies.ask(app, "ui-control", Asked { request, session, repo, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT).unwrap_or_else(Reply::refused)
 }
 
 fn caller_session(stream: &UnixStream) -> Option<u64> {
@@ -103,8 +105,21 @@ fn folder() -> PathBuf {
     shown.filter(same).unwrap_or(real)
 }
 
-/// `capy mcp`: serves until its input closes. Returns the exit code.
-pub fn mcp() -> i32 {
+/// `capy mcp`: serves until its input closes, or connects an agent. Returns the exit code.
+pub fn mcp(args: &[String]) -> i32 {
+    if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
+        return print(&control::connect::usage(), 0);
+    }
+    if !args.is_empty() {
+        let done = std::env::current_exe().map_err(|e| e.to_string()).and_then(|capy| control::connect::run(args, &capy));
+        return match done {
+            Ok(text) => print(&text, 0),
+            Err(message) => {
+                eprintln!("{message}");
+                1
+            }
+        };
+    }
     let served = control::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &folder(), send);
     i32::from(served.inspect_err(|e| eprintln!("capy mcp: {e}")).is_err())
 }
