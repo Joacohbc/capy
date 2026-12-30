@@ -1286,9 +1286,11 @@
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
       keyboardHeld = true;
+      const typing = document.activeElement;
+      if (typing?.closest(".cm-editor, [data-terminal-input]")) typing.blur();
     }
     if (result.ws) setWs(result.ws);
-    if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false });
+    if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false, end: result.reveal.end });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
     if (result.notice) showControlNotice(result.notice);
     invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});

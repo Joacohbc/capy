@@ -67,15 +67,16 @@ const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
 
 /**
  * Shows `panel` in a tab of the caller's Space without selecting it. The tab the same caller got
- * before for the same kind of thing (files or changes) is used again, unless the user is on it,
- * added to it or has unsaved changes in it.
+ * before for the same kind of thing (files or changes) is used again, unless the user is on it
+ * (and did not ask to be taken to the new one), added to it or has unsaved changes in it.
  */
 function showBehind(context, caller, panel, title) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
   const key = `${ownerOf(request)}@${caller.space.id}${panel.kind === "diff" ? "/diff" : ""}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
-  if (only && !others.length && !isShown(ws, previous) && !isUnsaved(only)) {
+  const free = request.args.focus || !isShown(ws, previous ?? {});
+  if (only && !others.length && free && !isUnsaved(only)) {
     const tab = { ...previous, title, tree: replacePanel(previous.tree, only.id, panel), focus: panel.id, zoom: false };
     return { ws: W.updateTabById(ws, tab.id, () => tab), tabId: tab.id, shown, replaced: only.id };
   }
@@ -121,13 +122,14 @@ function open(context, caller) {
   const { ws, request, viewerFor, previewFor } = context;
   const refusal = whyNoTab(caller);
   if (refusal) return fail(refusal);
-  const { path, line = null, column = 1, preview = false } = request.args;
+  const { path, line = null, end = line, column = 1, preview = false } = request.args;
+  if (end < line || (end && !line)) return fail("end needs a line before it");
   const viewer = preview ? previewFor(path) : line ? null : viewerFor(path);
   if (preview && !viewer) return fail("this kind of file has no preview");
   const kind = viewer ?? "editor";
-  const goto = line && kind === "editor" ? { line, col: column } : null;
+  const goto = line && kind === "editor" ? { line, col: column, end } : null;
   const name = path.split("/").pop();
-  const where = `${name}${goto ? `:${line}` : ""}`;
+  const where = `${name}${goto ? `:${line}${end > line ? `-${end}` : ""}` : ""}`;
   const done = (tabId, message, change) => ok(message, { space: caller.space.id, tab: tabId, path, viewer: kind }, change);
 
   const already = openedFile(caller.space, kind, path);
@@ -137,9 +139,10 @@ function open(context, caller) {
   }
   const { tab, panel } = already;
   if (isShown(ws, tab)) {
-    // Never move the cursor of the editor the user is in.
-    const reveal = goto && panel.id !== tab.focus ? { panelId: panel.id, ...goto } : null;
-    return done(tab.id, `${where} is already in view`, { reveal, notice: { kind: "file", text: where, tabId: tab.id } });
+    // Never move the cursor of the editor the user is in, unless they asked for it.
+    const reveal = goto && (request.args.focus || panel.id !== tab.focus) ? { panelId: panel.id, ...goto } : null;
+    const focused = request.args.focus ? { ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id })) } : {};
+    return done(tab.id, `${where} is already in view`, { ...focused, reveal, notice: { kind: "file", text: where, tabId: tab.id } });
   }
   const next = W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id, tree: goto ? replacePanel(t.tree, panel.id, { ...panel, state: { ...panel.state, goto } }) : t.tree }));
   return done(tab.id, `${where} was already open in another tab`, { ws: next, notice: { kind: "file", text: where, tabId: tab.id } });
@@ -277,16 +280,29 @@ function focusTarget({ ws, request, labelFor }) {
   return { error: named.length ? `several tabs are called «${wanted}»; use its id (capy ui spaces --json)` : `no tab of ${space.name} is called «${wanted}»` };
 }
 
+/** Why the user cannot be moved right now, if they cannot. */
+function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
+  if (busy) return "the user is answering a dialog; try again later";
+  return now - focusedAt < FOCUS_INTERVAL_MS ? "one switch per second; try again later" : null;
+}
+
+/** Takes the user to the tab a request opened. */
+function goThere({ ws, now }, result, what) {
+  const { tab } = result.reply.data;
+  const reply = { ...result.reply, message: `the user is looking at ${what}` };
+  return { ...result, reply, ws: W.selectTab(result.ws ?? ws, tab), focusedAt: now, notice: { kind: "focus", text: what, tabId: tab } };
+}
+
 function focus(context) {
-  const { ws, now, busy = false, focusedAt = -Infinity, labelFor } = context;
+  const { ws, now, labelFor } = context;
   const { error, space, tab } = focusTarget(context);
   if (error) return fail(error);
   const target = tab ?? space.tabs.find((t) => t.id === space.activeTab);
   const what = tab ? labelFor(tab) : space.name;
   const data = { space: space.id, tab: target.id };
   if (isShown(ws, target)) return ok(`${what} is already in view`, data);
-  if (busy) return fail("the user is answering a dialog; try again later");
-  if (now - focusedAt < FOCUS_INTERVAL_MS) return fail("one switch per second; try again later");
+  const refusal = whyNoMove(context);
+  if (refusal) return fail(refusal);
   const notice = { kind: "focus", text: what, tabId: target.id };
   return ok(`the window shows ${what}`, data, { ws: W.selectTab(ws, target.id), focusedAt: now, notice });
 }
@@ -337,5 +353,10 @@ export function handleControl(context) {
   if (!Object.hasOwn(HANDLERS, name)) return fail(`unknown command ${name}`);
   if (ANYWHERE.has(name)) return HANDLERS[name](context, null);
   const caller = resolveCaller(context.ws, context.request);
-  return caller.error ? fail(caller.error) : HANDLERS[name](context, caller);
+  if (caller.error) return fail(caller.error);
+  const { focus: goes = false } = context.request.args;
+  const refusal = goes ? whyNoMove(context) : null;
+  if (refusal) return fail(refusal);
+  const result = HANDLERS[name](context, caller);
+  return goes && result.reply.ok ? goThere(context, result, result.notice.text) : result;
 }

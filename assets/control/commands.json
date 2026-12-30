@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at. Nothing here runs programs or returns file contents.",
+  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at. When they ask to see a part of the code, call open with line, end and focus. Nothing here runs programs or returns file contents.",
   "commands": [
     {
       "name": "status",
@@ -10,13 +10,15 @@
     },
     {
       "name": "open",
-      "description": "Show a file to the user in a background tab of this Space, optionally at a line.",
+      "description": "Show a file to the user in a tab of this Space. With line and end it scrolls to that part and highlights it; with focus it also takes the user there.",
       "readOnly": false,
       "args": [
         { "name": "path", "type": "file", "positional": true, "required": true, "description": "File to show." },
-        { "name": "line", "type": "integer", "min": 1, "max": 10000000, "description": "Line to put the cursor on (opens the editor)." },
+        { "name": "line", "type": "integer", "min": 1, "max": 10000000, "description": "Line to scroll to and highlight (opens the editor)." },
+        { "name": "end", "type": "integer", "min": 1, "max": 10000000, "description": "Last line of the part to highlight." },
         { "name": "column", "type": "integer", "min": 1, "max": 100000, "description": "Column of that line." },
-        { "name": "preview", "type": "boolean", "description": "Open the rendered preview instead of the editor (Markdown, HTML, JSON…)." }
+        { "name": "preview", "type": "boolean", "description": "Open the rendered preview instead of the editor (Markdown, HTML, JSON…)." },
+        { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
       ]
     },
     {
@@ -37,7 +39,8 @@
       "readOnly": false,
       "args": [
         { "name": "path", "type": "path", "positional": true, "required": true, "description": "Changed file." },
-        { "name": "staged", "type": "boolean", "description": "Show the staged changes." }
+        { "name": "staged", "type": "boolean", "description": "Show the staged changes." },
+        { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
       ]
     },
     {
@@ -47,7 +50,8 @@
       "args": [
         { "name": "base", "type": "text", "positional": true, "required": true, "max": 200, "description": "Branch or commit to compare with." },
         { "name": "head", "type": "text", "positional": true, "max": 200, "description": "Branch or commit with the changes. Default: the files as they are now." },
-        { "name": "repo", "type": "folder", "description": "Folder of the repository. Default: the current one." }
+        { "name": "repo", "type": "folder", "description": "Folder of the repository. Default: the current one." },
+        { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
       ]
     },
     {

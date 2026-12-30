@@ -97,7 +97,7 @@ describe("open", () => {
     expect(reply).toMatchObject({ ok: true, data: { space: "s1", path: "/w/b.rs", viewer: "editor" } });
     expect(front(ws)).toEqual(front(before));
     expect(ws.spaces[0].tabs.map((t) => t.id)).toEqual(["t1", reply.data.tab, "t2"]);
-    expect(panels(ws.spaces[0].tabs[1].tree)[0].state).toEqual({ path: "/w/b.rs", goto: { line: 20, col: 1 } });
+    expect(panels(ws.spaces[0].tabs[1].tree)[0].state).toEqual({ path: "/w/b.rs", goto: { line: 20, col: 1, end: 20 } });
     expect(notice).toEqual({ kind: "file", text: "b.rs:20", tabId: reply.data.tab });
     expect(W.deserialize(W.serialize(ws), "/w").spaces[0].tabs.map((t) => t.id)).toEqual(ws.spaces[0].tabs.map((t) => t.id));
   });
@@ -132,7 +132,7 @@ describe("open", () => {
     const focused = run("open", { path: "/w/a.rs", line: 3 }, {}, looking);
     expect([focused.ws, focused.reveal]).toEqual([undefined, null]);
     const beside = W.splitFocused(looking, editor("p9", "/w/z.rs"), "row");
-    expect(run("open", { path: "/w/a.rs", line: 3 }, {}, beside).reveal).toEqual({ panelId: "p2", line: 3, col: 1 });
+    expect(run("open", { path: "/w/a.rs", line: 3 }, {}, beside).reveal).toEqual({ panelId: "p2", line: 3, col: 1, end: 3 });
   });
 
   it("picks the viewer as capy does", () => {
@@ -195,6 +195,32 @@ describe("diff and compare", () => {
     expect(run("diff", { path: "/w" }, { repo: "/w" }).reply.ok).toBe(false);
     expect(run("compare", { base: "main" }, { repo: null }).reply.message).toMatch(/--repo/);
     expect(run("compare", { base: "--output=x" }, { repo: "/w" }).reply.ok).toBe(false);
+  });
+});
+
+describe("showing a part of a file", () => {
+  const show = (args, more, ws) => run("open", { path: "/w/a.rs", line: 10, end: 30, focus: true, ...args }, { now: 5000, ...more }, ws);
+  it("takes the user to the lines, in a new or an open file, and holds the keyboard", () => {
+    const opened = show({ path: "/w/b.rs" });
+    expect(front(opened.ws)).toEqual(["s1", opened.reply.data.tab, "t3", "t4"]);
+    expect(opened).toMatchObject({ focusedAt: 5000, notice: { kind: "focus", text: "b.rs:10-30" }, reply: { message: "the user is looking at b.rs:10-30" } });
+    const hidden = show();
+    expect(front(hidden.ws)[1]).toBe("t2");
+    expect(panels(hidden.ws.spaces[0].tabs[1].tree)[0].state.goto).toEqual({ line: 10, col: 1, end: 30 });
+  });
+
+  it("scrolls again in the file the user is looking at", () => {
+    const { reveal, focusedAt } = show({ line: 50, end: 60 }, {}, W.selectTab(workspace(), "t2"));
+    expect([reveal, focusedAt]).toEqual([{ panelId: "p2", line: 50, col: 1, end: 60 }, 5000]);
+  });
+
+  it("reuses the tab the user was taken to, and changes nothing when it cannot move them", () => {
+    const first = show({ path: "/w/b.rs" });
+    const second = show({ path: "/w/c.rs" }, { shown: first.shown }, first.ws);
+    expect(second.reply.data.tab).toBe(first.reply.data.tab);
+    for (const more of [{ busy: true }, { focusedAt: 4900 }]) expect(show({}, more)).toEqual({ reply: expect.objectContaining({ ok: false }) });
+    expect(show({ line: 10, end: 5 }).reply.ok).toBe(false);
+    expect(run("compare", { base: "main", focus: true }, { repo: "/w", now: 1 }).notice.kind).toBe("focus");
   });
 });
 
