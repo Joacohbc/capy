@@ -20,6 +20,7 @@ function carpinotePackages() {
     enforce: "pre",
     resolveId(source, importer) {
       if (source === "carpinote-editor") return resolvePath(carpinoteEditorSrc, "index.ts");
+      if (source === "carpinote-editor/mermaid") return resolvePath(carpinoteEditorSrc, "mermaid/index.ts");
       if (source === "carpinote-core-wasm") return carpinoteCoreWasmEntry;
       if (source.startsWith("@/")) {
         const fromEditor = importer && posix(importer).startsWith(editorRoot);

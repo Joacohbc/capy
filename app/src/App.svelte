@@ -46,7 +46,7 @@
   import Confirm from "@/lib/Confirm.svelte";
   import WebLauncher from "@/lib/WebLauncher.svelte";
   import BrowserDialog from "@/browser/BrowserDialog.svelte";
-  import { panelBrowser, panelTitle, parseWebPanels, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
+  import { agentProfile, panelBrowser, panelTitle, parseWebPanels, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
   import { habitualChoice } from "@/lib/webUrl.js";
   import { fileSource } from "@/palette/files.js";
   import { explorerRoot, relativeTo } from "@/explorer/tree.js";
@@ -1230,6 +1230,9 @@
   let controlNotice = $state.raw(null);
   let controlNoticeTimer;
   let controlFocusedAt;
+  let controlDocks = {};
+  /** Terminals whose agent asked to use the web. */
+  const webAgents = new Set();
   /**
    * An agent moved the view: no panel takes the keyboard until the user clicks or uses a shortcut,
    * so what they were typing never lands (or runs) in a terminal they did not choose.
@@ -1240,6 +1243,7 @@
 
   const controlNoticeText = ({ kind, text, from }) => {
     if (kind === "message") return `${from}: ${text}`;
+    if (kind === "web") return t("Un agente pide usar la web: {what} · Ver", { what: text });
     if (kind === "focus") return t("Un agente te trajo a {what} · clic para escribir", { what: text });
     return kind === "terminal" ? t("Un agente preparó una terminal: {what} · Ver", { what: text }) : t("Un agente te muestra {what} · Ver", { what: text });
   };
@@ -1261,26 +1265,43 @@
 
   /** Forgets what closed terminals left. */
   function pruneControl() {
-    if (!controlMarks.length && !Object.keys(controlProgress).length) return;
+    if (!webAgents.size && !controlMarks.length && !Object.keys(controlProgress).length && !Object.keys(controlDocks).length) return;
     const live = new Set(latestWs.spaces.filter((s) => !s.host).flatMap((s) => s.tabs.flatMap((tb) => panels(tb.tree).map((p) => p.state.sessionId))));
-    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress }, live);
+    // Another terminal may get the same number one day: the permission must not wait for it.
+    for (const id of [...webAgents].filter((id) => !live.has(id))) {
+      webAgents.delete(id);
+      invoke("browser_agent_allow", { profile: agentProfile(id), allowed: false }).catch(() => {});
+    }
+    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress, docks: controlDocks }, live);
     controlMarks = kept.marks;
     controlProgress = kept.progress;
+    controlDocks = kept.docks;
   }
 
-  function onUiControl({ id, request }) {
+  async function onUiControl({ id, request }) {
+    if (request.command === "note") {
+      const { path, title, text } = request.args;
+      try {
+        const { writeMarkdownNote } = await import("@/notes/markdownNote.js");
+        await writeMarkdownNote({ path, title, markdown: text });
+      } catch (e) {
+        return invoke("ui_control_reply", { id, reply: { ok: false, message: String(e?.message ?? e), data: null } }).catch(() => {});
+      }
+    }
     const result = latestWs
       ? handleControl({
           ws: latestWs, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
-          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, focusedAt: controlFocusedAt,
+          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, focusedAt: controlFocusedAt, docks: controlDocks,
           busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
     if (result.shown) controlShown = result.shown;
     if (result.notified) controlNotified = result.notified;
+    if (request.web && result.reply.ok) webAgents.add(request.session);
+    if (result.docks) controlDocks = result.docks;
     if (result.marks) controlMarks = result.marks;
     if (result.progress) controlProgress = result.progress;
     if (result.focusedAt !== undefined) {
@@ -1292,8 +1313,17 @@
     if (result.ws) setWs(result.ws);
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false, end: result.reveal.end });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
+    if (result.load && W.activeTab(latestWs)?.id !== result.load.tabId) loadBehind(result.load);
     if (result.notice) showControlNotice(result.notice);
     invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
+  }
+
+  /** Loads the page of an agent whose panel is not in view: the panel takes it over when it is shown. */
+  async function loadBehind({ panel, url, browser, profile }) {
+    const viewer = crypto.randomUUID();
+    const size = { width: 1280, height: 800, scale: 1 };
+    await invoke("browser_open", { panel, browser, profile, url, viewer, size, events: new Channel() }).catch((e) => (notice = String(e)));
+    invoke("browser_hide", { panel, viewer }).catch(() => {});
   }
 
   /** Picks the agent terminal a pet follows: it walks while the agent works and calls you when it waits. */

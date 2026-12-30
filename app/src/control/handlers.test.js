@@ -37,13 +37,15 @@ const agentOf = (host, id) => AGENTS.find((a) => a.host === (host ?? null) && a.
 const PALETTE = [{ id: "git.history", title: "Git: history" }, { id: "tab.close", title: "Close" }];
 
 const run = (command, args = {}, { session = 7, ...more } = {}, ws = workspace()) =>
-  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
+  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { web: more.web, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
 
 const front = (ws) => [ws.activeSpace, ...ws.spaces.map((s) => s.activeTab)];
 
 describe("capy ui catalogue", () => {
   it("has one handler per command", () => {
-    expect(Object.keys(HANDLERS).sort()).toEqual(catalog.commands.map((c) => c.name).sort());
+    // The process of the window acts on the page itself; only placing the panel gets here.
+    const served = catalog.commands.map((c) => c.name).filter((name) => name === "web-open" || !name.startsWith("web-"));
+    expect(Object.keys(HANDLERS).sort()).toEqual(served.sort());
     expect(run("fly").reply.ok).toBe(false);
     expect(run("toString").reply.ok).toBe(false);
   });
@@ -224,6 +226,97 @@ describe("showing a part of a file", () => {
   });
 });
 
+describe("note", () => {
+  it("opens the note that was just written, next to a docked terminal too", () => {
+    const viewerFor = (path) => (path.endsWith(".carpi") ? "note" : null);
+    const args = { title: "Flow", text: "# Flow", path: "/state/Flow.carpi" };
+    const made = run("note", args, { viewerFor });
+    expect([made.reply.ok, made.reply.data.path, made.reply.data.viewer]).toEqual([true, "/state/Flow.carpi", "note"]);
+    const beside = run("note", args, { viewerFor, docks: { 7: { side: "left", share: 0.4 } } });
+    expect(panels(beside.ws.spaces[0].tabs[0].tree).map((p) => p.kind)).toEqual(["terminal", "note"]);
+  });
+});
+
+describe("web-open", () => {
+  const web = { browser: "chrome", profile: "agent.7", allowed: true };
+  const docks = { 7: { side: "left", share: 0.4 } };
+  const browserIn = (ws) => ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).filter((p) => p.kind === "browser");
+
+  it("opens one panel per agent and takes it to each address", () => {
+    const first = run("web-open", { url: "localhost:3000" }, { web });
+    const [page] = browserIn(first.ws);
+    expect(page.state).toEqual({ url: "http://localhost:3000/", browser: "chrome", profile: "agent.7", title: "" });
+    expect(first.load).toMatchObject({ panel: page.id, tabId: first.reply.data.tab, url: "http://localhost:3000/" });
+    expect(front(first.ws)).toEqual(front(workspace()));
+    const second = run("web-open", { url: "https://a.b/x" }, { web, shown: first.shown }, first.ws);
+    expect(browserIn(second.ws).map((p) => [p.id, p.state.url])).toEqual([[page.id, "https://a.b/x"]]);
+  });
+
+  it("asks the user first, and does not load anything", () => {
+    const asked = run("web-open", { url: "https://a.b", focus: true }, { web: { ...web, allowed: false }, now: 5 });
+    expect([asked.load, asked.focusedAt]).toEqual([undefined, 5]);
+    expect(asked.reply.message).toMatch(/has to allow it/);
+    expect(run("web-open", { url: "https://a.b" }, { web: { ...web, allowed: false } }).notice.kind).toBe("web");
+  });
+
+  it("keeps its place next to a docked terminal when a file is opened", () => {
+    const page = run("web-open", { url: "https://a.b" }, { web, docks });
+    const file = run("open", { path: "/w/b.rs" }, { docks, shown: page.shown }, page.ws);
+    const kinds = panels(file.ws.spaces[0].tabs[0].tree).map((p) => p.kind);
+    expect(kinds).toEqual(["terminal", "browser", "editor"]);
+    const next = run("open", { path: "/w/c.rs" }, { docks, shown: file.shown }, file.ws);
+    expect(panels(next.ws.spaces[0].tabs[0].tree).map((p) => p.state.path ?? p.kind)).toEqual(["terminal", "browser", "/w/c.rs"]);
+  });
+
+  it("refuses other addresses and callers outside of a terminal", () => {
+    for (const url of ["http://example.com", "file:///etc/passwd", "javascript:alert(1)"]) expect(run("web-open", { url }, { web }).reply.ok).toBe(false);
+    expect(run("web-open", { url: "https://a.b" }, { web, session: null, cwd: "/w" }).reply.ok).toBe(false);
+  });
+});
+
+describe("dock", () => {
+  const docks = { 7: { side: "right", share: 0.4 } };
+  const work = (result) => result.ws.spaces[0].tabs[0];
+  const kinds = (tree) => (tree.type === "panel" ? tree.kind : [tree.dir, tree.ratio, kinds(tree.a), kinds(tree.b)]);
+
+  it("keeps the terminal on a side and opens next to it, leaving its focus", () => {
+    const docked = run("dock", { side: "right" });
+    expect(docked.docks).toEqual(docks);
+    const file = run("open", { path: "/w/b.rs", line: 4 }, { docks }, docked.ws);
+    expect(kinds(work(file).tree)).toEqual(["row", 0.6, "editor", "terminal"]);
+    expect([work(file).focus, file.reply.data.tab, file.ws.spaces[0].tabs.length]).toEqual(["p1", "t1", 2]);
+    const changes = run("compare", { base: "main" }, { docks, shown: file.shown, repo: "/w" }, file.ws);
+    expect(kinds(work(changes).tree)).toEqual(["row", 0.6, "diff", "terminal"]);
+    expect(changes.replaced).toBe(panels(work(file).tree)[0].id);
+    const kept = run("open", { path: "/w/c.rs" }, { docks, shown: file.shown, isUnsaved: (p) => p.kind === "editor" }, file.ws);
+    expect(panels(work(kept).tree)).toHaveLength(3);
+  });
+
+  it("moves the terminal keeping its panel, and goes back to tabs when it is off", () => {
+    const file = run("open", { path: "/w/b.rs" }, { docks });
+    const top = run("dock", { side: "top", size: 30 }, { docks }, file.ws);
+    expect(kinds(work(top).tree)).toEqual(["column", 0.3, "terminal", "editor"]);
+    expect(panels(work(top).tree)[0]).toEqual(panels(workspace().spaces[0].tabs[0].tree)[0]);
+    const off = run("dock", { side: "off" }, { docks });
+    expect(off.docks).toEqual({});
+    expect(run("open", { path: "/w/b.rs" }, { docks: off.docks }).ws.spaces[0].tabs).toHaveLength(3);
+  });
+
+  it("does not hold the keyboard when the user is already next to the terminal", () => {
+    const here = W.selectTab(workspace(), "t1");
+    const shown = run("open", { path: "/w/b.rs", line: 2, focus: true }, { docks }, here);
+    expect([shown.reply.ok, shown.focusedAt, shown.ws.activeSpace]).toEqual([true, undefined, "s1"]);
+    const again = run("open", { path: "/w/b.rs", line: 9, focus: true }, { docks, shown: shown.shown }, shown.ws);
+    expect([again.reveal.line, again.focusedAt, again.ws]).toEqual([9, undefined, undefined]);
+    expect(run("open", { path: "/w/b.rs", focus: true }, { docks, now: 5 }).focusedAt).toBe(5);
+  });
+
+  it("needs the agent's own terminal and is forgotten with it", () => {
+    expect(run("dock", { side: "left" }, { session: null, cwd: "/w" }).reply.ok).toBe(false);
+    expect(pruneOwners({ marks: [], progress: {}, docks }, new Set([8])).docks).toEqual({});
+  });
+});
+
 describe("focus", () => {
   const go = (args, more, ws) => run("focus", args, { now: 5000, ...more }, ws);
   it("switches to the caller's tab, a tab by id or title, or a Space", () => {
@@ -285,7 +378,7 @@ describe("marks", () => {
   it("go away with the terminal that sent them, as its progress does", () => {
     const marks = [{ path: "/a", owner: 7 }, { path: "/b", owner: 8 }, { path: "/c", owner: "folder:/w" }];
     const progress = { 7: { percent: 1 }, 8: { percent: 2 } };
-    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } } });
+    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } }, docks: {} });
     const same = pruneOwners({ marks, progress }, new Set([7, 8]));
     expect([same.marks, same.progress]).toEqual([marks, progress]);
     expect(same.marks).toBe(marks);

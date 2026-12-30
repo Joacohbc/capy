@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::cdp::{lock, Client};
 use super::tab::{Tab, Viewer};
-use super::{installed, is_panel_url, is_profile_name, CLEAN};
+use super::{installed, is_agent, is_panel_url, is_profile_name, is_temporary};
 
 /// A panel hidden for this long is unloaded; it loads its address again when shown.
 pub const HIDDEN_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -79,7 +79,7 @@ fn clean_dir(root: &Path, browser: &str) -> Result<PathBuf, String> {
 }
 
 fn open_profile(root: &Path, (browser, profile): &Key) -> Result<ProfileDir, String> {
-    let temporary = profile == CLEAN;
+    let temporary = is_temporary(profile);
     if !temporary && !is_profile_name(profile) {
         return Err("nombre de perfil inválido: usa letras, números, - y _".into());
     }
@@ -234,7 +234,7 @@ impl Browser {
                             let tabs: Vec<_> = lock(&routes).values().cloned().collect();
                             let clicked = tabs.iter().filter_map(|tab| Some((tab.take_click()?, tab))).max_by_key(|(at, _)| *at);
                             if let Some((_, tab)) = clicked {
-                                tab.emit(json!({ "kind": "popup", "url": url }));
+                                tab.popup(url);
                             }
                         }
                     }
@@ -257,8 +257,8 @@ impl Browser {
         Arc::new(Browser { client, tabs, own, process: Mutex::new(process) })
     }
 
-    fn open(&self, url: &str, viewer: Viewer) -> Result<Arc<Tab>, String> {
-        let tab = Arc::new(Tab::create(self.client.clone(), viewer)?);
+    fn open(&self, url: &str, viewer: Viewer, for_agent: bool) -> Result<Arc<Tab>, String> {
+        let tab = Arc::new(Tab::create(self.client.clone(), viewer, for_agent)?);
         lock(&self.own).insert(tab.target.clone());
         lock(&self.tabs).insert(tab.session.clone(), tab.clone());
         if let Err(e) = tab.begin(url) {
@@ -289,22 +289,24 @@ impl Browser {
 }
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     browsers: HashMap<Key, Arc<Browser>>,
-    panels: HashMap<String, (Key, Arc<Tab>)>,
+    pub(super) panels: HashMap<String, (Key, Arc<Tab>)>,
     /// Panels of a clean session unloaded while hidden: the session lasts until they are closed.
     resting: HashMap<String, Key>,
     /// The viewer each panel opened last; none once the panel is closed.
     current: HashMap<String, String>,
     /// Profiles whose sign-in window is open.
     signing_in: HashSet<Key>,
+    /// Sessions of agents that the user lets use the web.
+    pub(super) allowed: HashSet<String>,
     sweeping: bool,
 }
 
 /// Every browser panel of this capy window, by panel id.
 pub struct Pool {
     root: PathBuf,
-    state: Mutex<State>,
+    pub(super) state: Mutex<State>,
     /// Starting and stopping browsers, one at a time: held while waiting, unlike `state`.
     lifecycle: Mutex<()>,
     me: Weak<Pool>,
@@ -344,6 +346,10 @@ impl Pool {
         }
         if lock(&self.state).signing_in.contains(&key) {
             (viewer.sink)(json!({ "kind": "closed", "reason": "signIn" }));
+            return Ok(());
+        }
+        if is_agent(profile) && !self.is_allowed(profile) {
+            (viewer.sink)(json!({ "kind": "closed", "reason": "agent" }));
             return Ok(());
         }
         let resting = lock(&self.state).resting.get(panel) == Some(&key);
@@ -386,7 +392,7 @@ impl Pool {
                 started
             }
         };
-        let tab = running.open(url, viewer)?;
+        let tab = running.open(url, viewer, is_agent(&key.1))?;
         lock(&self.state).panels.insert(panel.into(), (key.clone(), tab));
         Ok(())
     }
@@ -470,7 +476,7 @@ impl Pool {
         for (panel, _) in hidden.iter().filter(|(_, age)| *age >= limit) {
             let key = lock(&self.state).panels.get(panel).map(|(key, _)| key.clone());
             self.drop_panel(panel);
-            if let Some(key) = key.filter(|(_, profile)| profile == CLEAN) {
+            if let Some(key) = key.filter(|(_, profile)| is_temporary(profile)) {
                 lock(&self.state).resting.insert(panel.clone(), key);
             }
         }
@@ -484,7 +490,7 @@ impl Pool {
     /// Opens a normal window of the browser on a capy profile, to sign in by hand, and waits until
     /// it is closed. The panels of that profile are unloaded meanwhile: they share its folder.
     pub fn sign_in(&self, browser: &str, profile: &str, url: &str) -> Result<(), String> {
-        if profile == CLEAN {
+        if is_temporary(profile) {
             return Err("una sesión limpia no guarda el inicio de sesión: elige un perfil".into());
         }
         if !is_panel_url(url) {

@@ -282,6 +282,7 @@ fn main() {
             notes::note_export_prompt,
             git::open_url,
             git::open_in_vscode,
+            browser::browser_agent_allow,
             browser::browser_list,
             browser::browser_open,
             browser::browser_hide,

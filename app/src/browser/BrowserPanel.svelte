@@ -10,7 +10,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
   import { clipboardAction, isComposing, keyInput, mouseInput, wheelInput } from "@/browser/input.js";
-  import { atMostEvery, CLEAN, panelTitle, panelUrl } from "@/browser/webPanels.js";
+  import { atMostEvery, CLEAN, isAgentProfile, panelTitle, panelUrl } from "@/browser/webPanels.js";
 
   let { panelId, state: saved, focused = false, focusTick = 0, zoom = 1, onZoom, onFocusRequest = () => {}, onState = () => {}, onPopup = () => {}, onChangeBrowser = () => {}, onOpenWindow = () => {}, onNotice = () => {}, controls } = $props();
 
@@ -22,7 +22,7 @@
   let view;
   let canvas;
   let input;
-  /** "opening" | "open" | "closed" (the browser died) | "signIn" (its window is open) | "error" | "held" (another machine added it) */
+  /** "opening" | "open" | "closed" (the browser died) | "signIn" (its window is open) | "error" | "held" (another machine added it) | "agent" (it needs permission) */
   let status = $state("opening");
   let error = $state("");
   let loading = $state(false);
@@ -45,7 +45,16 @@
   let wanted = null;
 
   const isClean = $derived(saved.profile === CLEAN);
-  const profileLabel = $derived(isClean ? t("Sesión limpia") : saved.profile);
+  const isAgent = $derived(isAgentProfile(saved.profile));
+  /** The user lets the agent of this session act on the page. */
+  let agentAllowed = $state(true);
+  const profileLabel = $derived(isClean ? t("Sesión limpia") : isAgent ? t("Sesión del agente") : saved.profile);
+
+  async function allowAgent(allowed) {
+    await invoke("browser_agent_allow", { profile: saved.profile, allowed }).catch((e) => onNotice(String(e)));
+    agentAllowed = allowed;
+    if (allowed && status !== "open") open();
+  }
 
   $effect(() => {
     if (!editing) address = current ?? saved.url;
@@ -110,7 +119,7 @@
       else if (event.url !== saved.url || title !== saved.title) saving.push({ url: event.url, title });
     }
     if (event.kind === "closed") {
-      status = event.reason === "signIn" ? "signIn" : "closed";
+      status = { signIn: "signIn", agent: "agent" }[event.reason] ?? "closed";
       loading = false;
       dialog = null;
     }
@@ -326,11 +335,20 @@
         <button class="fold" title={t("Más acciones")} aria-label={t("Más acciones")} aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}><Icon name="more" size={14} /></button>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <span class="extra" class:open={menuOpen} onclick={() => (menuOpen = false)}>
+        {#if !isAgent}
         <button title={t("Cambiar de navegador o perfil…")} aria-label={t("Cambiar de navegador o perfil…")} onclick={onChangeBrowser}><Icon name="swap" size={13} /></button>
         <button title={isClean ? t("Una sesión limpia no guarda el inicio de sesión: elige un perfil.") : t("Iniciar sesión: abre este perfil en una ventana normal; al cerrarla, el panel continúa")} aria-label={t("Iniciar sesión")} disabled={isClean || status === "signIn"} onclick={signIn}><Icon name="user" size={13} /></button>
+        {/if}
         <button title={t("Abrir en una ventana de tu navegador")} aria-label={t("Abrir en una ventana de tu navegador")} onclick={() => onOpenWindow(panelUrl(current) ?? saved.url)}><Icon name="external" size={13} /></button>
         </span>
       </div>
+      {#if isAgent && status === "open"}
+        <div class="agent" class:stopped={!agentAllowed}>
+          <Icon name="agents" size={13} />
+          <span>{agentAllowed ? t("Un agente controla esta página") : t("Detuviste al agente; la página sigue abierta para ti")}</span>
+          <button onclick={() => allowAgent(!agentAllowed)}>{agentAllowed ? t("Detener") : t("Permitir")}</button>
+        </div>
+      {/if}
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="view" bind:this={view} onmousedown={onMouseDown} onwheel={onWheel} oncontextmenu={(e) => e.preventDefault()}>
@@ -346,12 +364,16 @@
           <p>{t("Este panel llegó del servidor del espacio. Se abrirá en esta máquina, con el perfil «{profile}»:", { profile: profileLabel })}</p>
           <p><code>{saved.url}</code></p>
           <div class="actions"><button onclick={() => { onState({ held: undefined }); open(); }}>{t("Cargar la página")}</button></div>
+        {:else if status === "agent"}
+          <p>{t("Un agente quiere usar la web en este panel, con una sesión propia, sin tus cuentas. Podrá abrir páginas, leerlas y actuar en ellas:")}</p>
+          <p><code>{saved.url}</code></p>
+          <div class="actions"><button onclick={() => allowAgent(true)}>{t("Permitir")}</button></div>
         {:else if status === "signIn"}<p>{t("Inicia sesión en la ventana que se abrió. Al cerrarla, el panel continúa.")}</p>
         {:else}
           <p class:error={status === "error"}>{status === "error" ? error : t("El navegador se cerró.")}</p>
           <div class="actions">
             <button onclick={() => open()}>{t("Volver a abrir")}</button>
-            <button onclick={onChangeBrowser}>{t("Cambiar de navegador o perfil…")}</button>
+            {#if !isAgent}<button onclick={onChangeBrowser}>{t("Cambiar de navegador o perfil…")}</button>{/if}
           </div>
         {/if}
       </div>
@@ -384,6 +406,11 @@
     .extra { display: none; }
     .extra.open { position: absolute; z-index: 2; right: 6px; top: 28px; display: flex; gap: 2px; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
   }
+  .agent { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 8px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--accent); }
+  .agent.stopped { color: var(--fg-muted); }
+  .agent span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent button { height: 20px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; }
+  .agent button:hover { background: var(--bg-hover); }
   .address { flex: 1; min-width: 0; height: 22px; margin: 0 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-app); color: var(--fg); font-family: var(--font-mono); font-size: 11px; outline: none; text-overflow: ellipsis; }
   .address:focus { border-color: var(--accent); }
   .view { position: relative; flex: 1; min-height: 0; overflow: hidden; }

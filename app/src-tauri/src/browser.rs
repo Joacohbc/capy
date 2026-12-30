@@ -117,6 +117,12 @@ pub fn browser_dialog(pool: Browsers<'_>, panel: String, accept: bool) -> Result
     pool.tab(&panel)?.answer_dialog(accept)
 }
 
+/// The user lets an agent use the web in its own session, or stops it.
+#[tauri::command]
+pub fn browser_agent_allow(pool: Browsers<'_>, profile: String, allowed: bool) {
+    pool.allow(&profile, allowed);
+}
+
 /// Returns when the user closes the sign-in window; `browser-signed-in` tells every panel of
 /// that profile to load again.
 #[tauri::command]

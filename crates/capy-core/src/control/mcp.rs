@@ -106,7 +106,7 @@ fn tools() -> Vec<Value> {
             "name": command.name,
             "description": command.description,
             "inputSchema": schema(command),
-            "annotations": { "readOnlyHint": command.read_only, "destructiveHint": false, "openWorldHint": false },
+            "annotations": { "readOnlyHint": command.read_only, "destructiveHint": false, "openWorldHint": command.name.starts_with("web-") },
         })
     };
     catalog().commands.iter().map(tool).collect()
@@ -127,7 +127,9 @@ fn call(params: &Value, cwd: &Path, send: &mut impl FnMut(&Request) -> Reply) ->
         Err(message) => Reply::refused(message),
     };
     let mut result = json!({ "content": [{ "type": "text", "text": reply.message }], "isError": !reply.ok });
-    if !reply.data.is_null() {
+    if let Some(image) = super::picture(&reply) {
+        result["content"] = json!([{ "type": "image", "data": image, "mimeType": "image/jpeg" }]);
+    } else if !reply.data.is_null() {
         result["structuredContent"] = reply.data;
     }
     Ok(result)

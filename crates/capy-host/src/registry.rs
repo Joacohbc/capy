@@ -28,7 +28,7 @@ pub struct CommandInfo {
 /// the desktop clipboard (`term_paste_image`).
 pub const DESKTOP_ONLY: &[&str] = &[
     "app_icon_apply", "app_restart", "bench_config", "bench_mark",
-    "browser_close", "browser_copy", "browser_dialog", "browser_files", "browser_frame", "browser_go", "browser_hide", "browser_hide_all", "browser_input", "browser_list", "browser_navigate", "browser_open", "browser_reload", "browser_resize", "browser_sign_in",
+    "browser_agent_allow", "browser_close", "browser_copy", "browser_dialog", "browser_files", "browser_frame", "browser_go", "browser_hide", "browser_hide_all", "browser_input", "browser_list", "browser_navigate", "browser_open", "browser_reload", "browser_resize", "browser_sign_in",
     "font_list", "notify_desktop",
     "note_archive_bytes", "note_asset_bytes", "note_checkpoint", "note_clear_staging_draft", "note_close", "note_create", "note_discard_cached", "note_discard_staged", "note_draft", "note_draft_asset_read", "note_draft_asset_save", "note_draft_read", "note_export_prompt", "note_gc",
     "note_history", "note_inspect", "note_jump", "note_media_bytes", "note_open", "note_save", "note_stage_bytes", "note_stage_file",

@@ -2,6 +2,7 @@
 //! `ctl` requests from `ui.sock`.
 
 use crate::focus::{connect_own, Replies};
+use capy_core::browser::{self, Action, Outcome, Pool};
 use capy_core::control::{self, Parsed, Reply, Request};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -12,6 +13,8 @@ use tauri::{Manager, State};
 
 /// How long a command waits for the window.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// A page may take this long to load or to run what the agent asked.
+const WEB_TIMEOUT: Duration = Duration::from_secs(50);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, serde::Serialize)]
@@ -22,7 +25,17 @@ struct Asked {
     session: Option<u64>,
     /// The git repository the request is about.
     repo: Option<PathBuf>,
+    /// For `web-open`: the browser session of the caller.
+    web: Option<Web>,
     version: &'static str,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Web {
+    browser: &'static str,
+    profile: String,
+    /// The user lets this agent use the web; otherwise its panel asks first.
+    allowed: bool,
 }
 
 /// The window's answer to a `ui-control` event.
@@ -33,13 +46,62 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 
 /// Answers a `ctl` line that arrived through `stream`.
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
-    let request = match control::parse_request_line(line) {
+    let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
+        Err(message) => return Reply::refused(message),
+    };
+    let created = match create_note(&mut request) {
+        Ok(created) => created,
         Err(message) => return Reply::refused(message),
     };
     let (session, repo) = (caller_session(stream), control::repo_of(&request));
     let replies = app.state::<Arc<Replies<Reply>>>();
-    replies.ask(app, "ui-control", Asked { request, session, repo, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT).unwrap_or_else(Reply::refused)
+    if request.command.starts_with("web-") {
+        return use_web(app, &replies, request, session, repo).unwrap_or_else(Reply::refused);
+    }
+    let answered = replies.ask(app, "ui-control", Asked { request, session, repo, web: None, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
+    if let (Ok(Reply { ok: false, .. }), Some(note)) = (&answered, created) {
+        let _ = std::fs::remove_file(note);
+    }
+    answered.unwrap_or_else(Reply::refused)
+}
+
+/// `web-…`: only `web-open` needs the window, to place the panel. The rest act on the page of the
+/// caller's terminal, which the kernel tells: an agent cannot name another one.
+fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, session: Option<u64>, repo: Option<PathBuf>) -> Result<Reply, String> {
+    let terminal = session.ok_or("only an agent in a capy terminal can use the web: run this from that terminal")?;
+    let profile = browser::agent_profile(terminal);
+    let pool = app.state::<Arc<Pool>>();
+    let outcome = if let Some(action) = Action::from_command(&request.command, &request.args) {
+        pool.act(&profile, action)?
+    } else {
+        let browser = browser::first_installed().ok_or("no Chromium browser is installed (Chrome, Chromium, Brave, Vivaldi, Edge or Opera)")?;
+        let (allowed, is_open) = (pool.is_allowed(&profile), pool.page_of(&profile).is_some());
+        let web = Web { browser, profile: profile.clone(), allowed };
+        let reply = replies.ask(app, "ui-control", Asked { request, session, repo, web: Some(web), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT)?;
+        if !reply.ok || !allowed {
+            return Ok(reply);
+        }
+        let url = reply.data["url"].as_str().filter(|url| browser::is_panel_url(url)).ok_or("the window gave no address")?;
+        pool.arrive(&profile, url, is_open)?
+    };
+    Ok(match outcome {
+        Outcome::Text(message) => Reply { ok: true, message, data: serde_json::Value::Null },
+        Outcome::Picture(image) => Reply { ok: true, message: String::new(), data: serde_json::json!({ "image": image }) },
+    })
+}
+
+/// `note`: creates the empty note that the window fills and opens, and adds its `path` to the request. The caller never
+/// chooses the folder: a sandboxed agent must not be able to write outside its sandbox through capy.
+fn create_note(request: &mut Request) -> Result<Option<PathBuf>, String> {
+    if request.command != "note" {
+        return Ok(None);
+    }
+    let title = request.args.get("title").and_then(|value| value.as_str()).unwrap_or_default();
+    let state = capy_core::state::state_dir();
+    let path = capy_note::archive::create_titled(&state.join("agent-notes"), &state.join("notes"), title)?;
+    request.args.insert("path".into(), path.to_string_lossy().into());
+    Ok(Some(path))
 }
 
 fn caller_session(stream: &UnixStream) -> Option<u64> {
@@ -56,7 +118,7 @@ fn send(request: &Request) -> Reply {
 fn exchange(request: &Request) -> Result<Reply, String> {
     let stopped = "capy is not running, or this sandbox cannot reach it";
     let mut stream = connect_own().ok_or(stopped)?;
-    let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT + Duration::from_secs(1)));
+    let _ = stream.set_read_timeout(Some(if request.command.starts_with("web-") { WEB_TIMEOUT } else { REPLY_TIMEOUT + Duration::from_secs(1) }));
     let line = control::request_line(request);
     if line.len() > control::MAX_REQUEST {
         return Err("the request is too large".into());
@@ -86,7 +148,14 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!("{}", reply.message);
         return code;
     }
-    print(&reply.message, code)
+    match control::save_picture(&reply) {
+        Some(Ok(path)) => print(&path.to_string_lossy(), code),
+        Some(Err(message)) => {
+            eprintln!("{message}");
+            1
+        }
+        None => print(&reply.message, code),
+    }
 }
 
 /// Prints without panicking when the reader is gone (`capy ui … | head`).

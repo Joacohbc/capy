@@ -54,6 +54,16 @@ export function insertBeside(node, targetId, moving, side) {
   return { ...node, a: insertBeside(node.a, targetId, moving, side), b: insertBeside(node.b, targetId, moving, side) };
 }
 
+/** Moves a panel to a whole `side` of the tree, with `share` (0 to 1) of it. A lone panel stays as it is. */
+export function dockPanel(node, id, side, share) {
+  const moving = findPanel(node, id);
+  const rest = moving && remove(node, id);
+  if (!rest) return node;
+  const first = side === "left" || side === "top";
+  const dir = side === "left" || side === "right" ? "row" : "column";
+  return { type: "split", id: newId("s"), dir, ratio: first ? share : 1 - share, a: first ? moving : rest, b: first ? rest : moving };
+}
+
 /** Removes a panel; its sibling takes the parent's place. Returns null when the tree becomes empty. */
 export function remove(node, id) {
   if (node.type === "panel") return node.id === id ? null : node;

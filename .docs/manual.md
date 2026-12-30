@@ -439,6 +439,13 @@ capy ui mark src/a.rs --color warning --note "Revisa este caso"
 capy ui progress 60 "corriendo los tests"  # y al final: capy ui progress done
 capy ui notify "La migración necesita tu respuesta"
 capy ui terminal --type "npm run dev"      # queda escrito; Enter lo pulsas tú
+capy ui dock right --size 40               # deja esta terminal a la derecha; lo que se abra aparece a su lado
+capy ui dock off                           # vuelve a abrir en otras pestañas
+capy ui note "Flujo" --text "$(cat f.md)"  # crea una nota desde Markdown, con diagramas ```mermaid
+capy ui web-open localhost:3000            # abre una página en el panel web del agente
+capy ui web-read                           # su texto, y sus botones y campos numerados
+capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
+capy ui web-log                            # consola y peticiones fallidas; web-shot saca una captura
 capy ui focus                              # te lleva a la terminal de quien llama
 capy ui focus "server"                     # a una pestaña, por título o id
 capy ui focus --space Web                  # a otro Space
