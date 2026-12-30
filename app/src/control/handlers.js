@@ -79,7 +79,8 @@ function showBehind(context, caller, panel, title) {
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
   const free = request.args.focus || !isShown(ws, previous ?? {});
-  if (only && !others.length && free && !isUnsaved(only)) {
+  // Nor one where the user opened a terminal: it would stay without a panel.
+  if (only && !others.length && free && only.kind !== "terminal" && !isUnsaved(only)) {
     const tab = { ...previous, title, tree: replacePanel(previous.tree, only.id, panel), focus: panel.id, zoom: false };
     return { ws: W.updateTabById(ws, tab.id, () => tab), tabId: tab.id, shown, replaced: only.id };
   }

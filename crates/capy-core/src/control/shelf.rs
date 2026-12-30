@@ -58,6 +58,11 @@ impl Shelf {
         }
     }
 
+    /// Whether someone has the turn of `id`, without taking it.
+    pub fn is_claimed(&self, id: &str) -> bool {
+        self.file(id, MARK).is_ok_and(|mark| mark.exists())
+    }
+
     /// Gives the turn back.
     pub fn release(&self, id: &str) {
         let _ = self.file(id, MARK).and_then(fs::remove_file);
@@ -151,8 +156,11 @@ mod tests {
             let tries: Vec<_> = (0..20).map(|_| scope.spawn(|| shelf.claim(&id).unwrap())).collect();
             tries.into_iter().map(|t| t.join().unwrap()).filter(|won| *won).count()
         });
+        assert!(!shelf.is_claimed(&id), "asking does not take it");
         assert_eq!((winners(), winners()), (1, 0));
+        assert!(shelf.is_claimed(&id));
         shelf.release(&id);
+        assert!(!shelf.is_claimed(&id));
         assert_eq!(winners(), 1);
     }
 

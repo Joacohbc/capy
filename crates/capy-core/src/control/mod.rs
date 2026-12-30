@@ -338,7 +338,7 @@ fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
 /// `text` as one bracketed paste for a terminal. Without control characters it can neither end the
 /// paste early nor press a key.
 pub fn paste_of(text: &str) -> String {
-    let typed: String = seen(&text.replace("\r\n", "\n")).chars().filter(|&c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let typed: String = seen(&text.replace("\r\n", "\n")).chars().filter(|&c| !is_unsafe(c) || matches!(c, '\n' | '\t')).collect();
     format!("\x1b[200~{}\x1b[201~", typed.replace('\n', "\r"))
 }
 

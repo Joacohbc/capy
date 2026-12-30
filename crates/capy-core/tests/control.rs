@@ -314,6 +314,7 @@ fn an_answer_is_one_paste_without_control_characters() {
     assert_eq!(control::paste_of("a\u{e0041}b\u{200b}c 👩‍💻❤️"), "\x1b[200~abc 👩‍💻❤️\x1b[201~", "nothing the user did not see");
     assert_eq!(control::paste_of("a\u{200d}b\u{200c}c\u{200e}می\u{200c}خواهم"), "\x1b[200~abcمی\u{200c}خواهم\x1b[201~", "joiners only where a script uses them");
     assert_eq!(control::paste_of("1️⃣ ❤️‍🔥 👩‍💻"), "\x1b[200~1️⃣ ❤️‍🔥 👩‍💻\x1b[201~");
+    assert_eq!(control::paste_of("a\u{202e}b\u{2066}c\u{2028}d"), "\x1b[200~abcd\x1b[201~", "nothing that changes the order the user saw");
     assert_eq!(control::paste_of("a\r\nb\tc"), "\x1b[200~a\rb\tc\x1b[201~");
     assert_eq!(control::paste_of("a\x1b[201~\rrm -rf\x03\u{9b}201~"), "\x1b[200~a[201~rm -rf201~\x1b[201~");
 }

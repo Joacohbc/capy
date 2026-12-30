@@ -173,6 +173,11 @@ pub enum Delivery {
 pub async fn question_answer(app: tauri::AppHandle, asker: Asker, text: String, enter: bool, again: bool) -> Result<Delivery, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let shelf = Shelf::questions();
+        // Before taking the turn, so that another window does not take for sent what is refused here.
+        if !again && shelf.is_claimed(&asker.id) {
+            return Ok(Delivery::Taken);
+        }
+        check_asker(terminal_of(&app, asker.terminal)?, &asker)?;
         let is_mine = shelf.claim(&asker.id).map_err(|e| format!("no se pudo reservar el envío: {e}"))?;
         if !is_mine && !again {
             return Ok(Delivery::Taken);

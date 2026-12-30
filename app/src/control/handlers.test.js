@@ -216,6 +216,15 @@ describe("showing a part of a file", () => {
     expect([reveal, focusedAt]).toEqual([{ panelId: "p2", line: 50, col: 1, end: 60 }, 5000]);
   });
 
+  it("does not replace a terminal that the user opened in the tab it had", () => {
+    const first = run("open", { path: "/w/b.rs" });
+    const id = first.reply.data.tab;
+    const withTerminal = W.updateTabById(first.ws, id, (t) => ({ ...t, tree: terminal("mine", 21), focus: "mine" }));
+    const next = run("open", { path: "/w/c.rs" }, { shown: first.shown }, withTerminal);
+    expect(next.reply.data.tab).not.toBe(id);
+    expect(next.ws.spaces[0].tabs.find((t) => t.id === id).tree.id).toBe("mine");
+  });
+
   it("reuses the tab the user was taken to, and changes nothing when it cannot move them", () => {
     const first = show({ path: "/w/b.rs" });
     const second = show({ path: "/w/c.rs" }, { shown: first.shown }, first.ws);

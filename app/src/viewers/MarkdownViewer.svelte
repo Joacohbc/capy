@@ -782,7 +782,10 @@
     const config = mermaidConfig(readThemeTokens(), isLight);
     if (isBare) {
       const frame = await openDiagramFrame(config).catch(() => null);
-      if (!frame) return;
+      if (!frame) {
+        if (gen === renderGen) for (const block of blocks) explain(block, t("No se pudo renderizar el diagrama Mermaid"));
+        return;
+      }
       await drawBlocks(gen, blocks, frame.draw);
       return frame.close();
     }
@@ -803,13 +806,15 @@
     await drawBlocks(gen, blocks, async (id, source) => (await mermaid.render(id, source)).svg);
   }
 
+  function explain(block, text) {
+    block.querySelector(".mermaid-err")?.remove();
+    const note = document.createElement("p");
+    note.className = "mermaid-err";
+    note.textContent = text;
+    block.appendChild(note);
+  }
+
   async function drawBlocks(gen, blocks, draw) {
-    const explain = (block, text) => {
-      const note = document.createElement("p");
-      note.className = "mermaid-err";
-      note.textContent = text;
-      block.appendChild(note);
-    };
     for (const block of blocks) {
       if (gen !== renderGen) return;
       const raw = block.dataset.source ?? block.querySelector("code")?.textContent ?? "";

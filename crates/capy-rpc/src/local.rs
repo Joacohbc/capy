@@ -152,26 +152,11 @@ impl Workspace for LocalWorkspace {
     }
 
     fn file_bytes(&self, path: String) -> Result<Vec<u8>, String> {
-        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        // A device has no size, and may never end.
-        if !meta.is_file() {
-            return Err("no es un archivo regular".into());
-        }
-        if meta.len() > MAX_BINARY_BYTES {
-            return Err(format!("archivo demasiado grande ({} MB)", meta.len() / 1024 / 1024));
-        }
-        std::fs::read(&path).map_err(|e| e.to_string())
+        read_up_to(&path, MAX_BINARY_BYTES)
     }
 
     fn note_file_bytes(&self, path: String) -> Result<Vec<u8>, String> {
-        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        if !meta.is_file() {
-            return Err("no es un archivo regular".into());
-        }
-        if meta.len() > MAX_NOTE_ARCHIVE_BYTES as u64 {
-            return Err(format!("archivo demasiado grande ({} MB)", meta.len() / 1024 / 1024));
-        }
-        std::fs::read(&path).map_err(|e| e.to_string())
+        read_up_to(&path, MAX_NOTE_ARCHIVE_BYTES as u64)
     }
 
     fn write_bytes_atomic(&self, path: String, bytes: Vec<u8>) -> Result<(), String> {
@@ -369,6 +354,28 @@ impl Workspace for LocalWorkspace {
     }
 }
 
+/// A regular file of at most `max` bytes. A device may never end, and a file of `/proc` says that it
+/// is regular and empty but has gigabytes, so what counts is what is read.
+fn read_up_to(path: &str, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    // Asked before opening it too: opening a pipe waits for its other end.
+    if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err("no es un archivo regular".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let too_large = |size: u64| format!("archivo demasiado grande ({} MB)", size / 1024 / 1024);
+    if size > max {
+        return Err(too_large(size));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(max + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > max {
+        return Err(too_large(max));
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -417,6 +424,8 @@ mod tests {
         let path = file.to_string_lossy().into_owned();
         assert!(ws.file_bytes(path.clone()).unwrap_err().contains("demasiado grande"));
         assert!(ws.file_bytes("/dev/zero".into()).unwrap_err().contains("regular"), "it never ends");
+        #[cfg(target_os = "linux")]
+        assert!(read_up_to("/proc/self/maps", 100).unwrap_err().contains("grande"), "it says that it is empty");
         let bytes = ws.note_file_bytes(path).unwrap();
         assert_eq!(bytes.len() as u64, super::MAX_BINARY_BYTES + 1);
         let _ = std::fs::remove_dir_all(&dir);
