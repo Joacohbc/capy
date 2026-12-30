@@ -461,12 +461,12 @@ capy ui --help                             # todos los comandos
 - Solo `focus` y la opción `--focus` cambian lo que miras. Si estabas escribiendo, tus teclas no van a la pestaña nueva: haz clic en ella, o usa un atajo de capy, para escribir.
 - Con el MCP conectado, cada agente recibe la indicación de informar su tarea, sus preguntas y sus subagentes, que ves en la lista de agentes. Si no lo hace, pídeselo: capy sigue detectando su estado como siempre.
 - **Preguntas de un agente (`ask`):** se abren en un panel con el contexto (Markdown y diagramas), las opciones y un editor. Elige una opción, escribe o haz ambas cosas, y pulsa **Enviar respuesta**: llega a la terminal del agente que preguntó, como si la hubieras escrito tú.
-- **Tableros de un agente (`board`):** un panel con una explicación en Markdown y, debajo, una parte viva que se puede tocar: pasos, pestañas, tablas, simulaciones. Sigue el tema de capy y no tiene red. Un enlace a un archivo lo abre en capy. Si no responde, elige **Esperar** o **Detener**. Al cambiar de pestaña más de 30 segundos empieza de cero, y tras reiniciar capy hay que pulsar **Cargar**.
   - Solo se envía cuando el agente terminó su turno. Si está trabajando o muestra un permiso, el panel lo dice y espera.
   - Si reiniciaste capy después de la pregunta, la respuesta queda escrita en la terminal y Enter lo pulsas tú.
   - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes; un texto más largo no se envía ni sobrevive al reinicio.
   - `Ctrl+Enter` envía desde el editor. `Esc` y después `Tab` salen de él con el teclado.
   - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
+- **Tableros de un agente (`board`):** un panel con una explicación en Markdown y, debajo, una parte viva que se puede tocar: pasos, pestañas, tablas, simulaciones. Sigue el tema de capy y no tiene red. Un enlace a un archivo lo abre en capy. Si no responde, elige **Esperar** o **Detener**. Al cambiar de pestaña más de 30 segundos empieza de cero, y tras reiniciar capy hay que pulsar **Cargar**.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra tus archivos ni cambia ajustes.

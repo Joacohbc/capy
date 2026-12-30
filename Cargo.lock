@@ -370,6 +370,7 @@ dependencies = [
  "gio",
  "glib",
  "gtk",
+ "javascriptcore-rs",
  "libc",
  "notify",
  "notify-rust",

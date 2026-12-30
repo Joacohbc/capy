@@ -13,13 +13,19 @@ use capy_core::control::board::{Inbox, Message, Received, CSP};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use webkit2gtk::{
-    NetworkProxyMode, NetworkProxySettings, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, SettingsExt, UserContentManager,
-    UserContentManagerExt, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManagerExt,
-};
+use javascriptcore::ValueExt;
+use webkit2gtk::{MemoryPressureSettings, NetworkProxyMode, NetworkProxySettings, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, SettingsExt, UserContentManager, UserContentManagerExt, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt};
 
 /// Nothing listens there, so a request that got past every other limit goes nowhere.
-const DEAD_PROXY: &str = "socks://127.0.0.1:1";
+/// `socks5` and not `socks`: that one ends up asking the name of the server to the DNS of the machine.
+const DEAD_PROXY: &str = "socks5://127.0.0.1:1";
+/// Parts of the engine that would reach the network past the policy, or draw outside the view.
+const TURNED_OFF: &[&str] = &[
+    "LinkPreconnect", "LinkPreconnectEarlyHints", "LinkDNSPrefetch", "LinkPrefetch", "LinkPreload", "SpeculationRulesPrefetch",
+    "InteractiveFormValidation", "DataListElement", "FullScreen", "AsyncClipboardAPI",
+];
+/// In MB. A board that needs more ends.
+const MAX_MEMORY: u32 = 512;
 const PING_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -46,6 +52,8 @@ enum Event {
 #[derive(Serialize, Clone)]
 struct BoardEvent<'a> {
     panel: &'a str,
+    /// Which load of that panel: what the last one still says is not of the new one.
+    load: u64,
     #[serde(flatten)]
     event: Event,
 }
@@ -53,9 +61,30 @@ struct BoardEvent<'a> {
 struct Stage {
     main: WebView,
     overlay: gtk::Overlay,
-    boards: HashMap<String, WebView>,
+    boards: HashMap<String, Board>,
     /// Where each view goes, in the window.
     places: Rc<RefCell<HashMap<gtk::Widget, gdk::Rectangle>>>,
+}
+
+struct Board {
+    load: u64,
+    /// The number of the last place it got: they can arrive in another order.
+    placed: u64,
+    view: WebView,
+}
+
+/// Tells the window what happens in one load of a board.
+#[derive(Clone)]
+struct Voice {
+    app: AppHandle,
+    panel: String,
+    load: u64,
+}
+
+impl Voice {
+    fn say(&self, event: Event) {
+        let _ = self.app.emit("board", BoardEvent { panel: &self.panel, load: self.load, event });
+    }
 }
 
 thread_local! {
@@ -100,12 +129,12 @@ fn build_stage(main: WebView) -> Result<Stage, String> {
     Ok(Stage { main, overlay, boards: HashMap::new(), places })
 }
 
-fn emit(app: &AppHandle, panel: &str, event: Event) {
-    let _ = app.emit("board", BoardEvent { panel, event });
-}
-
-fn build_view(app: &AppHandle, panel: &str, main: &WebView) -> WebView {
-    let context = WebContext::new_ephemeral();
+fn build_view(voice: &Voice, main: &WebView) -> WebView {
+    let mut memory = MemoryPressureSettings::new();
+    memory.set_memory_limit(MAX_MEMORY);
+    memory.set_kill_threshold(1.0);
+    memory.set_poll_interval(5.0);
+    let context = WebContext::builder().website_data_manager(&WebsiteDataManager::new_ephemeral()).memory_pressure_settings(&memory).build();
     let mut proxy = NetworkProxySettings::new(Some(DEAD_PROXY), &[]);
     context.website_data_manager().expect("every context has one").set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut proxy));
     let settings = webkit2gtk::Settings::new();
@@ -116,21 +145,24 @@ fn build_view(app: &AppHandle, panel: &str, main: &WebView) -> WebView {
     settings.set_enable_html5_local_storage(false);
     settings.set_javascript_can_open_windows_automatically(false);
     settings.set_javascript_can_access_clipboard(false);
+    turn_off(&settings, TURNED_OFF);
     let channel = UserContentManager::new();
     channel.register_script_message_handler("capy");
     let view = WebView::builder().web_context(&context).settings(&settings).user_content_manager(&channel).default_content_security_policy(CSP).build();
 
     let inbox = RefCell::new(Inbox::default());
-    let (handle, id, weak) = (app.clone(), panel.to_string(), view.downgrade());
+    let (window, weak) = (voice.clone(), view.downgrade());
     channel.connect_script_message_received(Some("capy"), move |_, result| {
-        let text = result.js_value().map(|v| v.to_string()).unwrap_or_default();
+        // Turning anything else into text would run the board's code in capy's process.
+        let text = result.js_value().filter(|value| value.is_string()).map(|value| value.to_string()).unwrap_or_default();
         match inbox.borrow_mut().receive(&text) {
-            Received::Message(message) => emit(&handle, &id, Event::Message { message }),
+            Received::Message(message) => window.say(Event::Message { message }),
             Received::Ignored => {}
             Received::Flood => {
+                // First why: ending the process says at once that it ended.
+                window.say(Event::Ended { flood: true });
                 if let Some(view) = weak.upgrade() {
                     view.terminate_web_process();
-                    emit(&handle, &id, Event::Ended { flood: true });
                 }
             }
         }
@@ -163,22 +195,22 @@ fn build_view(app: &AppHandle, panel: &str, main: &WebView) -> WebView {
     });
     view.drag_dest_unset();
 
-    let (handle, id) = (app.clone(), panel.to_string());
+    let window = voice.clone();
     view.connect_load_changed(move |_, event| {
         if event == webkit2gtk::LoadEvent::Finished {
-            emit(&handle, &id, Event::Ready);
+            window.say(Event::Ready);
         }
     });
-    let (handle, id) = (app.clone(), panel.to_string());
-    view.connect_web_process_terminated(move |_, _| emit(&handle, &id, Event::Ended { flood: false }));
+    let window = voice.clone();
+    view.connect_web_process_terminated(move |_, _| window.say(Event::Ended { flood: false }));
 
     // Its code can call `window.focus()`, so it can only take the keyboard after a click of the user.
     view.set_can_focus(false);
-    let (handle, id) = (app.clone(), panel.to_string());
+    let window = voice.clone();
     view.connect_button_press_event(move |view, _| {
         if !view.has_focus() {
             view.set_can_focus(true);
-            emit(&handle, &id, Event::Focused);
+            window.say(Event::Focused);
         }
         glib::Propagation::Proceed
     });
@@ -186,7 +218,7 @@ fn build_view(app: &AppHandle, panel: &str, main: &WebView) -> WebView {
         view.set_can_focus(false);
         glib::Propagation::Proceed
     });
-    let (handle, id, turned) = (app.clone(), panel.to_string(), std::cell::Cell::new(0.0));
+    let (window, turned) = (voice.clone(), std::cell::Cell::new(0.0));
     view.connect_scroll_event(move |_, event| {
         if !event.state().contains(gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
@@ -194,7 +226,7 @@ fn build_view(app: &AppHandle, panel: &str, main: &WebView) -> WebView {
         let (left, steps) = zoom_steps(turned.get(), event.direction(), event.delta().1);
         turned.set(left);
         if steps != 0 {
-            emit(&handle, &id, Event::Zoom { steps });
+            window.say(Event::Zoom { steps });
         }
         glib::Propagation::Stop
     });
@@ -208,6 +240,31 @@ fn build_view(app: &AppHandle, panel: &str, main: &WebView) -> WebView {
         glib::Propagation::Stop
     });
     view
+}
+
+/// The binding has no names for the features of the engine yet. Unknown ones are left alone.
+fn turn_off(settings: &webkit2gtk::Settings, names: &[&str]) {
+    use glib::translate::ToGlibPtr;
+    use std::ffi::{c_char, c_int, c_void, CStr};
+    extern "C" {
+        fn webkit_settings_get_all_features() -> *mut c_void;
+        fn webkit_feature_list_get_length(list: *mut c_void) -> usize;
+        fn webkit_feature_list_get(list: *mut c_void, index: usize) -> *mut c_void;
+        fn webkit_feature_list_unref(list: *mut c_void);
+        fn webkit_feature_get_identifier(feature: *mut c_void) -> *const c_char;
+        fn webkit_settings_set_feature_enabled(settings: *mut webkit2gtk::ffi::WebKitSettings, feature: *mut c_void, enabled: c_int);
+    }
+    // SAFETY: the list is alive until its unref, and owns its features and their names.
+    unsafe {
+        let list = webkit_settings_get_all_features();
+        for index in 0..webkit_feature_list_get_length(list) {
+            let feature = webkit_feature_list_get(list, index);
+            if CStr::from_ptr(webkit_feature_get_identifier(feature)).to_str().is_ok_and(|name| names.contains(&name)) {
+                webkit_settings_set_feature_enabled(settings.to_glib_none().0, feature, 0);
+            }
+        }
+        webkit_feature_list_unref(list);
+    }
 }
 
 /// What a turn of the wheel adds to `turned` → what is left for the next one, and the steps of zoom.
@@ -226,22 +283,28 @@ fn zoom_steps(turned: f64, direction: gdk::ScrollDirection, delta: f64) -> (f64,
 /// Shortcuts of capy work with the keyboard inside a board, except the ones that edit its text.
 fn is_for_capy(state: gdk::ModifierType, key: gdk::keys::Key) -> bool {
     use gdk::ModifierType as M;
-    if !state.intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SUPER_MASK | M::MOD4_MASK) {
+    // Shift by itself is the start of a shortcut that is not known yet.
+    let is_modifier = key.name().is_some_and(|name| ["Shift", "Control", "Alt", "Super", "Meta", "Hyper", "ISO"].iter().any(|start| name.starts_with(start)));
+    if is_modifier || !state.intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SUPER_MASK | M::MOD4_MASK) {
         return false;
     }
-    let edits = key.to_unicode().is_some_and(|c| "acvxyz".contains(c.to_ascii_lowercase()));
+    let editing = if state.contains(M::SHIFT_MASK) { "vz" } else { "acvxyz" };
+    let edits = key.to_unicode().is_some_and(|c| editing.contains(c.to_ascii_lowercase()));
     !(edits && state.contains(M::CONTROL_MASK) && !state.intersects(M::MOD1_MASK | M::SUPER_MASK | M::MOD4_MASK))
 }
 
 /// Loads a document in the view of that panel, a new one or in place of the last one.
 #[tauri::command]
-pub async fn board_open(app: AppHandle, panel: String, document: String) -> Result<(), String> {
+pub async fn board_open(app: AppHandle, panel: String, load: u64, document: String) -> Result<(), String> {
     on_stage(&app, move |app, stage| {
+        if stage.boards.get(&panel).is_some_and(|board| board.load > load) {
+            return Ok(());
+        }
         remove(stage, &panel);
-        let view = build_view(app, &panel, &stage.main);
+        let view = build_view(&Voice { app: app.clone(), panel: panel.clone(), load }, &stage.main);
         stage.overlay.add_overlay(&view);
         view.load_html(&document, None);
-        stage.boards.insert(panel, view);
+        stage.boards.insert(panel, Board { load, placed: 0, view });
         Ok(())
     })
     .await
@@ -249,9 +312,10 @@ pub async fn board_open(app: AppHandle, panel: String, document: String) -> Resu
 
 /// Shows the board over that part of the window, or hides it with no `rect`.
 #[tauri::command]
-pub async fn board_place(app: AppHandle, panel: String, rect: Option<Rect>, zoom: f64) -> Result<(), String> {
+pub async fn board_place(app: AppHandle, panel: String, rect: Option<Rect>, zoom: f64, turn: u64) -> Result<(), String> {
     on_stage(&app, move |_, stage| {
-        let Some(board) = stage.boards.get(&panel) else { return Ok(()) };
+        let Some(Board { view: board, placed, .. }) = stage.boards.get_mut(&panel).filter(|board| board.placed < turn) else { return Ok(()) };
+        *placed = turn;
         let Some(rect) = rect.filter(|r| r.width >= 1.0 && r.height >= 1.0) else {
             hide(&stage.main, board);
             return Ok(());
@@ -272,7 +336,7 @@ pub async fn board_place(app: AppHandle, panel: String, rect: Option<Rect>, zoom
 #[tauri::command]
 pub async fn board_theme(app: AppHandle, panel: String, css: String) -> Result<(), String> {
     on_stage(&app, move |_, stage| {
-        let Some(board) = stage.boards.get(&panel) else { return Ok(()) };
+        let Some(Board { view: board, .. }) = stage.boards.get(&panel) else { return Ok(()) };
         let css = serde_json::to_string(&css).map_err(|e| e.to_string())?;
         let script = format!("document.getElementById('capy-theme').textContent={css}");
         board.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |_| {});
@@ -286,7 +350,7 @@ pub async fn board_theme(app: AppHandle, panel: String, css: String) -> Result<(
 pub async fn board_ping(app: AppHandle, panel: String) -> Result<bool, String> {
     let (tx, rx) = mpsc::channel();
     on_stage(&app, move |_, stage| {
-        let board = stage.boards.get(&panel).ok_or("ese tablero no está cargado")?;
+        let board = &stage.boards.get(&panel).ok_or("ese tablero no está cargado")?.view;
         board.evaluate_javascript("1", None, None, gio::Cancellable::NONE, move |_| {
             let _ = tx.send(());
         });
@@ -304,11 +368,13 @@ pub fn board_file(path: String, line: Option<u32>, end: Option<u32>, folder: std
     capy_core::control::validate(open, args.as_object().cloned().unwrap_or_default(), &folder)
 }
 
-/// Ends the board and its process.
+/// Ends that load of the board and its process, not the one that took its place.
 #[tauri::command]
-pub async fn board_close(app: AppHandle, panel: String) -> Result<(), String> {
+pub async fn board_close(app: AppHandle, panel: String, load: u64) -> Result<(), String> {
     on_stage(&app, move |_, stage| {
-        remove(stage, &panel);
+        if stage.boards.get(&panel).is_some_and(|board| board.load == load) {
+            remove(stage, &panel);
+        }
         Ok(())
     })
     .await
@@ -323,7 +389,7 @@ fn hide(main: &WebView, view: &WebView) {
 }
 
 fn remove(stage: &mut Stage, panel: &str) {
-    let Some(board) = stage.boards.remove(panel) else { return };
+    let Some(Board { view: board, .. }) = stage.boards.remove(panel) else { return };
     hide(&stage.main, &board);
     stage.overlay.remove(&board);
     stage.places.borrow_mut().remove(board.upcast_ref::<gtk::Widget>());
@@ -357,6 +423,12 @@ mod tests {
             assert!(!is_for_capy(M::CONTROL_MASK, edits));
         }
         assert!(!is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, key::Z));
+        for shift_first in [key::A, key::C, key::X] {
+            assert!(is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, shift_first));
+        }
+        for alone in [key::Shift_L, key::Control_R, key::Alt_L] {
+            assert!(!is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, alone), "the shortcut is not complete");
+        }
         assert!(!is_for_capy(M::SHIFT_MASK, key::P));
         assert!(!is_for_capy(M::empty(), key::Return));
     }

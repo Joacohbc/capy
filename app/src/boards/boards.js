@@ -16,11 +16,19 @@ export function watchBoards(watch) {
   return () => watchers.delete(watch);
 }
 
+const clicked = new Set();
+/** Whether the user clicked inside that board since its panel got the focus, so the keyboard is in it. */
+export const isClicked = (panel) => clicked.has(panel);
+export const forgetClick = (panel) => clicked.delete(panel);
+
 /** Starts to hear the native side. `onFocus(panel)`: a click inside it. `onZoom(panel, steps)`: Ctrl+wheel over it. `onOpen(panel, message)`: it asks for a file. */
 export function hearBoards({ onFocus, onOpen, onZoom }) {
   return listen("board", ({ payload }) => {
-    boards.receive(payload);
-    if (payload.kind === "focused") onFocus(payload.panel);
+    if (!boards.receive(payload)) return;
+    if (payload.kind === "focused") {
+      clicked.add(payload.panel);
+      onFocus(payload.panel);
+    }
     if (payload.kind === "zoom") onZoom(payload.panel, payload.steps);
     if (payload.kind === "message" && payload.message.type === "open") onOpen(payload.panel, payload.message);
   });
@@ -40,6 +48,6 @@ export function noticeOf(status, why) {
   if (status === "asks") return { text: t("Este tablero es de antes de abrir capy"), action: t("Cargar") };
   if (status === "full") return { text: t("Ya hay tres tableros a la vista: oculta uno para cargar este"), action: t("Cargar") };
   if (status !== "ended") return null;
-  const text = why === "flood" ? t("El tablero envió demasiados mensajes y se detuvo") : t("El tablero se detuvo");
+  const text = why === "flood" ? t("El tablero envió demasiados datos y se detuvo") : t("El tablero se detuvo");
   return { text: why && why !== "flood" ? `${text}: ${why}` : text, action: t("Cargar de nuevo") };
 }

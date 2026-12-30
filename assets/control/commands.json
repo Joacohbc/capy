@@ -184,7 +184,7 @@
     },
     {
       "name": "board-log",
-      "description": "JavaScript errors of your board since it loaded. Check it after showing one.",
+      "description": "JavaScript errors of your board since it loaded, or why it is not running: it runs while the user looks at it.",
       "readOnly": true,
       "args": []
     },

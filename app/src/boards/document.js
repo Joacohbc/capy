@@ -33,13 +33,20 @@ export function themeCss(root = document.documentElement) {
   return `:root{color-scheme:${scheme};${TOKENS.map((name) => `${name}:${style.getPropertyValue(name).trim()}`).join(";")}}`;
 }
 
-/** The regular face of the interface font as CSS with its data inside: a board can load nothing. */
-export async function fontCss(root = document.documentElement) {
-  const family = getComputedStyle(root).getPropertyValue("--font-ui").split(",")[0].trim().replaceAll('"', "");
+const USES_MONO = /<(?:pre|code|kbd|capy-code|capy-file)\b|--font-mono/i;
+
+/** The faces of capy's fonts that a board uses, as CSS with their data inside: it can load nothing. */
+export async function fontCss(html, root = document.documentElement) {
+  const style = getComputedStyle(root);
+  const families = [["--font-ui", ["400", "700"]], ...(USES_MONO.test(html) ? [["--font-mono", ["400"]]] : [])].map(([name, weights]) => [style.getPropertyValue(name).split(",")[0].trim().replaceAll('"', ""), weights]);
   const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).filter((rule) => rule.type === CSSRule.FONT_FACE_RULE);
-  const face = rules.find((rule) => rule.style.getPropertyValue("font-family").replaceAll('"', "") === family && ["400", "normal"].includes(rule.style.getPropertyValue("font-weight")));
-  const address = face?.style.getPropertyValue("src").match(/url\("?([^")]+)"?\)/)?.[1];
-  if (!address) return "";
+  const faces = families.flatMap(([family, weights]) => rules.filter(({ style: face }) => face.getPropertyValue("font-family").replaceAll('"', "") === family && weights.includes(face.getPropertyValue("font-weight"))));
+  return (await Promise.all([...new Set(faces)].map(withData))).join("");
+}
+
+async function withData(face) {
+  const source = face.style.getPropertyValue("src");
+  const [whole, address] = source.match(/url\("?([^")]+)"?\)/);
   const blob = await (await fetch(new URL(address, face.parentStyleSheet.href ?? document.baseURI))).blob();
   const data = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -47,7 +54,8 @@ export async function fontCss(root = document.documentElement) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
-  return `@font-face{font-family:"${family}";src:local("${family}"),url("${data}") format("woff2")}`;
+  const of = (name) => face.style.getPropertyValue(name);
+  return `@font-face{font-family:${of("font-family")};font-weight:${of("font-weight")};src:${source.replace(whole, () => `url("${data}")`)}}`;
 }
 
 export function boardDocument(html, { theme = "", font = "", title = "" } = {}, parser = new DOMParser()) {

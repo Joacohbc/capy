@@ -17,6 +17,11 @@ export class LiveBoards {
   #onChange;
   #boards = new Map();
   #opened = new Set();
+  /** Where each panel is, which it may tell before its board loads. */
+  #places = new Map();
+  /** Grows with each load, also after the page loads again. */
+  #loads = Date.now();
+  #turns = 0;
   #timer = null;
 
   constructor({ invoke, onChange = () => {} }) {
@@ -40,16 +45,23 @@ export class LiveBoards {
     return this.#boards.get(panel)?.why ?? "";
   }
 
-  /** Errors of the code of a board since it loaded, which its agent reads. */
-  logOf(panel) {
-    return this.#boards.get(panel)?.log ?? [];
+  /** Adds to what its agent reads something the board did not write. */
+  note(panel, text) {
+    const board = this.#boards.get(panel);
+    if (board && board.log.length < 200) board.log = [...board.log, text.slice(0, 500)];
   }
 
-  /** The panel is on the screen. `load` gives the document. `click`: the user asked for it. */
-  async show(panel, id, load, { click = false } = {}) {
+  /** What its agent reads: the errors of its code since it loaded, and whether it runs. */
+  reportOf(panel, id) {
+    const board = this.#boards.get(panel);
+    return { status: this.statusOf(panel, id), errors: board?.id === id ? board.log : [] };
+  }
+
+  /** The panel is on the screen. `read` gives the document. `click`: the user asked for it. */
+  async show(panel, id, read, { click = false } = {}) {
     const known = this.#boards.get(panel);
     if (known && known.id !== id) this.close(panel);
-    const board = this.#boards.get(panel) ?? { id, status: this.statusOf(panel, id), log: [], rect: null, zoom: 1, leftAt: null };
+    const board = this.#boards.get(panel) ?? { id, status: this.statusOf(panel, id), log: [], load: 0, leftAt: null };
     this.#boards.set(panel, board);
     board.leftAt = null;
     if (["loading", "live", "stuck"].includes(board.status)) return;
@@ -57,32 +69,34 @@ export class LiveBoards {
     this.#opened.add(id);
     if (!this.#makeRoom(panel)) return this.#set(panel, board, "full");
     board.log = [];
+    const load = (board.load = ++this.#loads);
+    const isLast = () => this.#boards.get(panel) === board && board.load === load && this.#isRunning(board);
     this.#set(panel, board, "loading");
     try {
-      const document = await load();
-      if (this.#boards.get(panel) !== board) return;
-      await this.#invoke("board_open", { panel, document });
-      if (this.#boards.get(panel) !== board) return void this.#invoke("board_close", { panel }).catch(() => {});
+      const document = await read();
+      if (!isLast()) return;
+      await this.#invoke("board_open", { panel, load, document });
+      if (!isLast()) return this.#end(panel, load);
       if (board.leftAt === null) this.#send(panel, board);
       this.#watch();
     } catch (e) {
+      if (!isLast()) return;
       board.why = String(e?.message ?? e);
       this.#set(panel, board, "ended");
     }
   }
 
   place(panel, rect, zoom = 1) {
+    this.#places.set(panel, { rect, zoom });
     const board = this.#boards.get(panel);
-    if (!board) return;
-    Object.assign(board, { rect, zoom });
-    if (this.#isRunning(board)) this.#send(panel, board);
+    if (board) this.#send(panel, board);
   }
 
   /** The panel left the screen. */
   leave(panel) {
+    this.place(panel, null, this.#places.get(panel)?.zoom);
     const board = this.#boards.get(panel);
     if (!board) return;
-    this.place(panel, null, board.zoom);
     board.leftAt = Date.now();
     this.#watch();
   }
@@ -96,20 +110,21 @@ export class LiveBoards {
     const board = this.#boards.get(panel);
     if (!board) return;
     this.#boards.delete(panel);
-    if (this.#isRunning(board)) this.#invoke("board_close", { panel }).catch(() => {});
+    if (this.#isRunning(board)) this.#end(panel, board.load);
     this.#onChange();
   }
 
   /** Ends the ones whose panel is gone. */
   keep(panels) {
     for (const panel of [...this.#boards.keys()]) if (!panels.has(panel)) this.close(panel);
+    for (const panel of [...this.#places.keys()]) if (!panels.has(panel)) this.#places.delete(panel);
   }
 
   /** The user gives up on a board that does not answer. */
   stop(panel) {
     const board = this.#boards.get(panel);
     if (!board) return;
-    this.#invoke("board_close", { panel }).catch(() => {});
+    this.#end(panel, board.load);
     board.why = "";
     this.#set(panel, board, "ended");
   }
@@ -120,17 +135,22 @@ export class LiveBoards {
     if (board?.status === "stuck") this.#set(panel, board, "live");
   }
 
-  /** What the native side tells: `{ panel, kind, … }`. */
-  receive({ panel, kind, message, flood }) {
+  /** What the native side tells: `{ panel, load, kind, … }`. Whether it is of the board that is there now. */
+  receive({ panel, load, kind, message, flood }) {
     const board = this.#boards.get(panel);
-    if (!board) return;
+    if (!board || board.load !== load || !this.#isRunning(board)) return false;
     if (kind === "message" && message.type === "error") board.log = [...board.log, message.text];
     if (kind === "ready" && board.status === "loading") this.#set(panel, board, "live");
-    if (kind === "ended" && this.#isRunning(board)) {
-      this.#invoke("board_close", { panel }).catch(() => {});
+    if (kind === "ended") {
+      this.#end(panel, load);
       board.why = flood ? "flood" : "";
       this.#set(panel, board, "ended");
     }
+    return true;
+  }
+
+  #end(panel, load) {
+    this.#invoke("board_close", { panel, load }).catch(() => {});
   }
 
   #isRunning(board) {
@@ -155,8 +175,8 @@ export class LiveBoards {
 
   #send(panel, board) {
     if (!this.#isRunning(board)) return;
-    const rect = board.status === "live" ? board.rect : null;
-    this.#invoke("board_place", { panel, rect, zoom: board.zoom }).catch(() => {});
+    const { rect = null, zoom = 1 } = this.#places.get(panel) ?? {};
+    this.#invoke("board_place", { panel, rect: board.status === "live" ? rect : null, zoom, turn: ++this.#turns }).catch(() => {});
   }
 
   #watch() {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Errors kept from one board, and the length of each, in characters.
 pub const MAX_ERRORS: usize = 100;
 pub const MAX_ERROR: usize = 500;
-/// A longer message is not even parsed.
+/// Capy never sends a longer one: the board that does ends.
 const MAX_MESSAGE: usize = 8 * 1024;
 const OPEN_EVERY: Duration = Duration::from_secs(1);
 /// Each message costs time of capy's window, so a board that sends more than this in a second ends.
@@ -57,11 +57,8 @@ impl Inbox {
             (self.second, self.in_second) = (Some(now), 0);
         }
         self.in_second += 1;
-        if self.in_second > MAX_PER_SECOND {
+        if self.in_second > MAX_PER_SECOND || text.len() > MAX_MESSAGE {
             return Received::Flood;
-        }
-        if text.len() > MAX_MESSAGE {
-            return Received::Ignored;
         }
         match serde_json::from_str(text) {
             Ok(Message::Error { text }) if self.errors < MAX_ERRORS => {
@@ -113,7 +110,7 @@ mod tests {
         for text in ["", "{}", "[]", "null", r#"{"type":"run","path":"a"}"#, r#"{"type":"open"}"#, r#"{"type":"open","path":3}"#, r#"{"type":"open","path":"a","focus":true}"#, r#"{"type":"open","path":"a","line":-1}"#] {
             assert_eq!(inbox.receive(text), Received::Ignored, "{text}");
         }
-        assert_eq!(inbox.receive(&error(&"x".repeat(MAX_MESSAGE))), Received::Ignored);
+        assert_eq!(inbox.receive(&error(&"x".repeat(MAX_MESSAGE))), Received::Flood);
     }
 
     #[test]

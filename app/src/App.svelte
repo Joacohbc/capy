@@ -1340,7 +1340,7 @@
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
-          boardLogOf: (panelId) => boards.logOf(panelId),
+          boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
           busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
@@ -1366,7 +1366,7 @@
     if (result.load && W.activeTab(latestWs)?.id !== result.load.tabId) loadBehind(result.load);
     if (result.notice) showControlNotice(result.notice);
     if (id !== null) invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
-    else if (!result.reply.ok) notice = result.reply.message;
+    return result.reply.ok;
   }
 
   /** A click inside a board, which the page does not see: its panel gets the focus. */
@@ -1385,12 +1385,10 @@
   async function openFromBoard(panelId, { path, line, end }) {
     const place = latestWs && allPanels().find(({ panel }) => panel.id === panelId);
     if (!place) return;
-    try {
-      const args = await invoke("board_file", { path, line, end, folder: place.space.cwd });
-      await onUiControl({ id: null, request: { command: "open", args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } });
-    } catch (e) {
-      notice = t("No se pudo abrir {what}: {why}", { what: path, why: String(e?.message ?? e) });
-    }
+    // The user reads nothing the board wrote; the reason goes to its agent.
+    const args = await invoke("board_file", { path, line, end, folder: place.space.cwd }).catch((e) => void boards.note(panelId, `capy-file: ${e?.message ?? e}`));
+    const isOpen = args && (await onUiControl({ id: null, request: { command: "open", args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
+    if (!isOpen) notice = t("El tablero pidió un archivo que no se puede abrir");
   }
 
   /** Loads the page of an agent whose panel is not in view: the panel takes it over when it is shown. */

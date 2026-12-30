@@ -6,7 +6,7 @@
   import { invoke } from "@/lib/ipc.js";
   import { hasFeature } from "@/lib/platform.js";
   import { t } from "@/lib/i18n.js";
-  import { boards, noticeOf, watchBoards } from "@/boards/boards.js";
+  import { boards, forgetClick, isClicked, noticeOf, watchBoards } from "@/boards/boards.js";
   import { boardDocument, fontCss, themeCss } from "@/boards/document.js";
   import { followGap } from "@/boards/place.js";
 
@@ -30,7 +30,8 @@
   const read = async (path) => (await invoke("file_read", { path, host: null })).text;
 
   async function load() {
-    const [html, font] = await Promise.all([read(board.html), fontCss().catch(() => "")]);
+    const html = await read(board.html);
+    const font = await fontCss(html).catch(() => "");
     return boardDocument(html, { theme: themeCss(), font, title: board.title });
   }
   const show = (options) => boards.show(panelId, board.id, load, options);
@@ -41,9 +42,11 @@
     if (!board.html) return;
     const update = () => ([status, why] = [boards.statusOf(panelId, board.id), boards.whyOf(panelId)]);
     const unwatch = watchBoards(update);
+    let hasLeft = false;
     update();
-    read(board.html).then(() => show(), () => (isHtmlGone = true));
+    read(board.html).then(() => !hasLeft && show(), () => (isHtmlGone = true));
     return () => {
+      hasLeft = true;
       unwatch();
       boards.leave(panelId);
     };
@@ -56,9 +59,11 @@
   });
   $effect(() => boards.place(panelId, rect, zoom));
 
-  // The keyboard goes from the native view to this panel, never to a terminal.
+  // The keyboard goes from the native view to this panel, never to a terminal. After a click in the
+  // view it stays there: taking it would undo the click.
   $effect(() => {
-    if (focused && root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    if (!focused) forgetClick(panelId);
+    else if (root && !isClicked(panelId) && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
   });
 </script>
 
@@ -99,11 +104,13 @@
   .text { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .text:has(+ .gap) { flex: 0 1 auto; max-height: 50%; border-bottom: 1px solid var(--line); }
   .note { margin: 12px; font-size: 12px; color: var(--fg-muted); }
-  .gap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 12px; color: var(--fg-muted); overflow: hidden; }
+  /* The native view is a rectangle: it ends before the round corners of the card, and the grip of a floating panel. */
+  .gap { margin-bottom: var(--radius-card); flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 12px; color: var(--fg-muted); overflow: hidden; }
+  :global(.slot.floating) .gap { margin-bottom: 14px; }
   .gap p { margin: 0; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 6px; }
   button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; }
   button:hover { background: var(--bg-hover); }
   button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-  .danger { color: var(--danger); }
+  .danger { border-color: var(--danger); }
 </style>

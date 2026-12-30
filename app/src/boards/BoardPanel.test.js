@@ -3,14 +3,14 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isWebMode: () => false, isTauriRuntime: () => true, listen: async () => () => {} }));
+vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isWebMode: () => false, isTauriRuntime: () => true, listen: async (_, hear) => void (mocks.hear = hear) }));
 vi.mock("@/viewers/MarkdownViewer.svelte", async () => import("@/questions/FakeAnswerEditor.test.svelte"));
 // happy-dom runs the scripts of a parsed document in this window; `document.test.js` covers it.
 vi.mock("@/boards/document.js", () => ({ boardDocument: (html) => html, fontCss: async () => "", themeCss: () => "" }));
 
 import { featuresFromHello, setFeatures } from "@/lib/platform.js";
 import BoardPanel from "@/boards/BoardPanel.svelte";
-import { boards, noticeOf } from "@/boards/boards.js";
+import { boards, forgetClick, hearBoards, noticeOf } from "@/boards/boards.js";
 
 let shown;
 let count = 0;
@@ -37,7 +37,50 @@ afterEach(() => {
 
 it("loads the live part in its own view", async () => {
   const { panel } = show();
-  await vi.waitFor(() => expect(calls("board_open")).toEqual([{ panel, document: "<p>live</p>" }]));
+  await vi.waitFor(() => expect(calls("board_open")).toEqual([{ panel, load: expect.any(Number), document: "<p>live</p>" }]));
+});
+
+it("is seen in its place without anything having to move", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 1, top: 2, width: 30, height: 40, right: 31, bottom: 42 });
+  const { panel } = show();
+  await vi.waitFor(() => expect(calls("board_open")).toHaveLength(1));
+  boards.receive({ panel, load: calls("board_open")[0].load, kind: "ready" });
+  expect(calls("board_place").at(-1)).toEqual({ panel, rect: { x: 1, y: 2, width: 30, height: 40 }, zoom: 1, turn: expect.any(Number) });
+  vi.restoreAllMocks();
+});
+
+it("does not start once its panel left the screen", async () => {
+  let give;
+  mocks.invoke.mockImplementation((command) => (command === "file_read" ? new Promise((resolve) => (give = resolve)) : Promise.resolve(null)));
+  show();
+  unmount(shown);
+  shown = null;
+  give({ text: "<p>live</p>" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls("board_open")).toEqual([]);
+});
+
+it("leaves the keyboard in the view after a click there, and takes it otherwise", async () => {
+  const { target, panel } = show();
+  await vi.waitFor(() => expect(calls("board_open")).toHaveLength(1));
+  const onFocus = vi.fn();
+  await hearBoards({ onFocus });
+  mocks.hear({ payload: { panel, load: calls("board_open")[0].load, kind: "focused" } });
+  expect(onFocus).toHaveBeenCalledWith(panel);
+  unmount(shown);
+  const at = (focused) => {
+    target.replaceChildren();
+    shown = mount(BoardPanel, { target, props: { panelId: panel, state: { id: "x", title: "Flow", text: null, html: "/s/b.html" }, focused } });
+    flushSync();
+    const hasIt = target.querySelector(".board") === document.activeElement;
+    unmount(shown);
+    shown = null;
+    return hasIt;
+  };
+  expect(at(true), "the click").toBe(false);
+  expect(at(false)).toBe(false);
+  expect(at(true), "later, by keyboard").toBe(true);
+  forgetClick(panel);
 });
 
 it("runs nothing without the desktop, nor in a Space of another machine", async () => {
@@ -81,7 +124,7 @@ it("offers to wait or to stop when it does not answer", async () => {
   const { target, panel } = show();
   await vi.waitFor(() => expect(calls("board_open")).toHaveLength(1));
   vi.spyOn(boards, "statusOf").mockReturnValue("stuck");
-  boards.receive({ panel, kind: "ready" });
+  boards.receive({ panel, load: calls("board_open")[0].load, kind: "ready" });
   flushSync();
   expect([...target.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Esperar", "Detener"]);
   vi.restoreAllMocks();
@@ -89,7 +132,7 @@ it("offers to wait or to stop when it does not answer", async () => {
 
 it("explains why a board is not in use, and only then", () => {
   for (const status of ["off", "loading", "live"]) expect(noticeOf(status, ""), status).toBeNull();
-  expect(noticeOf("ended", "flood").text).toMatch(/demasiados mensajes/);
+  expect(noticeOf("ended", "flood").text).toMatch(/demasiados datos/);
   expect(noticeOf("ended", "x").text).toBe("El tablero se detuvo: x");
   expect([noticeOf("asks").action, noticeOf("full").action]).toEqual(["Cargar", "Cargar"]);
 });

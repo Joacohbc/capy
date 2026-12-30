@@ -61,7 +61,7 @@ flowchart LR
 | Perfiles de los paneles de navegador (D61) | `$XDG_STATE_HOME/capy/browser/<navegador>/<perfil>/`; una sesión limpia, en `browser/.clean-<pid>-<n>-<navegador>/` | Carpetas `0700` con cookies y sesiones que escribe el navegador. `capy.lock` (`flock`, heredado por el navegador) impide usar un perfil dos veces. La sesión limpia se borra al cerrar; si capy muere antes, al abrir el siguiente navegador. |
 | Buffers sin guardar | `$XDG_STATE_HOME/capy/backups/` | Máximo 50 archivos y 20 MB; se descartan los más viejos. Se borran al guardar o descartar. |
 | Preguntas de los agentes (D68) | `$XDG_STATE_HOME/capy/agent-questions/` | Un `.md` por pregunta y un `.sent` al responder; `0600`, las últimas 200. |
-| Tableros de los agentes (D69) | `$XDG_STATE_HOME/capy/agent-boards/` | Un `.md` y un `.html` por tablero, según lo que tenga; `0600`, los últimos 100. |
+| Tableros de los agentes (D69) | `$XDG_STATE_HOME/capy/agent-boards/` | Un `.md` y un `.html` por tablero (vacío el que no se use); `0600`, los últimos 100. |
 | Staging y borradores de notas | `$XDG_STATE_HOME/capy/notes/<panelId>/` y `notes/drafts/<draftToken>.json` + `<draftToken>.assets/` | Ver [notes.md §3](notes.md#3-staging-e-historial). |
 | Recuperación de terminales | `$XDG_STATE_HOME/capy/terminals/` (`sessions.json`, `<sessionId>.ansi`) | Carpeta `0700`, archivos `0600`. IDs de conversación de agentes y salida ANSI (tope 2 000 líneas / 512 KB, máx. 64 sesiones). Se limpia desde la paleta («Terminal: limpiar historial guardado») o borrando la carpeta. |
 | Plugins incluidos | `$XDG_STATE_HOME/capy/plugins/` | Reescritos desde el binario en cada arranque. |

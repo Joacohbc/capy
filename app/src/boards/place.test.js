@@ -40,6 +40,12 @@ describe("the place of a board", () => {
     expect(rectFor(gap)).toBeNull();
   });
 
+  it("leaves free the corner that resizes a floating panel", () => {
+    const of = (path) => Object.entries(styles).find(([file]) => file.endsWith(path))[1];
+    const [, grip] = of("layout/LayoutView.svelte").match(/\n  \.grip \{[^}]*height: (\d+)px/);
+    expect(of("boards/BoardPanel.svelte")).toContain(`:global(.slot.floating) .gap { margin-bottom: ${grip}px; }`);
+  });
+
   it("is hidden while something is dragged", () => {
     const gap = add("gap", [100, 100, 200, 200]);
     for (const className of ["dragging", "x dragging-panel"]) {

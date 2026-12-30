@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveBoards, MAX_LIVE, PING_MS, UNLOAD_MS } from "@/boards/live.js";
 
+/** The number of the last load of a panel, which the native side repeats in what it tells. */
+const loadOf = (panel) => called("board_open").findLast((args) => args.panel === panel)?.load;
+const tell = (panel, event, load = loadOf(panel)) => boards.receive({ panel, load, ...event });
 const RECT = { x: 1, y: 2, width: 3, height: 4 };
 let invoke, boards;
 
@@ -12,7 +15,7 @@ async function open(panel, id = `b-${panel}`) {
   const loading = boards.show(panel, id, load);
   boards.place(panel, RECT);
   await loading;
-  boards.receive({ panel, kind: "ready" });
+  tell(panel, { kind: "ready" });
   return load;
 }
 
@@ -30,7 +33,7 @@ describe("the boards that run", () => {
     await boards.show("p", "old", load);
     expect([load.mock.calls.length, called("board_open").length]).toEqual([0, 0]);
     await boards.show("p", "old", load, { click: true });
-    expect(called("board_open")).toEqual([{ panel: "p", document: "x" }]);
+    expect(called("board_open")).toEqual([{ panel: "p", load: expect.any(Number), document: "x" }]);
   });
 
   it("are seen only once loaded, in their last place", async () => {
@@ -39,8 +42,39 @@ describe("the boards that run", () => {
     boards.place("p", RECT, 2);
     await loading;
     expect(lastPlace("p").rect).toBeNull();
-    boards.receive({ panel: "p", kind: "ready" });
-    expect(lastPlace("p")).toEqual({ panel: "p", rect: RECT, zoom: 2 });
+    tell("p", { kind: "ready" });
+    expect(lastPlace("p")).toEqual({ panel: "p", rect: RECT, zoom: 2, turn: expect.any(Number) });
+  });
+
+  it("are seen where their panel said before they were known", async () => {
+    boards.allow("b");
+    boards.place("p", RECT, 1.5);
+    await boards.show("p", "b", async () => "x");
+    tell("p", { kind: "ready" });
+    expect(lastPlace("p")).toEqual({ panel: "p", rect: RECT, zoom: 1.5, turn: expect.any(Number) });
+  });
+
+  it("are not ended by what the board before them still says", async () => {
+    await open("p");
+    const old = loadOf("p");
+    const opening = open("p", "new");
+    tell("p", { kind: "ended", flood: false }, old);
+    await opening;
+    expect(tell("p", { kind: "ended", flood: false }, old)).toBe(false);
+    expect([boards.statusOf("p", "new"), called("board_close").length]).toEqual(["live", 1]);
+  });
+
+  it("end when the user stopped them before they opened", async () => {
+    let opened;
+    invoke.mockImplementation((command) => (command === "board_open" ? new Promise((resolve) => (opened = resolve)) : Promise.resolve(null)));
+    boards.allow("b");
+    const loading = boards.show("p", "b", async () => "x");
+    await vi.waitFor(() => expect(opened).toBeDefined());
+    boards.stop("p");
+    opened();
+    await loading;
+    expect(called("board_close").at(-1)).toEqual({ panel: "p", load: loadOf("p") });
+    expect([boards.statusOf("p", "b"), called("board_close").length]).toEqual(["ended", 2]);
   });
 
   it("load once however many times the panel is shown", async () => {
@@ -53,7 +87,7 @@ describe("the boards that run", () => {
   it("end when another board takes their panel, or the panel closes", async () => {
     await open("p");
     await open("p", "new");
-    expect(called("board_close")).toEqual([{ panel: "p" }]);
+    expect(called("board_close")).toEqual([{ panel: "p", load: called("board_open")[0].load }]);
     boards.keep(new Set(["other"]));
     expect(called("board_close")).toHaveLength(2);
     expect(boards.statusOf("p", "new")).toBe("off");
@@ -140,7 +174,7 @@ describe("a board that fails", () => {
 
   it("says why it ended and does not start again by itself", async () => {
     const load = await open("p");
-    boards.receive({ panel: "p", kind: "ended", flood: true });
+    tell("p", { kind: "ended", flood: true });
     expect([boards.statusOf("p", "b-p"), boards.whyOf("p")]).toEqual(["ended", "flood"]);
     await boards.show("p", "b-p", load);
     expect(load).toHaveBeenCalledTimes(1);
@@ -156,15 +190,25 @@ describe("a board that fails", () => {
     expect([boards.statusOf("p", "b-p"), boards.whyOf("p")]).toEqual(["ended", "no hay ventana"]);
   });
 
+  it("is placed in order, and capy can add to its log", async () => {
+    await open("p");
+    const turns = called("board_place").map(({ turn }) => turn);
+    expect(turns).toEqual([...new Set(turns)].sort((a, b) => a - b));
+    boards.note("p", "x".repeat(900));
+    boards.note("gone", "x");
+    expect(boards.reportOf("p", "b-p").errors).toEqual(["x".repeat(500)]);
+  });
+
   it("writes only in its own log, which starts again when it loads", async () => {
     await open("p");
     await open("q");
-    boards.receive({ panel: "p", kind: "message", message: { type: "error", text: "boom" } });
-    boards.receive({ panel: "p", kind: "message", message: { type: "open", path: "a.js" } });
-    boards.receive({ panel: "gone", kind: "message", message: { type: "error", text: "x" } });
-    expect([boards.logOf("p"), boards.logOf("q"), boards.logOf("gone")]).toEqual([["boom"], [], []]);
+    tell("p", { kind: "message", message: { type: "error", text: "boom" } });
+    tell("p", { kind: "message", message: { type: "open", path: "a.js" } });
+    tell("gone", { kind: "message", message: { type: "error", text: "x" } });
+    expect(["p", "q", "gone"].map((panel) => boards.reportOf(panel, `b-${panel}`).errors)).toEqual([["boom"], [], []]);
+    expect(boards.reportOf("p", "another"), "not the ones of the board before").toEqual({ status: "asks", errors: [] });
     boards.stop("p");
     await boards.show("p", "b-p", async () => "x", { click: true });
-    expect(boards.logOf("p")).toEqual([]);
+    expect(boards.reportOf("p", "b-p")).toEqual({ status: "loading", errors: [] });
   });
 });
