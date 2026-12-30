@@ -1,0 +1,131 @@
+//! What the live part of an agent's board (D69) may do and say. Its code is not trusted.
+
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+/// Errors kept from one board, and the length of each, in characters.
+pub const MAX_ERRORS: usize = 100;
+pub const MAX_ERROR: usize = 500;
+/// A longer message is not even parsed.
+const MAX_MESSAGE: usize = 8 * 1024;
+const OPEN_EVERY: Duration = Duration::from_secs(1);
+/// Each message costs time of capy's window, so a board that sends more than this in a second ends.
+const MAX_PER_SECOND: usize = 200;
+
+/// The engine applies it to everything the view loads, whatever the document says.
+pub const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline'; \
+     img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob: data:; connect-src data: blob:; form-action 'none'; base-uri 'none'";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Message {
+    /// `capy-file`: the same as the `open` command, with its limits.
+    Open {
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        end: Option<u32>,
+    },
+    Error { text: String },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Received {
+    Message(Message),
+    Ignored,
+    Flood,
+}
+
+/// The messages of one board since it loaded.
+#[derive(Default)]
+pub struct Inbox {
+    errors: usize,
+    opened: Option<Instant>,
+    second: Option<Instant>,
+    in_second: usize,
+}
+
+impl Inbox {
+    pub fn receive(&mut self, text: &str) -> Received {
+        self.receive_at(text, Instant::now())
+    }
+
+    fn receive_at(&mut self, text: &str, now: Instant) -> Received {
+        if self.second.is_none_or(|start| now - start >= Duration::from_secs(1)) {
+            (self.second, self.in_second) = (Some(now), 0);
+        }
+        self.in_second += 1;
+        if self.in_second > MAX_PER_SECOND {
+            return Received::Flood;
+        }
+        if text.len() > MAX_MESSAGE {
+            return Received::Ignored;
+        }
+        match serde_json::from_str(text) {
+            Ok(Message::Error { text }) if self.errors < MAX_ERRORS => {
+                self.errors += 1;
+                let text = text.chars().map(|c| if super::is_unsafe(c) || super::is_hidden(c) { ' ' } else { c }).take(MAX_ERROR).collect();
+                Received::Message(Message::Error { text })
+            }
+            Ok(open @ Message::Open { .. }) if self.opened.is_none_or(|last| now - last >= OPEN_EVERY) => {
+                self.opened = Some(now);
+                Received::Message(open)
+            }
+            _ => Received::Ignored,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error(text: &str) -> String {
+        serde_json::json!({ "type": "error", "text": text }).to_string()
+    }
+
+    #[test]
+    fn keeps_a_limited_number_of_short_errors() {
+        let mut inbox = Inbox::default();
+        assert_eq!(inbox.receive(&error(&"ñ".repeat(MAX_ERROR + 1))), Received::Message(Message::Error { text: "ñ".repeat(MAX_ERROR) }));
+        assert_eq!(inbox.receive(&error("a\u{1b}[31m\nb")), Received::Message(Message::Error { text: "a [31m b".into() }));
+        for _ in 2..MAX_ERRORS {
+            assert!(matches!(inbox.receive(&error("x")), Received::Message(_)));
+        }
+        assert_eq!(inbox.receive(&error("one more")), Received::Ignored);
+    }
+
+    #[test]
+    fn opens_one_file_per_second() {
+        let (mut inbox, start) = (Inbox::default(), Instant::now());
+        let open = r#"{"type":"open","path":"src/a.rs","line":3}"#;
+        let expected = || Received::Message(Message::Open { path: "src/a.rs".into(), line: Some(3), end: None });
+        assert_eq!(inbox.receive_at(open, start), expected());
+        assert_eq!(inbox.receive_at(open, start + Duration::from_millis(999)), Received::Ignored);
+        assert_eq!(inbox.receive_at(open, start + Duration::from_millis(1000)), expected());
+    }
+
+    #[test]
+    fn ignores_what_it_does_not_know() {
+        let mut inbox = Inbox::default();
+        for text in ["", "{}", "[]", "null", r#"{"type":"run","path":"a"}"#, r#"{"type":"open"}"#, r#"{"type":"open","path":3}"#, r#"{"type":"open","path":"a","focus":true}"#, r#"{"type":"open","path":"a","line":-1}"#] {
+            assert_eq!(inbox.receive(text), Received::Ignored, "{text}");
+        }
+        assert_eq!(inbox.receive(&error(&"x".repeat(MAX_MESSAGE))), Received::Ignored);
+    }
+
+    #[test]
+    fn ends_a_board_that_floods_the_window() {
+        let (mut inbox, start) = (Inbox::default(), Instant::now());
+        for _ in 0..MAX_PER_SECOND {
+            assert_eq!(inbox.receive_at("", start), Received::Ignored);
+        }
+        assert_eq!(inbox.receive_at("", start), Received::Flood);
+        let mut calm = Inbox::default();
+        for i in 0..MAX_PER_SECOND as u64 * 3 {
+            assert_eq!(calm.receive_at("", start + Duration::from_millis(i * 10)), Received::Ignored);
+        }
+    }
+}

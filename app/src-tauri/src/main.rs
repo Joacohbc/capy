@@ -1,5 +1,6 @@
 mod app_icon;
 mod askpass;
+mod board;
 mod browser;
 mod control;
 mod daemon;
@@ -249,6 +250,12 @@ fn main() {
         })
         .invoke_handler(host::invoke_handler(tauri::generate_handler![
             focus::pet_control_reply,
+            board::board_close,
+            board::board_file,
+            board::board_open,
+            board::board_ping,
+            board::board_place,
+            board::board_theme,
             control::question_answer,
             control::ui_control_reply,
             bench_config,

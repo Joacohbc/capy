@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LiveBoards, MAX_LIVE, PING_MS, UNLOAD_MS } from "@/boards/live.js";
+
+const RECT = { x: 1, y: 2, width: 3, height: 4 };
+let invoke, boards;
+
+const called = (name) => invoke.mock.calls.filter(([command]) => command === name).map(([, args]) => args);
+const lastPlace = (panel) => called("board_place").filter((args) => args.panel === panel).at(-1);
+async function open(panel, id = `b-${panel}`) {
+  boards.allow(id);
+  const load = vi.fn(async () => `<p>${id}</p>`);
+  const loading = boards.show(panel, id, load);
+  boards.place(panel, RECT);
+  await loading;
+  boards.receive({ panel, kind: "ready" });
+  return load;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  invoke = vi.fn(async (command) => (command === "board_ping" ? true : null));
+  boards = new LiveBoards({ invoke });
+});
+afterEach(() => vi.useRealTimers());
+
+describe("the boards that run", () => {
+  it("run by themselves only when an agent opened them since capy started", async () => {
+    const load = vi.fn(async () => "x");
+    expect(boards.statusOf("p", "old")).toBe("asks");
+    await boards.show("p", "old", load);
+    expect([load.mock.calls.length, called("board_open").length]).toEqual([0, 0]);
+    await boards.show("p", "old", load, { click: true });
+    expect(called("board_open")).toEqual([{ panel: "p", document: "x" }]);
+  });
+
+  it("are seen only once loaded, in their last place", async () => {
+    boards.allow("b");
+    const loading = boards.show("p", "b", async () => "x");
+    boards.place("p", RECT, 2);
+    await loading;
+    expect(lastPlace("p").rect).toBeNull();
+    boards.receive({ panel: "p", kind: "ready" });
+    expect(lastPlace("p")).toEqual({ panel: "p", rect: RECT, zoom: 2 });
+  });
+
+  it("load once however many times the panel is shown", async () => {
+    await open("p");
+    const again = vi.fn();
+    await boards.show("p", "b-p", again);
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("end when another board takes their panel, or the panel closes", async () => {
+    await open("p");
+    await open("p", "new");
+    expect(called("board_close")).toEqual([{ panel: "p" }]);
+    boards.keep(new Set(["other"]));
+    expect(called("board_close")).toHaveLength(2);
+    expect(boards.statusOf("p", "new")).toBe("off");
+  });
+
+  it("do not stay when the panel closes during the load", async () => {
+    boards.allow("b");
+    let give;
+    const loading = boards.show("p", "b", () => new Promise((resolve) => (give = resolve)));
+    boards.keep(new Set());
+    give("x");
+    await loading;
+    expect(called("board_open")).toEqual([]);
+  });
+
+  it("end a while after leaving the screen, not while a layer covers them", async () => {
+    await open("p");
+    boards.place("p", null);
+    vi.advanceTimersByTime(UNLOAD_MS * 2);
+    expect(boards.statusOf("p", "b-p")).toBe("live");
+    boards.leave("p");
+    vi.advanceTimersByTime(UNLOAD_MS - PING_MS);
+    expect(boards.statusOf("p", "b-p")).toBe("live");
+    vi.advanceTimersByTime(PING_MS * 2);
+    expect([boards.statusOf("p", "b-p"), called("board_close").length]).toEqual(["off", 1]);
+    expect(vi.getTimerCount(), "nothing is left running").toBe(0);
+  });
+
+  it("stay when the panel comes back in time", async () => {
+    await open("p");
+    boards.leave("p");
+    expect(lastPlace("p").rect).toBeNull();
+    vi.advanceTimersByTime(UNLOAD_MS - PING_MS);
+    await boards.show("p", "b-p", vi.fn());
+    boards.place("p", RECT);
+    vi.advanceTimersByTime(UNLOAD_MS * 2);
+    expect([boards.statusOf("p", "b-p"), lastPlace("p").rect]).toEqual(["live", RECT]);
+  });
+});
+
+describe("the limit of boards", () => {
+  it("ends the one that left the screen first", async () => {
+    for (const panel of ["a", "b", "c"]) await open(panel);
+    boards.leave("b");
+    vi.advanceTimersByTime(1000);
+    boards.leave("a");
+    await open("d");
+    expect(["a", "b", "c", "d"].map((panel) => boards.statusOf(panel, `b-${panel}`))).toEqual(["live", "off", "live", "live"]);
+  });
+
+  it("does not load one more when all are in view, until the user hides one", async () => {
+    for (let i = 0; i < MAX_LIVE; i++) await open(`p${i}`);
+    const load = await open("extra");
+    expect([boards.statusOf("extra", "b-extra"), load.mock.calls.length]).toEqual(["full", 0]);
+    boards.leave("p0");
+    await boards.show("extra", "b-extra", load, { click: true });
+    expect([boards.statusOf("extra", "b-extra"), boards.statusOf("p0", "b-p0")]).toEqual(["loading", "off"]);
+  });
+});
+
+describe("a board that fails", () => {
+  it("is hidden while it does not answer, and the user waits or ends it", async () => {
+    await open("p");
+    invoke.mockImplementation(async (command) => (command === "board_ping" ? false : null));
+    await vi.advanceTimersByTimeAsync(PING_MS);
+    expect([boards.statusOf("p", "b-p"), lastPlace("p").rect]).toEqual(["stuck", null]);
+    boards.wait("p");
+    expect([boards.statusOf("p", "b-p"), lastPlace("p").rect]).toEqual(["live", RECT]);
+    await vi.advanceTimersByTimeAsync(PING_MS);
+    boards.stop("p");
+    expect([boards.statusOf("p", "b-p"), called("board_close").length]).toEqual(["ended", 1]);
+  });
+
+  it("is not asked twice at once, nor while it is out of view", async () => {
+    await open("p");
+    invoke.mockImplementation((command) => (command === "board_ping" ? new Promise(() => {}) : Promise.resolve(null)));
+    await vi.advanceTimersByTimeAsync(PING_MS * 3);
+    expect(called("board_ping")).toHaveLength(1);
+    await open("q");
+    boards.leave("q");
+    await vi.advanceTimersByTimeAsync(PING_MS * 2);
+    expect(called("board_ping").filter(({ panel }) => panel === "q")).toEqual([]);
+  });
+
+  it("says why it ended and does not start again by itself", async () => {
+    const load = await open("p");
+    boards.receive({ panel: "p", kind: "ended", flood: true });
+    expect([boards.statusOf("p", "b-p"), boards.whyOf("p")]).toEqual(["ended", "flood"]);
+    await boards.show("p", "b-p", load);
+    expect(load).toHaveBeenCalledTimes(1);
+    await boards.show("p", "b-p", load, { click: true });
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the error that kept it from loading", async () => {
+    invoke.mockImplementation(async (command) => {
+      if (command === "board_open") throw "no hay ventana";
+    });
+    await open("p");
+    expect([boards.statusOf("p", "b-p"), boards.whyOf("p")]).toEqual(["ended", "no hay ventana"]);
+  });
+
+  it("writes only in its own log, which starts again when it loads", async () => {
+    await open("p");
+    await open("q");
+    boards.receive({ panel: "p", kind: "message", message: { type: "error", text: "boom" } });
+    boards.receive({ panel: "p", kind: "message", message: { type: "open", path: "a.js" } });
+    boards.receive({ panel: "gone", kind: "message", message: { type: "error", text: "x" } });
+    expect([boards.logOf("p"), boards.logOf("q"), boards.logOf("gone")]).toEqual([["boom"], [], []]);
+    boards.stop("p");
+    await boards.show("p", "b-p", async () => "x", { click: true });
+    expect(boards.logOf("p")).toEqual([]);
+  });
+});

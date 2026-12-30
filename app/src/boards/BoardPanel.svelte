@@ -1,0 +1,109 @@
+<script>
+  // What an agent shows with `board`: Markdown with capy's viewer and, below, a live part that runs
+  // in a native view with its own process, placed over the gap this measures.
+  import { onMount, untrack } from "svelte";
+  import MarkdownViewer from "@/viewers/MarkdownViewer.svelte";
+  import { invoke } from "@/lib/ipc.js";
+  import { hasFeature } from "@/lib/platform.js";
+  import { t } from "@/lib/i18n.js";
+  import { boards, noticeOf, watchBoards } from "@/boards/boards.js";
+  import { boardDocument, fontCss, themeCss } from "@/boards/document.js";
+  import { followGap } from "@/boards/place.js";
+
+  let {
+    panelId,
+    state: board,
+    /** The panel is in a Space of this machine; the layout of another may say anything. */
+    isLocal = true,
+    focused = false, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {} } = $props();
+
+  const isHere = $derived(isLocal && hasFeature("agentPanels"));
+  let gap = $state(null);
+  let root = $state(null);
+  let status = $state("off");
+  let why = $state("");
+  let isTextGone = $state(false);
+  let isHtmlGone = $state(false);
+  let rect = null;
+  const notice = $derived(isHtmlGone ? { text: t("El contenido de este tablero ya no está") } : noticeOf(status, why));
+
+  const read = async (path) => (await invoke("file_read", { path, host: null })).text;
+
+  async function load() {
+    const [html, font] = await Promise.all([read(board.html), fontCss().catch(() => "")]);
+    return boardDocument(html, { theme: themeCss(), font, title: board.title });
+  }
+  const show = (options) => boards.show(panelId, board.id, load, options);
+
+  onMount(() => {
+    if (!isHere) return;
+    if (board.text) read(board.text).catch(() => (isTextGone = true));
+    if (!board.html) return;
+    const update = () => ([status, why] = [boards.statusOf(panelId, board.id), boards.whyOf(panelId)]);
+    const unwatch = watchBoards(update);
+    update();
+    read(board.html).then(() => show(), () => (isHtmlGone = true));
+    return () => {
+      unwatch();
+      boards.leave(panelId);
+    };
+  });
+
+  $effect(() => {
+    if (!gap) return;
+    const stop = followGap(gap, (next) => boards.place(panelId, (rect = next), untrack(() => zoom)));
+    return stop;
+  });
+  $effect(() => boards.place(panelId, rect, zoom));
+
+  // The keyboard goes from the native view to this panel, never to a terminal.
+  $effect(() => {
+    if (focused && root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+  });
+</script>
+
+{#if !isHere}
+  <p class="elsewhere">{t("Ábrelo en capy de escritorio")}</p>
+{:else}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="board" bind:this={root} tabindex="-1" role="group" aria-label={board.title} onmousedown={onFocusRequest}>
+    {#if board.text && !(isTextGone && isHtmlGone)}
+      <div class="text">
+        {#if isTextGone}<p class="note">{t("El contenido de este tablero ya no está")}</p>
+        {:else}<MarkdownViewer isBare path={board.text} relativePath="" {focused} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/if}
+      </div>
+    {/if}
+    {#if board.html}
+      <div class="gap" bind:this={gap}>
+        {#if notice}
+          <p role="status">{notice.text}</p>
+          {#if notice.action}<button onclick={() => show({ click: true })}>{notice.action}</button>{/if}
+        {:else if status === "stuck"}
+          <p role="alert">{t("El tablero no responde")}</p>
+          <div class="actions">
+            <button onclick={() => boards.wait(panelId)}>{t("Esperar")}</button>
+            <button class="danger" onclick={() => boards.stop(panelId)}>{t("Detener")}</button>
+          </div>
+        {:else}
+          <p>{board.title}</p>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .elsewhere { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; text-align: center; font-size: 12px; color: var(--fg-muted); }
+  .board { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-card); outline: none; }
+  .text { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .text:has(+ .gap) { flex: 0 1 auto; max-height: 50%; border-bottom: 1px solid var(--line); }
+  .note { margin: 12px; font-size: 12px; color: var(--fg-muted); }
+  .gap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 12px; color: var(--fg-muted); overflow: hidden; }
+  .gap p { margin: 0; overflow-wrap: anywhere; }
+  .actions { display: flex; gap: 6px; }
+  button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; }
+  button:hover { background: var(--bg-hover); }
+  button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .danger { color: var(--danger); }
+</style>

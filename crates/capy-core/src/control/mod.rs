@@ -3,6 +3,7 @@
 //! validation and the MCP tools all come from it. A request travels as one `ctl <json>` line over
 //! `ui.sock` and the window answers it (`app/src/control/handlers.js`).
 
+pub mod board;
 mod caller;
 pub mod shelf;
 pub mod connect;

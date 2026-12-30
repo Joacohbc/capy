@@ -33,7 +33,15 @@ struct Asked {
     web: Option<Web>,
     /// For `ask`: who asks and where its context is.
     question: Option<Question>,
+    /// For `board`: where its parts are.
+    board: Option<Board>,
     version: &'static str,
+}
+
+impl Asked {
+    fn new(request: Request, session: Option<u64>, repo: Option<PathBuf>) -> Self {
+        Self { request, session, repo, web: None, question: None, board: None, version: env!("CARGO_PKG_VERSION") }
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -44,6 +52,13 @@ struct Question {
     agent: String,
     /// When its terminal started: another one may get the same number one day.
     started: u64,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Board {
+    id: String,
+    text: Option<PathBuf>,
+    html: Option<PathBuf>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -75,10 +90,13 @@ pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply 
     if request.command == "ask" {
         return ask(app, &replies, request, session).unwrap_or_else(Reply::refused);
     }
+    if request.command == "board" {
+        return board(app, &replies, request, session).unwrap_or_else(Reply::refused);
+    }
     if request.command.starts_with("web-") {
         return use_web(app, &replies, request, session, repo).unwrap_or_else(Reply::refused);
     }
-    let answered = replies.ask(app, "ui-control", Asked { request, session, repo, web: None, question: None, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
+    let answered = replies.ask(app, "ui-control", Asked::new(request, session, repo), REPLY_TIMEOUT);
     if let (Ok(Reply { ok: false, .. }), Some(note)) = (&answered, created) {
         let _ = std::fs::remove_file(note);
     }
@@ -97,7 +115,7 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
         let browser = browser::first_installed().ok_or("no Chromium browser is installed (Chrome, Chromium, Brave, Vivaldi, Edge or Opera)")?;
         let (allowed, is_open) = (pool.is_allowed(&profile), pool.page_of(&profile).is_some());
         let web = Web { browser, profile: profile.clone(), allowed };
-        let reply = replies.ask(app, "ui-control", Asked { request, session, repo, web: Some(web), question: None, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT)?;
+        let reply = replies.ask(app, "ui-control", Asked { web: Some(web), ..Asked::new(request, session, repo) }, REPLY_TIMEOUT)?;
         if !reply.ok || !allowed {
             return Ok(reply);
         }
@@ -118,15 +136,35 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     replies.admit()?;
     let shelf = Shelf::questions();
     let text = request.args.remove("text");
-    let id = shelf.add(text.as_ref().and_then(|text| text.as_str()).unwrap_or_default()).map_err(|e| e.to_string())?;
-    let context = text.and_then(|_| shelf.path(&id).ok());
+    let id = shelf.add(&[text.as_ref().and_then(|text| text.as_str()).unwrap_or_default()]).map_err(|e| e.to_string())?;
+    let context = text.and_then(|_| shelf.path(&id, "md").ok());
     let question = Question { id: id.clone(), context, agent, started: terminal.started_unix };
-    let reply = replies.send(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
-    // A question that is not shown leaves nothing, and does not push out the older ones.
+    show(app, replies, &shelf, &id, Asked { question: Some(question), ..Asked::new(request, session, None) })
+}
+
+/// `board`: writes its two parts, which the window reads and shows in a panel.
+fn board(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, session: Option<u64>) -> Result<Reply, String> {
+    let mut take = |name: &str| request.args.remove(name).and_then(|value| value.as_str().map(String::from)).filter(|text| !text.trim().is_empty());
+    let (text, html) = (take("text"), take("html"));
+    if text.is_none() && html.is_none() {
+        return Err("a board needs text, html or both".into());
+    }
+    replies.admit()?;
+    let shelf = Shelf::boards();
+    let id = shelf.add(&[text.as_deref().unwrap_or_default(), html.as_deref().unwrap_or_default()]).map_err(|e| e.to_string())?;
+    let path = |part: Option<String>, extension| part.and_then(|_| shelf.path(&id, extension).ok());
+    let board = Board { id: id.clone(), text: path(text, "md"), html: path(html, "html") };
+    show(app, replies, &shelf, &id, Asked { board: Some(board), ..Asked::new(request, session, None) })
+}
+
+/// Hands the window something written in `shelf`. What is not shown leaves no files, and
+/// does not push out the older ones.
+fn show(app: &tauri::AppHandle, replies: &Replies<Reply>, shelf: &Shelf, id: &str, asked: Asked) -> Result<Reply, String> {
+    let reply = replies.send(app, "ui-control", asked, REPLY_TIMEOUT);
     if may_show(&reply) {
-        shelf.prune(&id);
+        shelf.prune(id);
     } else {
-        shelf.remove(&id);
+        shelf.remove(id);
     }
     Ok(reply?)
 }

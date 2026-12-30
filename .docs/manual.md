@@ -445,6 +445,7 @@ capy ui dock right --size 40               # deja esta terminal a la derecha; lo
 capy ui dock off                           # vuelve a abrir en otras pestañas
 capy ui note "Flujo" --text "$(cat f.md)"  # crea una nota desde Markdown, con diagramas ```mermaid
 capy ui ask "¿Qué base uso?" --text - --options "Postgres" --options "SQLite" < contexto.md  # pregunta con contexto
+capy ui board "La caché" --text - --html "$(cat demo.html)" < explicacion.md  # un tablero con una parte viva
 capy ui web-open localhost:3000            # abre una página en el panel web del agente
 capy ui web-read                           # su texto, y sus botones y campos numerados
 capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
@@ -460,6 +461,7 @@ capy ui --help                             # todos los comandos
 - Solo `focus` y la opción `--focus` cambian lo que miras. Si estabas escribiendo, tus teclas no van a la pestaña nueva: haz clic en ella, o usa un atajo de capy, para escribir.
 - Con el MCP conectado, cada agente recibe la indicación de informar su tarea, sus preguntas y sus subagentes, que ves en la lista de agentes. Si no lo hace, pídeselo: capy sigue detectando su estado como siempre.
 - **Preguntas de un agente (`ask`):** se abren en un panel con el contexto (Markdown y diagramas), las opciones y un editor. Elige una opción, escribe o haz ambas cosas, y pulsa **Enviar respuesta**: llega a la terminal del agente que preguntó, como si la hubieras escrito tú.
+- **Tableros de un agente (`board`):** un panel con una explicación en Markdown y, debajo, una parte viva que se puede tocar: pasos, pestañas, tablas, simulaciones. Sigue el tema de capy y no tiene red. Un enlace a un archivo lo abre en capy. Si no responde, elige **Esperar** o **Detener**. Al cambiar de pestaña más de 30 segundos empieza de cero, y tras reiniciar capy hay que pulsar **Cargar**.
   - Solo se envía cuando el agente terminó su turno. Si está trabajando o muestra un permiso, el panel lo dice y espera.
   - Si reiniciaste capy después de la pregunta, la respuesta queda escrita en la terminal y Enter lo pulsas tú.
   - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes; un texto más largo no se envía ni sobrevive al reinicio.

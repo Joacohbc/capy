@@ -172,6 +172,29 @@
       ]
     },
     {
+      "name": "board",
+      "description": "Show a board in a panel: Markdown with diagrams and a live HTML part (JavaScript, WebAssembly) without network. Call board-components first. It replaces your last board; for a real page use web-open.",
+      "readOnly": false,
+      "args": [
+        { "name": "title", "type": "text", "positional": true, "required": true, "max": 80, "description": "Title of the board." },
+        { "name": "text", "type": "lines", "maxBytes": 60000, "description": "Explanation in Markdown. A ```mermaid block is drawn as a diagram." },
+        { "name": "html", "type": "lines", "maxBytes": 500000, "description": "The live part: a fragment or a whole document, with everything inline. What it holds is lost when it loads again, 30 seconds after leaving the screen." },
+        { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
+      ]
+    },
+    {
+      "name": "board-log",
+      "description": "JavaScript errors of your board since it loaded. Check it after showing one.",
+      "readOnly": true,
+      "args": []
+    },
+    {
+      "name": "board-components",
+      "description": "The HTML elements and CSS variables ready to use in a board, with an example of each.",
+      "readOnly": true,
+      "args": []
+    },
+    {
       "name": "ask",
       "description": "Ask the user something that needs context, options or a long answer, in a panel. Then end your turn: the answer arrives as the user's next message.",
       "readOnly": false,

@@ -25,6 +25,13 @@ notify-rust = "4"
 # tree through tao, so it adds nothing.
 dbus = "0.9"
 x11rb = "0.13"
+# The live part of an agent's board is a WebKit view of its own (D69); both are already in the tree
+# through tauri.
+gdk = "0.19"
+gio = "0.22"
+glib = "0.22"
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_40"] }
 
 [dev-dependencies]
 capy-note = { path = "../../crates/capy-note", features = ["test-hooks"] }
