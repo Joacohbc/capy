@@ -5,6 +5,11 @@ capy.define("capy-table", {
     const body = el.querySelector("tbody");
     const heads = [...el.querySelectorAll("thead th")];
     if (!body) return;
+    // A narrow panel scrolls the table, not the box that filters it.
+    const table = body.closest("table");
+    const frame = capy.make("div");
+    table.replaceWith(frame);
+    frame.append(table);
     const textOf = (row, index) => row.cells[index]?.textContent.trim() ?? "";
     heads.forEach((head, index) => {
       const button = capy.make("button", { type: "button" }, ...head.childNodes);

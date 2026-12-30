@@ -57,7 +57,8 @@ impl Inbox {
             (self.second, self.in_second) = (Some(now), 0);
         }
         self.in_second += 1;
-        if self.in_second > MAX_PER_SECOND || text.len() > MAX_MESSAGE {
+        // `bridge.js` keeps the same limits before a message costs anything here, and says `flood`.
+        if text == "flood" || self.in_second > MAX_PER_SECOND || text.len() > MAX_MESSAGE {
             return Received::Flood;
         }
         match serde_json::from_str(text) {
@@ -66,6 +67,7 @@ impl Inbox {
                 let text = text.chars().map(|c| if super::is_unsafe(c) || super::is_hidden(c) { ' ' } else { c }).take(MAX_ERROR).collect();
                 Received::Message(Message::Error { text })
             }
+            Ok(Message::Open { path, .. }) if path.chars().any(|c| super::is_unsafe(c) || super::is_hidden(c)) => Received::Ignored,
             Ok(open @ Message::Open { .. }) if self.opened.is_none_or(|last| now - last >= OPEN_EVERY) => {
                 self.opened = Some(now);
                 Received::Message(open)
@@ -73,6 +75,26 @@ impl Inbox {
             _ => Received::Ignored,
         }
     }
+}
+
+/// The processes of that name that this one started. The kernel keeps 15 characters of a name.
+pub fn children(name: &str) -> Vec<u32> {
+    let (name, parent) = (&name[..name.len().min(15)], std::process::id().to_string());
+    let pids = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+    pids.filter(|pid: &u32| {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let Some((start, rest)) = stat.rsplit_once(") ") else { return false };
+        // `rest`: state, parent, …
+        start.split_once(" (").is_some_and(|(_, comm)| comm == name) && rest.split(' ').nth(1) == Some(&parent) && !rest.starts_with('Z')
+    })
+    .collect()
+}
+
+/// Memory a process has in use now, 0 when it is gone.
+pub fn resident_mb(pid: u32) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let line = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
+    line.and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024
 }
 
 #[cfg(test)]
@@ -114,7 +136,34 @@ mod tests {
     }
 
     #[test]
+    fn ignores_a_path_with_text_the_user_would_not_see() {
+        let open = |path: &str| serde_json::json!({ "type": "open", "path": path }).to_string();
+        for path in ["a\u{e0041}", "a\u{200b}b", "a\nb"] {
+            assert_eq!(Inbox::default().receive(&open(path)), Received::Ignored, "{path:?}");
+        }
+        assert!(matches!(Inbox::default().receive(&open("año/a.js")), Received::Message(_)));
+    }
+
+    #[test]
+    fn knows_its_children_and_their_memory() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        // Until it runs `sleep`, it has the name of this process.
+        let found = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            children("sleep") == [child.id()]
+        });
+        assert!(found);
+        assert!(children("slee").is_empty(), "the whole name");
+        assert!(children("sleep-with-a-long-name").is_empty());
+        assert!(resident_mb(child.id()) < 100 && resident_mb(std::process::id()) > 0);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!((children("sleep"), resident_mb(child.id())), (vec![], 0));
+    }
+
+    #[test]
     fn ends_a_board_that_floods_the_window() {
+        assert_eq!(Inbox::default().receive("flood"), Received::Flood);
         let (mut inbox, start) = (Inbox::default(), Instant::now());
         for _ in 0..MAX_PER_SECOND {
             assert_eq!(inbox.receive_at("", start), Received::Ignored);

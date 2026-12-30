@@ -1373,6 +1373,8 @@
   function focusBoard(panelId) {
     releaseKeyboard();
     palette = null;
+    // When the board gives the keyboard back, what the user types must not go on to a terminal.
+    document.activeElement?.blur();
     if (tab.focus !== panelId && findPanel(tab.tree, panelId)) setTab((t) => ({ ...t, focus: panelId }));
   }
 
@@ -1387,7 +1389,7 @@
     if (!place) return;
     // The user reads nothing the board wrote; the reason goes to its agent.
     const args = await invoke("board_file", { path, line, end, folder: place.space.cwd }).catch((e) => void boards.note(panelId, `capy-file: ${e?.message ?? e}`));
-    const isOpen = args && (await onUiControl({ id: null, request: { command: "open", args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
+    const isOpen = args && (await onUiControl({ id: null, request: { command: "open", from: panelId, args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
     if (!isOpen) notice = t("El tablero pidió un archivo que no se puede abrir");
   }
 

@@ -1,7 +1,7 @@
 // Runs inside every board, before its own code. Not a module of capy: it is read as text.
 {
-  const channel = window.webkit?.messageHandlers?.capy;
-  const send = (message) => channel?.postMessage(JSON.stringify(message));
+  // `bridge.js` hears it.
+  const send = (message) => document.dispatchEvent(new CustomEvent("capy", { detail: JSON.stringify(message) }));
   const report = (what) => send({ type: "error", text: String(what).slice(0, 500) });
   addEventListener("error", (e) => report(e.message ? `${e.message}${e.lineno ? ` (line ${e.lineno})` : ""}` : `could not load ${e.target?.tagName?.toLowerCase() ?? "something"}`), true);
   addEventListener("unhandledrejection", (e) => report(e.reason?.stack ? `${e.reason}` : e.reason));

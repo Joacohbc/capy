@@ -99,7 +99,8 @@ const dockOf = ({ request, docks = {} }, caller) => (caller.panel ? (docks[reque
 
 /**
  * Shows `panel` next to the docked terminal, in the place of what the caller showed there before
- * unless it has unsaved changes. The terminal keeps the focus of the tab, so the user can go on typing.
+ * unless it has unsaved changes. The terminal keeps the focus of the tab, so the user can go on typing,
+ * or the panel the user asked from (`request.from`).
  */
 function showBeside(context, caller, dock, panel) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
@@ -120,7 +121,7 @@ function showBeside(context, caller, dock, panel) {
   };
   const tree = reused ? replacePanel(tab.tree, previous.id, panel) : added();
   return {
-    ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, tree, focus: chat.id, zoom: false })),
+    ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, tree, focus: findPanel(tree, request.from ?? "")?.id ?? chat.id, zoom: false })),
     tabId: tab.id,
     shown: { ...shown, [key]: panel.id },
     replaced: reused ? previous.id : undefined,
@@ -365,6 +366,22 @@ function report(context, caller) {
   return ok("reported", { terminal, ...next }, { reports: { ...reports, [terminal]: next } });
 }
 
+/** What to tell the user about something of an agent: it would only cover a panel they already see. */
+function noticeUnlessSeen(ws, tabId, { id }, args, notice) {
+  const tab = W.activeTab(ws);
+  // With one panel over the whole tab, the others are not in view.
+  const isInView = tab?.id === tabId && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === id);
+  return isInView && !args.focus ? null : { ...notice, tabId };
+}
+
+/** Puts `state` in the panel of the last question or board of that agent. */
+function showInstead(ws, { tab, panel }, state, title) {
+  const { zoom } = panel.state;
+  const next = { ...panel, state: { ...state, ...(zoom ? { zoom } : {}) } };
+  const retitle = panels(tab.tree).length === 1 ? { title } : {};
+  return { ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, ...retitle, tree: replacePanel(t.tree, next.id, next) })) };
+}
+
 /** Shows a question in a panel; a new one takes the place of the last one of that terminal. */
 function ask(context, caller) {
   const { ws, request } = context;
@@ -372,24 +389,12 @@ function ask(context, caller) {
   if (!isLocal(caller.space)) return fail(ELSEWHERE);
   const { question, options = [] } = request.args;
   const state = { ...request.question, terminal: request.session, question, options };
-  // The notice would only cover a question the user already sees.
-  const notice = (ws, tabId) => {
-    const tab = W.activeTab(ws);
-    // With one panel over the whole tab, the others are not in view.
-    const isInView = tab?.id === tabId && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === state.id);
-    return isInView && !request.args.focus ? null : { kind: "question", text: question, tabId };
-  };
-  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: notice(change.ws ?? ws, tabId) });
+  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: noticeUnlessSeen(change.ws, tabId, state, request.args, { kind: "question", text: question }) });
 
   const last = questionOf(ws, request.session);
   // One of another agent that was in this terminal can no longer be answered.
   if (last?.panel.state.agent === state.agent && isHalfAnswered(last.panel)) return fail("the user is answering your previous question; end your turn and wait for that answer");
-  if (last) {
-    const { zoom } = last.panel.state;
-    const next = { ...last.panel, state: { ...state, ...(zoom ? { zoom } : {}) } };
-    const retitle = panels(last.tab.tree).length === 1 ? { title: question } : {};
-    return done(last.tab.id, { ws: W.updateTabById(ws, last.tab.id, (t) => ({ ...t, ...retitle, tree: replacePanel(t.tree, next.id, next) })) });
-  }
+  if (last) return done(last.tab.id, showInstead(ws, last, state, question));
   const refusal = dockOf(context, caller) ? null : whyNoTab(caller);
   if (refusal) return fail(refusal);
   const { tabId, ...change } = place(context, caller, makePanel("question", state), question);
@@ -399,21 +404,18 @@ function ask(context, caller) {
 /** Shows a board in a panel; a new one takes the place of the last one of that terminal. */
 function board(context, caller) {
   const { ws, request } = context;
-  const refusal = caller.panel ? whyNoTab(caller) : "only an agent in a capy terminal can show a board: run this from that terminal";
-  if (refusal) return fail(refusal);
+  if (!caller.panel) return fail("only an agent in a capy terminal can show a board: run this from that terminal");
+  if (!isLocal(caller.space)) return fail(ELSEWHERE);
   const { title } = request.args;
   const { id, text = null, html = null } = request.board;
   const state = { id, terminal: request.session, title, text, html };
-  const done = (tabId, change) => ok(`${title} is shown${html ? "; its live part runs when the user opens it, and then board-log tells if its code failed" : ""}`, { tab: tabId }, { ...change, board: id, notice: { kind: "file", text: title, tabId } });
+  const done = (tabId, change) => ok(`${title} is shown${html ? "; its live part runs when the user opens it, and then board-log tells if its code failed" : ""}`, { tab: tabId }, { ...change, board: id, notice: noticeUnlessSeen(change.ws, tabId, state, request.args, { kind: "file", text: title }) });
   const last = boardOf(ws, request.session);
-  if (!last) {
-    const { tabId, ...change } = place(context, caller, makePanel("board", state), title);
-    return done(tabId, change);
-  }
-  const { zoom } = last.panel.state;
-  const next = { ...last.panel, state: { ...state, ...(zoom ? { zoom } : {}) } };
-  const retitle = panels(last.tab.tree).length === 1 ? { title } : {};
-  return done(last.tab.id, { ws: W.updateTabById(ws, last.tab.id, (t) => ({ ...t, ...retitle, tree: replacePanel(t.tree, next.id, next) })) });
+  if (last) return done(last.tab.id, showInstead(ws, last, state, title));
+  const refusal = dockOf(context, caller) ? null : whyNoTab(caller);
+  if (refusal) return fail(refusal);
+  const { tabId, ...change } = place(context, caller, makePanel("board", state), title);
+  return done(tabId, change);
 }
 
 const NOT_RUNNING = ["it is not running, so its errors are not known: it runs while the user looks at it"];

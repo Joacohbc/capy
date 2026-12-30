@@ -186,8 +186,9 @@ export class LiveBoards {
   #check() {
     const now = Date.now();
     for (const [panel, board] of [...this.#boards]) {
+      if (!this.#isRunning(board)) continue;
       if (board.leftAt !== null && now - board.leftAt >= UNLOAD_MS) this.close(panel);
-      else if (board.leftAt === null && ["loading", "live"].includes(board.status)) this.#ping(panel, board);
+      else if (board.leftAt === null && board.status !== "stuck") this.#ping(panel, board);
     }
     if (![...this.#boards.values()].some((board) => this.#isRunning(board))) {
       clearInterval(this.#timer);

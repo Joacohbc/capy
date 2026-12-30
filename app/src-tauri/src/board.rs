@@ -3,18 +3,18 @@
 //! The code of a board is not trusted: no network, no navigation, no permissions and one channel,
 //! `capy`, whose messages `capy_core::control::board` validates.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use capy_core::control::board::{Inbox, Message, Received, CSP};
+use capy_core::control::board::{children, resident_mb, Inbox, Message, Received, CSP};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use javascriptcore::ValueExt;
-use webkit2gtk::{MemoryPressureSettings, NetworkProxyMode, NetworkProxySettings, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, SettingsExt, UserContentManager, UserContentManagerExt, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt};
+use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, SettingsExt, UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext, WebContextExt, WebView, WebViewExt, WebsiteDataManagerExt};
 
 /// Nothing listens there, so a request that got past every other limit goes nowhere.
 /// `socks5` and not `socks`: that one ends up asking the name of the server to the DNS of the machine.
@@ -23,9 +23,18 @@ const DEAD_PROXY: &str = "socks5://127.0.0.1:1";
 const TURNED_OFF: &[&str] = &[
     "LinkPreconnect", "LinkPreconnectEarlyHints", "LinkDNSPrefetch", "LinkPrefetch", "LinkPreload", "SpeculationRulesPrefetch",
     "InteractiveFormValidation", "DataListElement", "FullScreen", "AsyncClipboardAPI",
+    "InputTypeColor", "InputTypeDate", "InputTypeDateTimeLocal", "InputTypeMonth", "InputTypeTime", "InputTypeWeek",
 ];
 /// In MB. A board that needs more ends.
-const MAX_MEMORY: u32 = 512;
+const MAX_MEMORY: u64 = 512;
+const MEMORY_EVERY: Duration = Duration::from_secs(2);
+const WEB_PROCESS: &str = "WebKitWebProcess";
+const NETWORK_PROCESS: &str = "WebKitNetworkProcess";
+/// `bridge.js`, and the world of its own where it runs.
+const BRIDGE: &str = include_str!("../../src/boards/bridge.js");
+const BRIDGE_WORLD: &str = "capy-bridge";
+/// A board asks for a file only just after the user touched it.
+const TOUCH: Duration = Duration::from_secs(2);
 const PING_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -42,6 +51,8 @@ enum Event {
     Ready,
     /// The user clicked inside it.
     Focused,
+    /// It had the keyboard and gave it back, because it hid.
+    Released,
     Message { message: Message },
     /// Ctrl+wheel over it, which the page does not see either: positive to make it bigger.
     Zoom { steps: i32 },
@@ -62,12 +73,16 @@ struct Stage {
     main: WebView,
     overlay: gtk::Overlay,
     boards: HashMap<String, Board>,
+    /// What was there before the first board: capy's own web processes, and the memory of the network one.
+    own: Vec<u32>,
+    network_mb: u64,
+    is_watching: bool,
     /// Where each view goes, in the window.
     places: Rc<RefCell<HashMap<gtk::Widget, gdk::Rectangle>>>,
 }
 
 struct Board {
-    load: u64,
+    voice: Voice,
     /// The number of the last place it got: they can arrive in another order.
     placed: u64,
     view: WebView,
@@ -125,21 +140,30 @@ fn build_stage(main: WebView) -> Result<Stage, String> {
     }
     let places: Rc<RefCell<HashMap<gtk::Widget, gdk::Rectangle>>> = Rc::default();
     let known = places.clone();
+    // A page that loads again knows nothing of the boards it had, and could never end them.
+    main.connect_load_changed(|_, event| {
+        if event == webkit2gtk::LoadEvent::Committed {
+            STAGE.with_borrow_mut(|stage| {
+                let Some(stage) = stage else { return };
+                for panel in stage.boards.keys().cloned().collect::<Vec<_>>() {
+                    remove(stage, &panel);
+                }
+            });
+        }
+    });
     overlay.connect_get_child_position(move |_, child| known.borrow().get(child).copied());
-    Ok(Stage { main, overlay, boards: HashMap::new(), places })
+    Ok(Stage { main, overlay, boards: HashMap::new(), own: Vec::new(), network_mb: 0, is_watching: false, places })
 }
 
 fn build_view(voice: &Voice, main: &WebView) -> WebView {
-    let mut memory = MemoryPressureSettings::new();
-    memory.set_memory_limit(MAX_MEMORY);
-    memory.set_kill_threshold(1.0);
-    memory.set_poll_interval(5.0);
-    let context = WebContext::builder().website_data_manager(&WebsiteDataManager::new_ephemeral()).memory_pressure_settings(&memory).build();
+    let context = WebContext::new_ephemeral();
     let mut proxy = NetworkProxySettings::new(Some(DEAD_PROXY), &[]);
     context.website_data_manager().expect("every context has one").set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut proxy));
     let settings = webkit2gtk::Settings::new();
     settings.set_enable_webrtc(false);
     settings.set_enable_media_stream(false);
+    // Some formats open connections of their own, outside the policy and the proxy.
+    settings.set_enable_media(false);
     settings.set_enable_developer_extras(false);
     settings.set_enable_html5_database(false);
     settings.set_enable_html5_local_storage(false);
@@ -147,15 +171,18 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
     settings.set_javascript_can_access_clipboard(false);
     turn_off(&settings, TURNED_OFF);
     let channel = UserContentManager::new();
-    channel.register_script_message_handler("capy");
+    channel.register_script_message_handler_in_world("capy", BRIDGE_WORLD);
+    channel.add_script(&UserScript::for_world(BRIDGE, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, BRIDGE_WORLD, &[], &[]));
     let view = WebView::builder().web_context(&context).settings(&settings).user_content_manager(&channel).default_content_security_policy(CSP).build();
 
     let inbox = RefCell::new(Inbox::default());
-    let (window, weak) = (voice.clone(), view.downgrade());
+    let touched = Rc::new(Cell::new(None::<Instant>));
+    let (window, weak, touch) = (voice.clone(), view.downgrade(), touched.clone());
     channel.connect_script_message_received(Some("capy"), move |_, result| {
         // Turning anything else into text would run the board's code in capy's process.
         let text = result.js_value().filter(|value| value.is_string()).map(|value| value.to_string()).unwrap_or_default();
         match inbox.borrow_mut().receive(&text) {
+            Received::Message(Message::Open { .. }) if touch.get().is_none_or(|last| last.elapsed() > TOUCH) => {}
             Received::Message(message) => window.say(Event::Message { message }),
             Received::Ignored => {}
             Received::Flood => {
@@ -168,11 +195,12 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         }
     });
 
-    // Only the document capy gives it: `load_html` is a navigation to about:blank.
-    view.connect_decide_policy(|_, decision, kind| {
+    // Only the document capy gives it, once: `load_html` is a navigation to about:blank.
+    let is_loaded = Cell::new(false);
+    view.connect_decide_policy(move |_, decision, kind| {
         use webkit2gtk::{NavigationPolicyDecision, NavigationPolicyDecisionExt, URIRequestExt};
         let uri = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|d| d.navigation_action()).and_then(|a| a.request()).and_then(|r| r.uri());
-        if kind == PolicyDecisionType::NavigationAction && uri.as_deref() == Some("about:blank") {
+        if kind == PolicyDecisionType::NavigationAction && uri.as_deref() == Some("about:blank") && !is_loaded.replace(true) {
             decision.use_();
         } else {
             decision.ignore();
@@ -193,7 +221,18 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         request.cancel();
         true
     });
+    view.connect_run_color_chooser(|_, request| {
+        use webkit2gtk::ColorChooserRequestExt;
+        request.cancel();
+        true
+    });
     view.drag_dest_unset();
+    // A tooltip is a window over the others, with the text of the board.
+    view.connect_has_tooltip_notify(|view| {
+        if view.has_tooltip() {
+            view.set_has_tooltip(false);
+        }
+    });
 
     let window = voice.clone();
     view.connect_load_changed(move |_, event| {
@@ -206,8 +245,9 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
 
     // Its code can call `window.focus()`, so it can only take the keyboard after a click of the user.
     view.set_can_focus(false);
-    let window = voice.clone();
+    let (window, touch) = (voice.clone(), touched.clone());
     view.connect_button_press_event(move |view, _| {
+        touch.set(Some(Instant::now()));
         if !view.has_focus() {
             view.set_can_focus(true);
             window.say(Event::Focused);
@@ -218,7 +258,7 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         view.set_can_focus(false);
         glib::Propagation::Proceed
     });
-    let (window, turned) = (voice.clone(), std::cell::Cell::new(0.0));
+    let (window, turned) = (voice.clone(), Cell::new(0.0));
     view.connect_scroll_event(move |_, event| {
         if !event.state().contains(gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
@@ -232,6 +272,7 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
     });
     let main = main.clone();
     view.connect_key_press_event(move |_, event| {
+        touched.set(Some(Instant::now()));
         if !is_for_capy(event.state(), event.keyval()) {
             return glib::Propagation::Proceed;
         }
@@ -242,8 +283,13 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
     view
 }
 
-/// The binding has no names for the features of the engine yet. Unknown ones are left alone.
 fn turn_off(settings: &webkit2gtk::Settings, names: &[&str]) {
+    each_feature(Some(settings), |name| !names.contains(&name));
+}
+
+/// Tells `stays` the name of each feature of the engine, which the binding does not have yet, and
+/// turns off in `settings` the ones it refuses.
+fn each_feature(settings: Option<&webkit2gtk::Settings>, mut stays: impl FnMut(&str) -> bool) {
     use glib::translate::ToGlibPtr;
     use std::ffi::{c_char, c_int, c_void, CStr};
     extern "C" {
@@ -259,12 +305,45 @@ fn turn_off(settings: &webkit2gtk::Settings, names: &[&str]) {
         let list = webkit_settings_get_all_features();
         for index in 0..webkit_feature_list_get_length(list) {
             let feature = webkit_feature_list_get(list, index);
-            if CStr::from_ptr(webkit_feature_get_identifier(feature)).to_str().is_ok_and(|name| names.contains(&name)) {
+            let is_off = CStr::from_ptr(webkit_feature_get_identifier(feature)).to_str().is_ok_and(|name| !stays(name));
+            if let (true, Some(settings)) = (is_off, settings) {
                 webkit_settings_set_feature_enabled(settings.to_glib_none().0, feature, 0);
             }
         }
         webkit_feature_list_unref(list);
     }
+}
+
+/// Ends the boards that take too much memory. From outside, because the engine only looks at its own
+/// between two tasks, and what a board keeps in blobs is in the network process, one for all of capy.
+fn watch_memory(stage: &mut Stage) {
+    if stage.boards.is_empty() {
+        stage.own = children(WEB_PROCESS);
+        stage.network_mb = children(NETWORK_PROCESS).into_iter().map(resident_mb).sum();
+    }
+    if std::mem::replace(&mut stage.is_watching, true) {
+        return;
+    }
+    glib::timeout_add_local(MEMORY_EVERY, || {
+        STAGE.with_borrow_mut(|stage| {
+            let Some(stage) = stage else { return glib::ControlFlow::Break };
+            if stage.boards.is_empty() {
+                stage.is_watching = false;
+                return glib::ControlFlow::Break;
+            }
+            for pid in children(WEB_PROCESS).into_iter().filter(|pid| !stage.own.contains(pid) && resident_mb(*pid) > MAX_MEMORY) {
+                // SAFETY: a child of capy that it has not waited for yet, so its number is still its own.
+                unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            }
+            if children(NETWORK_PROCESS).into_iter().map(resident_mb).sum::<u64>() > stage.network_mb + MAX_MEMORY {
+                for (panel, board) in stage.boards.iter().map(|(panel, board)| (panel.clone(), board.voice.clone())).collect::<Vec<_>>() {
+                    board.say(Event::Ended { flood: true });
+                    remove(stage, &panel);
+                }
+            }
+            glib::ControlFlow::Continue
+        })
+    });
 }
 
 /// What a turn of the wheel adds to `turned` → what is left for the next one, and the steps of zoom.
@@ -284,7 +363,7 @@ fn zoom_steps(turned: f64, direction: gdk::ScrollDirection, delta: f64) -> (f64,
 fn is_for_capy(state: gdk::ModifierType, key: gdk::keys::Key) -> bool {
     use gdk::ModifierType as M;
     // Shift by itself is the start of a shortcut that is not known yet.
-    let is_modifier = key.name().is_some_and(|name| ["Shift", "Control", "Alt", "Super", "Meta", "Hyper", "ISO"].iter().any(|start| name.starts_with(start)));
+    let is_modifier = key.name().is_some_and(|name| ["Shift", "Control", "Alt", "Super", "Meta", "Hyper", "ISO_Level"].iter().any(|start| name.starts_with(start)));
     if is_modifier || !state.intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SUPER_MASK | M::MOD4_MASK) {
         return false;
     }
@@ -297,14 +376,16 @@ fn is_for_capy(state: gdk::ModifierType, key: gdk::keys::Key) -> bool {
 #[tauri::command]
 pub async fn board_open(app: AppHandle, panel: String, load: u64, document: String) -> Result<(), String> {
     on_stage(&app, move |app, stage| {
-        if stage.boards.get(&panel).is_some_and(|board| board.load > load) {
+        if stage.boards.get(&panel).is_some_and(|board| board.voice.load > load) {
             return Ok(());
         }
+        watch_memory(stage);
         remove(stage, &panel);
-        let view = build_view(&Voice { app: app.clone(), panel: panel.clone(), load }, &stage.main);
+        let voice = Voice { app: app.clone(), panel: panel.clone(), load };
+        let view = build_view(&voice, &stage.main);
         stage.overlay.add_overlay(&view);
         view.load_html(&document, None);
-        stage.boards.insert(panel, Board { load, placed: 0, view });
+        stage.boards.insert(panel, Board { voice, placed: 0, view });
         Ok(())
     })
     .await
@@ -314,14 +395,14 @@ pub async fn board_open(app: AppHandle, panel: String, load: u64, document: Stri
 #[tauri::command]
 pub async fn board_place(app: AppHandle, panel: String, rect: Option<Rect>, zoom: f64, turn: u64) -> Result<(), String> {
     on_stage(&app, move |_, stage| {
-        let Some(Board { view: board, placed, .. }) = stage.boards.get_mut(&panel).filter(|board| board.placed < turn) else { return Ok(()) };
-        *placed = turn;
-        let Some(rect) = rect.filter(|r| r.width >= 1.0 && r.height >= 1.0) else {
+        let Some(board) = stage.boards.get_mut(&panel).filter(|board| board.placed < turn) else { return Ok(()) };
+        board.placed = turn;
+        let Some((x, y, width, height)) = rect.and_then(pixels) else {
             hide(&stage.main, board);
             return Ok(());
         };
-        let place = gdk::Rectangle::new(rect.x.round() as i32, rect.y.round() as i32, rect.width.round() as i32, rect.height.round() as i32);
-        stage.places.borrow_mut().insert(board.clone().upcast(), place);
+        let board = &board.view;
+        stage.places.borrow_mut().insert(board.clone().upcast(), gdk::Rectangle::new(x, y, width, height));
         if board.zoom_level() != zoom {
             board.set_zoom_level(zoom.clamp(0.3, 4.0));
         }
@@ -372,7 +453,7 @@ pub fn board_file(path: String, line: Option<u32>, end: Option<u32>, folder: std
 #[tauri::command]
 pub async fn board_close(app: AppHandle, panel: String, load: u64) -> Result<(), String> {
     on_stage(&app, move |_, stage| {
-        if stage.boards.get(&panel).is_some_and(|board| board.load == load) {
+        if stage.boards.get(&panel).is_some_and(|board| board.voice.load == load) {
             remove(stage, &panel);
         }
         Ok(())
@@ -380,17 +461,26 @@ pub async fn board_close(app: AppHandle, panel: String, load: u64) -> Result<(),
     .await
 }
 
-fn hide(main: &WebView, view: &WebView) {
-    let had_focus = view.has_focus();
-    view.hide();
+/// The whole pixels inside `rect`, so the view never covers the border of its panel → x, y, width and height.
+fn pixels(rect: Rect) -> Option<(i32, i32, i32, i32)> {
+    let (x, y) = (rect.x.ceil(), rect.y.ceil());
+    let (width, height) = ((rect.x + rect.width).floor() - x, (rect.y + rect.height).floor() - y);
+    (width >= 1.0 && height >= 1.0).then_some((x as i32, y as i32, width as i32, height as i32))
+}
+
+fn hide(main: &WebView, board: &Board) {
+    let had_focus = board.view.has_focus();
+    board.view.hide();
     if had_focus {
         main.grab_focus();
+        board.voice.say(Event::Released);
     }
 }
 
 fn remove(stage: &mut Stage, panel: &str) {
-    let Some(Board { view: board, .. }) = stage.boards.remove(panel) else { return };
+    let Some(board) = stage.boards.remove(panel) else { return };
     hide(&stage.main, &board);
+    let board = board.view;
     stage.overlay.remove(&board);
     stage.places.borrow_mut().remove(board.upcast_ref::<gtk::Widget>());
     board.terminate_web_process();
@@ -401,6 +491,26 @@ mod tests {
     use super::*;
     use gdk::keys::constants as key;
     use gdk::ModifierType as M;
+
+    #[test]
+    fn the_engine_still_has_what_is_turned_off() {
+        let mut known = Vec::new();
+        each_feature(None, |name| {
+            known.push(name.to_string());
+            true
+        });
+        let missing: Vec<_> = TURNED_OFF.iter().filter(|name| !known.iter().any(|one| one == *name)).collect();
+        assert!(missing.is_empty(), "a new version renamed or removed them: {missing:?}");
+    }
+
+    #[test]
+    fn a_view_stays_inside_its_gap() {
+        let at = |x, width| pixels(Rect { x, y: 2.0, width, height: 5.0 });
+        assert_eq!(at(1.0, 10.0), Some((1, 2, 10, 5)));
+        assert_eq!(at(1.4, 10.0), Some((2, 2, 9, 5)));
+        assert_eq!(at(1.6, 10.2), Some((2, 2, 9, 5)));
+        assert_eq!(at(1.4, 1.0), None);
+    }
 
     #[test]
     fn the_wheel_zooms_by_whole_notches() {
@@ -419,6 +529,7 @@ mod tests {
         assert!(is_for_capy(M::MOD4_MASK, key::c));
         assert!(is_for_capy(M::CONTROL_MASK | M::MOD1_MASK, key::c));
         assert!(is_for_capy(M::CONTROL_MASK, key::Tab));
+        assert!(is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, key::ISO_Left_Tab));
         for edits in [key::c, key::v, key::x, key::z, key::a] {
             assert!(!is_for_capy(M::CONTROL_MASK, edits));
         }

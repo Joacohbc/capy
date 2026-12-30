@@ -182,6 +182,16 @@ describe("a board that fails", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("does not start again by itself after a long time out of view either", async () => {
+    await open("other");
+    const load = await open("p");
+    boards.stop("p");
+    boards.leave("p");
+    vi.advanceTimersByTime(UNLOAD_MS * 2);
+    await boards.show("p", "b-p", load);
+    expect([boards.statusOf("p", "b-p"), load.mock.calls.length]).toEqual(["ended", 1]);
+  });
+
   it("shows the error that kept it from loading", async () => {
     invoke.mockImplementation(async (command) => {
       if (command === "board_open") throw "no hay ventana";

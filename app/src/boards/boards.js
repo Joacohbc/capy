@@ -10,7 +10,7 @@ const watchers = new Set();
 
 export const boards = new LiveBoards({ invoke, onChange: () => watchers.forEach((watch) => watch()) });
 
-/** Calls `watch` when the status of any board changes. Returns what stops it. */
+/** Calls `watch` when the status of any board changes, or one gives the keyboard back. Returns what stops it. */
 export function watchBoards(watch) {
   watchers.add(watch);
   return () => watchers.delete(watch);
@@ -24,6 +24,10 @@ export const forgetClick = (panel) => clicked.delete(panel);
 /** Starts to hear the native side. `onFocus(panel)`: a click inside it. `onZoom(panel, steps)`: Ctrl+wheel over it. `onOpen(panel, message)`: it asks for a file. */
 export function hearBoards({ onFocus, onOpen, onZoom }) {
   return listen("board", ({ payload }) => {
+    if (payload.kind === "released") {
+      clicked.delete(payload.panel);
+      return watchers.forEach((watch) => watch());
+    }
     if (!boards.receive(payload)) return;
     if (payload.kind === "focused") {
       clicked.add(payload.panel);

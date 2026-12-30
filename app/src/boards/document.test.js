@@ -17,7 +17,7 @@ describe("the document of a board", () => {
     const doc = parse("<script>first()</script><p>hi</p>");
     expect(doc.head.firstElementChild.getAttribute("content")).toBe(BOARD_CSP);
     const scripts = [...doc.querySelectorAll("script")].map((el) => el.textContent);
-    expect(scripts.findIndex((text) => text.includes("messageHandlers"))).toBeLessThan(scripts.findIndex((text) => text.includes("first()")));
+    expect(scripts.findIndex((text) => text.includes("new CustomEvent(\"capy\""))).toBeLessThan(scripts.findIndex((text) => text.includes("first()")));
     expect(scripts.at(-1)).toContain('capy.define("capy-tabs"');
   });
 
@@ -46,7 +46,7 @@ describe("the document of a board", () => {
 
 describe("the components", () => {
   beforeAll(() => {
-    window.webkit = { messageHandlers: { capy: { postMessage: (text) => sent.push(JSON.parse(text)) } } };
+    document.addEventListener("capy", ({ detail }) => sent.push(JSON.parse(detail)));
     vi.spyOn(console, "error").mockImplementation(() => {});
     const scripts = parse("").querySelectorAll("script");
     for (const { textContent } of scripts) (0, eval)(textContent);

@@ -61,10 +61,15 @@
 
   // The keyboard goes from the native view to this panel, never to a terminal. After a click in the
   // view it stays there: taking it would undo the click.
+  const takeKeyboard = () => {
+    if (focused && root && !isClicked(panelId) && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+  };
   $effect(() => {
     if (!focused) forgetClick(panelId);
-    else if (root && !isClicked(panelId) && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    else takeKeyboard();
   });
+  // When the view gives it back, unless something of capy already has it.
+  $effect(() => watchBoards(() => document.activeElement === document.body && takeKeyboard()));
 </script>
 
 {#if !isHere}

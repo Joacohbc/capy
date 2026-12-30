@@ -37,7 +37,7 @@ const agentOf = (host, id) => AGENTS.find((a) => a.host === (host ?? null) && a.
 const PALETTE = [{ id: "git.history", title: "Git: history" }, { id: "tab.close", title: "Close" }];
 
 const run = (command, args = {}, { session = 7, ...more } = {}, ws = workspace()) =>
-  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { web: more.web, question: more.question, board: more.board, components: more.components, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
+  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { from: more.from, web: more.web, question: more.question, board: more.board, components: more.components, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
 
 const front = (ws) => [ws.activeSpace, ...ws.spaces.map((s) => s.activeTab)];
 
@@ -250,6 +250,7 @@ describe("board", () => {
   const made = (id, more = {}) => ({ id, text: "/s/b.md", html: "/s/b.html", ...more });
   const show = (title, id, more = {}, ws) => run("board", { title, ...more.args }, { board: made(id), ...more }, ws);
   const shown = (ws) => ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).filter((p) => p.kind === "board");
+  const handleOpen = (more, ws) => run("open", { path: "/w/a.js" }, { viewerFor: () => "editor", ...more }, ws);
 
   it("opens a panel behind the user, and a new one takes its place", () => {
     const first = show("Flow", "b1");
@@ -266,6 +267,33 @@ describe("board", () => {
     const file = run("open", { path: "/w/a.js" }, { docks, viewerFor: () => "editor" });
     const both = show("Flow", "b1", { docks, shown: file.shown }, file.ws);
     expect(panels(both.ws.spaces[0].tabs[0].tree).map((p) => p.kind).sort()).toEqual(["board", "editor", "terminal"]);
+  });
+
+  it("keeps the focus when the user opens a file from it", () => {
+    const docks = { 7: { side: "left", share: 0.4 } };
+    const { ws, shown: places } = show("Flow", "b1", { docks });
+    const from = shown(ws)[0].id;
+    const open = (more) => handleOpen({ docks, shown: places, ...more }, ws).ws.spaces[0].tabs[0].focus;
+    expect([open({ from }), open({})]).toEqual([from, "p1"]);
+  });
+
+  it("gives a notice only when the user does not see it", () => {
+    const docks = { 7: { side: "left", share: 0.4 } };
+    const behind = show("Flow", "b1");
+    expect(behind.notice).toMatchObject({ text: "Flow", tabId: behind.reply.data.tab });
+    const { ws, reply } = show("Flow", "b1", { docks });
+    const inView = { ...ws, activeSpace: "s1", spaces: ws.spaces.map((s, i) => (i ? s : { ...s, activeTab: reply.data.tab })) };
+    expect(W.activeTab(inView).id).toBe(reply.data.tab);
+    expect(show("Cache", "b2", { docks }, inView).notice).toBeNull();
+  });
+
+  it("needs a free tab only when it opens one", () => {
+    const { ws } = show("Flow", "b1");
+    const full = { ...ws, spaces: ws.spaces.map((s, i) => (i ? s : { ...s, tabs: [...s.tabs, ...Array.from({ length: MAX_TABS }, (_, n) => ({ ...s.tabs[0], id: `t${n}`, tree: { ...s.tabs[0].tree, id: `x${n}`, kind: "diff", state: {} } }))] })) };
+    expect(show("Cache", "b2", {}, full).reply.ok).toBe(true);
+    const without = { ...full, spaces: full.spaces.map((s) => ({ ...s, tabs: s.tabs.filter((t) => t.tree.kind !== "board") })) };
+    expect(show("Cache", "b2", {}, without).reply.message).toMatch(/tabs/);
+    expect(show("Cache", "b2", { docks: { 7: { side: "left", share: 0.4 } } }, without).reply.ok).toBe(true);
   });
 
   it("needs a terminal of capy", () => {

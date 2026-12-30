@@ -24,7 +24,7 @@ export const componentsText = () =>
 
 export const BOARD_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob: data:; connect-src data: blob:; form-action 'none'; base-uri 'none'";
 
-const TOKENS = ["--bg-app", "--bg-card", "--bg-raised", "--bg-hover", "--bg-selected", "--line", "--line-focus", "--fg", "--fg-muted", "--accent", "--accent-fg", "--danger", "--warning", "--success", "--radius-card", "--radius-ctl", "--radius-chip", "--font-ui", "--font-mono"];
+const TOKENS = ["--bg-app", "--bg-card", "--bg-raised", "--bg-hover", "--bg-selected", "--line", "--line-focus", "--fg", "--fg-muted", "--accent", "--accent-fg", "--danger", "--warning", "--success", "--radius-card", "--radius-ctl", "--radius-chip", "--ease", "--font-ui", "--font-mono"];
 
 /** The tokens of capy's theme now, as the CSS of a board. */
 export function themeCss(root = document.documentElement) {

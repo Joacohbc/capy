@@ -84,6 +84,23 @@ it("leaves the keyboard in the view after a click there, and takes it otherwise"
   forgetClick(panel);
 });
 
+it("takes the keyboard when the view gives it back, unless a dialog has it", async () => {
+  const { target, panel } = show({}, { focused: true });
+  await hearBoards({ onFocus: () => document.activeElement.blur() });
+  await vi.waitFor(() => expect(calls("board_open")).toHaveLength(1));
+  const say = (kind) => mocks.hear({ payload: { panel, load: calls("board_open")[0].load, kind } });
+  const root = target.querySelector(".board");
+  say("focused");
+  expect(document.activeElement).toBe(document.body);
+  say("released");
+  expect(document.activeElement).toBe(root);
+  say("focused");
+  const dialog = document.body.appendChild(document.createElement("input"));
+  dialog.focus();
+  say("released");
+  expect(document.activeElement).toBe(dialog);
+});
+
 it("runs nothing without the desktop, nor in a Space of another machine", async () => {
   for (const [features, isLocal] of [[{}, true], [{ agentPanels: true }, false]]) {
     setFeatures(featuresFromHello({ features }));
