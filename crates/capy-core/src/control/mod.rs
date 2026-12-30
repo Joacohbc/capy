@@ -214,7 +214,7 @@ fn read_input(command: &Command, input: impl Read, found: &mut Map<String, Value
     let mut bytes = Vec::new();
     input.take(MAX_REQUEST as u64).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     let text = String::from_utf8(bytes).map_err(|_| "the standard input is not UTF-8 text")?;
-    found.insert(arg.name.clone(), text.strip_suffix('\n').unwrap_or(&text).into());
+    found.insert(arg.name.clone(), text.strip_suffix("\r\n").or(text.strip_suffix('\n')).unwrap_or(&text).into());
     Ok(())
 }
 

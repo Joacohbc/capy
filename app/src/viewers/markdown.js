@@ -344,15 +344,38 @@ export function selectAllContents(container, doc = document, win = window) {
   sel.addRange(range);
 }
 
+/** What lets a diagram load something, or hide that it does. */
+const MAY_LOAD = [
+  // HTML in a label: only line breaks, and `<<interface>>` of the class diagrams.
+  /<[a-z/!?]/i,
+  // Attributes: class diagrams also write tags as `List~T~`.
+  /\b(src|srcset|href|data|poster|background|style)\s*=/i,
+  // Character references, those of Mermaid (`#40;`) and what it turns them into.
+  /&(#|\w+;|lt|gt|amp|quot)/i,
+  /#\w+;/,
+  /ﬂ°|¶ß/,
+  /\\(?!n)/,
+  // Directives and the `config` of the front matter can carry CSS.
+  /%%\{/,
+  /^\s*---[^]*\bconfig\b/i,
+  // CSS that loads.
+  /(url|src|image|image-set|cross-fade)\s*\(|@import/i,
+  // Nodes with an image, and actors of a sequence with an icon, given there or in an element of the page.
+  /\bimg\b/i,
+  /\bicon\b["']?\s*:/i,
+  /\b(properties|details)\s+[^\n:]*:/i,
+];
+
 /**
- * Whether drawing this diagram could load something. It looks for what loads (image nodes, HTML
- * attributes, CSS functions), not for addresses: those can be written in too many ways. `\` could
- * hide any of them, except as the line break of a label.
+ * Whether drawing this diagram could load something. A name can be written in many ways, so every
+ * way to hide one (HTML, references, escapes, directives) is refused too, not only the names.
  */
 export function mayLoad(diagram) {
-  const loads = /\bimg\b|<(fe)?image|srcset|src\s*=|poster\s*=|background\s*=|image-set|cross-fade|url\s*\(|@import|\\(?!n)/i;
-  // Mermaid removes its directives first, which could join the two halves of a word.
-  return loads.test(diagram) || loads.test(diagram.replace(/%%\{[\s\S]*?\}%%/g, ""));
+  const plain = diagram
+    .replace(/<br\s*\/?>|<<\w+>>/gi, " ")
+    // `fill:#333;` is a color. Nothing follows it that it could complete.
+    .replace(/:\s*#[0-9a-f]{3,8};(?=\s|$)/gi, ": ");
+  return MAY_LOAD.some((sign) => sign.test(plain));
 }
 
 /** The remote images of a document that must not use the network, as links. */

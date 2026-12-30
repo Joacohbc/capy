@@ -108,10 +108,14 @@
   }
 
   // Going to the panel with a shortcut takes the keyboard to the answer, as a click would.
-  // The editor arrives later, so it is tried again then.
+  // The editor arrives later, so it is tried again then. A question that arrives in the panel that
+  // already had the focus leaves the keyboard where the user is typing.
+  let wasFocused = untrack(() => focused);
+  const isBusy = (element) => element && element !== document.body && !element.closest("button, [role='tab']") && !root.contains(element);
   $effect(() => {
     void editor;
-    if (!focused || !root || (root.contains(document.activeElement) && document.activeElement !== root)) return;
+    if (!focused) wasFocused = false;
+    if (!focused || !root || (wasFocused && isBusy(document.activeElement)) || (root.contains(document.activeElement) && document.activeElement !== root)) return;
     const find = (selector) => root.querySelector(selector);
     (find(".options input:checked") ?? find(".options input") ?? find(".write [contenteditable='true']") ?? root).focus({ preventScroll: true });
   });

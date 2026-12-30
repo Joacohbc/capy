@@ -1308,7 +1308,17 @@
     controlDocks = kept.docks;
   }
 
+  /** What the user did with the question of a terminal in another window, which this one learns late. */
+  async function readAnswer(terminal) {
+    const asked = questionOf(latestWs, terminal);
+    if (!asked) return;
+    const owner = latestWs.spaces.find((s) => s.tabs.some((tab) => tab.id === asked.tab.id));
+    // The queue may be waiting for another machine, and the agent waits for its reply.
+    await Promise.race([queueSpaceSync(() => pullSpace(owner.id)), new Promise((resolve) => setTimeout(resolve, 1000))]);
+  }
+
   async function onUiControl({ id, request }) {
+    if (request.command === "ask" && latestWs) await readAnswer(request.session);
     if (request.command === "note") {
       const { path, title, text } = request.args;
       try {

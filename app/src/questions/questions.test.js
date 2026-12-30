@@ -85,6 +85,14 @@ describe("the answer to a question", () => {
     expect(mergeAnswer(mine, newer)).toBe(newer);
     expect(mergeAnswer(newer, mine), "asked here since the other client read the Space").toBe(newer);
   });
+
+  it("keeps what the user was writing when another window shows a newer question", () => {
+    const writing = at({ id: "q1", option: 1, draft: "half" });
+    const newer = at({ id: "q2" });
+    for (const merged of [mergeAnswer(writing, newer), mergeAnswer(newer, writing)]) expect(merged).toEqual({ ...newer, draft: "half" });
+    expect(mergeAnswer(writing, at({ id: "q2", draft: "other" })).draft).toBe("other");
+    for (const next of [at({ id: "q2", answered: "sent" }), at({ id: "q2", agent: "codex" })]) expect(mergeAnswer(writing, next)).toBe(next);
+  });
 });
 
 describe("an open question", () => {

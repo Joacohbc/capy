@@ -247,9 +247,14 @@ fn exchange(request: &Request) -> Result<Reply, String> {
     if line.len() > control::MAX_REQUEST {
         return Err("the request is too large".into());
     }
-    stream.write_all(line.as_bytes()).map_err(|_| stopped)?;
+    // A window that refuses a request may answer before it has read all of it.
+    let sent = stream.write_all(line.as_bytes());
     let mut reply = String::new();
-    BufReader::new(stream).take(MAX_REPLY).read_line(&mut reply).map_err(|_| "capy did not answer")?;
+    let read = BufReader::new(stream).take(MAX_REPLY).read_line(&mut reply);
+    if reply.is_empty() {
+        sent.map_err(|_| stopped)?;
+    }
+    read.map_err(|_| "capy did not answer")?;
     serde_json::from_str(&reply).map_err(|_| "capy did not answer; it may be an older version: restart it".into())
 }
 

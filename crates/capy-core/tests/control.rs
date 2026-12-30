@@ -287,6 +287,7 @@ fn an_option_that_is_a_list_can_be_repeated() {
 #[test]
 fn a_dash_reads_text_of_several_lines_from_the_standard_input() {
     assert_eq!(ask(&["Q", "--text", "-"], "# A\n\nb\n").unwrap()["text"], "# A\n\nb");
+    assert_eq!(ask(&["Q", "--text", "-"], "# A\r\n\r\nb\r\n").unwrap()["text"], "# A\n\nb");
     assert_eq!(ask(&["-"], "ignored").unwrap()["question"], "-", "only where several lines fit");
     assert!(ask(&["Q", "--text", "-"], " ").is_err());
     assert!(control::parse_args(&["ask", "Q", "--text", "-"].map(String::from), Path::new("/"), &b"\xff"[..]).unwrap_err().contains("UTF-8"));

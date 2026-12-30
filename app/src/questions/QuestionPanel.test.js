@@ -8,6 +8,7 @@ vi.mock("@/viewers/MarkdownViewer.svelte", async () => import("@/questions/FakeA
 vi.mock("@/questions/AnswerEditor.svelte", async () => import("@/questions/FakeAnswerEditor.test.svelte"));
 
 import { featuresFromHello, setFeatures } from "@/lib/platform.js";
+import FocusHost from "@/questions/FocusHost.test.svelte";
 import QuestionPanel from "@/questions/QuestionPanel.svelte";
 
 const DESKTOP = featuresFromHello({ features: { agentPanels: true } });
@@ -28,7 +29,10 @@ beforeEach(() => {
   setFeatures(DESKTOP);
   mocks.invoke.mockReset().mockResolvedValue("sent");
 });
-afterEach(() => unmount(shown));
+afterEach(() => {
+  unmount(shown);
+  document.body.replaceChildren();
+});
 
 it("sends the answer once, with Enter, to the terminal that asked", async () => {
   const { button, onState } = show({ option: 1 });
@@ -169,6 +173,29 @@ it("takes the keyboard only when the panel has the focus", () => {
   unmount(shown);
   const other = show({ option: 1 }, { focused: true }).target;
   expect(document.activeElement).toBe(other.querySelectorAll("input")[1]);
+});
+
+it("leaves the keyboard where the user types when the agent asks again", async () => {
+  const box = document.body.appendChild(document.createElement("textarea"));
+  box.focus();
+  const { target } = show({ option: 1 }, { focused: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(document.activeElement).toBe(box);
+  expect(target.querySelectorAll("input")).toHaveLength(2);
+  box.remove();
+});
+
+it("takes the keyboard from a terminal when the user comes back to the panel", () => {
+  const terminal = document.body.appendChild(document.createElement("textarea"));
+  terminal.focus();
+  shown = mount(FocusHost, { target: document.body, props: { question: asked } });
+  flushSync();
+  expect(document.activeElement).toBe(terminal);
+  for (const value of [false, true]) {
+    shown.setFocus(value);
+    flushSync();
+  }
+  expect(document.activeElement).toBe(document.querySelector("input"));
 });
 
 it("does nothing in a Space of another machine", () => {

@@ -53,8 +53,13 @@ const DELIVERIES = ["sent", "typed", "taken"];
  * last copy both had: what this window did not change since then comes from the other one.
  */
 export function mergeAnswer(mine, theirs, base) {
-  // Ids sort by age, and a new question takes the panel of the last one.
-  if (mine.id !== theirs.id) return mine.id > theirs.id ? mine : theirs;
+  if (mine.id !== theirs.id) {
+    // Ids sort by age, and a new question takes the panel of the last one. The window that placed it
+    // did not know yet what the user was writing in the other: that text goes on in the new one.
+    const [newer, older] = mine.id > theirs.id ? [mine, theirs] : [theirs, mine];
+    const isUnsent = !older.answered && older.agent === newer.agent && older.draft?.trim();
+    return isUnsent && !newer.answered && !newer.draft?.trim() ? { ...newer, draft: older.draft } : newer;
+  }
   const known = base?.id === mine.id ? base : {};
   const merged = { ...theirs, ...mine };
   for (const key of ["option", "draft", "zoom"]) if ((mine[key] ?? null) === (known[key] ?? null)) merged[key] = theirs[key];

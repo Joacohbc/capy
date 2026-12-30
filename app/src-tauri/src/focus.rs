@@ -6,14 +6,14 @@
 //!   the `pet-control` event and answers through `pet_control_reply`.
 //! - `ctl <json>` (`capy ui …` and `capy mcp`): see `control.rs`.
 
-use capy_core::control::MAX_REQUEST;
+use capy_core::control::{Reply, MAX_REQUEST};
 use capy_core::petctl::{self, PetReply, PetRequest};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -241,13 +241,39 @@ fn write_reply(stream: &UnixStream, reply: &impl serde::Serialize, limit: Durati
 
 const WRITE_TIME: Duration = Duration::from_secs(5);
 
-/// Requests served at once; more wait in the socket.
+/// `ctl` requests served at once: each may be long, and wait a while for a page.
 const MAX_SERVED: usize = 16;
+static SERVED: AtomicUsize = AtomicUsize::new(0);
+
+/// The turn of one request, until it is dropped.
+struct Turn<'a>(&'a AtomicUsize);
+
+impl<'a> Turn<'a> {
+    fn take(served: &'a AtomicUsize) -> Option<Self> {
+        let turn = Self(served);
+        (served.fetch_add(1, Ordering::AcqRel) < MAX_SERVED).then_some(turn)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let Some(line) = read_request(&stream, Duration::from_secs(5)) else { return };
-    if line.starts_with("ctl ") {
+    let mut kind = [0; 4];
+    if stream.read_exact(&mut kind).is_err() {
+        return;
+    }
+    let is_control = kind == *b"ctl ";
+    let turn = if is_control { Turn::take(&SERVED) } else { None };
+    if is_control && turn.is_none() {
+        return write_reply(&stream, &Reply::refused("too many commands at once; try again when one ends"), WRITE_TIME);
+    }
+    let Some(line) = read_request(kind.chain(&stream), Duration::from_secs(5)) else { return };
+    if is_control {
         let reply = crate::control::answer(&app, &stream, &line);
         return write_reply(&stream, &reply, WRITE_TIME);
     }
@@ -286,21 +312,13 @@ pub fn listen(app: tauri::AppHandle) {
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     let spawned = std::thread::Builder::new().name("capy-focus".into()).spawn(move || {
-        let served = Arc::new(());
         for stream in listener.incoming().flatten() {
             if !crate::askpass::same_user(&stream) {
                 continue;
             }
             let app = app.clone();
-            let served = served.clone();
-            while Arc::strong_count(&served) > MAX_SERVED + 1 {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            // One thread per request: a pet command waiting for the window never delays `--focus`.
-            let _ = std::thread::Builder::new().name("capy-ui-sock".into()).spawn(move || {
-                serve(app, stream);
-                drop(served);
-            });
+            // One thread per request: a command waiting for the window never delays `--focus`.
+            let _ = std::thread::Builder::new().name("capy-ui-sock".into()).spawn(move || serve(app, stream));
         }
     });
     if let Err(e) = spawned {
@@ -321,6 +339,15 @@ mod tests {
         let long = read(format!("pet {}\n", "x".repeat(MAX_REQUEST))).unwrap();
         assert!(long > MAX_LINE && long < 64 * 1024, "{long}");
         assert!(read(format!("ctl {}\n", "x".repeat(MAX_REQUEST))).unwrap() > MAX_REQUEST);
+    }
+
+    #[test]
+    fn only_some_requests_are_served_at_once() {
+        let served = AtomicUsize::new(0);
+        let mut turns: Vec<_> = (0..MAX_SERVED).map(|_| Turn::take(&served).unwrap()).collect();
+        assert!(Turn::take(&served).is_none());
+        turns.pop();
+        assert!(Turn::take(&served).is_some(), "the turn of the one that ended");
     }
 
     #[test]
