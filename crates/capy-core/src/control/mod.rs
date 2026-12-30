@@ -69,8 +69,8 @@ pub enum Kind {
     Path,
     /// One line of plain text.
     Text,
-    /// Markdown, with its lines.
-    Markdown,
+    /// Plain text of several lines.
+    Lines,
     Integer,
     Boolean,
 }
@@ -105,6 +105,28 @@ impl Reply {
     pub fn refused(message: impl Into<String>) -> Self {
         Self { ok: false, message: message.into(), data: Value::Null }
     }
+}
+
+/// The JPEG of a reply that is a picture, in base64.
+fn picture(reply: &Reply) -> Option<&str> {
+    reply.data.get("image")?.as_str()
+}
+
+/// Writes the picture of a reply in a new private file, for a command line, and gives its path.
+pub fn save_picture(reply: &Reply) -> Option<Result<PathBuf, String>> {
+    use base64::Engine;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let image = picture(reply)?;
+    let write = || -> Result<PathBuf, String> {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(image).map_err(|e| e.to_string())?;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let path = std::env::temp_dir().join(format!("capy-page-{}-{at}.jpg", std::process::id()));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        Ok(path)
+    };
+    Some(write())
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -258,12 +280,12 @@ fn check(arg: &Arg, value: &Value, cwd: &Path) -> Result<Value, String> {
             Value::Number(number) => check_text(arg, &number.to_string()),
             _ => check_text(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
         },
-        Kind::Markdown => check_markdown(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
+        Kind::Lines => check_lines(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
         Kind::File | Kind::Folder | Kind::Path => check_path(arg, value.as_str().ok_or_else(|| format!("{name} must be a path"))?, cwd),
     }
 }
 
-fn check_markdown(arg: &Arg, text: &str) -> Result<Value, String> {
+fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
     let name = &arg.name;
     let text = text.replace("\r\n", "\n");
     if text.chars().any(|c| is_unsafe(c) && !matches!(c, '\n' | '\t')) {

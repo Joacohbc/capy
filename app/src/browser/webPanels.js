@@ -6,6 +6,13 @@ import { panels } from "@/layout/model.js";
 import { normalizeWebUrl } from "@/lib/webUrl.js";
 
 export const CLEAN = "clean";
+/** The session of an agent: temporary, and of one terminal only (`capy_core::browser::agent_profile`). */
+export const isAgentProfile = (profile) => /^agent\.\d+$/.test(profile ?? "");
+
+export const agentProfile = (terminal) => `agent.${terminal}`;
+
+const isTemporary = (profile) => profile === CLEAN || isAgentProfile(profile);
+
 export const DEFAULT_PROFILE = "default";
 
 export const DEFAULT_WEB_PANELS = [
@@ -156,11 +163,11 @@ function siteOf(url) {
 }
 
 /**
- * JSON replacer for saved layouts. A clean session, or a copy that leaves for another machine
+ * JSON replacer for saved layouts. A clean session, one of an agent, or a copy that leaves for another machine
  * (`remote`), keeps only the site of a browser panel, not the page.
  */
 export const savedPanels = (remote) => (_key, value) => {
-  if (value?.type !== "panel" || value.kind !== "browser" || !(remote || value.state?.profile === CLEAN)) return value;
+  if (value?.type !== "panel" || value.kind !== "browser" || !(remote || isTemporary(value.state?.profile))) return value;
   const { title: _t, held, ...state } = value.state ?? {};
   return { ...value, state: { ...state, url: siteOf(state.url), ...(held && !remote ? { held } : {}) } };
 };

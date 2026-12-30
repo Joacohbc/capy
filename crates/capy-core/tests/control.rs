@@ -233,7 +233,8 @@ fn a_wrong_space_is_refused_instead_of_ignored() {
     control::mcp::serve(calls.as_bytes(), &mut out, &dir.0, |_| {
         sent += 1;
         control::Reply { ok: true, message: "ok".into(), data: Value::Null }
-    });
+    })
+    .unwrap();
     let errors: Vec<bool> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["result"]["isError"] == true).collect();
     assert_eq!((errors, sent), (vec![true, true, false], 1));
 }
@@ -246,4 +247,18 @@ fn a_note_keeps_its_lines_and_never_takes_a_path() {
     assert!(request(json!({ "title": "A", "text": "a\u{1b}[31m" })).is_err());
     assert!(request(json!({ "title": "A", "text": " \n" })).is_err());
     assert!(request(json!({ "title": "A", "text": text, "path": "/etc/a.carpi" })).is_err());
+}
+
+#[test]
+fn a_picture_is_an_image_for_mcp_and_a_file_for_the_console() {
+    let shot = || Reply { ok: true, message: String::new(), data: json!({ "image": "/9j/" }) };
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "web-shot", "arguments": {} } });
+    let mut output = Vec::new();
+    mcp::serve(format!("{call}\n").as_bytes(), &mut output, Path::new("/"), |_| shot()).unwrap();
+    let answer: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(answer["result"]["content"], json!([{ "type": "image", "data": "/9j/", "mimeType": "image/jpeg" }]));
+    let path = control::save_picture(&shot()).unwrap().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0xff]);
+    std::fs::remove_file(path).unwrap();
+    assert!(control::save_picture(&Reply::refused("no")).is_none());
 }

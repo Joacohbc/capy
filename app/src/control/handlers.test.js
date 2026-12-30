@@ -37,13 +37,15 @@ const agentOf = (host, id) => AGENTS.find((a) => a.host === (host ?? null) && a.
 const PALETTE = [{ id: "git.history", title: "Git: history" }, { id: "tab.close", title: "Close" }];
 
 const run = (command, args = {}, { session = 7, ...more } = {}, ws = workspace()) =>
-  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
+  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { web: more.web, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
 
 const front = (ws) => [ws.activeSpace, ...ws.spaces.map((s) => s.activeTab)];
 
 describe("capy ui catalogue", () => {
   it("has one handler per command", () => {
-    expect(Object.keys(HANDLERS).sort()).toEqual(catalog.commands.map((c) => c.name).sort());
+    // The process of the window acts on the page itself; only placing the panel gets here.
+    const served = catalog.commands.map((c) => c.name).filter((name) => name === "web-open" || !name.startsWith("web-"));
+    expect(Object.keys(HANDLERS).sort()).toEqual(served.sort());
     expect(run("fly").reply.ok).toBe(false);
     expect(run("toString").reply.ok).toBe(false);
   });
@@ -232,6 +234,43 @@ describe("note", () => {
     expect([made.reply.ok, made.reply.data.path, made.reply.data.viewer]).toEqual([true, "/state/Flow.carpi", "note"]);
     const beside = run("note", args, { viewerFor, docks: { 7: { side: "left", share: 0.4 } } });
     expect(panels(beside.ws.spaces[0].tabs[0].tree).map((p) => p.kind)).toEqual(["terminal", "note"]);
+  });
+});
+
+describe("web-open", () => {
+  const web = { browser: "chrome", profile: "agent.7", allowed: true };
+  const docks = { 7: { side: "left", share: 0.4 } };
+  const browserIn = (ws) => ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).filter((p) => p.kind === "browser");
+
+  it("opens one panel per agent and takes it to each address", () => {
+    const first = run("web-open", { url: "localhost:3000" }, { web });
+    const [page] = browserIn(first.ws);
+    expect(page.state).toEqual({ url: "http://localhost:3000/", browser: "chrome", profile: "agent.7", title: "" });
+    expect(first.load).toMatchObject({ panel: page.id, tabId: first.reply.data.tab, url: "http://localhost:3000/" });
+    expect(front(first.ws)).toEqual(front(workspace()));
+    const second = run("web-open", { url: "https://a.b/x" }, { web, shown: first.shown }, first.ws);
+    expect(browserIn(second.ws).map((p) => [p.id, p.state.url])).toEqual([[page.id, "https://a.b/x"]]);
+  });
+
+  it("asks the user first, and does not load anything", () => {
+    const asked = run("web-open", { url: "https://a.b", focus: true }, { web: { ...web, allowed: false }, now: 5 });
+    expect([asked.load, asked.focusedAt]).toEqual([undefined, 5]);
+    expect(asked.reply.message).toMatch(/has to allow it/);
+    expect(run("web-open", { url: "https://a.b" }, { web: { ...web, allowed: false } }).notice.kind).toBe("web");
+  });
+
+  it("keeps its place next to a docked terminal when a file is opened", () => {
+    const page = run("web-open", { url: "https://a.b" }, { web, docks });
+    const file = run("open", { path: "/w/b.rs" }, { docks, shown: page.shown }, page.ws);
+    const kinds = panels(file.ws.spaces[0].tabs[0].tree).map((p) => p.kind);
+    expect(kinds).toEqual(["terminal", "browser", "editor"]);
+    const next = run("open", { path: "/w/c.rs" }, { docks, shown: file.shown }, file.ws);
+    expect(panels(next.ws.spaces[0].tabs[0].tree).map((p) => p.state.path ?? p.kind)).toEqual(["terminal", "browser", "/w/c.rs"]);
+  });
+
+  it("refuses other addresses and callers outside of a terminal", () => {
+    for (const url of ["http://example.com", "file:///etc/passwd", "javascript:alert(1)"]) expect(run("web-open", { url }, { web }).reply.ok).toBe(false);
+    expect(run("web-open", { url: "https://a.b" }, { web, session: null, cwd: "/w" }).reply.ok).toBe(false);
   });
 });
 

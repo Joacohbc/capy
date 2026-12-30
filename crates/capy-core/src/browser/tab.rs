@@ -1,5 +1,6 @@
 //! One page of the headless browser shown in a panel: what it reports and what the panel sends.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,8 @@ const MAX_FILES: usize = 20;
 const MAX_SHOWN_CHARS: usize = 2048;
 const MAX_DIALOG_CHARS: usize = 10_000;
 /// A page the browser opens this soon after a click is the answer to that click.
+/// Console lines kept for the agent that uses the page.
+const MAX_LOGS: usize = 200;
 const CLICK_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -118,19 +121,25 @@ struct State {
     clicked: Option<Instant>,
     /// A history request is on its way, and whether something changed since.
     history: (bool, bool),
+    /// Whether the page is loading, its address, and whether that address failed.
+    loading: bool,
+    place: (String, bool),
+    logs: VecDeque<String>,
 }
 
 pub struct Tab {
     pub target: String,
     pub session: String,
     client: Arc<Client>,
+    /// An agent uses this page: it can act on it and read its console.
+    for_agent: bool,
     state: Mutex<State>,
 }
 
 impl Tab {
     /// Attaches to a new blank page. The caller routes the events of `session` before
     /// [`Tab::begin`], or the first ones would be lost.
-    pub fn create(client: Arc<Client>, mut viewer: Viewer) -> Result<Tab, String> {
+    pub fn create(client: Arc<Client>, mut viewer: Viewer, for_agent: bool) -> Result<Tab, String> {
         let size = viewer.size.clamped();
         viewer.size = size;
         // Its own window: only the front page of a window is painted.
@@ -138,12 +147,16 @@ impl Tab {
         let target = created["targetId"].as_str().unwrap_or_default().to_owned();
         let attached = client.call("", "Target.attachToTarget", json!({ "targetId": target, "flatten": true }))?;
         let session = attached["sessionId"].as_str().ok_or("el navegador no abrió la página")?.to_owned();
-        let state = Mutex::new(State { viewer, frame: None, chooser: None, choosers: 0, dialog: None, unseen: None, hidden_since: None, clicked: None, history: (false, false) });
-        Ok(Tab { target, session, client, state })
+        let state = Mutex::new(State { viewer, frame: None, chooser: None, choosers: 0, dialog: None, unseen: None, hidden_since: None, clicked: None, history: (false, false), loading: false, place: Default::default(), logs: VecDeque::new() });
+        Ok(Tab { target, session, client, for_agent, state })
     }
 
     pub fn begin(&self, url: &str) -> Result<(), String> {
         self.call("Page.enable", json!({}))?;
+        if self.for_agent {
+            self.call("Runtime.enable", json!({}))?;
+            self.call("Log.enable", json!({}))?;
+        }
         self.call("Page.setInterceptFileChooserDialog", json!({ "enabled": true }))?;
         self.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }))?;
         // Every address the page goes to passes the rule of `is_panel_url`; the rest is https.
@@ -154,7 +167,7 @@ impl Tab {
         self.navigate(url)
     }
 
-    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+    pub(super) fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         self.client.call(&self.session, method, params)
     }
 
@@ -251,7 +264,41 @@ impl Tab {
     /// Goes to an address already checked by the caller. It does not wait: a slow server must
     /// not hold the panel.
     pub fn navigate(&self, url: &str) -> Result<(), String> {
+        lock(&self.state).loading = true;
         self.send("Page.navigate", json!({ "url": url }))
+    }
+
+    /// An address the page wanted in a new window. The page of an agent goes there itself: it has
+    /// one panel, and a new one would be out of its reach.
+    pub(super) fn popup(&self, url: &str) {
+        if self.for_agent {
+            let _ = self.navigate(url);
+        } else {
+            self.emit(json!({ "kind": "popup", "url": url }));
+        }
+    }
+
+    /// Out of sight but in use: it is not unloaded yet.
+    pub(super) fn touch(&self) {
+        if let Some(since) = &mut lock(&self.state).hidden_since {
+            *since = Instant::now();
+        }
+    }
+
+    pub(super) fn is_loading(&self) -> bool {
+        lock(&self.state).loading
+    }
+
+    pub(super) fn place(&self) -> (String, bool) {
+        lock(&self.state).place.clone()
+    }
+
+    pub(super) fn dialog_text(&self) -> Option<String> {
+        lock(&self.state).dialog.as_ref().map(|dialog| dialog["message"].as_str().unwrap_or_default().to_owned())
+    }
+
+    pub(super) fn take_logs(&self) -> Vec<String> {
+        lock(&self.state).logs.drain(..).collect()
     }
 
     pub fn reload(&self) -> Result<(), String> {
@@ -361,6 +408,8 @@ impl Tab {
                 {
                     let mut st = lock(&self.state);
                     (st.chooser, st.unseen) = (None, None);
+                    let failed = p["frame"]["unreachableUrl"].as_str();
+                    st.place = (without_user(failed.or(p["frame"]["url"].as_str()).unwrap_or_default()).into_owned(), failed.is_some());
                 }
                 if p["frame"]["unreachableUrl"].is_null() {
                     self.emit(address_event(&p["frame"]["url"]));
@@ -368,6 +417,11 @@ impl Tab {
                 self.report_history();
             }
             "Page.navigatedWithinDocument" if main_frame() => {
+                {
+                    let mut st = lock(&self.state);
+                    st.loading = false;
+                    st.place = (without_user(p["url"].as_str().unwrap_or_default()).into_owned(), false);
+                }
                 self.emit(address_event(&p["url"]));
                 self.report_history();
             }
@@ -383,14 +437,18 @@ impl Tab {
                     _ => self.send("Fetch.continueRequest", json!({ "requestId": id })),
                 };
             }
-            "Page.frameStartedLoading" if main_frame() => self.emit(json!({ "kind": "loading", "on": true })),
+            "Page.frameStartedLoading" if main_frame() => {
+                lock(&self.state).loading = true;
+                self.emit(json!({ "kind": "loading", "on": true }));
+            }
             "Page.frameStoppedLoading" if main_frame() => {
+                lock(&self.state).loading = false;
                 self.emit(json!({ "kind": "loading", "on": false }));
                 self.report_history();
             }
             "Page.windowOpen" if p["userGesture"] == true && super::is_panel_url(p["url"].as_str().unwrap_or_default()) => {
                 lock(&self.state).clicked = None;
-                self.emit(json!({ "kind": "popup", "url": p["url"] }));
+                self.popup(p["url"].as_str().unwrap_or_default());
             }
             "Page.fileChooserOpened" => {
                 let Some(node) = p["backendNodeId"].as_i64() else { return };
@@ -415,6 +473,14 @@ impl Tab {
             "Page.javascriptDialogClosed" => {
                 lock(&self.state).dialog = None;
                 self.emit(json!({ "kind": "dialog", "type": null }));
+            }
+            method if self.for_agent => {
+                let Some(line) = super::agent::log_line(method, &p) else { return };
+                let mut st = lock(&self.state);
+                if st.logs.len() == MAX_LOGS {
+                    st.logs.pop_front();
+                }
+                st.logs.push_back(line);
             }
             _ => {}
         }

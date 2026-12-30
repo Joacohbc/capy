@@ -3,6 +3,7 @@
 // applies `ws` and `notice`. Answers are read in a terminal by people and agents, like the
 // command line's own text, so they are in English and do not go through t().
 
+import { panelUrl } from "@/browser/webPanels.js";
 import { dockPanel, findPanel, insertBeside, panel as makePanel, panels, replacePanel } from "@/layout/model.js";
 import * as W from "@/layout/workspace.js";
 import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
@@ -72,7 +73,7 @@ const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
  */
 function showBehind(context, caller, panel, title) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
-  const key = `${ownerOf(request)}@${caller.space.id}${panel.kind === "diff" ? "/diff" : ""}`;
+  const key = `${ownerOf(request)}@${caller.space.id}${{ diff: "/diff", browser: "/web" }[panel.kind] ?? ""}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
   const free = request.args.focus || !isShown(ws, previous ?? {});
@@ -82,7 +83,7 @@ function showBehind(context, caller, panel, title) {
   }
   const added = addBehind(ws, caller, panel, title);
   const tabs = new Set(ws.spaces.flatMap((s) => s.tabs.map((t) => t.id)));
-  const kept = Object.entries(shown).filter(([owner, id]) => tabs.has(id) || owner.endsWith("/beside"));
+  const kept = Object.entries(shown).filter(([owner, id]) => tabs.has(id) || owner.includes("/beside"));
   return { ...added, shown: { ...Object.fromEntries(kept), [key]: added.tabId } };
 }
 
@@ -99,11 +100,16 @@ const dockOf = ({ request, docks = {} }, caller) => (caller.panel ? (docks[reque
 function showBeside(context, caller, dock, panel) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
   const { tab, panel: chat } = caller;
-  const key = `${request.session}/beside`;
-  const previous = shown[key] ? findPanel(tab.tree, shown[key]) : null;
+  // Two places: a file must not close the web page the agent is working on.
+  const places = [`${request.session}/beside`, `${request.session}/beside/web`];
+  const [key, otherKey] = panel.kind === "browser" ? places.toReversed() : places;
+  const inTab = (id) => (id ? findPanel(tab.tree, id) : null);
+  const previous = inTab(shown[key]);
+  const other = inTab(shown[otherKey]);
   const reused = previous && !isUnsaved(previous);
   const alone = panels(tab.tree).length === 1;
   const added = () => {
+    if (other) return insertBeside(tab.tree, other.id, panel, dock.side === "left" || dock.side === "right" ? "bottom" : "right");
     const tree = insertBeside(tab.tree, chat.id, panel, OPPOSITE[dock.side]);
     return alone ? dockPanel(tree, chat.id, dock.side, dock.share) : tree;
   };
@@ -198,6 +204,31 @@ function open(context, caller) {
 
 /** The note is already written; its `path` was added to the request. */
 const note = (context, caller) => open(context, caller);
+
+/** Places the caller's web panel. The process of the window owns the page, and loads it. */
+function webOpen(context, caller) {
+  const { ws, request } = context;
+  const refusal = caller.panel ? whyNoTab(caller) : "only an agent in a capy terminal can use the web";
+  if (refusal) return fail(refusal);
+  const url = panelUrl(request.args.url);
+  if (!url) return fail("only https addresses, or http ones of this machine, can be opened");
+  const { browser, profile, allowed } = request.web;
+  const { host } = new URL(url);
+  const done = (tabId, panelId, change) => {
+    const message = "the user has to allow it: tell them to press «Permitir» (Allow) in the web panel, then call web-open again";
+    const result = ok(allowed ? `${host} opened` : message, { tab: tabId, url }, { ...change, notice: { kind: allowed ? "file" : "web", text: host, tabId } });
+    return allowed ? { ...result, load: { panel: panelId, tabId, url, browser, profile } } : result;
+  };
+  for (const tab of ws.spaces.flatMap((space) => space.tabs)) {
+    const panel = panels(tab.tree).find((p) => p.kind === "browser" && p.state.profile === profile);
+    if (!panel) continue;
+    const moved = { ...panel, state: { ...panel.state, url, title: "" } };
+    return done(tab.id, panel.id, { ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, tree: replacePanel(t.tree, panel.id, moved) })) });
+  }
+  const panel = makePanel("browser", { url, browser, profile, title: "" });
+  const { tabId, ...change } = place(context, caller, panel, host);
+  return done(tabId, panel.id, change);
+}
 
 function describePanel(panel, { agentOf }, host) {
   const { path, cwd, sessionId } = panel.state;
@@ -340,7 +371,8 @@ function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
 /** Takes the user to the tab a request opened. */
 function goThere({ ws, now }, result, what, docked) {
   const { tab } = result.reply.data;
-  const reply = { ...result.reply, message: `the user is looking at ${what}` };
+  const waits = result.notice.kind === "web";
+  const reply = waits ? result.reply : { ...result.reply, message: `the user is looking at ${what}` };
   // Next to a docked terminal the user is already in, nothing moves: they can go on typing in it.
   if (docked && isShown(ws, { id: tab })) return { ...result, reply };
   return { ...result, reply, ws: W.selectTab(result.ws ?? ws, tab), focusedAt: now, notice: { kind: "focus", text: what, tabId: tab } };
@@ -381,8 +413,8 @@ function run({ request, paletteCommands }) {
   return ok(`${id} done`, { id }, { runCommand: id });
 }
 
-/** One function per command of `assets/control/commands.json`. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, dock, focus, note, terminal, commands, run };
+/** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, which work without knowing the caller's Space. */
 const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus"]);
@@ -398,8 +430,8 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
  *
  * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `notified`,
  * `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
- * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand` and
- * `notice` (`{ kind: "file" | "terminal" | "focus" | "message", text, from?, tabId }`).
+ * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
+ * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {
   const name = context.request?.command;

@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use serde_json::Value;
 
 use super::super::cdp::Decoder;
-use super::super::{Input, MouseAction, Sink, Size};
+use super::super::{agent_profile, Action, Input, MouseAction, Outcome, Sink, Size, CLEAN};
 use super::*;
 
 const SIZE: Size = Size { width: 800, height: 600, scale: 1.0 };
@@ -580,4 +580,100 @@ fn real_browser_exits_when_its_pipe_closes() {
         let _ = child.kill();
     }
     assert!(exited);
+}
+
+#[test]
+fn an_agent_needs_permission_and_reaches_only_its_own_page() {
+    let (root, fake) = (Root::new("agent"), fake());
+    let pool = Pool::new(root.0.clone());
+    let (mine, others) = (agent_profile(7), agent_profile(8));
+    lock(&pool.state).browsers.insert(("chrome".into(), mine.clone()), fake.browser.clone());
+    let (tx, events) = sink();
+    open(&pool, "p1", "chrome", &mine, "https://a.b/", viewer("v1", tx.clone())).unwrap();
+    assert_eq!(next(&events, "closed")["reason"], "agent", "the panel asks the user first");
+    assert!(pool.act(&mine, Action::Log).unwrap_err().contains("not allowed"));
+
+    pool.allow(&mine, true);
+    assert!(pool.act(&mine, Action::Log).unwrap_err().contains("web-open"));
+    open(&pool, "p1", "chrome", &mine, "https://a.b/", viewer("v2", tx)).unwrap();
+    fake.expect("Runtime.enable");
+    fake.event("S1", "Runtime.consoleAPICalled", json!({ "type": "error", "args": [{ "type": "string", "value": "roto" }] }));
+    fake.event("S1", "Page.windowOpen", json!({ "url": "https://c.d/", "userGesture": true }));
+    while fake.expect("Page.navigate")["params"]["url"] != "https://c.d/" {}
+    assert!(matches!(pool.act(&mine, Action::Log), Ok(Outcome::Text(text)) if text.contains("error: roto")));
+    fake.event("S1", "Page.javascriptDialogOpening", json!({ "type": "confirm", "message": "¿Borrar?", "url": "https://a.b/" }));
+    next(&events, "dialog");
+    assert!(pool.act(&mine, Action::Shot).unwrap_err().contains("«¿Borrar?»"));
+
+    pool.allow(&others, true);
+    assert!(pool.act(&others, Action::Log).is_err(), "another terminal");
+    pool.allow("default", true);
+    assert!(!pool.is_allowed("default"), "a profile of the user is never given");
+    pool.allow(&mine, false);
+    assert!(pool.act(&mine, Action::Log).is_err(), "stopped");
+    assert!(pool.sign_in("chrome", &mine, "https://a.b/").is_err());
+}
+
+#[test]
+#[ignore = "needs an installed Chromium browser"]
+fn real_browser_is_used_by_an_agent() {
+    let id = super::super::first_installed().expect("no browser");
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let mut request = [0; 4096];
+            let n = stream.read(&mut request).unwrap_or(0);
+            let second = request[..n].starts_with(b"GET /two");
+            let body = if second { "<title>Dos</title><p>segunda" } else {
+                "<title>Uno</title><p>hola</p><form action=/two><label>Nombre <input name=n></label></form><input type=password value=secreto><select><option>rojo<option>azul</select>\
+                 <button onclick=\"document.querySelector('p').textContent='pulsado'\">Pulsar</button><button onclick=\"document.querySelector('p').textContent=confirm('¿seguro?')\">Pregunta</button><div style='height:3000px'></div><a href=/two target=_blank>Más</a><script>console.error('aviso',{a:1});setTimeout(()=>{throw new Error('falla')})</script>"
+            };
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let root = Root::new("real-agent");
+    let pool = Pool::new(root.0.clone());
+    let profile = agent_profile(1);
+    pool.allow(&profile, true);
+    let (tx, _events) = sink();
+    open(&pool, "p", id, &profile, &url, viewer("v", tx)).unwrap();
+    // Nobody looks at it: an agent works in a tab in the background.
+    pool.hide("p", None);
+    let text = |outcome: Result<Outcome, String>| match outcome.unwrap() {
+        Outcome::Text(text) => text,
+        Outcome::Picture(_) => panic!("a picture"),
+    };
+    let act = |action: Action| pool.act(&profile, action);
+    assert!(text(pool.arrive(&profile, &url, false)).contains("«Uno»"));
+    let page = text(act(Action::Read { selector: None }));
+    println!("{page}");
+    for part in ["hola", "[1] input text \"Nombre\"", "(hidden)", "[3] select", "[4] button \"Pulsar\"", "[6] a \"Más\" → /two"] {
+        assert!(page.contains(part), "{part}");
+    }
+    assert!(!page.contains("secreto"));
+    let log = text(act(Action::Log));
+    assert!(log.contains("error: aviso Object") && log.contains("Error: falla"), "{log}");
+
+    text(act(Action::Click { target: "4".into() }));
+    assert!(text(act(Action::Read { selector: Some("p".into()) })).contains("pulsado"));
+    assert!(text(act(Action::Click { target: "5".into() })).contains("«¿seguro?»"));
+    assert!(act(Action::Read { selector: None }).unwrap_err().contains("web-answer"));
+    text(act(Action::Answer { accept: true }));
+    assert!(text(act(Action::Eval { code: "document.querySelector('p').textContent".into() })).ends_with("true"));
+    text(act(Action::Type { target: "select".into(), text: "azul".into(), enter: false }));
+    assert!(text(act(Action::Eval { code: "Promise.resolve({ v: document.querySelector('select').value })".into() })).contains("\"v\": \"azul\""));
+    assert!(act(Action::Click { target: "#no".into() }).unwrap_err().contains("nothing on the page"));
+    assert!(act(Action::Eval { code: "no.existe".into() }).unwrap_err().contains("ReferenceError"));
+    assert!(matches!(act(Action::Shot), Ok(Outcome::Picture(data)) if data.starts_with("/9j/")));
+
+    let sent = text(act(Action::Type { target: "[name=n]".into(), text: "ñandú".into(), enter: true }));
+    assert!(sent.contains("«Dos»") && sent.contains("/two?n=%C3%B1and%C3%BA"), "{sent}");
+    assert!(text(act(Action::Go { step: -1 })).contains("«Uno»"));
+    text(act(Action::Reload));
+    assert!(act(Action::Click { target: "1".into() }).unwrap_err().contains("web-read again"), "numbers of the page before");
+    text(act(Action::Read { selector: None }));
+    assert!(text(act(Action::Click { target: "[6]".into() })).contains("«Dos»"), "a new window opens in the same page");
+    assert!(pool.arrive(&profile, "http://127.0.0.1:1/", true).unwrap_err().contains("could not be loaded"));
+    close(&pool, "p");
 }

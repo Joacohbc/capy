@@ -138,6 +138,7 @@ Vocabulario propio de capy. Cada término tiene un único significado; el códig
 | Clave de traducción | `t("Cerrar panel")` | El texto en español **es** la clave; `locales/en.js` lo traduce. Ver [i18n.md](i18n.md). |
 | Ícono de la app | `ui.appIcon` | Asoma (`peek`, por defecto), Onsen o Yuzu. |
 | Lanzador web | `web_launch`, `WebLauncher.svelte` | Abre un link en un navegador Chromium instalado, con un perfil, como app o en sesión limpia. Recuerda navegador y perfil por dominio (hasta 200) y se abre también al pegar un link en la paleta. |
+| Sesión del agente | `agent_profile`, `isAgentProfile` | Perfil temporal `agent.<terminal>` de la página web que controla un agente (`web-…`, D57), con permiso del usuario y separado de los demás perfiles. |
 | Panel de navegador | `kind: "browser"`, `BrowserPanel.svelte`, `capy_core::browser::Pool` | Página de un navegador Chromium instalado, sin ventana, dibujada en un panel, con un perfil de capy o una sesión limpia (D61, [domain-model.md §1](domain-model.md#1-espacio-de-trabajo)). |
 | Panel web | `webPanels.list`, `parseWebPanel` (`app/src/browser/webPanels.js`) | Dirección guardada con nombre que se abre desde la paleta en un panel de navegador o, con `window`, en una ventana del navegador del usuario. |
 | Perfil de capy (navegador) | `<estado>/browser/<navegador>/<perfil>` | Perfil propio de los paneles de navegador, aparte de los del usuario. |

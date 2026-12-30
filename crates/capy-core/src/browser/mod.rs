@@ -1,6 +1,7 @@
 //! Installed Chromium browsers: their catalog and profiles (web launcher), and the headless one
 //! that browser panels drive over the DevTools protocol (D61).
 
+mod agent;
 mod cdp;
 mod pool;
 mod tab;
@@ -9,11 +10,29 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub use agent::{Action, Outcome};
 pub use pool::{Pool, HIDDEN_LIMIT};
 pub use tab::{Input, MouseAction, Sink, Size, Tab, Viewer};
 
 /// The profile that leaves nothing behind.
 pub const CLEAN: &str = "clean";
+/// Session of the agent in a terminal: temporary like a clean one, and shared with nobody. A dot is
+/// not valid in the name of a profile of the user, so they never meet.
+const AGENT: &str = "agent.";
+
+pub fn agent_profile(terminal: u64) -> String {
+    format!("{AGENT}{terminal}")
+}
+
+fn is_agent(profile: &str) -> bool {
+    profile.strip_prefix(AGENT).is_some_and(|terminal| terminal.parse::<u64>().is_ok())
+}
+
+/// Whether nothing of the profile is kept once its panels are closed.
+fn is_temporary(profile: &str) -> bool {
+    profile == CLEAN || is_agent(profile)
+}
+
 /// Panels keep their address in the saved layout, which is at most 1 MiB per Space.
 const MAX_URL_BYTES: usize = 16 * 1024;
 
@@ -32,6 +51,11 @@ pub const CATALOG: &[Catalog] = &[
     Catalog { id: "edge", name: "Microsoft Edge", bins: &["microsoft-edge", "microsoft-edge-stable"], config_dirs: &[".config/microsoft-edge"] },
     Catalog { id: "opera", name: "Opera", bins: &["opera"], config_dirs: &[".config/opera"] },
 ];
+
+/// The first installed browser of the catalogue.
+pub fn first_installed() -> Option<&'static str> {
+    CATALOG.iter().find(|c| find_bin(c.bins).is_some()).map(|c| c.id)
+}
 
 pub fn find_bin(names: &[&str]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
