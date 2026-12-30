@@ -322,7 +322,7 @@ fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
     let name = &arg.name;
     // The mark some programs put at the start of a file.
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-    if text.chars().any(|c| (is_unsafe(c) || is_hidden(c)) && !matches!(c, '\n' | '\t')) {
+    if seen(&text) != *text || text.chars().any(|c| is_unsafe(c) && !matches!(c, '\n' | '\t')) {
         return Err(format!("{name} must be plain text without control or invisible characters"));
     }
     let (length, max, unit) = match arg.max_bytes {
@@ -338,13 +338,13 @@ fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
 /// `text` as one bracketed paste for a terminal. Without control characters it can neither end the
 /// paste early nor press a key.
 pub fn paste_of(text: &str) -> String {
-    let typed: String = text.replace("\r\n", "\n").chars().filter(|&c| (!c.is_control() && !is_hidden(c)) || matches!(c, '\n' | '\t')).collect();
+    let typed: String = seen(&text.replace("\r\n", "\n")).chars().filter(|&c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
     format!("\x1b[200~{}\x1b[201~", typed.replace('\n', "\r"))
 }
 
 fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
     let name = &arg.name;
-    if text.chars().any(|c| is_unsafe(c) || is_hidden(c)) {
+    if seen(text) != *text || text.chars().any(is_unsafe) {
         return Err(format!("{name} must be one line without control or invisible characters"));
     }
     let text = text.trim();
@@ -373,9 +373,24 @@ fn is_unsafe(c: char) -> bool {
 }
 
 /// Characters that are not seen but an agent reads: a question could carry an order the user sends
-/// back without knowing. The joiners and selectors of emoji and scripts stay.
+/// back without knowing. The selectors of emoji stay.
 fn is_hidden(c: char) -> bool {
-    matches!(c, '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2065}' | '\u{feff}' | '\u{fe00}'..='\u{fe0d}' | '\u{e0000}'..='\u{e0fff}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fe00}'..='\u{fe0d}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// `text` without what the user cannot see. A joiner stays where emoji and scripts use it: after
+/// one character of theirs.
+fn seen(text: &str) -> String {
+    let is_joiner = |c| matches!(c, '\u{200c}' | '\u{200d}');
+    let mut before = ' ';
+    let mut stays = |c: char| {
+        let stays = !is_hidden(c) && !(is_joiner(c) && (before.is_ascii() || is_joiner(before)));
+        if stays {
+            before = c;
+        }
+        stays
+    };
+    text.chars().filter(|&c| stays(c)).collect()
 }
 
 fn check_path(arg: &Arg, text: &str, cwd: &Path) -> Result<Value, String> {

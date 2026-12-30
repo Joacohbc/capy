@@ -38,7 +38,7 @@ it("sends the answer once, with Enter, to the terminal that asked", async () => 
   const { button, onState } = show({ option: 1 });
   button("Enviar respuesta").click();
   button("Enviar respuesta").click();
-  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent" }, "q1"));
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith(expect.objectContaining({ answered: "sent" }), "q1"));
   expect(mocks.invoke.mock.calls).toEqual([["question_answer", { asker: { id: "q1", terminal: 7, started: 5, agent: "claude" }, text: expect.stringContaining("SQLite"), enter: true, again: false }]]);
 });
 
@@ -47,7 +47,7 @@ it("leaves Enter to the user when this window cannot know that the agent stayed"
   const { target, button, onState } = show({ option: 0 }, { isKnown: false });
   expect(target.textContent).toContain("sin pulsar Enter");
   button("Enviar respuesta").click();
-  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "typed" }, "q1"));
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith(expect.objectContaining({ answered: "typed" }), "q1"));
   expect(mocks.invoke.mock.calls[0][1].enter).toBe(false);
 });
 
@@ -66,8 +66,9 @@ it("ends its wait when another window answered, and can send again", async () =>
   unmount(shown);
   const { target, button, onState } = show({ option: 0, answered: "taken" });
   expect(target.textContent).toContain("Ya se respondió");
+  expect(show({ option: 0, answered: "taken" }, { agent: { agent: "claude", state: "working" } }).target.textContent).toMatch(/Ya se respondió · .*turno/);
   button("Volver a enviar").click();
-  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent" }, "q1"));
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith(expect.objectContaining({ answered: "sent" }), "q1"));
   expect(mocks.invoke.mock.calls[1][1].again).toBe(true);
 });
 
@@ -196,6 +197,16 @@ it("takes the keyboard from a terminal when the user comes back to the panel", (
     flushSync();
   }
   expect(document.activeElement).toBe(document.querySelector("input"));
+});
+
+it("records the answer that was sent, not what changed meanwhile", async () => {
+  let deliver;
+  mocks.invoke.mockReturnValueOnce(new Promise((resolve) => (deliver = resolve)));
+  const { button, onState } = show({ option: 1, draft: "text" });
+  button("Enviar respuesta").click();
+  await settle();
+  deliver("sent");
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent", option: 1, draft: "text" }, "q1"));
 });
 
 it("does nothing in a Space of another machine", () => {

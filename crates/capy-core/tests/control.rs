@@ -184,7 +184,7 @@ fn every_kind_of_argument_is_checked() {
     }
 
     let check = |name: &str, args: Value| control::validate(control::find(name).unwrap(), args.as_object().unwrap().clone(), &dir.0);
-    for typed in ["ls\nrm -rf x", "ls\r", "\u{1b}[31mls", "ls\u{202e}", "ls\u{e0041}", "ls\u{200b}", "ls\u{2028}rm", "", " "] {
+    for typed in ["ls\nrm -rf x", "ls\r", "\u{1b}[31mls", "ls\u{202e}", "ls\u{e0041}", "ls\u{200b}", "ls\u{200d}", "ls\u{200e}", "l\u{ad}s", "ls\u{3164}", "👩\u{200d}\u{200d}", "ls\u{2028}rm", "", " "] {
         assert!(check("terminal", json!({ "type": typed })).is_err(), "{typed:?}");
     }
     assert_eq!(Value::Object(check("progress", json!({ "value": 50 })).unwrap()), json!({ "value": "50" }), "a number is fine as text");
@@ -306,6 +306,7 @@ fn a_limit_in_bytes_counts_bytes_and_its_text_always_fits_in_a_request() {
 #[test]
 fn an_answer_is_one_paste_without_control_characters() {
     assert_eq!(control::paste_of("a\u{e0041}b\u{200b}c 👩‍💻❤️"), "\x1b[200~abc 👩‍💻❤️\x1b[201~", "nothing the user did not see");
+    assert_eq!(control::paste_of("a\u{200d}b\u{200c}c\u{200e}می\u{200c}خواهم"), "\x1b[200~abcمی\u{200c}خواهم\x1b[201~", "joiners only where a script uses them");
     assert_eq!(control::paste_of("a\r\nb\tc"), "\x1b[200~a\rb\tc\x1b[201~");
     assert_eq!(control::paste_of("a\x1b[201~\rrm -rf\x03\u{9b}201~"), "\x1b[200~a[201~rm -rf201~\x1b[201~");
 }

@@ -12,8 +12,6 @@
     hasSelection,
     MAX_MERMAID,
     MAX_MERMAID_CHARS,
-    linkRemoteImages,
-    mayLoad,
     mermaidConfig,
     parseViewBox,
     renderMarkdown,
@@ -23,6 +21,7 @@
     slugifyHeading,
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
+  import { linkRemoteImages, loadsNothing, openDiagramFrame } from "@/viewers/offline.js";
   import {
     cloneTableForExpand,
     EXPAND_CLICK_DELAY_MS,
@@ -770,6 +769,15 @@
     if (!article) return;
     const blocks = [...article.querySelectorAll(".mermaid-block")].slice(0, MAX_MERMAID);
     if (!blocks.length) return;
+    const isLight = document.documentElement.dataset.light === "1";
+    const config = mermaidConfig(readThemeTokens(), isLight);
+    if (isBare) {
+      const frame = await openDiagramFrame(config).catch(() => null);
+      if (!frame) return;
+      await drawBlocks(gen, blocks, frame.draw);
+      return frame.close();
+    }
+
     let mermaid;
     try {
       ({ default: mermaid } = await import("mermaid"));
@@ -778,40 +786,42 @@
     }
     if (gen !== renderGen) return;
 
-    const isLight = document.documentElement.dataset.light === "1";
     // Mermaid measures labels while rendering: with the web font still loading (always the case
     // in a browser's first paint) boxes come out sized for the fallback and clip the text.
     await document.fonts?.ready;
     if (gen !== renderGen) return;
-    mermaid.initialize(mermaidConfig(readThemeTokens(), isLight));
+    mermaid.initialize(config);
+    await drawBlocks(gen, blocks, async (id, source) => (await mermaid.render(id, source)).svg);
+  }
 
+  async function drawBlocks(gen, blocks, draw) {
+    const explain = (block, text) => {
+      const note = document.createElement("p");
+      note.className = "mermaid-err";
+      note.textContent = text;
+      block.appendChild(note);
+    };
     for (const block of blocks) {
       if (gen !== renderGen) return;
       const raw = block.dataset.source ?? block.querySelector("code")?.textContent ?? "";
       block.dataset.source = raw;
       block.querySelector(".mermaid-err")?.remove();
 
-      const isTooLarge = raw.length > MAX_MERMAID_CHARS;
-      if (isTooLarge || (isBare && mayLoad(raw))) {
-        const note = document.createElement("p");
-        note.className = "mermaid-err";
-        note.textContent = isTooLarge ? t("Diagrama demasiado grande para renderizar") : t("Este diagrama podría cargar algo de la red, así que se muestra como código");
-        block.appendChild(note);
+      if (raw.length > MAX_MERMAID_CHARS) {
+        explain(block, t("Diagrama demasiado grande para renderizar"));
         continue;
       }
 
       const id = `capy-mmd-${++mermaidSeq}`;
       try {
-        const { svg } = await mermaid.render(id, raw);
+        const svg = await draw(id, raw);
         if (gen !== renderGen) return;
-        mountMermaidInteractive(block, svg);
+        if (isBare && !loadsNothing(svg)) explain(block, t("Este diagrama podría cargar algo de la red, así que se muestra como código"));
+        else mountMermaidInteractive(block, svg);
       } catch {
         document.getElementById(id)?.remove();
         document.getElementById(`d${id}`)?.remove();
-        const note = document.createElement("p");
-        note.className = "mermaid-err";
-        note.textContent = t("No se pudo renderizar el diagrama Mermaid");
-        block.appendChild(note);
+        explain(block, t("No se pudo renderizar el diagrama Mermaid"));
       }
     }
   }

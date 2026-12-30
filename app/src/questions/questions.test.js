@@ -80,10 +80,15 @@ describe("the answer to a question", () => {
   it("is not lost when another client saves the same Space", () => {
     const mine = at({ id: "q1", option: 1, draft: "mine", answered: "sent" });
     expect(mergeAnswer(mine, at({ id: "q1" }))).toEqual(mine);
-    expect(mergeAnswer(at({ id: "q1", draft: "mine" }), at({ id: "q1", draft: "old", answered: "sent" }))).toMatchObject({ draft: "mine", answered: "sent" });
+    expect(mergeAnswer(at({ id: "q1", draft: "mine" }), at({ id: "q1", draft: "old", answered: "sent" }))).toMatchObject({ draft: "old", answered: "sent" });
     const newer = at({ id: "q2" });
     expect(mergeAnswer(mine, newer)).toBe(newer);
     expect(mergeAnswer(newer, mine), "asked here since the other client read the Space").toBe(newer);
+  });
+
+  it("shows what the agent received, not what another window was writing", () => {
+    const [sent, other] = [at({ id: "q1", option: 0, draft: "X", answered: "sent" }), at({ id: "q1", option: 1, draft: "Y" })];
+    for (const merged of [mergeAnswer(sent, other), mergeAnswer(other, sent), mergeAnswer({ ...other, answered: "taken" }, sent)]) expect(merged).toEqual(sent);
   });
 
   it("keeps what the user was writing when another window shows a newer question", () => {
@@ -91,6 +96,8 @@ describe("the answer to a question", () => {
     const newer = at({ id: "q2" });
     for (const merged of [mergeAnswer(writing, newer), mergeAnswer(newer, writing)]) expect(merged).toEqual({ ...newer, draft: "half" });
     expect(mergeAnswer(writing, at({ id: "q2", draft: "other" })).draft).toBe("other");
+    expect(mergeAnswer(writing, newer, { ...writing, draft: "ha" }).draft).toBe("half");
+    expect(mergeAnswer(writing, newer, writing), "the other window knew it, and sent it before the next question").toBe(newer);
     for (const next of [at({ id: "q2", answered: "sent" }), at({ id: "q2", agent: "codex" })]) expect(mergeAnswer(writing, next)).toBe(next);
   });
 });

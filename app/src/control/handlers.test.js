@@ -262,6 +262,9 @@ describe("ask", () => {
     expect(second.reply.data.tab).toBe(first.reply.data.tab);
     expect(second.ws.spaces[0].tabs.find((t) => t.id === first.reply.data.tab).title).toBe("Two?");
     for (const half of [{ option: 0 }, { draft: "a" }, { isWriting: true }]) expect(ask("Two?", {}, answering(first.ws, half)).reply).toMatchObject({ ok: false, message: expect.stringMatching(/answering/) });
+    const full = structuredClone(first.ws);
+    while (full.spaces[0].tabs.length < MAX_TABS) full.spaces[0].tabs.push(tabOf(`x${full.spaces[0].tabs.length}`, terminal("p", null)));
+    expect(ask("Two?", { question: question("q2") }, full).reply.ok, "it needs no new tab").toBe(true);
     const answered = ask("Two?", {}, answering(first.ws, { option: 0, answered: "sent" }));
     expect(questions(answered.ws)[0].state).not.toHaveProperty("answered");
     expect(questions(answered.ws)).toHaveLength(1);

@@ -1,37 +1,35 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { linkRemoteImages, mayLoad } from "@/viewers/markdown.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { linkRemoteImages, loadsNothing } from "@/viewers/offline.js";
 
 describe("a document that must not use the network", () => {
   it("shows remote images as links, and keeps the local ones", () => {
     const root = document.createElement("div");
-    root.innerHTML = '<img data-src="https://a.example/x.png?d=1" alt="Plan"><img data-src="HTTPS://a.example/y.png"><img data-src="local.png"><a href="https://b.example"><img data-src="https://a.example/z.png" alt="In a link"></a>';
+    root.innerHTML = '<img data-src="https://a.example/x.png?d=1" alt="Plan"><img data-src="HTTPS://a.example/y.png"><img data-src="http://a.example/w.png" alt="Plain"><img data-src="local.png"><a href="https://b.example"><img data-src="https://a.example/z.png" alt="In a link"></a>';
     linkRemoteImages(root);
     expect([...root.querySelectorAll("img")].map((img) => img.dataset.src)).toEqual(["local.png"]);
-    expect([...root.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.textContent])).toEqual([["https://a.example/x.png?d=1", "Plan"], ["HTTPS://a.example/y.png", "HTTPS://a.example/y.png"], ["https://b.example", "In a link"]]);
+    expect([...root.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.textContent])).toEqual([["https://a.example/x.png?d=1", "Plan"], ["HTTPS://a.example/y.png", "HTTPS://a.example/y.png"], ["http://a.example/w.png", "Plain"], ["https://b.example", "In a link"]]);
   });
 
-  it("does not draw a diagram that could load something", () => {
-    const label = (html) => `flowchart LR\n  A["${html}"]`;
+  it("draws its diagrams in a page that blocks the network", () => {
+    const policy = readFileSync(join(process.cwd(), "diagram.html"), "utf8").match(/Content-Security-Policy" content="([^"]*)"/)[1];
+    expect(policy.split("; ")).toEqual(["default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'", "base-uri 'none'", "form-action 'none'"]);
+  });
+
+  it("does not show a drawing that would load something", () => {
     const refused = [
-      'A@{ im%%{init: {}}%%g: "https:a.example/x" }', 'A@{ img: "https:a.example/x" }', 'A@{ shape: image, img: "https:/a.example/x" }', 'A@{ "\\x69mg": "x" }',
-      "A[<IMG SRC='x'>]", label("<video poster = x>"), label("<b style='color:red'>x</b>"), label("<svg/onload=x>"), label("<<b style='x'>>"),
-      label("<b style='background:url&lpar;https://a.example/x)'>x</b>"), label("&lt;img src&equals;x&gt;"), label("&#60;b"), label("&ltb"), label("#60;b"), label("#lt;b"), label("ﬂ°°60¶ßb"),
-      "classDiagram\n  class List~img src='x'~",
-      "style A background:url(x)", "style A background:\\75rl(https:a.example)", "style A background:url#40;x)", "style A fill:#117;rl(x)", "style A background:image-set('x')", "style A background:-webkit-cross-fade('x')",
-      "%%{init: {'themeCSS': '@import x'}}%%", "---\nconfig:\n  themeCSS: x\n---\nflowchart LR",
-      'sequenceDiagram\n  participant A\n  properties A: {"icon": "https://a.example/x"}', "sequenceDiagram\n  details A: heading", "sequenceDiagram\n  properties\tA: {'class': 'x'}",
+      '<image href="https://a.example/x"/>', '<image xlink:href="https://a.example/x"/>', '<use href="https://a.example/x#a"/>', '<feImage href="https://a.example/x"/>',
+      '<style>.a{background:url("https://a.example/x")!important}</style>', "<style>@import 'x';</style>", "<style>.a{background:\\75rl(x)}</style>", "<style>.a{background:-webkit-image-set('x' 1x)}</style>",
+      '<g style="background:url&lpar;https://a.example/x)"/>', '<rect fill="URL( https://a.example/x)"/>', '<rect filter="url(//a.example/x#f)"/>', '<animate attributeName="href" to="x"/>',
+      '<foreignObject><img src="x"></foreignObject>', '<foreignObject><table background="x"></table></foreignObject>', '<foreignObject><iframe srcdoc="x"></iframe></foreignObject>', '<foreignObject><input type="image" src="x"></foreignObject>',
     ];
-    for (const diagram of refused) expect(mayLoad(diagram), diagram).toBe(true);
+    for (const inside of refused) expect(loadsNothing(`<svg>${inside}</svg>`), inside).toBe(false);
   });
 
-  it("draws the usual diagrams", () => {
-    const drawn = [
-      "flowchart LR\n  A[App] --> B[(Cache)]\n  A -->|reads & writes| C{and/or}", 'flowchart TD\n  A["one\\ntwo<br>three<br/>four"] --> B["a < b && c > d"]',
-      "sequenceDiagram\n  A->>B: GET http://localhost/users?id=1\n  B-->>A: 200\n  Note over A,B: see the details", "sequenceDiagram\n  A<<->>B: hi",
-      "classDiagram\n  class List~T~\n  <<interface>> Shape\n  Shape <|-- Circle\n  Circle : +area() float", "erDiagram\n  USER ||--o{ ORDER : places", "stateDiagram-v2\n  [*] --> Idle",
-      "A[Docker image] --> B[src/url.js]", "style A fill:#333;", "classDef hot fill:#f96,stroke:#333,color:rgb(1, 2, 3);\nclass A hot", "---\ntitle: Plan\n---\nflowchart LR\n  A --> B",
-    ];
-    for (const diagram of drawn) expect(mayLoad(diagram), diagram).toBe(false);
+  it("shows the usual drawings", () => {
+    const inside = '<style>#d .n rect{fill:#333;filter:url(#d-shadow)} .m{marker-end:url("#d-end")}</style><defs><marker id="d-end"><path d="M0 0"/></marker></defs><g class="n" style="fill:rgb(1, 2, 3)"><rect/><path marker-end="url(#d-end)"/></g><use href="#d-end"/><a xlink:href="https://b.example"><text>x</text></a><foreignObject><div><span class="nodeLabel"><p>a<br/>b</p></span></div></foreignObject>';
+    expect(loadsNothing(`<svg>${inside}</svg>`)).toBe(true);
   });
 });

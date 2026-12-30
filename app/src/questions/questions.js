@@ -57,14 +57,20 @@ export function mergeAnswer(mine, theirs, base) {
     // Ids sort by age, and a new question takes the panel of the last one. The window that placed it
     // did not know yet what the user was writing in the other: that text goes on in the new one.
     const [newer, older] = mine.id > theirs.id ? [mine, theirs] : [theirs, mine];
-    const isUnsent = !older.answered && older.agent === newer.agent && older.draft?.trim();
+    // What both already knew, the other window had when it asked: there it was answered or left.
+    const isNews = base?.id !== older.id || (base.draft ?? "") !== (older.draft ?? "");
+    const isUnsent = isNews && !older.answered && older.agent === newer.agent && older.draft?.trim();
     return isUnsent && !newer.answered && !newer.draft?.trim() ? { ...newer, draft: older.draft } : newer;
   }
   const known = base?.id === mine.id ? base : {};
   const merged = { ...theirs, ...mine };
   for (const key of ["option", "draft", "zoom"]) if ((mine[key] ?? null) === (known[key] ?? null)) merged[key] = theirs[key];
   const answered = DELIVERIES.find((delivery) => delivery === mine.answered || delivery === theirs.answered);
-  return answered ? { ...merged, answered } : merged;
+  if (!answered) return merged;
+  // The panel shows what the agent received: the answer of the window that sent it.
+  const sent = [mine, theirs].filter((state) => state.answered === answered);
+  const { option = null, draft = "" } = sent.length === 1 && answered !== "taken" ? sent[0] : merged;
+  return { ...merged, option, draft, answered };
 }
 
 /**

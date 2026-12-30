@@ -47,5 +47,5 @@ export default defineConfig({
     },
   },
   clearScreen: false,
-  build: { target: "es2022", outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 800 },
+  build: { target: "es2022", outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 800, rollupOptions: { input: [fromRoot("./index.html"), fromRoot("./diagram.html")] } },
 });

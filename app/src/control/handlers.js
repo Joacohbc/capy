@@ -149,8 +149,10 @@ function addBehind(ws, caller, panel, title) {
 }
 
 /** Why the caller's Space cannot take a tab from an agent, if it cannot. */
+const ELSEWHERE = "that Space is on another machine; this only works in Spaces of this one";
+
 function whyNoTab({ space }) {
-  if (!isLocal(space)) return "that Space is on another machine; this only works in Spaces of this one";
+  if (!isLocal(space)) return ELSEWHERE;
   return space.tabs.length >= MAX_TABS ? `that Space already has ${MAX_TABS} tabs; close some first` : null;
 }
 
@@ -364,8 +366,8 @@ function report(context, caller) {
 /** Shows a question in a panel; a new one takes the place of the last one of that terminal. */
 function ask(context, caller) {
   const { ws, request } = context;
-  const refusal = caller.panel ? whyNoTab(caller) : "only an agent in a capy terminal can ask: run this from that terminal";
-  if (refusal) return fail(refusal);
+  if (!caller.panel) return fail("only an agent in a capy terminal can ask: run this from that terminal");
+  if (!isLocal(caller.space)) return fail(ELSEWHERE);
   const { question, options = [] } = request.args;
   const state = { ...request.question, terminal: request.session, question, options };
   // The notice would only cover a question the user already sees.
@@ -381,6 +383,8 @@ function ask(context, caller) {
     const retitle = panels(last.tab.tree).length === 1 ? { title: question } : {};
     return done(last.tab.id, { ws: W.updateTabById(ws, last.tab.id, (t) => ({ ...t, ...retitle, tree: replacePanel(t.tree, next.id, next) })) });
   }
+  const refusal = dockOf(context, caller) ? null : whyNoTab(caller);
+  if (refusal) return fail(refusal);
   const { tabId, ...change } = place(context, caller, makePanel("question", state), question);
   return done(tabId, change);
 }

@@ -152,9 +152,13 @@ impl Workspace for LocalWorkspace {
     }
 
     fn file_bytes(&self, path: String) -> Result<Vec<u8>, String> {
-        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-        if size > MAX_BINARY_BYTES {
-            return Err(format!("archivo demasiado grande ({} MB)", size / 1024 / 1024));
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        // A device has no size, and may never end.
+        if !meta.is_file() {
+            return Err("no es un archivo regular".into());
+        }
+        if meta.len() > MAX_BINARY_BYTES {
+            return Err(format!("archivo demasiado grande ({} MB)", meta.len() / 1024 / 1024));
         }
         std::fs::read(&path).map_err(|e| e.to_string())
     }
@@ -412,6 +416,7 @@ mod tests {
         let ws = LocalWorkspace::new(Duration::from_secs(5));
         let path = file.to_string_lossy().into_owned();
         assert!(ws.file_bytes(path.clone()).unwrap_err().contains("demasiado grande"));
+        assert!(ws.file_bytes("/dev/zero".into()).unwrap_err().contains("regular"), "it never ends");
         let bytes = ws.note_file_bytes(path).unwrap();
         assert_eq!(bytes.len() as u64, super::MAX_BINARY_BYTES + 1);
         let _ = std::fs::remove_dir_all(&dir);

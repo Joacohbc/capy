@@ -6,7 +6,7 @@
 <script>
   // What an agent asks with `ask`: its context, the options and an editor for the answer, which
   // goes to the terminal of that agent and nowhere else.
-  import { onMount, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import MarkdownViewer from "@/viewers/MarkdownViewer.svelte";
   import { invoke } from "@/lib/ipc.js";
   import { hasFeature } from "@/lib/platform.js";
@@ -64,6 +64,7 @@
   // The editor gives its text a while after the last key, and handles these events itself. What it
   // refuses, like an image, gives no text: then nobody is writing.
   let refused;
+  onDestroy(() => clearTimeout(refused));
   function write() {
     if (!asked.isWriting) change({ isWriting: true });
     clearTimeout(refused);
@@ -94,8 +95,10 @@
       const reason = whyNot({ ...asked, isWriting: false });
       if (reason) throw reason;
       const { terminal, started, agent: name } = asked;
+      const { option = null, draft = "" } = asked;
       const answered = await invoke("question_answer", { asker: { id, terminal, started, agent: name }, text: answerText(asked), enter: isKnown, again });
-      change({ answered });
+      // What changed while it was being sent did not reach the agent.
+      change(answered === "taken" ? { answered } : { answered, option, draft });
       // The control that had the keyboard is gone.
       await tick();
       if (focused && root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
@@ -183,7 +186,7 @@
       {#if !asked.answered || wasTaken}
         <footer>
           <span class="status" class:failed={Boolean(error) && !refusal} role="status">
-            {#if refusal}{refusal}{:else if error}{error}{:else if wasTaken}{t("Ya se respondió")}{:else if !isKnown}{t("Se escribirá en su terminal sin pulsar Enter")}{/if}
+            {#if refusal}{wasTaken ? `${t("Ya se respondió")} · ` : ""}{refusal}{:else if error}{error}{:else if wasTaken}{t("Ya se respondió")}{:else if !isKnown}{t("Se escribirá en su terminal sin pulsar Enter")}{/if}
           </span>
           <button class:primary={!wasTaken} title={wasTaken ? undefined : "Ctrl+Enter"} aria-keyshortcuts={wasTaken ? undefined : "Control+Enter"} onclick={() => send({ again: wasTaken })} disabled={isSending || Boolean(refusal)}>{wasTaken ? t("Volver a enviar") : t("Enviar respuesta")}{#if !wasTaken}<kbd>Ctrl+Enter</kbd>{/if}</button>
         </footer>
