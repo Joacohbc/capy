@@ -55,6 +55,7 @@ it("does not start once its panel left the screen", async () => {
   show();
   unmount(shown);
   shown = null;
+  mocks.invoke.mockImplementation(async (command) => (command === "file_read" ? { text: "<p>live</p>" } : null));
   give({ text: "<p>live</p>" });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(calls("board_open")).toEqual([]);
