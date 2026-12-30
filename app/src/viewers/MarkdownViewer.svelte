@@ -13,7 +13,9 @@
     MAX_MERMAID,
     MAX_MERMAID_CHARS,
     mermaidConfig,
+    MIN_DIAGRAM_FIT,
     parseViewBox,
+    plainLinks,
     renderMarkdown,
     resolveRelative,
     sanitizeGithubHtml,
@@ -224,7 +226,7 @@
   }
 
   function applySvgZoom(viewport, svgEl, natW, natH, nextScale, prevScale, pointer = null) {
-    const scale = clampDiagramZoom(nextScale);
+    const scale = clampDiagramZoom(nextScale, MIN_DIAGRAM_FIT);
     if (pointer && prevScale) {
       const rect = viewport.getBoundingClientRect();
       const ox = pointer.x - rect.left;
@@ -278,6 +280,7 @@
     viewport.className = "mmd-viewport";
     viewport.setAttribute("data-zoom-self", "1");
     viewport.innerHTML = svgMarkup;
+    plainLinks(viewport);
 
     const svgEl = viewport.querySelector("svg");
     if (!svgEl) { block.replaceChildren(viewport); return; }
@@ -308,7 +311,7 @@
       scale = applySvgZoom(viewport, svgEl, natW, natH, next, scale, pointer);
       pctBtn.textContent = `${Math.round(scale * 100)}%`;
     };
-    const fit = () => setScale(fitDiagramZoom(natW, Math.max(isBare ? 40 : 200, block.clientWidth - 28)));
+    const fit = () => setScale(isBare ? fitDiagramZoom(natW, block.clientWidth - 28, MIN_DIAGRAM_FIT) : fitDiagramZoom(natW, Math.max(200, block.clientWidth - 28)));
 
     bar.append(
       mkBtn("−", t("Alejar"), () => setScale(stepDiagramZoom(scale, -1))),
@@ -735,6 +738,7 @@
       if (!lightboxHost || expanded?.kind !== "diagram") return;
       expandCloseBtn?.focus({ preventScroll: true });
       lightboxHost.innerHTML = svgMarkup;
+      plainLinks(lightboxHost);
       const svgEl = lightboxHost.querySelector("svg");
       if (!svgEl) return;
       svgEl.removeAttribute("width");
@@ -1047,8 +1051,9 @@
   }
 
   function followLink(e, link) {
-    if (hasSelection(window.getSelection())) return;
+    // The page of capy itself never goes anywhere.
     e.preventDefault();
+    if (hasSelection(window.getSelection())) return;
     const href = link.getAttribute("href");
     if (href.startsWith("#")) {
       scrollToAnchor(href.slice(1));

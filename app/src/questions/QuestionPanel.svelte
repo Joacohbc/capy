@@ -204,7 +204,7 @@
           <span class="status" class:failed={Boolean(error) && !refusal} role="status">
             {#if refusal}{wasTaken ? `${t("Ya se respondió")} · ` : ""}{refusal}{:else if error}{error}{:else if wasTaken}{t("Ya se respondió")}{:else if !isKnown}{t("Se escribirá en su terminal sin pulsar Enter")}{/if}
           </span>
-          <button class:primary={!wasTaken} title={wasTaken ? undefined : "Ctrl+Enter"} aria-keyshortcuts={wasTaken ? undefined : "Control+Enter"} onclick={() => send({ again: wasTaken })} disabled={isSending || Boolean(refusal)}>{wasTaken ? t("Volver a enviar") : t("Enviar respuesta")}{#if !wasTaken}<kbd>Ctrl+Enter</kbd>{/if}</button>
+          <button class:primary={!wasTaken} aria-keyshortcuts={wasTaken ? undefined : "Control+Enter"} onclick={() => send({ again: wasTaken })} disabled={isSending || Boolean(refusal)}>{wasTaken ? t("Volver a enviar") : t("Enviar respuesta")}{#if !wasTaken}<kbd>Ctrl+Enter</kbd>{/if}</button>
         </footer>
       {/if}
     </div>

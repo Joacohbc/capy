@@ -371,8 +371,13 @@ function ask(context, caller) {
   const { question, options = [] } = request.args;
   const state = { ...request.question, terminal: request.session, question, options };
   // The notice would only cover a question the user already sees.
-  const notice = (ws, tabId) => (isShown(ws, { id: tabId }) && !request.args.focus ? null : { kind: "question", text: question, tabId });
-  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: notice(ws, tabId) });
+  const notice = (ws, tabId) => {
+    const tab = W.activeTab(ws);
+    // With one panel over the whole tab, the others are not in view.
+    const isInView = tab?.id === tabId && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === state.id);
+    return isInView && !request.args.focus ? null : { kind: "question", text: question, tabId };
+  };
+  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: notice(change.ws ?? ws, tabId) });
 
   const last = questionOf(ws, request.session);
   // One of another agent that was in this terminal can no longer be answered.

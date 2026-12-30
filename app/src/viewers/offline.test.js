@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { plainLinks } from "@/viewers/markdown.js";
 import { linkRemoteImages, loadsNothing } from "@/viewers/offline.js";
 
 describe("a document that must not use the network", () => {
@@ -26,6 +27,14 @@ describe("a document that must not use the network", () => {
       '<foreignObject><img src="x"></foreignObject>', '<foreignObject><table background="x"></table></foreignObject>', '<foreignObject><iframe srcdoc="x"></iframe></foreignObject>', '<foreignObject><input type="image" src="x"></foreignObject>',
     ];
     for (const inside of refused) expect(loadsNothing(`<svg>${inside}</svg>`), inside).toBe(false);
+  });
+
+  it("opens the links of a drawing as those of the document, never in the page of capy", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<svg><a xlink:href="/diagram.html"><text>x</text></a><a href="https://b.example"></a><a></a></svg>';
+    plainLinks(root);
+    expect([...root.querySelectorAll("a[href]")].map((a) => a.getAttribute("href"))).toEqual(["/diagram.html", "https://b.example"]);
+    expect(root.innerHTML).not.toContain("xlink");
   });
 
   it("shows the usual drawings", () => {

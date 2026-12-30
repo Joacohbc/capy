@@ -266,6 +266,10 @@ describe("ask", () => {
     while (full.spaces[0].tabs.length < MAX_TABS) full.spaces[0].tabs.push(tabOf(`x${full.spaces[0].tabs.length}`, terminal("p", null)));
     expect(ask("Two?", { question: question("q2") }, full).reply.ok, "it needs no new tab").toBe(true);
     const answered = ask("Two?", {}, answering(first.ws, { option: 0, answered: "sent" }));
+    const inFront = W.selectTab(first.ws, first.ws.spaces[0].tabs.find((t) => panels(t.tree).some((p) => p.kind === "question")).id);
+    const zoomed = (focus) => W.updateTab(inFront, (t) => ({ ...t, zoom: true, focus: focus ?? t.focus }));
+    expect(ask("Two?", { question: question("q2") }, zoomed()).notice, "it fills the tab").toBeNull();
+    expect(ask("Two?", { question: question("q2") }, zoomed("p1")).notice.kind, "another panel covers it").toBe("question");
     expect(questions(answered.ws)[0].state).not.toHaveProperty("answered");
     expect(questions(answered.ws)).toHaveLength(1);
   });

@@ -375,7 +375,7 @@ fn is_unsafe(c: char) -> bool {
 /// Characters that are not seen but an agent reads: a question could carry an order the user sends
 /// back without knowing. For the joiners and selectors, see [`seen`].
 fn is_hidden(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fe00}'..='\u{fe0d}' | '\u{fff9}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fe00}'..='\u{fe0d}' | '\u{fff0}'..='\u{fffb}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// `text` without what the user cannot see. A joiner or a selector stays where emoji and scripts
@@ -447,8 +447,14 @@ pub fn parse_request_line(line: &str) -> Result<Request, String> {
         return Err(format!("the request is larger than {} KB", MAX_REQUEST / 1024));
     }
     let json = line.trim_end().strip_prefix("ctl ").ok_or("unknown request")?;
-    let version = serde_json::from_str::<Value>(json).ok().and_then(|v| v.get("v")?.as_u64());
-    if version != Some(CONTROL_PROTOCOL.into()) {
+    #[derive(serde::Deserialize)]
+    struct Version {
+        v: u32,
+    }
+    // A long list takes many times its size once read, so only one is read at a time.
+    static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = READING.lock().unwrap_or_else(|e| e.into_inner());
+    if !serde_json::from_str::<Version>(json).is_ok_and(|version| version.v == CONTROL_PROTOCOL) {
         return Err("this command and the open capy window are from different versions; restart capy".into());
     }
     let mut request: Request = serde_json::from_str(json).map_err(|_| "invalid request")?;

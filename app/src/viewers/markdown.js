@@ -6,6 +6,8 @@ import { Marked } from "marked";
 export const MAX_MERMAID = 30;
 export const MAX_MERMAID_CHARS = 32_768;
 export const MIN_DIAGRAM_ZOOM = 0.25;
+/** In a narrow panel a diagram is better whole than legible: it can be expanded. */
+export const MIN_DIAGRAM_FIT = 0.1;
 export const MAX_DIAGRAM_ZOOM = 4;
 
 const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -344,6 +346,15 @@ export function selectAllContents(container, doc = document, win = window) {
   sel.addRange(range);
 }
 
+/** The links of a drawing as those of the document: Mermaid writes `xlink:href`, which `a[href]` does not find. */
+export function plainLinks(root) {
+  for (const link of root.querySelectorAll("a")) {
+    const address = link.getAttribute("href") ?? link.getAttribute("xlink:href");
+    link.removeAttribute("xlink:href");
+    if (address !== null) link.setAttribute("href", address);
+  }
+}
+
 /** Strict, theme-synced Mermaid configuration derived from capy's CSS tokens. */
 export function mermaidConfig(tokens, isLight) {
   const { bg, raised, fg, muted, border, accent, font } = tokens;
@@ -392,18 +403,18 @@ export function parseViewBox(viewBox) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
-export function clampDiagramZoom(scale) {
+export function clampDiagramZoom(scale, min = MIN_DIAGRAM_ZOOM) {
   if (!Number.isFinite(scale)) return 1;
-  return Math.min(MAX_DIAGRAM_ZOOM, Math.max(MIN_DIAGRAM_ZOOM, Math.round(scale * 100) / 100));
+  return Math.min(MAX_DIAGRAM_ZOOM, Math.max(min, Math.round(scale * 100) / 100));
 }
 
 export function stepDiagramZoom(current, delta) {
   return clampDiagramZoom(current * (delta > 0 ? 1.25 : 1 / 1.25));
 }
 
-export function fitDiagramZoom(naturalWidth, viewportWidth) {
+export function fitDiagramZoom(naturalWidth, viewportWidth, min = MIN_DIAGRAM_ZOOM) {
   if (!naturalWidth || !viewportWidth) return 1;
-  return clampDiagramZoom(Math.min(1, viewportWidth / naturalWidth));
+  return clampDiagramZoom(Math.min(1, viewportWidth / naturalWidth), min);
 }
 
 /** Resolves a link or image path relative to the markdown file's folder. */
