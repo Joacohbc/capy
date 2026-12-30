@@ -19,11 +19,13 @@ use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, PermissionRequestExt, P
 /// Nothing listens there, so a request that got past every other limit goes nowhere.
 /// `socks5` and not `socks`: that one ends up asking the name of the server to the DNS of the machine.
 const DEAD_PROXY: &str = "socks5://127.0.0.1:1";
-/// Parts of the engine that would reach the network past the policy, or draw outside the view.
+/// Parts of the engine that would reach the network past the policy, draw outside the view, or keep or
+/// share data now that a board has an address: the engine ends the whole board for asking for a lock.
 const TURNED_OFF: &[&str] = &[
     "LinkPreconnect", "LinkPreconnectEarlyHints", "LinkDNSPrefetch", "LinkPrefetch", "LinkPreload", "SpeculationRulesPrefetch",
     "InteractiveFormValidation", "DataListElement", "FullScreen", "AsyncClipboardAPI",
     "InputTypeColor", "InputTypeDate", "InputTypeDateTimeLocal", "InputTypeMonth", "InputTypeTime", "InputTypeWeek",
+    "WebLocksAPI", "BroadcastChannel", "SharedWorker", "ServiceWorkers", "CacheAPI", "StorageAPI", "SessionStorage", "Cookie",
 ];
 /// In MB. A board that needs more ends.
 const MAX_MEMORY: u64 = 512;
@@ -202,12 +204,12 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         }
     });
 
-    // Only the document capy gives it, once: `load_html` is a navigation to about:blank.
-    let is_loaded = Cell::new(false);
+    // Only the document capy gives it, once: `load_html` is a navigation to its address.
+    let (page, is_loaded) = (address(voice), Cell::new(false));
     view.connect_decide_policy(move |_, decision, kind| {
         use webkit2gtk::{NavigationPolicyDecision, NavigationPolicyDecisionExt, URIRequestExt};
         let uri = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|d| d.navigation_action()).and_then(|a| a.request()).and_then(|r| r.uri());
-        if kind == PolicyDecisionType::NavigationAction && uri.as_deref() == Some("about:blank") && !is_loaded.replace(true) {
+        if kind == PolicyDecisionType::NavigationAction && uri.as_deref() == Some(page.as_str()) && !is_loaded.replace(true) {
             decision.use_();
         } else {
             decision.ignore();
@@ -234,6 +236,11 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         true
     });
     view.drag_dest_unset();
+    // Nothing of a board can be dropped in a note, a terminal or another program.
+    view.connect_drag_begin(|_, context| {
+        let context = context.clone();
+        glib::idle_add_local_once(move || context.drag_cancel());
+    });
     // A tooltip is a window over the others, with the text of the board.
     view.connect_has_tooltip_notify(|view| {
         if view.has_tooltip() {
@@ -278,6 +285,7 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         glib::Propagation::Stop
     });
     let main = main.clone();
+    let window = voice.clone();
     view.connect_key_press_event(move |_, event| {
         touched.set(Some(Instant::now()));
         if !is_for_capy(event.state(), event.keyval()) {
@@ -285,6 +293,7 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
         }
         main.grab_focus();
         main.event(event);
+        window.say(Event::Released);
         glib::Propagation::Stop
     });
     view
@@ -292,6 +301,13 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
 
 fn turn_off(settings: &webkit2gtk::Settings, names: &[&str]) {
     each_feature(Some(settings), |name| !names.contains(&name));
+}
+
+/// The address of a board, which nothing answers. Without one, the engine hides what an error says and
+/// where it was. No two boards share it, so they cannot talk through what the engine keeps by origin.
+fn address(voice: &Voice) -> String {
+    let panel: String = voice.panel.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("capy-board://{panel}-{}/", voice.load)
 }
 
 /// Tells `stays` the name of each feature of the engine, which the binding does not have yet, and
@@ -381,7 +397,8 @@ fn is_for_capy(state: gdk::ModifierType, key: gdk::keys::Key) -> bool {
         return false;
     }
     let editing = if state.contains(M::SHIFT_MASK) { "vz" } else { "acvxyz" };
-    let edits = key.to_unicode().is_some_and(|c| editing.contains(c.to_ascii_lowercase()));
+    let moves = key.name().is_some_and(|name| ["Left", "Right", "Up", "Down", "Home", "End", "BackSpace", "Delete"].contains(&name.trim_start_matches("KP_")));
+    let edits = moves || key.to_unicode().is_some_and(|c| editing.contains(c.to_ascii_lowercase()));
     !(edits && state.contains(M::CONTROL_MASK) && !state.intersects(M::MOD1_MASK | M::SUPER_MASK | M::MOD4_MASK))
 }
 
@@ -420,7 +437,7 @@ pub async fn board_open(app: AppHandle, panel: String, load: u64, document: Stri
         let voice = Voice { app: app.clone(), panel: panel.clone(), load };
         let view = build_view(&voice, &stage.main);
         stage.overlay.add_overlay(&view);
-        view.load_html(&document, None);
+        view.load_html(&document, Some(&address(&voice)));
         stage.boards.insert(panel, Board { voice, placed: 0, view });
         Ok(())
     })
@@ -581,6 +598,10 @@ mod tests {
         assert!(is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, key::ISO_Left_Tab));
         for edits in [key::c, key::v, key::x, key::z, key::a] {
             assert!(!is_for_capy(M::CONTROL_MASK, edits));
+        }
+        for moves in [key::Left, key::KP_Right, key::Home, key::BackSpace, key::Delete] {
+            assert!(!is_for_capy(M::CONTROL_MASK, moves) && !is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, moves));
+            assert!(is_for_capy(M::MOD1_MASK, moves));
         }
         assert!(!is_for_capy(M::CONTROL_MASK | M::SHIFT_MASK, key::Z));
         for shift_first in [key::A, key::C, key::X] {

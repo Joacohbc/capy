@@ -11,6 +11,10 @@ capy.define("capy-table", {
     table.replaceWith(frame);
     frame.append(table);
     const textOf = (row, index) => row.cells[index]?.textContent.trim() ?? "";
+    const order = (a, b) => {
+      const [x, y] = [a, b].map((text) => (text ? Number(text) : NaN));
+      return Number.isFinite(x) && Number.isFinite(y) ? x - y : a.localeCompare(b, undefined, { numeric: true });
+    };
     heads.forEach((head, index) => {
       const button = capy.make("button", { type: "button" }, ...head.childNodes);
       head.append(button);
@@ -18,7 +22,7 @@ capy.define("capy-table", {
         const down = head.getAttribute("aria-sort") === "ascending";
         heads.forEach((other) => other.removeAttribute("aria-sort"));
         head.setAttribute("aria-sort", down ? "descending" : "ascending");
-        const rows = [...body.children].sort((a, b) => textOf(a, index).localeCompare(textOf(b, index), undefined, { numeric: true }));
+        const rows = [...body.children].sort((a, b) => order(textOf(a, index), textOf(b, index)));
         body.append(...(down ? rows.reverse() : rows));
       });
     });

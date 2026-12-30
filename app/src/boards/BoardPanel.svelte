@@ -30,7 +30,10 @@
   const read = async (path) => (await invoke("file_read", { path, host: null })).text;
 
   async function load() {
-    const html = await read(board.html);
+    const html = await read(board.html).catch((e) => {
+      isHtmlGone = e?.kind === "not_found";
+      throw e?.message ?? t("No se pudo leer el tablero");
+    });
     return { document: boardDocument(html, { theme: themeCss(), title: board.title }), fonts: fontFaces(html), families: String(fontFamilies()) };
   }
   const show = (options) => boards.show(panelId, board.id, load, options);

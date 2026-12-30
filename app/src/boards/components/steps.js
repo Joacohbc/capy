@@ -19,7 +19,7 @@ capy.define("capy-steps", {
     };
     back.addEventListener("click", () => show(at - 1));
     next.addEventListener("click", () => show(at + 1));
-    el.prepend(capy.make("header", {}, title, back, next));
+    el.prepend(capy.make("header", {}, title, capy.make("div", {}, back, next)));
     if (parts.length) show(0);
   },
 });

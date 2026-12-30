@@ -46,6 +46,7 @@ capy-tabs > [role="tablist"] > button:hover { background: var(--bg-hover); color
 capy-tabs > [role="tablist"] > button[aria-selected="true"] { background: var(--bg-selected); color: var(--fg); }
 capy-steps > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
 capy-steps > header > strong { flex: 1 1 140px; }
+capy-steps > header > div { display: flex; flex-wrap: wrap; gap: 6px; }
 capy-card, capy-steps, capy-compare > section { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg-raised); }
 :is(capy-card, capy-callout, capy-compare > section, capy-code) > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 capy-callout { padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--tone); border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--tone) 10%, transparent); }
@@ -59,13 +60,14 @@ capy-compare .tag { padding: 0 6px; border: 1px solid var(--accent); border-radi
 capy-table > div { overflow-x: auto; }
 capy-table table { margin: 0; }
 capy-table > input { width: min(260px, 100%); margin-bottom: 8px; }
-capy-table th > button { display: flex; gap: 6px; width: 100%; min-height: 0; padding: 0; border: 0; background: none; text-align: left; }
+capy-table th > button { display: flex; gap: 6px; width: calc(100% + 8px); max-width: none; min-height: 0; margin: 0 -4px; padding: 0 4px; border: 0; background: none; text-align: left; }
 capy-table th > button::after { content: "↕"; margin-left: auto; color: var(--fg-muted); }
+capy-table th > button:hover::after { color: var(--fg); }
 capy-table th[aria-sort="ascending"] > button::after { content: "↑"; color: var(--fg); }
 capy-table th[aria-sort="descending"] > button::after { content: "↓"; color: var(--fg); }
 capy-checklist ul, capy-checklist ol { margin: 4px 0 0; padding: 0; list-style: none; }
 capy-checklist label { display: flex; gap: 8px; padding: 4px 6px; border-radius: var(--radius-ctl); cursor: pointer; }
-capy-checklist label > input { margin-top: 3px; }
+capy-checklist label > input { margin-top: calc((1lh - 14px) / 2); }
 capy-checklist input:checked + span { color: var(--fg-muted); text-decoration: line-through; }
 capy-checklist label:hover { background: var(--bg-hover); }
 capy-checklist label:hover :is(span, a, small) { color: var(--fg); }
@@ -77,6 +79,6 @@ capy-progress > progress::-webkit-progress-value { background: var(--accent); }
 capy-code > pre { margin: 0; }
 capy-code span[data-line]::before { content: attr(data-line); display: inline-block; min-width: 2.5em; margin-right: 1em; text-align: right; color: var(--fg-muted); user-select: none; }
 capy-file > button { min-height: 0; padding: 1px 6px; border-color: var(--line); background: var(--bg-raised); font-family: var(--font-mono); font-size: 12px; font-weight: 400; text-align: left; }
-capy-file > button:hover:not(:disabled) { border-color: var(--accent); }
+capy-file > button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-focus); }
 capy-callout :is(a, small), capy-callout capy-checklist input:checked + span, capy-callout capy-tabs > [role="tablist"] > button { color: var(--fg); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

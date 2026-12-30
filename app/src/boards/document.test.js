@@ -48,7 +48,7 @@ describe("the document of a board", () => {
   it("has the same policy as the engine", () => {
     const rust = readFileSync(join(process.cwd(), "../crates/capy-core/src/control/board.rs"), "utf8");
     const [, policy] = rust.match(/pub const CSP: &str = "([\s\S]*?)";/);
-    expect(policy.replace(/\\\n\s*/g, "")).toBe(BOARD_CSP);
+    expect(policy.replace(/\\\n\s*/g, "")).toBe(`sandbox allow-scripts allow-same-origin; ${BOARD_CSP}`);
   });
 });
 
@@ -118,6 +118,16 @@ describe("the components", () => {
     expect(rows()).toEqual(["9"]);
   });
 
+  it("sort decimals and negative numbers by their value, and text by its numbers", () => {
+    const sorted = (cells) => {
+      const el = put(`<capy-table><table><thead><tr><th>N</th></tr></thead><tbody>${cells.map((cell) => `<tr><td>${cell}</td></tr>`).join("")}</tbody></table></capy-table>`);
+      press(el.querySelector("th button"));
+      return [...el.querySelectorAll("tbody tr")].map((row) => row.textContent);
+    };
+    expect(sorted(["1.25", "1.5", "-3", "2", "-10"])).toEqual(["-10", "-3", "1.25", "1.5", "2"]);
+    expect(sorted(["v10", "v9"])).toEqual(["v9", "v10"]);
+  });
+
   it("count the ticks and move the bar", () => {
     const list = put("<capy-checklist><ul><li>a</li><li checked>b</li></ul></capy-checklist>");
     expect(list.querySelector("small").textContent).toBe("1/2");
@@ -143,9 +153,14 @@ describe("the components", () => {
   });
 
   it("tell capy the errors of the board", () => {
-    window.dispatchEvent(new ErrorEvent("error", { message: "boom", lineno: 3 }));
+    const before = boardDocument("<p>mine</p>").split("\n").indexOf("<p>mine</p>");
+    const page = window.location.href;
+    window.dispatchEvent(new ErrorEvent("error", { message: "boom", filename: page, lineno: before + 3 }));
+    window.location.hash = "#more";
+    window.dispatchEvent(new ErrorEvent("error", { message: "worker", filename: "blob:x", lineno: 2 }));
+    window.dispatchEvent(new ErrorEvent("error", { message: "of capy", filename: page, lineno: before - 1 }));
     console.error("bad", 1);
-    expect(sent).toEqual([{ type: "error", text: "boom (line 3)" }, { type: "error", text: "bad 1" }]);
+    expect(sent).toEqual([{ type: "error", text: "boom (line 3)" }, { type: "error", text: "worker (line 2)" }, { type: "error", text: "of capy" }, { type: "error", text: "bad 1" }]);
   });
 });
 

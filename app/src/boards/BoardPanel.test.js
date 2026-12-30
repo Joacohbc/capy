@@ -122,6 +122,17 @@ it("asks for a click after capy started again", async () => {
   await vi.waitFor(() => expect(calls("board_open")).toHaveLength(1));
 });
 
+it("says that its files are gone when they leave before the click", async () => {
+  const { target } = show({}, { isNew: false });
+  await vi.waitFor(() => expect(target.querySelector("button")).not.toBeNull());
+  mocks.invoke.mockImplementation((command) => (command === "file_read" ? Promise.reject({ kind: "too_large", size: 1 }) : Promise.resolve(null)));
+  target.querySelector("button").click();
+  await vi.waitFor(() => expect(target.textContent).toContain("El tablero se detuvo: No se pudo leer el tablero"));
+  mocks.invoke.mockImplementation((command) => (command === "file_read" ? Promise.reject({ kind: "not_found" }) : Promise.resolve(null)));
+  target.querySelector("button").click();
+  await vi.waitFor(() => expect(target.textContent).toContain("El contenido de este tablero ya no está"));
+});
+
 it("says once that its files are gone, or which part is", async () => {
   mocks.invoke.mockRejectedValue(new Error("no existe"));
   const { target } = show({ text: "/s/b.md" });

@@ -14,8 +14,10 @@ const OPEN_EVERY: Duration = Duration::from_secs(1);
 /// Each message costs time of capy's window, so a board that sends more than this in a second ends.
 const MAX_PER_SECOND: usize = 200;
 
-/// The engine applies it to everything the view loads, whatever the document says.
-pub const CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline'; \
+/// The engine applies it to everything the view loads, whatever the document says. `sandbox` stops
+/// `alert` and the like, whose text would reach capy's process without any limit; a `<meta>` cannot say it.
+/// `allow-same-origin` keeps the address of the board, without which its errors say nothing.
+pub const CSP: &str = "sandbox allow-scripts allow-same-origin; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline'; \
      img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob: data:; connect-src data: blob:; form-action 'none'; base-uri 'none'";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

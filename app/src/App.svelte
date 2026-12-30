@@ -1364,7 +1364,8 @@
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false, end: result.reveal.end });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
     if (result.load && W.activeTab(latestWs)?.id !== result.load.tabId) loadBehind(result.load);
-    if (result.notice) showControlNotice(result.notice);
+    // Who pressed a file in a board sees it open.
+    if (result.notice && !(request.from && result.notice.tabId === W.activeTab(latestWs)?.id)) showControlNotice(result.notice);
     if (id !== null) invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
     return result.reply.ok;
   }

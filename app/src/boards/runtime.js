@@ -3,7 +3,15 @@
   // `bridge.js` hears it.
   const send = (message) => document.dispatchEvent(new CustomEvent("capy", { detail: JSON.stringify(message) }));
   const report = (what) => send({ type: "error", text: String(what).slice(0, 500) });
-  addEventListener("error", (e) => report(e.message ? `${e.message}${e.lineno ? ` (line ${e.lineno})` : ""}` : `could not load ${e.target?.tagName?.toLowerCase() ?? "something"}`), true);
+  // Lines of the page that are not of the agent.
+  const before = 0 /* capy:before */;
+  // Its address changes with its own links.
+  const page = location.href;
+  const place = ({ filename, lineno }) => {
+    const line = filename === page ? lineno - before : lineno;
+    return line > 0 ? ` (line ${line})` : "";
+  };
+  addEventListener("error", (e) => report(e.message ? `${e.message}${place(e)}` : `could not load ${e.target?.tagName?.toLowerCase() ?? "something"}`), true);
   addEventListener("unhandledrejection", (e) => report(e.reason?.stack ? `${e.reason}` : e.reason));
   const write = console.error;
   console.error = (...parts) => {

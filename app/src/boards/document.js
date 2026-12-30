@@ -58,13 +58,14 @@ export function boardDocument(html, { theme = "", title = "" } = {}) {
   const labels = JSON.stringify({ previous: t("Anterior"), next: t("Siguiente"), filter: t("Filtrar"), recommended: t("Recomendada") });
   const hasLang = /<html\b[^>]*\blang=/i.test(source.slice(0, 2000));
   const text = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-  return [
+  const head = [
     `<!doctype html><html${hasLang ? "" : ` lang="${document.documentElement.lang}"`}><head>`,
     `<meta http-equiv="Content-Security-Policy" content="${BOARD_CSP}"><meta charset="utf-8"><title>${text(title)}</title>`,
     `<style id="capy-fonts"></style><style id="capy-theme">${theme.replaceAll("<", "")}</style><style>${look}</style>`,
     `<script>${runtime.replace("/* capy:text */ {}", () => labels)}</script>`,
     // When everything is read, so each component finds its children, and before the modules of the board.
     `<script>document.addEventListener("readystatechange", () => {${COMPONENTS.map((one) => `{${one.source}}`).join("\n")}}, { once: true });</script>`,
-    source,
+    "",
   ].join("\n");
+  return head.replace("0 /* capy:before */", String(head.split("\n").length - 1)) + source;
 }
