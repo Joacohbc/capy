@@ -224,7 +224,8 @@
   function createView(state, restore, scrollTop = restore?.scrollTop ?? 0) {
     view = new EditorView({ state, parent: host });
     scrollTracker = createScrollTopTracker(view.scrollDOM, scrollTop);
-    if (scrollTop) requestAnimationFrame(() => view && (view.scrollDOM.scrollTop = scrollTop));
+    // A line to go to wins over the position the file had.
+    if (scrollTop && !goto) requestAnimationFrame(() => view && (view.scrollDOM.scrollTop = scrollTop));
     if (restore) {
       const len = state.doc.length;
       const anchor = Math.min(restore.anchor ?? 0, len);
