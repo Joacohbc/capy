@@ -66,6 +66,14 @@ describe("the caller's Space", () => {
     expect(resolveCaller(twice, { cwd: "/w" }).error).toMatch(/--space/);
   });
 
+  it("is never an archived one", () => {
+    const ws = workspace();
+    ws.spaces[1].archived = true;
+    expect(resolveCaller(ws, { cwd: "/w/inner/x" }).space.id).toBe("s1");
+    for (const request of [{ session: 7, space: "other" }, { session: 7, space: "s2" }, { session: 8 }]) expect(resolveCaller(ws, request).error).toMatch(/no Space|archived/);
+    expect(resolveCaller(ws, { session: 8, space: "Work" }).space.id).toBe("s1");
+  });
+
   it("is the named one, by id or name", () => {
     expect(find({ session: 7, space: "OTHER" })).toMatchObject({ space: { id: "s2" } });
     expect(find({ session: 7, space: "s1" }).tab.id).toBe("t1");
@@ -107,6 +115,11 @@ describe("open", () => {
     const split = W.selectSpace(W.splitFocused(W.selectTab(first.ws, id), editor("p9", "/w/z.rs"), "row"), "s2");
     expect(again({}, split).reply.data.tab).not.toBe(id);
     expect(again({ session: 70, space: "Work" }).reply.data.tab).not.toBe(id);
+  });
+
+  it("forgets the tabs that were closed", () => {
+    const { shown, reply } = run("open", { path: "/w/b.rs" }, { shown: { "9@s1": "gone", "8@s1": "t2" } });
+    expect(shown).toEqual({ "8@s1": "t2", "7@s1": reply.data.tab });
   });
 
   it("points at a file that is already open", () => {
@@ -225,6 +238,14 @@ describe("notify and progress", () => {
     expect(run("notify", { text: "x" }, { now: 10_999, notified: first.notified }).reply.ok).toBe(false);
     expect(run("notify", { text: "x" }, { now: 11_000, notified: first.notified }).reply.ok).toBe(true);
     expect(run("notify", { text: "x" }, { now: 1001, notified: first.notified, session: 8 }).reply.ok).toBe(true);
+    expect(Object.keys(run("notify", { text: "x" }, { now: 50_000, notified: first.notified, session: 8 }).notified)).toEqual(["8"]);
+  });
+
+  it("share one limit between callers without a terminal, whatever folder they claim", () => {
+    const outside = (cwd, more) => run("notify", { text: "x" }, { session: null, space: "Work", cwd, ...more });
+    const first = outside("/tmp/1", { now: 0 });
+    expect(first.reply.ok).toBe(true);
+    expect(outside("/tmp/2", { now: 1, notified: first.notified }).reply.ok).toBe(false);
   });
 
   it("keep the last progress of each terminal until it is done", () => {

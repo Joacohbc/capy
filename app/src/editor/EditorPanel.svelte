@@ -244,6 +244,7 @@
       createView(parked.state, null, parked.scrollTop ?? viewState?.scrollTop ?? 0);
       view.dispatch({ effects: [themeConf.reconfigure(editorTheme()), optionsConf.reconfigure(options())] });
       loadVim();
+      if (goto) gotoPosition(goto.line, goto.col);
       // Watcher events are missed while the panel is unmounted (and other Spaces are not watched).
       verify();
       return;

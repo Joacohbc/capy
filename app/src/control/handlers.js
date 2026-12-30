@@ -31,9 +31,10 @@ function placeOf(ws, session) {
 }
 
 function namedSpace(ws, name) {
-  const byId = ws.spaces.find((s) => s.id === name);
+  const visible = ws.spaces.filter((s) => !s.archived);
+  const byId = visible.find((s) => s.id === name);
   if (byId) return { space: byId };
-  const named = ws.spaces.filter((s) => s.name.toLowerCase() === name.toLowerCase());
+  const named = visible.filter((s) => s.name.toLowerCase() === name.toLowerCase());
   if (named.length === 1) return { space: named[0] };
   return { error: named.length ? `several Spaces are called «${name}»; use its id (capy ui spaces)` : `no Space is called «${name}»` };
 }
@@ -48,12 +49,14 @@ export function resolveCaller(ws, { session = null, space = null, cwd = null }) 
     const named = namedSpace(ws, space);
     return named.error || named.space.id !== place?.space.id ? named : place;
   }
+  if (place?.space.archived) return { error: `«${place.space.name}» is archived in capy: pass --space <name>` };
   if (place) return place;
-  const around = cwd ? ws.spaces.filter((s) => isLocal(s) && holds(s.cwd, cwd)) : [];
+  const visible = ws.spaces.filter((s) => !s.archived);
+  const around = cwd ? visible.filter((s) => isLocal(s) && holds(s.cwd, cwd)) : [];
   const depth = Math.max(...around.map((s) => s.cwd.length));
   const deepest = around.filter((s) => s.cwd.length === depth);
   if (deepest.length === 1) return { space: deepest[0] };
-  return { error: `cannot tell which Space this is for: pass --space <name> (${ws.spaces.map((s) => s.name).join(", ")})` };
+  return { error: `cannot tell which Space this is for: pass --space <name> (${visible.map((s) => s.name).join(", ")})` };
 }
 
 /** Who marks, progress and tabs belong to: a terminal, or a folder when it is unknown. */
@@ -75,7 +78,9 @@ function showBehind(context, caller, panel, title) {
     return { ws: W.updateTabById(ws, tab.id, () => tab), tabId: tab.id, shown, replaced: only.id };
   }
   const added = addBehind(ws, caller, panel, title);
-  return { ...added, shown: { ...shown, [key]: added.tabId } };
+  const tabs = new Set(ws.spaces.flatMap((s) => s.tabs.map((t) => t.id)));
+  const kept = Object.entries(shown).filter(([, id]) => tabs.has(id));
+  return { ...added, shown: { ...Object.fromEntries(kept), [key]: added.tabId } };
 }
 
 function addBehind(ws, caller, panel, title) {
@@ -224,12 +229,14 @@ function unmark({ request, marks = [] }) {
 }
 
 function notify({ request, notified = {}, now, labelFor, agentOf }, caller) {
-  const owner = ownerOf(request);
-  if (now - (notified[owner] ?? -Infinity) < NOTIFY_INTERVAL_MS) return fail("one notice every 10 seconds; try again later");
+  // Callers outside of a terminal share one limit: their folder is only what they say it is.
+  const owner = request.session ?? "outside";
+  const recent = Object.fromEntries(Object.entries(notified).filter(([, at]) => now - at < NOTIFY_INTERVAL_MS));
+  if (owner in recent) return fail("one notice every 10 seconds; try again later");
   const { space, tab = null } = caller;
   const agent = request.session == null ? null : agentOf(null, request.session)?.agent;
   const from = [agent, space.name, tab && labelFor(tab)].filter(Boolean).join(" › ");
-  const change = { notified: { ...notified, [owner]: now }, notice: { kind: "message", text: request.args.text, from, tabId: tab?.id ?? space.activeTab } };
+  const change = { notified: { ...recent, [owner]: now }, notice: { kind: "message", text: request.args.text, from, tabId: tab?.id ?? space.activeTab } };
   return ok("the user was notified", null, change);
 }
 

@@ -224,10 +224,10 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
 
 `capy ui <comando>` y `capy mcp` piden lo mismo a la ventana (D57). `assets/control/commands.json` declara cada comando; `capy_core::control` valida el pedido y `handleControl` (`app/src/control/handlers.js`, puro) devuelve la respuesta y los cambios, que `App.svelte` aplica.
 
-- **Quién llama:** la terminal que es antepasada del proceso. Si no hay, el Space local con la carpeta más específica que contiene la actual; con empate o ninguno, se pide `--space`. `spaces`, `agents`, `commands`, `run` y `unmark` no lo necesitan.
+- **Quién llama:** la terminal que es antepasada del proceso. Si no hay, el Space local con la carpeta más específica que contiene la actual; con empate o ninguno, se pide `--space`. Un Space archivado no se usa. `spaces`, `agents`, `commands`, `run` y `unmark` no lo necesitan.
 - **Lo que se abre** va a una pestaña en segundo plano, con un aviso de 8 s que lleva a ella. El foco, el Space y la pestaña activos no cambian. Quien llama reutiliza su pestaña de archivos, salvo que el usuario la esté mirando o tenga cambios sin guardar. Las terminales siempre van en una pestaña nueva. Un Space con 50 pestañas no acepta más por esta vía.
 - **Solo Spaces locales:** los SSH aparecen en `spaces` y `agents`, con su máquina, pero no se puede abrir ni marcar nada en ellos.
 - **Marcas** (`app/src/control/marks.js`): hasta 200, una por ruta (gana la última), con color y nota. Se ven sobre el árbol del explorador y junto a cada fila. `unmark` sin rutas quita solo las de quien llama.
 - **Avance:** uno por terminal, junto a su agente en la lista. Si no se reconoce la terminal, va al único agente del Space.
-- **Avisos:** uno cada 10 s por quien llama. Si la ventana no tiene el foco, también es una notificación de escritorio.
+- **Avisos:** uno cada 10 s por terminal; quienes llaman desde fuera comparten un solo límite. Si la ventana no tiene el foco, también es una notificación de escritorio.
 - Marcas y avance viven en memoria y se van al cerrar la terminal que los puso.

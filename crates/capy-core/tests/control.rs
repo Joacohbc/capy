@@ -213,3 +213,26 @@ fn connecting_shows_the_command_of_each_agent() {
         assert!(show(wrong, "/opt/capy").unwrap_err().contains("usage"), "{wrong}");
     }
 }
+
+#[test]
+fn a_wrong_space_is_refused_instead_of_ignored() {
+    let dir = Dir::new("space");
+    let long = "x".repeat(300);
+    for wrong in [" ", "a\nb", long.as_str()] {
+        let words = ["open", "a.rs", "--space", wrong].map(String::from);
+        assert!(control::parse_args(&words, &dir.0).is_err(), "{wrong:?}");
+        let line = json!({ "v": control::CONTROL_PROTOCOL, "command": "status", "args": {}, "space": wrong });
+        assert!(control::parse_request_line(&format!("ctl {line}")).is_err(), "{wrong:?}");
+    }
+    let calls: String = [json!(42), json!(" "), json!(null)]
+        .iter()
+        .map(|space| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "status", "arguments": { "space": space } } })))
+        .collect();
+    let (mut out, mut sent) = (Vec::new(), 0);
+    control::mcp::serve(calls.as_bytes(), &mut out, &dir.0, |_| {
+        sent += 1;
+        control::Reply { ok: true, message: "ok".into(), data: Value::Null }
+    });
+    let errors: Vec<bool> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["result"]["isError"] == true).collect();
+    assert_eq!((errors, sent), (vec![true, true, false], 1));
+}

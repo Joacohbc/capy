@@ -1,7 +1,7 @@
 //! `capy mcp`: the same commands as MCP tools, one JSON-RPC message per line. Speaks the current
 //! revision, which has no handshake, and the previous ones, which start with `initialize`.
 
-use super::{catalog, find, schema, validate, Reply, Request, CONTROL_PROTOCOL};
+use super::{catalog, check_space, find, schema, validate, Reply, Request, CONTROL_PROTOCOL};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -120,9 +120,9 @@ fn call(params: &Value, cwd: &Path, send: &mut impl FnMut(&Request) -> Reply) ->
         Some(Value::Object(args)) => args.clone(),
         Some(_) => return Err((INVALID_PARAMS, "arguments must be an object".into())),
     };
-    let space = args.remove("space").and_then(|s| s.as_str().map(str::to_string));
-    let reply = match validate(command, args, cwd) {
-        Ok(args) => send(&Request { v: CONTROL_PROTOCOL, command: name.into(), args, space, cwd: Some(cwd.into()) }),
+    let space = args.remove("space").filter(|s| !s.is_null()).map(|s| check_space(s.as_str().unwrap_or_default())).transpose();
+    let reply = match space.and_then(|space| Ok((space, validate(command, args, cwd)?))) {
+        Ok((space, args)) => send(&Request { v: CONTROL_PROTOCOL, command: name.into(), args, space, cwd: Some(cwd.into()) }),
         // Shown to the model, which can correct itself.
         Err(message) => Reply::refused(message),
     };

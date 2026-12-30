@@ -147,7 +147,7 @@ pub fn parse_args(args: &[String], cwd: &Path) -> Result<Parsed, String> {
         match flag {
             "help" => return Ok(Parsed::Help(command_usage(command))),
             "json" => json = true,
-            "space" => space = Some(value()?),
+            "space" => space = Some(check_space(&value()?)?),
             _ => {
                 let arg = command.args.iter().find(|a| a.name == flag && !a.positional);
                 let arg = arg.ok_or_else(|| format!("unknown option --{flag}\n\n{}", command_usage(command)))?;
@@ -277,6 +277,15 @@ fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
 }
 
 /// Control characters, and the invisible ones that reorder or break the line they are shown in.
+/// A wrong Space is refused, never ignored: the request would act somewhere else.
+fn check_space(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 256 || name.chars().any(is_unsafe) {
+        return Err("space must be the name or id of a Space".into());
+    }
+    Ok(name.to_string())
+}
+
 fn is_unsafe(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
@@ -333,7 +342,7 @@ pub fn parse_request_line(line: &str) -> Result<Request, String> {
     let command = find(&request.command).ok_or_else(|| format!("unknown command {}", request.command))?;
     // Only absolute paths: this process runs in another folder than the caller.
     request.cwd = request.cwd.filter(|cwd| cwd.is_absolute());
-    request.space = request.space.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(is_unsafe));
+    request.space = request.space.as_deref().map(check_space).transpose()?;
     request.args = validate(command, request.args, request.cwd.as_deref().unwrap_or(Path::new("/")))?;
     Ok(request)
 }

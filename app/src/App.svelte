@@ -1276,7 +1276,7 @@
     if (result.progress) controlProgress = result.progress;
     if (result.ws) setWs(result.ws);
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false });
-    if (result.runCommand) commands.run(result.runCommand);
+    if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
     if (result.notice) showControlNotice(result.notice);
     invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
   }
@@ -1680,12 +1680,12 @@
     });
     commands.register("config.openSettings", t("Ajustes: abrir"), openSettings);
     commands.register("config.openSettingsJson", t("Ajustes: abrir settings.json"), () => openConfigJson("settings"));
-    commands.register("sidebar.right.toggle", t("Git: mostrar/ocultar cambios"), () => {
+    commands.register("sidebar.right.toggle", t("Git: mostrar/ocultar cambios"), ({ keepFocus = false } = {}) => {
       const nextOpen = !gitVisible;
       if (view.compact) drawer = nextOpen ? "git" : null;
       else setSpaceUi({ gitOpen: nextOpen });
-      if (!nextOpen) focusTick++;
-      else refreshGit(0);
+      if (nextOpen) refreshGit(0);
+      else if (!keepFocus) focusTick++;
     });
     commands.register("git.refresh", t("Git: actualizar"), () => refreshGit(0));
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
