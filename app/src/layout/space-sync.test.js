@@ -226,3 +226,15 @@ describe("tombstones, floats and stale revisions", () => {
     expect(Object.keys(merged.tabs[0].floats)).toEqual([p.id]);
   });
 });
+
+it("keeps the answer to a question when another client saved the Space without it", () => {
+  const asked = (state) => {
+    const space = structuredClone(newSpace("/w"));
+    space.tabs[0].tree = { type: "panel", id: "q", kind: "question", state: { id: "q1", question: "Q", ...state } };
+    return { ...space, id: "s1", tabs: [{ ...space.tabs[0], id: "t1", focus: "q" }] };
+  };
+  const local = asked({ option: 1, draft: "mine", answered: "sent" });
+  const { space } = reconcile({ local, stored: { rev: 9, json: spaceJson({ ...asked({}), name: "other" }) }, synced: { rev: 1, json: spaceJson(asked({})) }, keep: new Set(), home: "/" });
+  expect(space.name).toBe("other");
+  expect(space.tabs[0].tree.state).toMatchObject({ option: 1, draft: "mine", answered: "sent" });
+});

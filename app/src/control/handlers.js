@@ -373,7 +373,8 @@ function ask(context, caller) {
   const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: notice(ws, tabId) });
 
   const last = questionOf(ws, request.session);
-  if (last && isHalfAnswered(last.panel)) return fail("the user is answering your previous question; end your turn and wait for that answer");
+  // One of another agent that was in this terminal can no longer be answered.
+  if (last?.panel.state.agent === state.agent && isHalfAnswered(last.panel)) return fail("the user is answering your previous question; end your turn and wait for that answer");
   if (last) {
     const { zoom } = last.panel.state;
     const next = { ...last.panel, state: { ...state, ...(zoom ? { zoom } : {}) } };

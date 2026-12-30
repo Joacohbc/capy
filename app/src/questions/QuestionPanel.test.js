@@ -20,13 +20,13 @@ function show(state = {}, props = {}) {
   const component = mount(QuestionPanel, { target, props: { state: { ...asked, ...state }, agent: { agent: "claude", state: "done" }, isKnown: true, onState, ...props } });
   flushSync();
   shown = component;
-  return { target, onState, button: (text) => [...target.querySelectorAll("button")].find((b) => b.textContent === text) };
+  return { target, onState, button: (text) => [...target.querySelectorAll("button")].find((b) => b.textContent.startsWith(text)) };
 }
 const settle = () => vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalled());
 
 beforeEach(() => {
   setFeatures(DESKTOP);
-  mocks.invoke.mockReset().mockResolvedValue(true);
+  mocks.invoke.mockReset().mockResolvedValue("sent");
 });
 afterEach(() => unmount(shown));
 
@@ -34,15 +34,16 @@ it("sends the answer once, with Enter, to the terminal that asked", async () => 
   const { button, onState } = show({ option: 1 });
   button("Enviar respuesta").click();
   button("Enviar respuesta").click();
-  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent" }));
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent" }, "q1"));
   expect(mocks.invoke.mock.calls).toEqual([["question_answer", { asker: { id: "q1", terminal: 7, started: 5, agent: "claude" }, text: expect.stringContaining("SQLite"), enter: true, again: false }]]);
 });
 
 it("leaves Enter to the user when this window cannot know that the agent stayed", async () => {
+  mocks.invoke.mockResolvedValueOnce("typed");
   const { target, button, onState } = show({ option: 0 }, { isKnown: false });
   expect(target.textContent).toContain("sin pulsar Enter");
   button("Enviar respuesta").click();
-  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "typed" }));
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "typed" }, "q1"));
   expect(mocks.invoke.mock.calls[0][1].enter).toBe(false);
 });
 
@@ -53,15 +54,72 @@ it("does not send while the agent works or shows a prompt", () => {
   }
 });
 
-it("says that another window answered, and can send again", async () => {
-  mocks.invoke.mockResolvedValueOnce(false);
-  const { target, button, onState } = show({ option: 0 });
-  button("Enviar respuesta").click();
-  await vi.waitFor(() => expect(target.textContent).toContain("Ya se respondió"));
-  expect(onState).not.toHaveBeenCalled();
+it("ends its wait when another window answered, and can send again", async () => {
+  mocks.invoke.mockResolvedValueOnce("taken");
+  const first = show({ option: 0 });
+  first.button("Enviar respuesta").click();
+  await vi.waitFor(() => expect(first.onState).toHaveBeenCalledWith({ answered: "taken" }, "q1"));
+  unmount(shown);
+  const { target, button, onState } = show({ option: 0, answered: "taken" });
+  expect(target.textContent).toContain("Ya se respondió");
   button("Volver a enviar").click();
-  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent" }));
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith({ answered: "sent" }, "q1"));
   expect(mocks.invoke.mock.calls[1][1].again).toBe(true);
+});
+
+it("tells from the first key that the user is writing, before the editor gives the text", () => {
+  for (const event of ["beforeinput", "paste", "drop"]) {
+    const { target, onState } = show();
+    const editor = target.querySelector(".write").appendChild(document.createElement("div"));
+    // The editor keeps these events to itself.
+    editor.addEventListener(event, (e) => e.stopPropagation());
+    editor.dispatchEvent(new Event(event, { bubbles: true, cancelable: true }));
+    expect(onState.mock.calls, event).toEqual([[{ isWriting: true }, "q1"]]);
+  }
+});
+
+it("starts again without the marks of a text that was not kept", () => {
+  expect(show({ isWriting: true, draft: "a" }).onState).toHaveBeenCalledWith({ isWriting: false, isTooLong: false }, "q1");
+});
+
+it("sends with Ctrl+Enter from the editor, but not what cannot be sent", async () => {
+  const press = (target) => target.querySelector(".write").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+  press(show().target);
+  await Promise.resolve();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  unmount(shown);
+  press(show({ option: 0 }).target);
+  await settle();
+});
+
+it("does not send an answer that turned out to be empty", async () => {
+  const { target, button } = show({ isWriting: true });
+  button("Enviar respuesta").click();
+  await vi.waitFor(() => expect(target.textContent).toContain("Elige una opción"));
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it("writes after a click in the empty room of the editor", () => {
+  const { target } = show();
+  const line = target.querySelector(".write").appendChild(document.createElement("div"));
+  line.setAttribute("contenteditable", "true");
+  line.tabIndex = 0;
+  target.querySelector(".write").click();
+  expect(document.activeElement).toBe(line);
+});
+
+it("takes the keyboard only when the panel has the focus", () => {
+  const { target } = show({ option: 1 }, { focused: false });
+  expect(target.contains(document.activeElement)).toBe(false);
+  unmount(shown);
+  const other = show({ option: 1 }, { focused: true }).target;
+  expect(document.activeElement).toBe(other.querySelectorAll("input")[1]);
+});
+
+it("does nothing in a Space of another machine", () => {
+  const { target } = show({ option: 0, context: "/etc/passwd" }, { isLocal: false });
+  expect(target.querySelector("button, input")).toBeNull();
+  expect(mocks.invoke).not.toHaveBeenCalled();
 });
 
 it("shows why the answer did not arrive, and it can be sent later", async () => {
@@ -78,7 +136,9 @@ it("takes an option back with a second click", () => {
   const [first, second] = target.querySelectorAll("input");
   first.click();
   second.click();
-  expect(onState.mock.calls).toEqual([[{ option: null }], [{ option: 1 }]]);
+  expect(onState.mock.calls).toEqual([[{ option: null }, "q1"], [{ option: 1 }, "q1"]]);
+  first.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+  expect(onState).toHaveBeenLastCalledWith({ option: null }, "q1");
 });
 
 it("says that the context is gone", async () => {

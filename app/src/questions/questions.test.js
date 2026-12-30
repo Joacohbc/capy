@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { panel } from "@/layout/model.js";
-import { answerText, hasOpenQuestion, isHalfAnswered, MAX_ANSWER_BYTES, whyNotSend } from "@/questions/questions.js";
+import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, MAX_ANSWER_BYTES, mergeAnswer, stillAsked, whyNotSend } from "@/questions/questions.js";
 
 const asked = { agent: "claude", question: "Which one?", options: ["Postgres", "SQLite"], terminal: 7 };
 const at = (state, extra = {}) => ({ ...asked, ...extra, ...state });
@@ -14,8 +14,9 @@ describe("the answer to a question", () => {
   });
 
   it("is sent with an option, a text or both, but never empty", () => {
-    for (const state of [{ option: 0 }, { draft: "a" }, { option: 1, draft: "a" }]) expect(whyNotSend(at(state), claude("done"))).toBeNull();
+    for (const state of [{ option: 0 }, { draft: "a" }, { isWriting: true }, { option: 1, draft: "a" }]) expect(whyNotSend(at(state), claude("done"))).toBeNull();
     for (const state of [{}, { option: null, draft: " \n" }]) expect(whyNotSend(at(state), claude("done"))).toMatch(/Elige/);
+    expect(whyNotSend(at({ options: [] }), claude("done"))).toBe("Escribe una respuesta");
   });
 
   it("only goes to the agent that asked, when its turn is over", () => {
@@ -32,18 +33,43 @@ describe("the answer to a question", () => {
     expect(why("é".repeat(MAX_ANSWER_BYTES / 2))).toBeNull();
     expect(why(`${"é".repeat(MAX_ANSWER_BYTES / 2)}a`)).toMatch(/larga/);
   });
+
+  it("keeps a text over the limit out of the layout, and is not sent without it", () => {
+    const long = `${"é".repeat(MAX_ANSWER_BYTES / 2)}a`;
+    expect(draftPatch("ok")).toEqual({ draft: "ok", isWriting: false, isTooLong: false });
+    expect(draftPatch(long)).toEqual({ isWriting: false, isTooLong: true });
+    expect(whyNotSend(at({ draft: "old text", ...draftPatch(long) }), claude("done"))).toMatch(/larga/);
+  });
+
+  it("is followed by Enter only while the agent that asked stays in sight", () => {
+    const asked = { 7: "q1", 8: "q2" };
+    expect(stillAsked(asked, 7, "claude", "claude")).toBe(asked);
+    for (const next of [null, undefined, "codex"]) expect(stillAsked(asked, 7, "claude", next)).toEqual({ 7: null, 8: "q2" });
+    expect(stillAsked(asked, 7, undefined, "claude")).toBe(asked);
+    expect(stillAsked(asked, 9, "claude", null)).toBe(asked);
+  });
+
+  it("is not lost when another client saves the same Space", () => {
+    const mine = at({ id: "q1", option: 1, draft: "mine", answered: "sent" });
+    expect(mergeAnswer(mine, at({ id: "q1" }))).toEqual(mine);
+    expect(mergeAnswer(at({ id: "q1", draft: "mine" }), at({ id: "q1", draft: "old", answered: "sent" }))).toMatchObject({ draft: "mine", answered: "sent" });
+    const newer = at({ id: "q2" });
+    expect(mergeAnswer(mine, newer)).toBe(newer);
+  });
 });
 
 describe("an open question", () => {
   const ws = (state, host) => ({ spaces: [{ host, tabs: [{ tree: panel("question", at(state)) }] }] });
   it("is one without an answer, of a terminal of this machine", () => {
-    expect(hasOpenQuestion(ws({}), 7)).toBe(true);
-    expect([hasOpenQuestion(ws({ answered: "sent" }), 7), hasOpenQuestion(ws({}), 8), hasOpenQuestion(ws({}, "pi"), 7), hasOpenQuestion(null, 7)]).toEqual([false, false, false, false]);
+    expect(hasOpenQuestion(ws({}), 7, "claude")).toBe(true);
+    expect(hasOpenQuestion(ws({}), 7, "codex"), "another agent in the same terminal").toBe(false);
+    expect(hasOpenQuestion(ws({ answered: "taken" }), 7, "claude"), "another window answered").toBe(false);
+    expect([hasOpenQuestion(ws({ answered: "sent" }), 7, "claude"), hasOpenQuestion(ws({}), 8, "claude"), hasOpenQuestion(ws({}, "pi"), 7, "claude"), hasOpenQuestion(null, 7, "claude")]).toEqual([false, false, false, false]);
   });
 
   it("is half answered once the user chose or wrote something", () => {
     const half = (state) => isHalfAnswered(panel("question", at(state)));
     expect([half({}), half({ option: null, draft: " " }), half({ option: 0, answered: "sent" })]).toEqual([false, false, false]);
-    expect([half({ option: 0 }), half({ draft: "a" })]).toEqual([true, true]);
+    expect([half({ option: 0 }), half({ draft: "a" }), half({ isWriting: true }), half({ isTooLong: true })]).toEqual([true, true, true, true]);
   });
 });

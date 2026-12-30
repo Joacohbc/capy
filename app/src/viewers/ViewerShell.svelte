@@ -92,7 +92,7 @@
 <svelte:window onfocus={recheck} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="viewer" bind:this={viewer} onmousedown={onFocusRequest}>
+<div class="viewer" class:bare={isBare} bind:this={viewer} onmousedown={onFocusRequest}>
   <header bind:this={header} hidden={isBare}>
     {#if iconSrc}<img src={iconSrc} alt="" width="16" height="16" />{/if}
     <span class="path" title={path}>{relativePath}</span>
@@ -149,4 +149,8 @@
   .banner button { background: var(--bg-selected); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 2px 10px; color: var(--fg); font: inherit; cursor: pointer; }
   .banner button:hover { background: var(--bg-hover); }
   .body { position: relative; flex: 1; min-height: 0; }
+  /* Inside another panel it takes the height of its content, up to the room it has. */
+  .viewer.bare { position: relative; inset: auto; min-height: 0; }
+  .viewer.bare .body { display: flex; flex-direction: column; flex: 0 1 auto; }
+  .viewer.bare .body > :global(.scroll) { position: relative; inset: auto; flex: 0 1 auto; min-height: 0; }
 </style>

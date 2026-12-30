@@ -196,13 +196,37 @@ fn activate_window() -> Result<bool, Box<dyn std::error::Error>> {
     Ok(sent)
 }
 
+/// One line, in `limit` as a whole: a client that sends little by little must not hold its memory.
+/// Only `ctl` lines may be long.
+fn read_request(stream: impl Read, limit: Duration) -> Option<String> {
+    let end = std::time::Instant::now() + limit;
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    loop {
+        let part = reader.fill_buf().ok()?;
+        let (taken, is_over) = match part.iter().position(|&b| b == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (part.len(), part.is_empty()),
+        };
+        line.extend_from_slice(&part[..taken]);
+        reader.consume(taken);
+        // One byte over the limit tells a request that is too long apart from one that fits.
+        let max = if line.starts_with(b"ctl ") { MAX_REQUEST } else { MAX_LINE };
+        if is_over || line.len() > max {
+            return String::from_utf8(line).ok();
+        }
+        if std::time::Instant::now() > end {
+            return None;
+        }
+    }
+}
+
+/// Requests served at once; more wait in the socket.
+const MAX_SERVED: usize = 16;
+
 fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut line = String::new();
-    // One byte over the limit, so a request that is too long is told apart from one that fits.
-    if BufReader::new(&stream).take(MAX_REQUEST as u64 + 1).read_line(&mut line).is_err() {
-        return;
-    }
+    let Some(line) = read_request(&stream, Duration::from_secs(5)) else { return };
     if line.starts_with("ctl ") {
         let reply = crate::control::answer(&app, &stream, &line);
         let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
@@ -243,16 +267,53 @@ pub fn listen(app: tauri::AppHandle) {
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     let spawned = std::thread::Builder::new().name("capy-focus".into()).spawn(move || {
+        let served = Arc::new(());
         for stream in listener.incoming().flatten() {
             if !crate::askpass::same_user(&stream) {
                 continue;
             }
             let app = app.clone();
+            let served = served.clone();
+            while Arc::strong_count(&served) > MAX_SERVED + 1 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             // One thread per request: a pet command waiting for the window never delays `--focus`.
-            let _ = std::thread::Builder::new().name("capy-ui-sock".into()).spawn(move || serve(app, stream));
+            let _ = std::thread::Builder::new().name("capy-ui-sock".into()).spawn(move || {
+                serve(app, stream);
+                drop(served);
+            });
         }
     });
     if let Err(e) = spawned {
         eprintln!("capy: --focus disabled: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_one_line_with_the_limit_of_its_kind() {
+        let read = |text: String| read_request(text.as_bytes(), Duration::from_secs(5)).map(|line| line.len());
+        assert_eq!(read("focus\npet {}\n".into()), Some(6));
+        assert_eq!(read("pet {}".into()), Some(6));
+        assert_eq!(read(format!("ctl {}\n", "x".repeat(100_000))), Some(100_005));
+        let long = read(format!("pet {}\n", "x".repeat(MAX_REQUEST))).unwrap();
+        assert!(long > MAX_LINE && long < 64 * 1024, "{long}");
+        assert!(read(format!("ctl {}\n", "x".repeat(MAX_REQUEST))).unwrap() > MAX_REQUEST);
+    }
+
+    #[test]
+    fn a_slow_client_does_not_hold_its_memory() {
+        struct Slow;
+        impl Read for Slow {
+            fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(10));
+                into[0] = b'a';
+                Ok(1)
+            }
+        }
+        assert_eq!(read_request(Slow, Duration::from_millis(50)), None);
     }
 }

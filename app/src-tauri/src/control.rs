@@ -120,11 +120,14 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     let id = shelf.add(text.as_ref().and_then(|text| text.as_str()).unwrap_or_default()).map_err(|e| e.to_string())?;
     let context = text.and_then(|_| shelf.path(&id).ok());
     let question = Question { id: id.clone(), context, agent, started: terminal.started_unix };
-    let reply = replies.ask(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT)?;
-    if !reply.ok {
+    let reply = replies.ask(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
+    // A question that is not shown leaves nothing, and does not push out the older ones.
+    if reply.as_ref().is_ok_and(|reply| reply.ok) {
+        shelf.prune(&id);
+    } else {
         shelf.remove(&id);
     }
-    Ok(reply)
+    Ok(reply?)
 }
 
 fn terminal_of(app: &tauri::AppHandle, session: u64) -> Result<Option<SessionInfo>, String> {
@@ -144,16 +147,32 @@ pub struct Asker {
 /// Time between the paste and Enter: an agent may still be reading the paste.
 const PASTE_TIME: Duration = Duration::from_millis(150);
 
-/// Types the user's answer in the terminal of the agent that asked. Returns `false` when another
-/// window, or this one, already sent it; `again` sends it anyway.
+/// What happened with an answer.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delivery {
+    Sent,
+    /// Typed in the terminal; the user presses Enter.
+    Typed,
+    /// Another window already sent it.
+    Taken,
+}
+
+/// Types the user's answer in the terminal of the agent that asked; `again` does it even if it was
+/// already sent.
 #[tauri::command]
-pub async fn question_answer(app: tauri::AppHandle, asker: Asker, text: String, enter: bool, again: bool) -> Result<bool, String> {
+pub async fn question_answer(app: tauri::AppHandle, asker: Asker, text: String, enter: bool, again: bool) -> Result<Delivery, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let shelf = Shelf::questions();
-        if !shelf.claim(&asker.id).map_err(|e| format!("no se pudo reservar el envío: {e}"))? && !again {
-            return Ok(false);
+        let is_mine = shelf.claim(&asker.id).map_err(|e| format!("no se pudo reservar el envío: {e}"))?;
+        if !is_mine && !again {
+            return Ok(Delivery::Taken);
         }
-        type_answer(&app, &asker, &text, enter).inspect_err(|_| shelf.release(&asker.id)).map(|()| true)
+        type_answer(&app, &asker, &text, enter).inspect_err(|_| {
+            if is_mine {
+                shelf.release(&asker.id);
+            }
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -173,16 +192,19 @@ fn check_asker(terminal: Option<SessionInfo>, asker: &Asker) -> Result<(), Strin
     }
 }
 
-fn type_answer(app: &tauri::AppHandle, asker: &Asker, text: &str, enter: bool) -> Result<(), String> {
+fn type_answer(app: &tauri::AppHandle, asker: &Asker, text: &str, enter: bool) -> Result<Delivery, String> {
     check_asker(terminal_of(app, asker.terminal)?, asker)?;
     let host = app.state::<Arc<HostState>>();
     let send = |data: String| cmd::term_input(&host, None, asker.terminal, data);
     send(control::paste_of(text))?;
-    if enter {
-        std::thread::sleep(PASTE_TIME);
-        send("\r".into())?;
+    if !enter {
+        return Ok(Delivery::Typed);
     }
-    Ok(())
+    std::thread::sleep(PASTE_TIME);
+    // It may have started something in the meantime. The text is there, so this is not a failure:
+    // trying again would type it twice.
+    let is_ready = terminal_of(app, asker.terminal).and_then(|terminal| check_asker(terminal, asker)).is_ok();
+    Ok(if is_ready && send("\r".into()).is_ok() { Delivery::Sent } else { Delivery::Typed })
 }
 
 /// `note`: creates the empty note that the window fills and opens, and adds its `path` to the request. The caller never

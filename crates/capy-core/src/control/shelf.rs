@@ -4,7 +4,7 @@
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,7 +26,7 @@ impl Shelf {
         Self::new(crate::state::state_dir().join("agent-questions"), "md", 200)
     }
 
-    /// Writes a new file and removes the oldest ones over the limit. Returns its id.
+    /// Writes a new file and returns its id. Call `prune` once it is in use.
     pub fn add(&self, text: &str) -> io::Result<String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
@@ -35,7 +35,6 @@ impl Shelf {
         let id = format!("{millis:013}-{:08x}-{}", NEXT.fetch_add(1, Ordering::Relaxed), std::process::id());
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.file(&id, self.extension)?)?;
         file.write_all(text.as_bytes())?;
-        self.prune(&id);
         Ok(id)
     }
 
@@ -72,15 +71,20 @@ impl Shelf {
         Ok(self.folder.join(format!("{id}.{extension}")))
     }
 
-    fn prune(&self, newest: &str) {
-        let id_of = |path: &Path| path.file_stem().and_then(|name| name.to_str()).map(String::from);
-        let files = fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|entry| entry.path());
-        let mut ids: Vec<String> = files.filter(|path| path.extension().is_some_and(|e| e == self.extension)).filter_map(|path| id_of(&path)).collect();
+    /// Removes the oldest files over the limit, never `newest`, and the marks without a file.
+    pub fn prune(&self, newest: &str) {
+        let names = || fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        let ids_of = |extension: &str| -> Vec<String> {
+            names().filter(|path| path.extension().is_some_and(|e| e == extension)).filter_map(|path| Some(path.file_stem()?.to_str()?.to_string())).collect()
+        };
+        let mut ids = ids_of(self.extension);
         ids.retain(|id| id != newest);
         ids.sort_unstable();
         let extra = (ids.len() + 1).saturating_sub(self.keep);
-        for id in &ids[..extra] {
-            self.remove(id);
+        let gone = ids.drain(..extra).collect::<Vec<_>>();
+        let marks = ids_of(MARK).into_iter().filter(|id| id != newest && ids.binary_search(id).is_err());
+        for id in marks.chain(gone) {
+            self.remove(&id);
         }
     }
 }
@@ -89,6 +93,7 @@ impl Shelf {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     struct Folder(PathBuf);
     impl Folder {
@@ -114,10 +119,14 @@ mod tests {
         let ids: Vec<String> = (0..200).map(|i| shelf.add(&i.to_string()).unwrap()).collect();
         assert!(shelf.claim(&ids[0]).unwrap());
         assert!(ids.iter().all(|id| shelf.path(id).unwrap().exists()), "200 fit");
+        shelf.prune(&ids[199]);
+        assert!(shelf.path(&ids[0]).unwrap().exists(), "200 fit");
         let last = shelf.add("new").unwrap();
+        fs::write(folder.0.join("0-lost.sent"), "").unwrap();
+        shelf.prune(&last);
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&folder.0), mode(&shelf.path(&last).unwrap())), (0o700, 0o600));
-        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 200, "the oldest and its mark are gone");
+        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 200, "the oldest and its mark are gone, and the mark without a file");
         assert!(!shelf.path(&ids[0]).unwrap().exists() && shelf.path(&ids[1]).unwrap().exists());
     }
 
@@ -128,6 +137,7 @@ mod tests {
         shelf.add("a").unwrap();
         fs::write(folder.0.join("9999999999999-0-0.md"), "from the future").unwrap();
         let id = shelf.add("b").unwrap();
+        shelf.prune(&id);
         assert_eq!(fs::read_to_string(shelf.path(&id).unwrap()).unwrap(), "b");
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
     }

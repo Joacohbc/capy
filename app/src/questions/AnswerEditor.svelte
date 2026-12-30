@@ -19,5 +19,5 @@
 <style>
   .answer { display: flex; flex: 1; min-height: 0; min-width: 0; }
   .answer :global(.note-editor) { flex: 1; min-height: 0; min-width: 0; --cn-note-zoom: var(--capy-note-zoom, 1) !important; }
-  .answer :global(.actions-bar), .answer :global(.toolbar input) { display: none; }
+  .answer :global(.actions-bar), .answer :global(.toolbar input), .answer :global(.toolbar button[title^="Insert"][title*="imag"]) { display: none; }
 </style>

@@ -2,6 +2,7 @@
 // Options: `window` (the user's own browser, as an app window), `browser=<id>`, `profile=<name>`: one of
 // capy's, or with `window` one of the user's (`Profile%201`: options are separated by spaces).
 
+import { mergeAnswer } from "@/questions/questions.js";
 import { panels } from "@/layout/model.js";
 import { normalizeWebUrl } from "@/lib/webUrl.js";
 
@@ -173,7 +174,8 @@ export const savedPanels = (remote) => (_key, value) => {
 };
 
 /**
- * Browser panels of a Space merged with its host's copy (`local` null: a Space new here). The ones
+ * Browser and question panels of a Space merged with its host's copy (`local` null: a Space new
+ * here). What the user chose or wrote in a question here is kept. The browser ones
  * already here keep what they show; one the host added is `held` until the user loads it, because
  * it would open an address chosen by the host with this machine's sessions and network.
  */
@@ -181,8 +183,9 @@ export function holdRemotePanels(space, local) {
   const known = new Map((local?.tabs ?? []).flatMap((tab) => panels(tab.tree)).map((p) => [p.id, p]));
   const walk = (node) => {
     if (node.type !== "panel") return { ...node, a: walk(node.a), b: walk(node.b) };
-    if (node.kind !== "browser") return node;
     const mine = known.get(node.id);
+    if (node.kind === "question" && mine?.kind === "question") return { ...node, state: mergeAnswer(mine.state, node.state) };
+    if (node.kind !== "browser") return node;
     if (mine?.kind === "browser") return { ...node, state: mine.state };
     return space.host ? { ...node, state: { ...node.state, held: true } } : node;
   };

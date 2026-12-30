@@ -463,10 +463,11 @@ capy ui --help                             # todos los comandos
   - Solo se envía cuando el agente terminó su turno. Si está trabajando o muestra un permiso, el panel lo dice y espera.
   - Si reiniciaste capy después de la pregunta, la respuesta queda escrita en la terminal y Enter lo pulsas tú.
   - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes.
+  - `Ctrl+Enter` envía desde el editor.
   - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
-- Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra ni cambia ajustes.
+- Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra tus archivos ni cambia ajustes.
 - Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.
 - La skill [`capy-ui`](../skills/capy-ui/SKILL.md) enseña lo mismo a un agente sin MCP: `ln -s "$PWD/skills/capy-ui" ~/.claude/skills/` (o `~/.agents/skills/`).
 

@@ -33,7 +33,7 @@
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
-  import { hasOpenQuestion } from "@/questions/questions.js";
+  import { hasOpenQuestion, stillAsked } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -666,13 +666,13 @@
   function agentOfPanel(p, host = space?.host ?? null) {
     const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)] : null;
     if (!a?.agent) return null;
-    const state = shownState(a.state, reportOf(host, p.state.sessionId), asksIn(host, p.state.sessionId));
+    const state = shownState(a.state, reportOf(host, p.state.sessionId), asksIn(host, p.state.sessionId, a.agent));
     return state === a.state ? a : { ...a, state };
   }
 
   const reportOf = (host, sessionId) => (host ? undefined : controlReports[sessionId]);
   /** Whether that terminal has a question waiting in a panel. */
-  const asksIn = (host, sessionId) => !host && hasOpenQuestion(ws, sessionId);
+  const asksIn = (host, sessionId, agent) => !host && hasOpenQuestion(ws, sessionId, agent);
 
   /** The daemon saw a change: the report of that terminal may be void now. */
   function updateReport(id, change) {
@@ -686,11 +686,10 @@
     const key = sessionKey(host, event.id);
     const state = normalizeState(event.state);
     const known = agentStates[key];
-    const prev = shownState(known?.state ?? "idle", reportOf(host, event.id), asksIn(host, event.id));
+    const prev = shownState(known?.state ?? "idle", reportOf(host, event.id), asksIn(host, event.id, known?.agent));
     if (!host) updateReport(event.id, { sameAgent: Boolean(event.agent) && (known?.agent ?? event.agent) === event.agent, next: state });
-    const next = shownState(state, reportOf(host, event.id), asksIn(host, event.id));
-    // Enter may only follow the answer while the agent that asked never left this window's sight.
-    if (!host && known && event.agent !== known.agent && controlAsked[event.id]) controlAsked = { ...controlAsked, [event.id]: null };
+    const next = shownState(state, reportOf(host, event.id), asksIn(host, event.id, event.agent));
+    if (!host) controlAsked = stillAsked(controlAsked, event.id, known?.agent, event.agent);
     if (!agentStates[key]) countDetached();
     if (event.agent && agentStates[key]?.agent !== event.agent) noteAgentUse(host, event.agent);
     agentStates = { ...agentStates, [key]: { agent: event.agent, state } };
@@ -1859,7 +1858,7 @@
       // The compact view already shows one panel; the zoom is shared with the other clients (D45).
       if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
     });
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser"].includes(p.kind)) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
     commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
@@ -2480,13 +2479,14 @@
               {#key p.state.id}
               <QuestionPanel
                 state={p.state}
+                isLocal={!space.host}
                 agent={agentStates[sessionKey(null, p.state.terminal)]?.agent ? agentStates[sessionKey(null, p.state.terminal)] : null}
                 isKnown={controlAsked[p.state.terminal] === p.state.id}
                 focused={p.id === tab.focus && !keyboardHeld}
                 {themeTick}
                 {tokenColors}
                 zoom={p.state.zoom ?? 1}
-                onState={(patch) => patchPanelState(p.id, patch)}
+                onState={(patch, id) => findPanel(tab.tree, p.id)?.state.id === id && patchPanelState(p.id, patch)}
                 onNotice={(text) => (notice = text)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onOpenPath={(path) => openFile(path)}

@@ -259,7 +259,7 @@ describe("ask", () => {
     expect(questions(second.ws).map((p) => p.state.question)).toEqual(["Two?"]);
     expect(second.reply.data.tab).toBe(first.reply.data.tab);
     expect(second.ws.spaces[0].tabs.find((t) => t.id === first.reply.data.tab).title).toBe("Two?");
-    for (const half of [{ option: 0 }, { draft: "a" }]) expect(ask("Two?", {}, answering(first.ws, half)).reply).toMatchObject({ ok: false, message: expect.stringMatching(/answering/) });
+    for (const half of [{ option: 0 }, { draft: "a" }, { isWriting: true }]) expect(ask("Two?", {}, answering(first.ws, half)).reply).toMatchObject({ ok: false, message: expect.stringMatching(/answering/) });
     const answered = ask("Two?", {}, answering(first.ws, { option: 0, answered: "sent" }));
     expect(questions(answered.ws)[0].state).not.toHaveProperty("answered");
     expect(questions(answered.ws)).toHaveLength(1);
