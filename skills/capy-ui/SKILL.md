@@ -16,6 +16,7 @@ capy ui mark src/a.rs src/b.rs --color warning --note "Check the error path"
 capy ui unmark                                  # remove your marks
 capy ui progress 60 "running tests"             # then: capy ui progress done
 capy ui notify "The migration needs your answer"
+capy ui focus "server"                          # switch the window to a tab (title or id), or --space <name>
 capy ui terminal --type "npm run dev"           # typed, not run: the user presses Enter
 ```
 
@@ -23,7 +24,7 @@ capy ui terminal --type "npm run dev"           # typed, not run: the user press
 
 ## Rules
 
-- Everything opens in the background with a small notice. Tell the user in your answer what you opened.
+- Everything opens in the background with a small notice. Only `focus` moves the user: use it when they asked to be taken there, not to get attention. Tell the user in your answer what you opened.
 - Show only what helps them review: a few files, not every file you touched. Remove your marks when they no longer matter.
 - Use `notify` only when they must act now. It is limited to one every 10 seconds.
 - Exit code 1 means capy refused or is closed, and 2 a wrong command; the message says why. If capy is closed, continue your work without it.

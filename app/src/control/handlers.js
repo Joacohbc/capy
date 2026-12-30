@@ -12,6 +12,7 @@ import { compareLabel, LOCAL_REF } from "@/git/model.js";
 /** A Space with this many tabs takes no more from agents. */
 export const MAX_TABS = 50;
 export const NOTIFY_INTERVAL_MS = 10_000;
+export const FOCUS_INTERVAL_MS = 1000;
 const ok = (message, data = null, change = {}) => ({ reply: { ok: true, message, data }, ...change });
 const fail = (message) => ({ reply: { ok: false, message, data: null } });
 
@@ -66,11 +67,12 @@ const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
 
 /**
  * Shows `panel` in a tab of the caller's Space without selecting it. The tab the same caller got
- * before is used again, unless the user is on it, added to it or has unsaved changes in it.
+ * before for the same kind of thing (files or changes) is used again, unless the user is on it,
+ * added to it or has unsaved changes in it.
  */
 function showBehind(context, caller, panel, title) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
-  const key = `${ownerOf(request)}@${caller.space.id}`;
+  const key = `${ownerOf(request)}@${caller.space.id}${panel.kind === "diff" ? "/diff" : ""}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
   if (only && !others.length && !isShown(ws, previous) && !isUnsaved(only)) {
@@ -259,6 +261,36 @@ function progress(context, caller) {
   return ok(`${percent}%`, { terminal, progress: { percent, text } }, { progress: { ...others, [terminal]: { percent, text } } });
 }
 
+/** The tab to switch to → `{ space, tab? }` or `{ error }`: by id anywhere, or by title in the caller's Space. */
+function focusTarget({ ws, request, labelFor }) {
+  const { tab: wanted } = request.args;
+  for (const space of ws.spaces.filter((s) => wanted && !s.archived)) {
+    const tab = space.tabs.find((t) => t.id === wanted);
+    if (tab) return { space, tab };
+  }
+  const caller = resolveCaller(ws, request);
+  if (caller.error) return caller;
+  const { space } = caller;
+  if (!wanted) return { space, tab: request.space ? null : caller.tab };
+  const named = space.tabs.filter((t) => labelFor(t).toLowerCase() === wanted.toLowerCase());
+  if (named.length === 1) return { space, tab: named[0] };
+  return { error: named.length ? `several tabs are called «${wanted}»; use its id (capy ui spaces --json)` : `no tab of ${space.name} is called «${wanted}»` };
+}
+
+function focus(context) {
+  const { ws, now, busy = false, focusedAt = -Infinity, labelFor } = context;
+  const { error, space, tab } = focusTarget(context);
+  if (error) return fail(error);
+  const target = tab ?? space.tabs.find((t) => t.id === space.activeTab);
+  const what = tab ? labelFor(tab) : space.name;
+  const data = { space: space.id, tab: target.id };
+  if (isShown(ws, target)) return ok(`${what} is already in view`, data);
+  if (busy) return fail("the user is answering a dialog; try again later");
+  if (now - focusedAt < FOCUS_INTERVAL_MS) return fail("one switch per second; try again later");
+  const notice = { kind: "focus", text: what, tabId: target.id };
+  return ok(`the window shows ${what}`, data, { ws: W.selectTab(ws, target.id), focusedAt: now, notice });
+}
+
 function terminal({ ws, request }, caller) {
   const refusal = whyNoTab(caller);
   if (refusal) return fail(refusal);
@@ -281,21 +313,24 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, focus, terminal, commands, run };
 
 /** Commands about the whole window, which work without knowing the caller's Space. */
-const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark"]);
+const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus"]);
 
 /**
  * Handles one request. `context` holds what the window shows:
  * - `ws`, `request` (`{ command, args, session, space, cwd, repo, version }`), `now`
  * - `agentEntries`, `agentOf(host, sessionId)`, `labelFor(tab)`, `isUnsaved(panel)`
  * - `viewerFor(path)`, `previewFor(path)`, `paletteCommands`
- * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`
+ * - `busy`: a dialog or the palette is open
+ * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`,
+ *   `focusedAt`
  *
- * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress` and `notified`;
+ * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `notified`
+ * and `focusedAt` (the window moved, and the keyboard waits for the user);
  * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand` and
- * `notice` (`{ kind: "file" | "terminal" | "message", text, from?, tabId }`).
+ * `notice` (`{ kind: "file" | "terminal" | "focus" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {
   const name = context.request?.command;

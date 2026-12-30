@@ -1229,10 +1229,18 @@
   let controlProgress = $state.raw({});
   let controlNotice = $state.raw(null);
   let controlNoticeTimer;
+  let controlFocusedAt;
+  /**
+   * An agent moved the view: no panel takes the keyboard until the user clicks or uses a shortcut,
+   * so what they were typing never lands (or runs) in a terminal they did not choose.
+   */
+  let keyboardHeld = $state(false);
+  const releaseKeyboard = () => (keyboardHeld = false);
   const CONTROL_NOTICE_MS = 8000;
 
   const controlNoticeText = ({ kind, text, from }) => {
     if (kind === "message") return `${from}: ${text}`;
+    if (kind === "focus") return t("Un agente te trajo a {what} · clic para escribir", { what: text });
     return kind === "terminal" ? t("Un agente preparó una terminal: {what} · Ver", { what: text }) : t("Un agente te muestra {what} · Ver", { what: text });
   };
 
@@ -1266,7 +1274,8 @@
           ws: latestWs, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
-          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress,
+          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, focusedAt: controlFocusedAt,
+          busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
@@ -1274,6 +1283,10 @@
     if (result.notified) controlNotified = result.notified;
     if (result.marks) controlMarks = result.marks;
     if (result.progress) controlProgress = result.progress;
+    if (result.focusedAt !== undefined) {
+      controlFocusedAt = result.focusedAt;
+      keyboardHeld = true;
+    }
     if (result.ws) setWs(result.ws);
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
@@ -1845,6 +1858,7 @@
     const command = keymap.resolve(chordFromEvent(e), keyContext());
     if (palette && !command?.startsWith("palette.")) return;
     if (command && commands.run(command)) {
+      releaseKeyboard();
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -2051,7 +2065,7 @@
   onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); });
 </script>
 
-<svelte:window onkeydowncapture={(e) => { recordIntent(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={recordIntent} onclickcapture={recordIntent} />
+<svelte:window onkeydowncapture={(e) => { recordIntent(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); recordIntent(e); }} onclickcapture={recordIntent} />
 
 {#snippet paneControls(p)}
   <PanelControls
@@ -2216,7 +2230,7 @@
                 subtitle={homeShort(p.state.cwd ?? space.cwd)}
                 iconName={a ? null : "terminal"}
                 agentIcon={a ? agentIcon(a.agent) : null}
-                focused={p.id === tab.focus}
+                focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
@@ -2231,7 +2245,7 @@
                 attach={attachRequest.panelId === p.id ? attachRequest.n : 0}
                 draft={p.state.draft ?? null}
                 closeOnExit={!p.state.run && !p.state.ran}
-                focused={p.id === tab.focus}
+                focused={p.id === tab.focus && !keyboardHeld}
                 {focusTick}
                 {themeTick}
                 restoreScrollback={settings["terminal.restoreScrollback"]}
@@ -2254,7 +2268,7 @@
                 title="{fileName(p.state.path)}{dirtyPanels[p.id] ? ' ●' : ''}"
                 subtitle={dirOf(p.state.path)}
                 iconFile={fileName(p.state.path)}
-                focused={p.id === tab.focus}
+                focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
@@ -2269,7 +2283,7 @@
                 relativePath={relativeTo(space.cwd, p.state.path)}
                 viewState={p.state.view ?? null}
                 goto={p.state.goto ?? null}
-                focused={p.id === tab.focus}
+                focused={p.id === tab.focus && !keyboardHeld}
                 {focusTick}
                 {themeTick}
                 {tokenColors}
@@ -2296,7 +2310,7 @@
                 path={p.state.path}
                 remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
-                focused={p.id === tab.focus}
+                focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.kind === "markdown" ? (p.state.zoom ?? 1) : null}
                 onZoom={(steps) => zoomPanel(p, steps)}
                 {themeTick}
@@ -2394,7 +2408,7 @@
               <BrowserPanel
                 panelId={p.id}
                 state={p.state}
-                focused={p.id === tab.focus}
+                focused={p.id === tab.focus && !keyboardHeld}
                 {focusTick}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
@@ -2409,7 +2423,7 @@
               </BrowserPanel>
               {/await}
             {:else if p.kind === "settings"}
-              <PanelFrame title={t("Ajustes")} iconName="settings" focused={p.id === tab.focus} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
+              <PanelFrame title={t("Ajustes")} iconName="settings" focused={p.id === tab.focus && !keyboardHeld} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               {#await loadSettingsPanel() then { default: SettingsPanel }}
               <SettingsPanel

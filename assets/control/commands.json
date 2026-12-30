@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard. Nothing here runs programs or returns file contents.",
+  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at. Nothing here runs programs or returns file contents.",
   "commands": [
     {
       "name": "status",
@@ -83,6 +83,14 @@
       "args": [
         { "name": "value", "type": "text", "positional": true, "required": true, "max": 4, "description": "0 to 100, or done." },
         { "name": "text", "type": "text", "positional": true, "max": 120, "description": "What you are doing now." }
+      ]
+    },
+    {
+      "name": "focus",
+      "description": "Switch the window to a tab, or to a Space with the space argument. Use it only when the user asked to be taken there: other commands work in the background.",
+      "readOnly": false,
+      "args": [
+        { "name": "tab", "type": "text", "positional": true, "max": 200, "description": "Tab id, or its title in this Space. See spaces. Default: the tab of this agent." }
       ]
     },
     {

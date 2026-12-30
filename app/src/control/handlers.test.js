@@ -182,11 +182,46 @@ describe("diff and compare", () => {
     expect(state(run("compare", { base: "main", head: "feat" }, { repo: "/w" })).headRef).toBe("feat");
   });
 
+  it("do not replace the file the same agent opened before", () => {
+    const file = run("open", { path: "/w/b.rs" });
+    const both = run("diff", { path: "/w/b.rs" }, { repo: "/w", shown: file.shown }, file.ws);
+    expect(both.ws.spaces[0].tabs).toHaveLength(4);
+    const next = run("compare", { base: "main" }, { repo: "/w", shown: both.shown }, both.ws);
+    expect(next.reply.data.tab).toBe(both.reply.data.tab);
+  });
+
   it("refuse a file outside of a repository and an option as a branch", () => {
     expect(run("diff", { path: "/w/a.rs" }, { repo: null }).reply.ok).toBe(false);
     expect(run("diff", { path: "/w" }, { repo: "/w" }).reply.ok).toBe(false);
     expect(run("compare", { base: "main" }, { repo: null }).reply.message).toMatch(/--repo/);
     expect(run("compare", { base: "--output=x" }, { repo: "/w" }).reply.ok).toBe(false);
+  });
+});
+
+describe("focus", () => {
+  const go = (args, more, ws) => run("focus", args, { now: 5000, ...more }, ws);
+  it("switches to the caller's tab, a tab by id or title, or a Space", () => {
+    expect(front(go({}).ws)).toEqual(["s1", "t1", "t3", "t4"]);
+    expect(front(go({ tab: "t2" }).ws)).toEqual(["s1", "t2", "t3", "t4"]);
+    expect(front(go({ tab: "T2" }).ws)).toEqual(["s1", "t2", "t3", "t4"]);
+    expect(front(go({ tab: "t4" }, { session: null, cwd: "/elsewhere" }).ws)[0]).toBe("s3");
+    expect(go({}, { space: "Pi" }).ws.activeSpace).toBe("s3");
+    expect(go({ tab: "t2" })).toMatchObject({ focusedAt: 5000, notice: { kind: "focus", text: "t2", tabId: "t2" } });
+  });
+
+  it("leaves the keyboard and the window alone when it is already in view", () => {
+    const { reply, ws, focusedAt } = go({ tab: "t3" });
+    expect([reply.ok, ws, focusedAt]).toEqual([true, undefined, undefined]);
+  });
+
+  it("is refused during a dialog, too often, or for a tab that is not there", () => {
+    expect(go({}, { busy: true }).reply.ok).toBe(false);
+    expect(go({}, { focusedAt: 4500 }).reply.ok).toBe(false);
+    expect(go({}, { focusedAt: 4000 }).reply.ok).toBe(true);
+    expect(go({ tab: "nope" }).reply.message).toMatch(/no tab/);
+    const ws = workspace();
+    ws.spaces[0].archived = true;
+    expect(go({ tab: "t2" }, { session: 8 }, ws).reply.ok).toBe(false);
   });
 });
 
