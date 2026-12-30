@@ -33,13 +33,34 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 
 /// Answers a `ctl` line that arrived through `stream`.
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
-    let request = match control::parse_request_line(line) {
+    let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
+        Err(message) => return Reply::refused(message),
+    };
+    let created = match create_note(&mut request) {
+        Ok(created) => created,
         Err(message) => return Reply::refused(message),
     };
     let (session, repo) = (caller_session(stream), control::repo_of(&request));
     let replies = app.state::<Arc<Replies<Reply>>>();
-    replies.ask(app, "ui-control", Asked { request, session, repo, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT).unwrap_or_else(Reply::refused)
+    let answered = replies.ask(app, "ui-control", Asked { request, session, repo, version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
+    if let (Ok(Reply { ok: false, .. }), Some(note)) = (&answered, created) {
+        let _ = std::fs::remove_file(note);
+    }
+    answered.unwrap_or_else(Reply::refused)
+}
+
+/// `note`: creates the empty note that the window fills and opens, and adds its `path` to the request. The caller never
+/// chooses the folder: a sandboxed agent must not be able to write outside its sandbox through capy.
+fn create_note(request: &mut Request) -> Result<Option<PathBuf>, String> {
+    if request.command != "note" {
+        return Ok(None);
+    }
+    let title = request.args.get("title").and_then(|value| value.as_str()).unwrap_or_default();
+    let state = capy_core::state::state_dir();
+    let path = capy_note::archive::create_titled(&state.join("agent-notes"), &state.join("notes"), title)?;
+    request.args.insert("path".into(), path.to_string_lossy().into());
+    Ok(Some(path))
 }
 
 fn caller_session(stream: &UnixStream) -> Option<u64> {

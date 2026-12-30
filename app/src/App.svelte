@@ -1230,6 +1230,7 @@
   let controlNotice = $state.raw(null);
   let controlNoticeTimer;
   let controlFocusedAt;
+  let controlDocks = {};
   /**
    * An agent moved the view: no panel takes the keyboard until the user clicks or uses a shortcut,
    * so what they were typing never lands (or runs) in a terminal they did not choose.
@@ -1261,26 +1262,37 @@
 
   /** Forgets what closed terminals left. */
   function pruneControl() {
-    if (!controlMarks.length && !Object.keys(controlProgress).length) return;
+    if (!controlMarks.length && !Object.keys(controlProgress).length && !Object.keys(controlDocks).length) return;
     const live = new Set(latestWs.spaces.filter((s) => !s.host).flatMap((s) => s.tabs.flatMap((tb) => panels(tb.tree).map((p) => p.state.sessionId))));
-    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress }, live);
+    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress, docks: controlDocks }, live);
     controlMarks = kept.marks;
     controlProgress = kept.progress;
+    controlDocks = kept.docks;
   }
 
-  function onUiControl({ id, request }) {
+  async function onUiControl({ id, request }) {
+    if (request.command === "note") {
+      const { path, title, text } = request.args;
+      try {
+        const { writeMarkdownNote } = await import("@/notes/markdownNote.js");
+        await writeMarkdownNote({ path, title, markdown: text });
+      } catch (e) {
+        return invoke("ui_control_reply", { id, reply: { ok: false, message: String(e?.message ?? e), data: null } }).catch(() => {});
+      }
+    }
     const result = latestWs
       ? handleControl({
           ws: latestWs, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
-          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, focusedAt: controlFocusedAt,
+          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, focusedAt: controlFocusedAt, docks: controlDocks,
           busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
     if (result.shown) controlShown = result.shown;
     if (result.notified) controlNotified = result.notified;
+    if (result.docks) controlDocks = result.docks;
     if (result.marks) controlMarks = result.marks;
     if (result.progress) controlProgress = result.progress;
     if (result.focusedAt !== undefined) {

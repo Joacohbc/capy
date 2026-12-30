@@ -237,3 +237,13 @@ fn a_wrong_space_is_refused_instead_of_ignored() {
     let errors: Vec<bool> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["result"]["isError"] == true).collect();
     assert_eq!((errors, sent), (vec![true, true, false], 1));
 }
+
+#[test]
+fn a_note_keeps_its_lines_and_never_takes_a_path() {
+    let request = |args: serde_json::Value| control::parse_request_line(&format!("ctl {}\n", json!({ "v": 1, "command": "note", "cwd": "/", "args": args })));
+    let text = "# A\n\n```mermaid\nflowchart LR\n\ta --> b\n```";
+    assert_eq!(request(json!({ "title": "A", "text": text })).unwrap().args["text"], text);
+    assert!(request(json!({ "title": "A", "text": "a\u{1b}[31m" })).is_err());
+    assert!(request(json!({ "title": "A", "text": " \n" })).is_err());
+    assert!(request(json!({ "title": "A", "text": text, "path": "/etc/a.carpi" })).is_err());
+}

@@ -24,11 +24,15 @@ export function parseProgress(value) {
 }
 
 /** What is left once only the terminals in `live` remain. Returns the same objects when nothing changes. */
-export function pruneOwners({ marks, progress }, live) {
+export function pruneOwners({ marks, progress, docks = {} }, live) {
   const gone = (owner) => typeof owner === "number" && !live.has(owner);
-  const lost = Object.keys(progress).some((id) => gone(Number(id)));
+  const keep = (byTerminal) => {
+    const lost = Object.keys(byTerminal).some((id) => gone(Number(id)));
+    return lost ? Object.fromEntries(Object.entries(byTerminal).filter(([id]) => !gone(Number(id)))) : byTerminal;
+  };
   return {
     marks: marks.some((m) => gone(m.owner)) ? marks.filter((m) => !gone(m.owner)) : marks,
-    progress: lost ? Object.fromEntries(Object.entries(progress).filter(([id]) => !gone(Number(id)))) : progress,
+    progress: keep(progress),
+    docks: keep(docks),
   };
 }

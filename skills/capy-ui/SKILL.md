@@ -11,6 +11,8 @@ description: Show your work to the user inside capy, the terminal manager you ma
 capy ui status                                  # is capy open, and where am I
 capy ui open src/main.rs:42                     # a file, at a line
 capy ui open src/main.rs:42-60 --focus          # take the user to those lines, highlighted
+capy ui dock right                              # keep this chat visible; what you open appears next to it (off: back to tabs)
+capy ui note "Login flow" --text "$(cat flow.md)"  # a note from Markdown, with ```mermaid diagrams
 capy ui diff src/main.rs                        # its uncommitted changes
 capy ui compare main                            # this branch against main
 capy ui mark src/a.rs src/b.rs --color warning --note "Check the error path"
@@ -26,6 +28,8 @@ capy ui terminal --type "npm run dev"           # typed, not run: the user press
 ## Rules
 
 - Everything opens in the background with a small notice. Only `focus` and `--focus` move the user: use them when they asked to see something ("show me where the token is checked"), not to get attention. To walk them through several parts, wait for their answer between one and the next. Tell the user in your answer what you opened.
+- To explain how something works, a `note` with a short text and one `mermaid` diagram is clearer than a long answer. Each call creates a new note.
+- Use `dock` when the user wants to see the chat and the files together.
 - Show only what helps them review: a few files, not every file you touched. Remove your marks when they no longer matter.
 - Use `notify` only when they must act now. It is limited to one every 10 seconds.
 - Exit code 1 means capy refused or is closed, and 2 a wrong command; the message says why. If capy is closed, continue your work without it.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at. When they ask to see a part of the code, call open with line, end and focus. Nothing here runs programs or returns file contents.",
+  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at, and dock keeps your terminal in view next to what you open. When they ask to see a part of the code, call open with line, end and focus; to explain it with a diagram, call note. Nothing here runs programs or returns file contents.",
   "commands": [
     {
       "name": "status",
@@ -18,6 +18,16 @@
         { "name": "end", "type": "integer", "min": 1, "max": 10000000, "description": "Last line of the part to highlight." },
         { "name": "column", "type": "integer", "min": 1, "max": 100000, "description": "Column of that line." },
         { "name": "preview", "type": "boolean", "description": "Open the rendered preview instead of the editor (Markdown, HTML, JSON…)." },
+        { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
+      ]
+    },
+    {
+      "name": "note",
+      "description": "Create a note from Markdown and show it to the user: headings, lists, tables, code, and diagrams in ```mermaid blocks. Use it to explain something with a diagram.",
+      "readOnly": false,
+      "args": [
+        { "name": "title", "type": "text", "positional": true, "required": true, "max": 80, "description": "Title and file name of the note." },
+        { "name": "text", "type": "markdown", "required": true, "max": 40000, "description": "The note in Markdown." },
         { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
       ]
     },
@@ -87,6 +97,15 @@
       "args": [
         { "name": "value", "type": "text", "positional": true, "required": true, "max": 4, "description": "0 to 100, or done." },
         { "name": "text", "type": "text", "positional": true, "max": 120, "description": "What you are doing now." }
+      ]
+    },
+    {
+      "name": "dock",
+      "description": "Keep this agent's terminal visible on one side of its tab: from then on, what it opens appears next to it instead of in another tab. Use it when the user wants to see the chat and the files together.",
+      "readOnly": false,
+      "args": [
+        { "name": "side", "type": "text", "positional": true, "required": true, "choices": ["left", "right", "top", "bottom", "off"], "description": "Side for the terminal, or off to open in other tabs again." },
+        { "name": "size", "type": "integer", "min": 20, "max": 80, "description": "Percentage of the tab for the terminal. Default: 40." }
       ]
     },
     {

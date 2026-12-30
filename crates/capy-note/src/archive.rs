@@ -769,3 +769,22 @@ pub fn create(target: &Path, stage_root: &Path) -> Result<PathBuf, String> {
     let _ = fs::remove_dir_all(&scratch);
     result.map(|_| target.to_path_buf())
 }
+
+/// Most notes `create_titled` leaves in a folder.
+pub const MAX_TITLED: usize = 200;
+
+/// Creates an empty note in `folder`, under a free name made from `title`.
+pub fn create_titled(folder: &Path, stage_root: &Path, title: &str) -> Result<PathBuf, String> {
+    let count = fs::read_dir(folder).map(|entries| entries.count()).unwrap_or(0);
+    if count >= MAX_TITLED {
+        return Err(format!("hay {count} notas en {}: borra las que no necesites", folder.display()));
+    }
+    let clean: String = title.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '-' }).take(60).collect();
+    let name = clean.trim_matches([' ', '-']);
+    let name = if name.is_empty() { "nota" } else { name };
+    let target = (1..=MAX_TITLED + 1)
+        .map(|n| folder.join(if n == 1 { format!("{name}.carpi") } else { format!("{name} {n}.carpi") }))
+        .find(|path| !path.exists())
+        .ok_or("no hay un nombre libre para la nota")?;
+    create(&target, stage_root)
+}

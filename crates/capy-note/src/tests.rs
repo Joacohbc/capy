@@ -1111,3 +1111,13 @@ fn history_jump_checks_memory_before_cloning_the_repository() {
     assert!(err.contains("memoria"), "{err}");
     assert_eq!(history::status(&repo).current.as_deref(), Some(target.as_str()));
 }
+
+#[test]
+fn a_titled_note_gets_a_free_name_inside_its_folder() {
+    let dir = temp("titled");
+    let (folder, stage) = (dir.join("notes"), dir.join("stage"));
+    let make = |title: &str| archive::create_titled(&folder, &stage, title).unwrap();
+    assert_eq!(make("../../Flow: a/b"), folder.join("Flow- a-b.carpi"));
+    assert_eq!(make("../../Flow: a/b"), folder.join("Flow- a-b 2.carpi"));
+    assert_eq!(make("..."), folder.join("nota.carpi"));
+}

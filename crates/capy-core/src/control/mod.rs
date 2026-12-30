@@ -69,6 +69,8 @@ pub enum Kind {
     Path,
     /// One line of plain text.
     Text,
+    /// Markdown, with its lines.
+    Markdown,
     Integer,
     Boolean,
 }
@@ -256,8 +258,22 @@ fn check(arg: &Arg, value: &Value, cwd: &Path) -> Result<Value, String> {
             Value::Number(number) => check_text(arg, &number.to_string()),
             _ => check_text(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
         },
+        Kind::Markdown => check_markdown(arg, value.as_str().ok_or_else(|| format!("{name} must be text"))?),
         Kind::File | Kind::Folder | Kind::Path => check_path(arg, value.as_str().ok_or_else(|| format!("{name} must be a path"))?, cwd),
     }
+}
+
+fn check_markdown(arg: &Arg, text: &str) -> Result<Value, String> {
+    let name = &arg.name;
+    let text = text.replace("\r\n", "\n");
+    if text.chars().any(|c| is_unsafe(c) && !matches!(c, '\n' | '\t')) {
+        return Err(format!("{name} must be plain text without control characters"));
+    }
+    let max = arg.max.map_or(MAX_TEXT, |max| max as usize);
+    if text.trim().is_empty() || text.chars().count() > max {
+        return Err(format!("{name} needs 1 to {max} characters"));
+    }
+    Ok(text.into())
 }
 
 fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {

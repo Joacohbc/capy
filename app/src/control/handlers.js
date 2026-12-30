@@ -3,7 +3,7 @@
 // applies `ws` and `notice`. Answers are read in a terminal by people and agents, like the
 // command line's own text, so they are in English and do not go through t().
 
-import { panel as makePanel, panels, replacePanel } from "@/layout/model.js";
+import { dockPanel, findPanel, insertBeside, panel as makePanel, panels, replacePanel } from "@/layout/model.js";
 import * as W from "@/layout/workspace.js";
 import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
 import { addMarks, MAX_MARKS, parseProgress, removeMarks } from "@/control/marks.js";
@@ -82,8 +82,56 @@ function showBehind(context, caller, panel, title) {
   }
   const added = addBehind(ws, caller, panel, title);
   const tabs = new Set(ws.spaces.flatMap((s) => s.tabs.map((t) => t.id)));
-  const kept = Object.entries(shown).filter(([, id]) => tabs.has(id));
+  const kept = Object.entries(shown).filter(([owner, id]) => tabs.has(id) || owner.endsWith("/beside"));
   return { ...added, shown: { ...Object.fromEntries(kept), [key]: added.tabId } };
+}
+
+const OPPOSITE = { left: "right", right: "left", top: "bottom", bottom: "top" };
+const DOCK_SIZE = 40;
+
+/** The side where the caller keeps its terminal visible, if it asked for it and still has one. */
+const dockOf = ({ request, docks = {} }, caller) => (caller.panel ? (docks[request.session] ?? null) : null);
+
+/**
+ * Shows `panel` next to the docked terminal, in the place of what the caller showed there before
+ * unless it has unsaved changes. The terminal keeps the focus of the tab, so the user can go on typing.
+ */
+function showBeside(context, caller, dock, panel) {
+  const { ws, request, shown = {}, isUnsaved = () => false } = context;
+  const { tab, panel: chat } = caller;
+  const key = `${request.session}/beside`;
+  const previous = shown[key] ? findPanel(tab.tree, shown[key]) : null;
+  const reused = previous && !isUnsaved(previous);
+  const alone = panels(tab.tree).length === 1;
+  const added = () => {
+    const tree = insertBeside(tab.tree, chat.id, panel, OPPOSITE[dock.side]);
+    return alone ? dockPanel(tree, chat.id, dock.side, dock.share) : tree;
+  };
+  const tree = reused ? replacePanel(tab.tree, previous.id, panel) : added();
+  return {
+    ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, tree, focus: chat.id, zoom: false })),
+    tabId: tab.id,
+    shown: { ...shown, [key]: panel.id },
+    replaced: reused ? previous.id : undefined,
+  };
+}
+
+/** Shows `panel` where the caller works: next to its docked terminal, or in a tab in the background. */
+function place(context, caller, panel, title) {
+  const dock = dockOf(context, caller);
+  return dock ? showBeside(context, caller, dock, panel) : showBehind(context, caller, panel, title);
+}
+
+function dock({ ws, request, docks = {} }, caller) {
+  const { side, size = DOCK_SIZE } = request.args;
+  const { tab, panel } = caller;
+  if (!panel) return fail("only an agent in a capy terminal can dock it: run this from that terminal");
+  const { [request.session]: _, ...others } = docks;
+  if (side === "off") return ok("what you open goes to other tabs again", { side: null }, { docks: others });
+  const share = size / 100;
+  const { [panel.id]: __, ...floats } = tab.floats ?? {};
+  const next = W.updateTabById(ws, tab.id, (t) => ({ ...t, tree: dockPanel(t.tree, panel.id, side, share), floats, zoom: false }));
+  return ok(`this terminal stays on the ${side}; what you open appears next to it`, { side, size, tab: tab.id }, { ws: next, docks: { ...others, [request.session]: { side, share } } });
 }
 
 function addBehind(ws, caller, panel, title) {
@@ -132,21 +180,24 @@ function open(context, caller) {
   const where = `${name}${goto ? `:${line}${end > line ? `-${end}` : ""}` : ""}`;
   const done = (tabId, message, change) => ok(message, { space: caller.space.id, tab: tabId, path, viewer: kind }, change);
 
-  const already = openedFile(caller.space, kind, path);
+  const already = openedFile(dockOf(context, caller) ? { tabs: [caller.tab] } : caller.space, kind, path);
   if (!already) {
-    const { tabId, ...change } = showBehind(context, caller, makePanel(kind, kind === "editor" ? { path, goto } : { path }), name);
+    const { tabId, ...change } = place(context, caller, makePanel(kind, kind === "editor" ? { path, goto } : { path }), name);
     return done(tabId, `${where} opened in the background`, { ...change, notice: { kind: "file", text: where, tabId } });
   }
   const { tab, panel } = already;
   if (isShown(ws, tab)) {
     // Never move the cursor of the editor the user is in, unless they asked for it.
     const reveal = goto && (request.args.focus || panel.id !== tab.focus) ? { panelId: panel.id, ...goto } : null;
-    const focused = request.args.focus ? { ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id })) } : {};
+    const focused = request.args.focus && !dockOf(context, caller) ? { ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id })) } : {};
     return done(tab.id, `${where} is already in view`, { ...focused, reveal, notice: { kind: "file", text: where, tabId: tab.id } });
   }
   const next = W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id, tree: goto ? replacePanel(t.tree, panel.id, { ...panel, state: { ...panel.state, goto } }) : t.tree }));
   return done(tab.id, `${where} was already open in another tab`, { ws: next, notice: { kind: "file", text: where, tabId: tab.id } });
 }
+
+/** The note is already written; its `path` was added to the request. */
+const note = (context, caller) => open(context, caller);
 
 function describePanel(panel, { agentOf }, host) {
   const { path, cwd, sessionId } = panel.state;
@@ -201,7 +252,7 @@ function agents({ request, agentEntries, progress = {} }) {
 function showDiff(context, caller, state, title) {
   const refusal = whyNoTab(caller);
   if (refusal) return fail(refusal);
-  const { tabId, ...change } = showBehind(context, caller, makePanel("diff", state), title);
+  const { tabId, ...change } = place(context, caller, makePanel("diff", state), title);
   return ok(`${title} opened in the background`, { space: caller.space.id, tab: tabId, repo: state.root }, { ...change, notice: { kind: "file", text: title, tabId } });
 }
 
@@ -287,9 +338,11 @@ function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
 }
 
 /** Takes the user to the tab a request opened. */
-function goThere({ ws, now }, result, what) {
+function goThere({ ws, now }, result, what, docked) {
   const { tab } = result.reply.data;
   const reply = { ...result.reply, message: `the user is looking at ${what}` };
+  // Next to a docked terminal the user is already in, nothing moves: they can go on typing in it.
+  if (docked && isShown(ws, { id: tab })) return { ...result, reply };
   return { ...result, reply, ws: W.selectTab(result.ws ?? ws, tab), focusedAt: now, notice: { kind: "focus", text: what, tabId: tab } };
 }
 
@@ -329,7 +382,7 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, focus, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, dock, focus, note, terminal, commands, run };
 
 /** Commands about the whole window, which work without knowing the caller's Space. */
 const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus"]);
@@ -341,10 +394,10 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
  * - `viewerFor(path)`, `previewFor(path)`, `paletteCommands`
  * - `busy`: a dialog or the palette is open
  * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`,
- *   `focusedAt`
+ *   `focusedAt`, `docks` (terminal → the side it is kept on)
  *
- * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `notified`
- * and `focusedAt` (the window moved, and the keyboard waits for the user);
+ * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `notified`,
+ * `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
  * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand` and
  * `notice` (`{ kind: "file" | "terminal" | "focus" | "message", text, from?, tabId }`).
  */
@@ -358,5 +411,5 @@ export function handleControl(context) {
   const refusal = goes ? whyNoMove(context) : null;
   if (refusal) return fail(refusal);
   const result = HANDLERS[name](context, caller);
-  return goes && result.reply.ok ? goThere(context, result, result.notice.text) : result;
+  return goes && result.reply.ok ? goThere(context, result, result.notice.text, Boolean(dockOf(context, caller))) : result;
 }

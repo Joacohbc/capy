@@ -224,6 +224,60 @@ describe("showing a part of a file", () => {
   });
 });
 
+describe("note", () => {
+  it("opens the note that was just written, next to a docked terminal too", () => {
+    const viewerFor = (path) => (path.endsWith(".carpi") ? "note" : null);
+    const args = { title: "Flow", text: "# Flow", path: "/state/Flow.carpi" };
+    const made = run("note", args, { viewerFor });
+    expect([made.reply.ok, made.reply.data.path, made.reply.data.viewer]).toEqual([true, "/state/Flow.carpi", "note"]);
+    const beside = run("note", args, { viewerFor, docks: { 7: { side: "left", share: 0.4 } } });
+    expect(panels(beside.ws.spaces[0].tabs[0].tree).map((p) => p.kind)).toEqual(["terminal", "note"]);
+  });
+});
+
+describe("dock", () => {
+  const docks = { 7: { side: "right", share: 0.4 } };
+  const work = (result) => result.ws.spaces[0].tabs[0];
+  const kinds = (tree) => (tree.type === "panel" ? tree.kind : [tree.dir, tree.ratio, kinds(tree.a), kinds(tree.b)]);
+
+  it("keeps the terminal on a side and opens next to it, leaving its focus", () => {
+    const docked = run("dock", { side: "right" });
+    expect(docked.docks).toEqual(docks);
+    const file = run("open", { path: "/w/b.rs", line: 4 }, { docks }, docked.ws);
+    expect(kinds(work(file).tree)).toEqual(["row", 0.6, "editor", "terminal"]);
+    expect([work(file).focus, file.reply.data.tab, file.ws.spaces[0].tabs.length]).toEqual(["p1", "t1", 2]);
+    const changes = run("compare", { base: "main" }, { docks, shown: file.shown, repo: "/w" }, file.ws);
+    expect(kinds(work(changes).tree)).toEqual(["row", 0.6, "diff", "terminal"]);
+    expect(changes.replaced).toBe(panels(work(file).tree)[0].id);
+    const kept = run("open", { path: "/w/c.rs" }, { docks, shown: file.shown, isUnsaved: (p) => p.kind === "editor" }, file.ws);
+    expect(panels(work(kept).tree)).toHaveLength(3);
+  });
+
+  it("moves the terminal keeping its panel, and goes back to tabs when it is off", () => {
+    const file = run("open", { path: "/w/b.rs" }, { docks });
+    const top = run("dock", { side: "top", size: 30 }, { docks }, file.ws);
+    expect(kinds(work(top).tree)).toEqual(["column", 0.3, "terminal", "editor"]);
+    expect(panels(work(top).tree)[0]).toEqual(panels(workspace().spaces[0].tabs[0].tree)[0]);
+    const off = run("dock", { side: "off" }, { docks });
+    expect(off.docks).toEqual({});
+    expect(run("open", { path: "/w/b.rs" }, { docks: off.docks }).ws.spaces[0].tabs).toHaveLength(3);
+  });
+
+  it("does not hold the keyboard when the user is already next to the terminal", () => {
+    const here = W.selectTab(workspace(), "t1");
+    const shown = run("open", { path: "/w/b.rs", line: 2, focus: true }, { docks }, here);
+    expect([shown.reply.ok, shown.focusedAt, shown.ws.activeSpace]).toEqual([true, undefined, "s1"]);
+    const again = run("open", { path: "/w/b.rs", line: 9, focus: true }, { docks, shown: shown.shown }, shown.ws);
+    expect([again.reveal.line, again.focusedAt, again.ws]).toEqual([9, undefined, undefined]);
+    expect(run("open", { path: "/w/b.rs", focus: true }, { docks, now: 5 }).focusedAt).toBe(5);
+  });
+
+  it("needs the agent's own terminal and is forgotten with it", () => {
+    expect(run("dock", { side: "left" }, { session: null, cwd: "/w" }).reply.ok).toBe(false);
+    expect(pruneOwners({ marks: [], progress: {}, docks }, new Set([8])).docks).toEqual({});
+  });
+});
+
 describe("focus", () => {
   const go = (args, more, ws) => run("focus", args, { now: 5000, ...more }, ws);
   it("switches to the caller's tab, a tab by id or title, or a Space", () => {
@@ -285,7 +339,7 @@ describe("marks", () => {
   it("go away with the terminal that sent them, as its progress does", () => {
     const marks = [{ path: "/a", owner: 7 }, { path: "/b", owner: 8 }, { path: "/c", owner: "folder:/w" }];
     const progress = { 7: { percent: 1 }, 8: { percent: 2 } };
-    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } } });
+    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } }, docks: {} });
     const same = pruneOwners({ marks, progress }, new Set([7, 8]));
     expect([same.marks, same.progress]).toEqual([marks, progress]);
     expect(same.marks).toBe(marks);
