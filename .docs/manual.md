@@ -66,6 +66,8 @@ capy pet link --pet Lola       # Lola sigue al agente de esta terminal (unlink l
 
 `capy pet` sirve para que un agente avise algo a través de su mascota. Sin `--pet`, usa la mascota vinculada a la terminal o la única que hay. Solo funciona en terminales locales.
 
+`capy ui` y `capy mcp` controlan la ventana desde scripts y agentes: ver [Mostrar cosas en capy](#mostrar-cosas-en-capy-desde-un-agente-o-un-script).
+
 `--resume` es sinónimo de `--focus`. Para dos atajos de teclado (en Cinnamon: Configuración -> Teclado -> Atajos -> Atajos personalizados), uno con `~/.local/bin/capy` para abrir otra ventana y otro con `~/.local/bin/capy --focus` para volver a la que ya estaba.
 
 ### Ícono de la aplicación
@@ -414,6 +416,36 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 ```
 
   `command` es lo que escribe el menú «+» de las pestañas para iniciar el agente (por defecto, el primer nombre de `matches`); `"launch": false` lo saca de ese menú pero lo sigue detectando; `"disabled": true` lo quita del todo. Una entrada con el nombre de un agente incluido lo reemplaza: repite sus `prompts` si los quieres conservar. Las reglas de estado y su versión de un agente incluido no se cambian desde `agents.json`: se conservan las del catálogo. Un agente propio no tiene reglas y usa la actividad, la campana y sus `prompts`.
+
+### Mostrar cosas en capy desde un agente o un script
+
+Un agente puede abrirte un archivo en una línea, mostrarte un diff, señalar archivos con una nota o dejarte un comando listo. Todo aparece en segundo plano con un aviso: no cambia lo que estás mirando.
+
+**Conectar un agente (MCP):** un comando por agente, y reiniciar el agente. Sirve para todos tus proyectos.
+
+```bash
+capy mcp install claude        # o codex, agy, opencode; --print solo muestra el comando
+capy mcp uninstall claude      # en OpenCode se borra «capy» de su configuración a mano
+```
+
+**Desde la consola o un script:**
+
+```bash
+capy ui open src/main.rs:42
+capy ui diff src/main.rs
+capy ui compare main                       # la rama actual contra main
+capy ui mark src/a.rs --color warning --note "Revisa este caso"
+capy ui progress 60 "corriendo los tests"  # y al final: capy ui progress done
+capy ui notify "La migración necesita tu respuesta"
+capy ui terminal --type "npm run dev"      # queda escrito; Enter lo pulsas tú
+capy ui --help                             # todos los comandos
+```
+
+- `--json` devuelve datos para scripts y `--space <nombre>` elige el Space cuando no se llama desde una terminal de capy. Termina con 0 si salió bien, 1 si capy lo rechazó o está cerrado y 2 si el comando está mal escrito.
+- Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
+- Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra ni cambia ajustes.
+- Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.
+- La skill [`capy-ui`](../skills/capy-ui/SKILL.md) enseña lo mismo a un agente sin MCP: `ln -s "$PWD/skills/capy-ui" ~/.claude/skills/` (o `~/.agents/skills/`).
 
 > Esta versión cambia el protocolo con `capyd` (v5). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
 
