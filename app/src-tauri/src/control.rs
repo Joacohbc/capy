@@ -121,14 +121,21 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     let context = text.and_then(|_| shelf.path(&id).ok());
     let question = Question { id: id.clone(), context, agent, started: terminal.started_unix };
     let reply = replies.ask(app, "ui-control", Asked { request, session, repo: None, web: None, question: Some(question), version: env!("CARGO_PKG_VERSION") }, REPLY_TIMEOUT);
-    // A question that the window refused leaves nothing, and does not push out the older ones. With
-    // no reply in time, the window may still show it.
-    if reply.as_ref().is_ok_and(|reply| !reply.ok) {
-        shelf.remove(&id);
-    } else {
+    // A question that is not shown leaves nothing, and does not push out the older ones.
+    if may_show(&reply) {
         shelf.prune(&id);
+    } else {
+        shelf.remove(&id);
     }
     Ok(reply?)
+}
+
+/// Whether the window shows what it was given, or could still do it.
+fn may_show(reply: &Result<Reply, &'static str>) -> bool {
+    match reply {
+        Ok(reply) => reply.ok,
+        Err(why) => *why == crate::focus::NO_ANSWER,
+    }
 }
 
 fn terminal_of(app: &tauri::AppHandle, session: u64) -> Result<Option<SessionInfo>, String> {
@@ -313,6 +320,13 @@ pub fn mcp(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_the_window_may_show_keeps_its_files() {
+        let shown = |ok| Ok(Reply { ok, message: String::new(), data: serde_json::Value::Null });
+        assert!(may_show(&shown(true)) && may_show(&Err(crate::focus::NO_ANSWER)));
+        assert!(!may_show(&shown(false)) && !may_show(&Err("too many commands; try again in a second")));
+    }
 
     #[test]
     fn an_answer_only_reaches_the_agent_that_asked_when_its_turn_is_over() {

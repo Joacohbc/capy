@@ -344,9 +344,16 @@ export function selectAllContents(container, doc = document, win = window) {
   sel.addRange(range);
 }
 
-/** Strict, theme-synced Mermaid configuration derived from capy's CSS tokens. */
-/** Whether drawing this diagram could ask the network for something: an image, or CSS with an address. */
-export const mayLoad = (diagram) => /\/\/|url\s*\(|@import|\\[/xu]/i.test(diagram);
+/**
+ * Whether drawing this diagram could load something. It looks for what loads (image nodes, HTML
+ * attributes, CSS functions), not for addresses: those can be written in too many ways. `\` could
+ * hide any of them, except as the line break of a label.
+ */
+export function mayLoad(diagram) {
+  const loads = /\bimg\b|<(fe)?image|srcset|src\s*=|poster\s*=|background\s*=|image-set|cross-fade|url\s*\(|@import|\\(?!n)/i;
+  // Mermaid removes its directives first, which could join the two halves of a word.
+  return loads.test(diagram) || loads.test(diagram.replace(/%%\{[\s\S]*?\}%%/g, ""));
+}
 
 /** The remote images of a document that must not use the network, as links. */
 export function linkRemoteImages(root) {
@@ -360,6 +367,7 @@ export function linkRemoteImages(root) {
   }
 }
 
+/** Strict, theme-synced Mermaid configuration derived from capy's CSS tokens. */
 export function mermaidConfig(tokens, isLight) {
   const { bg, raised, fg, muted, border, accent, font } = tokens;
   return {

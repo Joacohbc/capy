@@ -246,3 +246,10 @@ it("keeps the newer question, and does not save what is only of this window", ()
   expect([space.name, space.tabs[0].tree.state]).toEqual(["b", { id: "0002", question: "0002", isWriting: true }]);
   expect(spaceJson(local)).not.toContain("isWriting");
 });
+
+it("takes the answer that another client changed when this window did not", () => {
+  const asked = (state) => ({ ...newSpace("/w"), id: "s1", name: "a", tabs: [{ ...newTab("/w"), id: "t1", focus: "q", tree: { type: "panel", id: "q", kind: "question", state: { id: "0001", question: "Q", ...state } } }] });
+  const local = asked({ option: 1, draft: "abc" });
+  const { space } = reconcile({ local, stored: { rev: 9, json: spaceJson(asked({ option: 0, draft: "abc def" })) }, synced: { rev: 1, json: spaceJson(local) }, keep: new Set(), home: "/" });
+  expect(space.tabs[0].tree.state).toMatchObject({ option: 0, draft: "abc def" });
+});

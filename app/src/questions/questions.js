@@ -11,13 +11,18 @@ export const bytesOf = (text) => new TextEncoder().encode(text).length;
 
 const isOpen = (panel) => panel.kind === "question" && !panel.state.answered;
 
-/** The question panel of a local terminal, answered or not → `{ tab, panel }`. */
+/**
+ * The question panel of a local terminal, answered or not → `{ tab, panel }`. Ids sort by age: opening
+ * a closed tab again can bring back an older question, which is no longer the one that counts.
+ */
 export function questionOf(ws, terminal) {
+  let last = null;
   for (const tab of ws.spaces.filter((s) => !s.host).flatMap((s) => s.tabs)) {
-    const panel = panels(tab.tree).find((p) => p.kind === "question" && p.state.terminal === terminal);
-    if (panel) return { tab, panel };
+    for (const panel of panels(tab.tree)) {
+      if (panel.kind === "question" && panel.state.terminal === terminal && !(last?.panel.state.id >= panel.state.id)) last = { tab, panel };
+    }
   }
-  return null;
+  return last;
 }
 
 /** Whether that panel, in any tab, still shows the question `id`. */
@@ -40,6 +45,9 @@ export function savedAnswer({ isWriting: _w, isTooLong: _l, ...state }) {
   return state;
 }
 
+/** From what says the most to the least: every window has to end with the same one. */
+const DELIVERIES = ["sent", "typed", "taken"];
+
 /**
  * The question of a panel in this window (`mine`) and in the copy another client saved. `base` is the
  * last copy both had: what this window did not change since then comes from the other one.
@@ -50,7 +58,7 @@ export function mergeAnswer(mine, theirs, base) {
   const known = base?.id === mine.id ? base : {};
   const merged = { ...theirs, ...mine };
   for (const key of ["option", "draft", "zoom"]) if ((mine[key] ?? null) === (known[key] ?? null)) merged[key] = theirs[key];
-  const answered = mine.answered ?? theirs.answered;
+  const answered = DELIVERIES.find((delivery) => delivery === mine.answered || delivery === theirs.answered);
   return answered ? { ...merged, answered } : merged;
 }
 
@@ -72,8 +80,9 @@ export function answerText({ question, options = [], option = null, draft = "" }
   ].filter(Boolean).join("\n\n");
 }
 
-/** Why the answer cannot be sent now, or null. A text the editor has not given yet (`isWriting`) counts. `agent` is what the daemon sees in the terminal. */
-export function whyNotSend({ agent: name, options = [], option = null, draft = "", isWriting = false, isTooLong = false }, agent) {
+/** Why the answer cannot be sent now, or null. A text the editor has not given yet (`isWriting`) counts. `agent` is what the daemon sees in the terminal, and `isLast` whether it asked nothing after this. */
+export function whyNotSend({ agent: name, options = [], option = null, draft = "", isWriting = false, isTooLong = false }, agent, isLast = true) {
+  if (!isLast) return t("{agent} hizo otra pregunta después de esta", { agent: name });
   if (isTooLong || bytesOf(draft) > MAX_ANSWER_BYTES) return t("La respuesta es demasiado larga: acórtala para enviarla");
   if (!agent) return t("{agent} ya no está en su terminal", { agent: name });
   if (agent.agent !== name) return t("En esa terminal ahora hay otro agente");

@@ -320,9 +320,10 @@ fn check(arg: &Arg, value: &Value, cwd: &Path) -> Result<Value, String> {
 
 fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
     let name = &arg.name;
-    let text = text.replace("\r\n", "\n");
-    if text.chars().any(|c| is_unsafe(c) && !matches!(c, '\n' | '\t')) {
-        return Err(format!("{name} must be plain text without control characters"));
+    // The mark some programs put at the start of a file.
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    if text.chars().any(|c| (is_unsafe(c) || is_hidden(c)) && !matches!(c, '\n' | '\t')) {
+        return Err(format!("{name} must be plain text without control or invisible characters"));
     }
     let (length, max, unit) = match arg.max_bytes {
         Some(max) => (text.len(), max, "bytes"),
@@ -337,14 +338,14 @@ fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
 /// `text` as one bracketed paste for a terminal. Without control characters it can neither end the
 /// paste early nor press a key.
 pub fn paste_of(text: &str) -> String {
-    let typed: String = text.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let typed: String = text.replace("\r\n", "\n").chars().filter(|&c| (!c.is_control() && !is_hidden(c)) || matches!(c, '\n' | '\t')).collect();
     format!("\x1b[200~{}\x1b[201~", typed.replace('\n', "\r"))
 }
 
 fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
     let name = &arg.name;
-    if text.chars().any(is_unsafe) {
-        return Err(format!("{name} must be one line without control characters"));
+    if text.chars().any(|c| is_unsafe(c) || is_hidden(c)) {
+        return Err(format!("{name} must be one line without control or invisible characters"));
     }
     let text = text.trim();
     let max = arg.max.map_or(MAX_TEXT, |max| max as usize);
@@ -369,6 +370,12 @@ fn check_space(name: &str) -> Result<String, String> {
 
 fn is_unsafe(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Characters that are not seen but an agent reads: a question could carry an order the user sends
+/// back without knowing. The joiners and selectors of emoji and scripts stay.
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2065}' | '\u{feff}' | '\u{fe00}'..='\u{fe0d}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 fn check_path(arg: &Arg, text: &str, cwd: &Path) -> Result<Value, String> {

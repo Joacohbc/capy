@@ -410,7 +410,8 @@ function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
 /** Takes the user to the tab a request opened. */
 function goThere({ ws, now }, result, what, docked) {
   const { tab } = result.reply.data;
-  const waits = result.notice.kind === "web";
+  // These say what the agent has to do next.
+  const waits = ["web", "question"].includes(result.notice.kind);
   const reply = waits ? result.reply : { ...result.reply, message: `the user is looking at ${what}` };
   // Next to a docked terminal the user is already in, nothing moves: they can go on typing in it.
   if (docked && isShown(ws, { id: tab })) return { ...result, reply };

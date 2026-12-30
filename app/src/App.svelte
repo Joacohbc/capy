@@ -33,7 +33,7 @@
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
-  import { hasOpenQuestion, isQuestion, stillAsked } from "@/questions/questions.js";
+  import { hasOpenQuestion, isQuestion, questionOf, stillAsked } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -2483,6 +2483,7 @@
               <QuestionPanel
                 state={p.state}
                 isLocal={!space.host}
+                isLast={questionOf(ws, p.state.terminal)?.panel.id === p.id}
                 agent={agentStates[sessionKey(null, p.state.terminal)]?.agent ? agentStates[sessionKey(null, p.state.terminal)] : null}
                 isKnown={controlAsked[p.state.terminal] === p.state.id}
                 focused={p.id === tab.focus && !keyboardHeld}

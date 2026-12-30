@@ -795,7 +795,7 @@
       if (isTooLarge || (isBare && mayLoad(raw))) {
         const note = document.createElement("p");
         note.className = "mermaid-err";
-        note.textContent = isTooLarge ? t("Diagrama demasiado grande para renderizar") : t("Este diagrama contiene una dirección, así que se muestra como código");
+        note.textContent = isTooLarge ? t("Diagrama demasiado grande para renderizar") : t("Este diagrama podría cargar algo de la red, así que se muestra como código");
         block.appendChild(note);
         continue;
       }
@@ -1315,7 +1315,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions, a11y_mouse_events_have_key_events -->
   <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onmousedown={onMouseDown} onclick={onClick} ondblclick={onTableDoubleClick} onkeydown={onKeyDown} onmouseover={handleTableTooltipHover} onmouseout={handleTableTooltipHover} oncopy={clearTableTooltips}>
     {#if error}<p class="error">{error}</p>{/if}
-    <article class={mode === "github" ? "markdown-body" : "md"} bind:this={article}>{@html html}</article>
+    <article class={mode === "github" ? "markdown-body" : "md"} class:bare={isBare} bind:this={article}>{@html html}</article>
   </div>
   {#if findOpen}
     <div class="md-find" role="search" aria-label={t("Buscar en el documento")}>
@@ -1609,6 +1609,9 @@
     -webkit-user-select: none;
   }
   .md :global(.mermaid-block:hover .mmd-toolbar) { opacity: 1; }
+  /* Next to a terminal the diagram is narrow: its bar only covers it when it is wanted. */
+  .md.bare :global(.mmd-toolbar) { max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: flex-end; opacity: 0; }
+  .md.bare :global(.mermaid-block:is(:hover, :focus-within) .mmd-toolbar) { opacity: 1; }
   .md :global(.mmd-toolbar button), .md-expand-bar button {
     border: 0;
     border-radius: var(--radius-chip);

@@ -12,7 +12,8 @@ describe("a document that must not use the network", () => {
   });
 
   it("does not draw a diagram that could load something", () => {
-    for (const diagram of ['A@{ img: "https://a.example/x" }', "style A background:url(x)", "%%{init: {'themeCSS': '@import x'}}%%", 'A@{ img: "https:\\/\\/a.example" }', 'A@{ img: "\\x68ttps:" }']) expect(mayLoad(diagram), diagram).toBe(true);
-    for (const diagram of ["flowchart LR\n  A[App] --> B[(Cache)]", 'A["one\\ntwo"] --> B{and/or}', "sequenceDiagram\n  A->>B: GET /users"]) expect(mayLoad(diagram), diagram).toBe(false);
+    const hidden = 'A@{ im%%{init: {}}%%g: "https:a.example/x" }';
+    for (const diagram of [hidden, 'A@{ img: "https:a.example/x" }', 'A@{ shape: image, img: "https:/a.example/x" }', "A[<IMG SRC='x'>]", 'A["<video poster = x>"]', "style A background:\\75rl(https:a.example)", "style A background:image-set('x')", 'A@{ "\\x69mg": "x" }', 'A@{ img: "https://a.example/x" }', "style A background:url(x)", "%%{init: {'themeCSS': '@import x'}}%%", 'A@{ img: "https:\\/\\/a.example" }', 'A@{ img: "\\x68ttps:" }']) expect(mayLoad(diagram), diagram).toBe(true);
+    for (const diagram of ["flowchart LR\n  A[App] --> B[(Cache)]", 'A["one\\ntwo"] --> B{and/or}', "sequenceDiagram\n  A->>B: GET http://localhost/users", "A[Docker image] --> B[src/url.js]", "style A fill:#333;"]) expect(mayLoad(diagram), diagram).toBe(false);
   });
 });

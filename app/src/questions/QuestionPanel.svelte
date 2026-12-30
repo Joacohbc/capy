@@ -19,6 +19,8 @@
     agent = null,
     /** This window has seen that agent since it asked, so Enter is safe. */
     isKnown = false,
+    /** The agent asked nothing after this. */
+    isLast = true,
     /** The panel is in a Space of this machine; the layout of another may say anything. */
     isLocal = true,
     focused = false,
@@ -32,6 +34,8 @@
   } = $props();
 
   const AGAIN_AFTER_MS = 1000;
+  /** Longer than the editor takes to give its text. */
+  const NO_TEXT_AFTER_MS = 3000;
 
   const isHere = $derived(isLocal && hasFeature("agentPanels"));
   // The editor gives its last text when it closes, and by then the panel may show another question.
@@ -45,7 +49,8 @@
   /** Escape was the last key in the editor, so Tab leaves it. */
   let isLeaving = false;
   const wasTaken = $derived(asked.answered === "taken");
-  const refusal = $derived(whyNotSend(asked, agent));
+  const whyNot = (question) => whyNotSend(question, agent, isLast);
+  const refusal = $derived(whyNot(asked));
 
   onMount(() => {
     if (!isHere) return;
@@ -56,8 +61,14 @@
     invoke("file_read", { path: asked.context, host: null }).catch(() => (isContextGone = true));
   });
 
-  // The editor gives its text a while after the last key, and handles these events itself.
-  const write = () => asked.isWriting || change({ isWriting: true });
+  // The editor gives its text a while after the last key, and handles these events itself. What it
+  // refuses, like an image, gives no text: then nobody is writing.
+  let refused;
+  function write() {
+    if (!asked.isWriting) change({ isWriting: true });
+    clearTimeout(refused);
+    refused = setTimeout(() => asked.isWriting && change({ isWriting: false }), NO_TEXT_AFTER_MS);
+  }
 
   function keep(draft) {
     if (bytesOf(draft) > MAX_ANSWER_BYTES) longTexts.set(id, draft);
@@ -74,13 +85,13 @@
   const choose = (index) => change({ option: asked.option === index ? null : index });
 
   async function send({ again = false } = {}) {
-    if (isSending || (asked.answered && !again) || whyNotSend(asked, agent)) return;
+    if (isSending || (asked.answered && !again) || whyNot(asked)) return;
     isSending = true;
     error = "";
     try {
       await editor?.flush();
       // The editor may just have given its last edits.
-      const reason = whyNotSend({ ...asked, isWriting: false }, agent);
+      const reason = whyNot({ ...asked, isWriting: false });
       if (reason) throw reason;
       const { terminal, started, agent: name } = asked;
       const answered = await invoke("question_answer", { asker: { id, terminal, started, agent: name }, text: answerText(asked), enter: isKnown, again });

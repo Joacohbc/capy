@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { panel } from "@/layout/model.js";
-import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, isQuestion, MAX_ANSWER_BYTES, mergeAnswer, savedAnswer, stillAsked, whyNotSend } from "@/questions/questions.js";
+import { answerText, draftPatch, hasOpenQuestion, isHalfAnswered, isQuestion, MAX_ANSWER_BYTES, mergeAnswer, questionOf, savedAnswer, stillAsked, whyNotSend } from "@/questions/questions.js";
 
 const asked = { agent: "claude", question: "Which one?", options: ["Postgres", "SQLite"], terminal: 7 };
 const at = (state, extra = {}) => ({ ...asked, ...extra, ...state });
@@ -39,6 +39,20 @@ describe("the answer to a question", () => {
     expect(draftPatch("ok")).toEqual({ draft: "ok", isWriting: false, isTooLong: false });
     expect(draftPatch(long)).toEqual({ isWriting: false, isTooLong: true });
     expect(whyNotSend(at({ draft: "old text", ...draftPatch(long) }), claude("done"))).toMatch(/larga/);
+  });
+
+  it("is the last one of its terminal, also when an older one comes back", () => {
+    const tab = (id, state) => ({ id, tree: { type: "panel", id: `p-${id}`, kind: "question", state: { id, terminal: 7, agent: "claude", ...state } } });
+    const both = { spaces: [{ tabs: [tab("0001"), tab("0002", { answered: "sent" })] }] };
+    expect(questionOf(both, 7).panel.id).toBe("p-0002");
+    expect(hasOpenQuestion(both, 7, "claude")).toBe(false);
+    expect(whyNotSend(at({ option: 0 }), claude("done"), false)).toMatch(/otra pregunta/);
+  });
+
+  it("ends with the same delivery in every window", () => {
+    const [a, b] = [at({ id: "q1", answered: "taken" }), at({ id: "q1", answered: "sent" })];
+    expect([mergeAnswer(a, b).answered, mergeAnswer(b, a).answered]).toEqual(["sent", "sent"]);
+    expect(mergeAnswer(at({ id: "q1" }), at({ id: "q1" }))).not.toHaveProperty("answered");
   });
 
   it("is found in any tab, by its panel and its question", () => {

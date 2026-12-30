@@ -78,6 +78,20 @@ it("tells from the first key that the user is writing, before the editor gives t
   }
 });
 
+it("does not wait for a text that the editor refused", () => {
+  vi.useFakeTimers();
+  const { target, onState } = show({ isWriting: true, draft: "" });
+  onState.mockClear();
+  target.querySelector(".write").dispatchEvent(new Event("paste", { bubbles: true }));
+  vi.advanceTimersByTime(2000);
+  target.querySelector(".write").dispatchEvent(new Event("beforeinput", { bubbles: true }));
+  vi.advanceTimersByTime(2000);
+  expect(onState, "the wait starts again with each key").not.toHaveBeenCalled();
+  vi.advanceTimersByTime(2000);
+  expect(onState.mock.calls).toEqual([[{ isWriting: false }, "q1"]]);
+  vi.useRealTimers();
+});
+
 it("starts again without the marks of a text that was not kept", () => {
   expect(show({ isWriting: true, draft: "a" }).onState).toHaveBeenCalledWith({ isWriting: false, isTooLong: false }, "q1");
 });

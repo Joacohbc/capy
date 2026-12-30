@@ -250,7 +250,9 @@ describe("ask", () => {
     expect(questions(ws)[0].state).toEqual({ id: "q1", context: null, agent: "claude", started: 5, terminal: 7, question: "Which database?", options: ["Postgres", "SQLite"] });
     expect([asked, notice.kind]).toEqual([{ terminal: 7, id: "q1" }, "question"]);
     expect(questions(W.deserialize(W.serialize(ws), "/w"))[0].state.question).toBe("Which database?");
-    expect(front(ask("Q", { args: { focus: true } }).ws)).toEqual(["s1", reply.data.tab, "t3", "t4"].map((id, i) => (i === 1 ? expect.any(String) : id)));
+    const taken = ask("Q", { args: { focus: true } });
+    expect(taken.reply.message, "the agent still has to stop").toMatch(/End your turn/);
+    expect(front(taken.ws)).toEqual(["s1", reply.data.tab, "t3", "t4"].map((id, i) => (i === 1 ? expect.any(String) : id)));
   });
 
   it("puts a new question in the panel of the last one, unless the user is answering it", () => {

@@ -46,6 +46,9 @@ struct Asked<T> {
     request: T,
 }
 
+/// The window got the request but did not answer in time: it may still act on it.
+pub const NO_ANSWER: &str = "capy did not answer";
+
 impl<R> Replies<R> {
     /// Sends `request` to the window as `event` and waits for its [`Self::answer`].
     pub fn ask<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
@@ -57,7 +60,7 @@ impl<R> Replies<R> {
         self.waiting().insert(id, tx);
         let sent = app.emit(event, Asked { id, request });
         let reply = match sent {
-            Ok(()) => rx.recv_timeout(timeout).map_err(|_| "capy did not answer"),
+            Ok(()) => rx.recv_timeout(timeout).map_err(|_| NO_ANSWER),
             Err(_) => Err("capy could not reach its window"),
         };
         self.waiting().remove(&id);
