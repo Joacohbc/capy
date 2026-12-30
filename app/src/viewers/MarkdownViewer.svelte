@@ -75,6 +75,8 @@
     relativePath,
     focused = false,
     zoom = 1,
+    /** Inside another panel, which has its own header. */
+    isBare = false,
     onZoom = () => {},
     themeTick = 0,
     tokenColors = null,
@@ -1266,6 +1268,7 @@
   onLoad={(options) => load({ forceRead: true, keep: true, ...options })}
   reloadDelay={mode === "github" ? GITHUB_DEBOUNCE_MS : 0}
   {zoom}
+  {isBare}
   {onZoom}
   {onFocusRequest}
   {controls}

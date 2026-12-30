@@ -4,11 +4,13 @@
 //! `ui.sock` and the window answers it (`app/src/control/handlers.js`).
 
 mod caller;
+pub mod shelf;
 pub mod connect;
 pub mod mcp;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -16,8 +18,8 @@ pub use caller::session_of;
 
 /// Version of the request line; both ends must match.
 pub const CONTROL_PROTOCOL: u32 = 1;
-/// Longest request line, in bytes.
-pub const MAX_REQUEST: usize = 64 * 1024;
+/// Longest request line, in bytes. The limit of each argument is the one that counts.
+pub const MAX_REQUEST: usize = 2 * 1024 * 1024;
 const MAX_TEXT: usize = 500;
 const MAX_ITEMS: usize = 200;
 
@@ -55,7 +57,18 @@ pub struct Arg {
     #[serde(default)]
     pub choices: Vec<String>,
     pub min: Option<i64>,
+    /// The highest number, or the most characters.
     pub max: Option<i64>,
+    /// The most bytes of a text of several lines, instead of `max`.
+    pub max_bytes: Option<usize>,
+    /// The most values of a list.
+    pub max_items: Option<usize>,
+}
+
+impl Arg {
+    fn most_items(&self) -> usize {
+        self.max_items.unwrap_or(MAX_ITEMS)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -145,8 +158,9 @@ pub enum Parsed {
     Send { request: Request, json: bool },
 }
 
-/// `capy ui` arguments (after `ui`) → a request with absolute paths, or an error to print.
-pub fn parse_args(args: &[String], cwd: &Path) -> Result<Parsed, String> {
+/// `capy ui` arguments (after `ui`) → a request with absolute paths, or an error to print. `input` is
+/// read only for a text of several lines given as `-`.
+pub fn parse_args(args: &[String], cwd: &Path, input: impl Read) -> Result<Parsed, String> {
     let Some((name, rest)) = args.split_first() else {
         return Ok(Parsed::Help(usage()));
     };
@@ -176,14 +190,32 @@ pub fn parse_args(args: &[String], cwd: &Path) -> Result<Parsed, String> {
                 let arg = command.args.iter().find(|a| a.name == flag && !a.positional);
                 let arg = arg.ok_or_else(|| format!("unknown option --{flag}\n\n{}", command_usage(command)))?;
                 let parsed = if arg.kind == Kind::Boolean { Value::Bool(true) } else { word_value(arg, &value()?)? };
-                found.insert(arg.name.clone(), parsed);
+                match found.get_mut(&arg.name).and_then(Value::as_array_mut) {
+                    Some(list) => list.push(parsed),
+                    None => drop(found.insert(arg.name.clone(), if arg.many { json!([parsed]) } else { parsed })),
+                }
             }
         }
     }
     take_positionals(command, words, cwd, &mut found)?;
+    read_input(command, input, &mut found)?;
     let args = validate(command, found, cwd).map_err(|e| format!("{e}\n\n{}", command_usage(command)))?;
     let request = Request { v: CONTROL_PROTOCOL, command: command.name.clone(), args, space, cwd: Some(cwd.to_path_buf()) };
     Ok(Parsed::Send { request, json })
+}
+
+/// Linux refuses an argument of 128 KB, so a long text comes through the standard input.
+fn read_input(command: &Command, input: impl Read, found: &mut Map<String, Value>) -> Result<(), String> {
+    let mut dashes = command.args.iter().filter(|a| a.kind == Kind::Lines && found.get(&a.name).is_some_and(|v| v == "-"));
+    let Some(arg) = dashes.next() else { return Ok(()) };
+    if dashes.next().is_some() {
+        return Err("only one argument can be read from the standard input".into());
+    }
+    let mut bytes = Vec::new();
+    input.take(MAX_REQUEST as u64).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|_| "the standard input is not UTF-8 text")?;
+    found.insert(arg.name.clone(), text.strip_suffix('\n').unwrap_or(&text).into());
+    Ok(())
 }
 
 fn word_value(arg: &Arg, word: &str) -> Result<Value, String> {
@@ -250,8 +282,9 @@ pub fn validate(command: &Command, mut args: Map<String, Value>, cwd: &Path) -> 
             check(arg, &value, cwd)?
         } else {
             let items = value.as_array().ok_or_else(|| format!("{} must be a list", arg.name))?;
-            if items.len() > MAX_ITEMS || (arg.required && items.is_empty()) {
-                return Err(format!("{} takes 1 to {MAX_ITEMS} values", arg.name));
+            let most = arg.most_items();
+            if items.len() > most || (arg.required && items.is_empty()) {
+                return Err(format!("{} takes 1 to {most} values", arg.name));
             }
             items.iter().map(|item| check(arg, item, cwd)).collect::<Result<Vec<_>, _>>()?.into()
         };
@@ -291,11 +324,21 @@ fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
     if text.chars().any(|c| is_unsafe(c) && !matches!(c, '\n' | '\t')) {
         return Err(format!("{name} must be plain text without control characters"));
     }
-    let max = arg.max.map_or(MAX_TEXT, |max| max as usize);
-    if text.trim().is_empty() || text.chars().count() > max {
-        return Err(format!("{name} needs 1 to {max} characters"));
+    let (length, max, unit) = match arg.max_bytes {
+        Some(max) => (text.len(), max, "bytes"),
+        None => (text.chars().count(), arg.max.map_or(MAX_TEXT, |max| max as usize), "characters"),
+    };
+    if text.trim().is_empty() || length > max {
+        return Err(format!("{name} needs 1 to {max} {unit}"));
     }
     Ok(text.into())
+}
+
+/// `text` as one bracketed paste for a terminal. Without control characters it can neither end the
+/// paste early nor press a key.
+pub fn paste_of(text: &str) -> String {
+    let typed: String = text.replace("\r\n", "\n").chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    format!("\x1b[200~{}\x1b[201~", typed.replace('\n', "\r"))
 }
 
 fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
@@ -400,7 +443,7 @@ pub fn schema(command: &Command) -> Value {
                 fields.insert("enum".into(), json!(arg.choices));
             }
         }
-        let mut property = if arg.many { json!({ "type": "array", "items": item, "maxItems": MAX_ITEMS }) } else { item };
+        let mut property = if arg.many { json!({ "type": "array", "items": item, "maxItems": arg.most_items() }) } else { item };
         property["description"] = arg.description.clone().into();
         properties.insert(arg.name.clone(), property);
     }
@@ -439,7 +482,7 @@ fn signature(command: &Command) -> String {
 pub fn usage() -> String {
     let commands: String = catalog().commands.iter().map(|c| format!("  {}\n      {}\n", signature(c), c.description)).collect();
     format!(
-        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
+        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input.\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
     )
 }
 

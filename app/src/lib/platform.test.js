@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { featuresFromHello, hasFeature, setFeatures } from "@/lib/platform.js";
 
 describe("platform features", () => {
-  afterEach(() => setFeatures(featuresFromHello({ features: { ssh: true, notes: true, updates: true, window: true, plugins: true, desktopNotifications: true, desktopApps: true } })));
+  afterEach(() => setFeatures(featuresFromHello({ features: { ssh: true, notes: true, updates: true, window: true, plugins: true, desktopNotifications: true, desktopApps: true, agentPanels: true } })));
 
   it("the desktop offers everything", () => {
     expect(hasFeature("ssh")).toBe(true);

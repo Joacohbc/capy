@@ -20,7 +20,7 @@ impl Drop for Dir {
 }
 
 fn parse(line: &str, cwd: &Path) -> Result<Parsed, String> {
-    control::parse_args(&line.split(' ').map(String::from).collect::<Vec<_>>(), cwd)
+    control::parse_args(&line.split(' ').map(String::from).collect::<Vec<_>>(), cwd, std::io::empty())
 }
 
 fn request(line: &str, cwd: &Path) -> Request {
@@ -77,7 +77,7 @@ fn a_request_line_is_checked_again_by_the_window() {
     assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": "/a\nb" } })).contains("usable path"));
     assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": dir.0.join("a.rs"), "line": 0 } })).contains("between"));
     assert!(refused(json!({ "v": 1, "command": "open", "args": { "path": dir.0.join("a.rs"), "x": 1 } })).contains("no argument x"));
-    assert!(control::parse_request_line(&format!("ctl {}\n", "x".repeat(control::MAX_REQUEST))).unwrap_err().contains("64 KB"));
+    assert!(control::parse_request_line(&format!("ctl {}\n", "x".repeat(control::MAX_REQUEST))).unwrap_err().contains("2048 KB"));
     assert!(control::parse_request_line("hello\n").is_err());
 }
 
@@ -221,7 +221,7 @@ fn a_wrong_space_is_refused_instead_of_ignored() {
     let long = "x".repeat(300);
     for wrong in [" ", "a\nb", long.as_str()] {
         let words = ["open", "a.rs", "--space", wrong].map(String::from);
-        assert!(control::parse_args(&words, &dir.0).is_err(), "{wrong:?}");
+        assert!(control::parse_args(&words, &dir.0, std::io::empty()).is_err(), "{wrong:?}");
         let line = json!({ "v": control::CONTROL_PROTOCOL, "command": "status", "args": {}, "space": wrong });
         assert!(control::parse_request_line(&format!("ctl {line}")).is_err(), "{wrong:?}");
     }
@@ -261,4 +261,46 @@ fn a_picture_is_an_image_for_mcp_and_a_file_for_the_console() {
     assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0xff]);
     std::fs::remove_file(path).unwrap();
     assert!(control::save_picture(&Reply::refused("no")).is_none());
+}
+
+fn ask(args: &[&str], input: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let args: Vec<String> = std::iter::once(&"ask").chain(args).map(|word| word.to_string()).collect();
+    match control::parse_args(&args, Path::new("/"), input.as_bytes())? {
+        Parsed::Send { request, .. } => Ok(control::parse_request_line(&control::request_line(&request))?.args),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_option_that_is_a_list_can_be_repeated() {
+    let args = ask(&["Which", "database?", "--options", "Postgres", "--options=SQLite", "--focus"], "").unwrap();
+    assert_eq!(Value::Object(args), json!({ "question": "Which database?", "options": ["Postgres", "SQLite"], "focus": true }));
+    let options = |count: usize| ask(&std::iter::once("Q").chain(["--options", "a"].into_iter().cycle().take(count * 2)).collect::<Vec<_>>(), "");
+    assert!(options(8).is_ok());
+    assert!(options(9).unwrap_err().contains("1 to 8"));
+    assert!(ask(&["Q", "--options", &"é".repeat(201)], "").is_err());
+}
+
+#[test]
+fn a_dash_reads_text_of_several_lines_from_the_standard_input() {
+    assert_eq!(ask(&["Q", "--text", "-"], "# A\n\nb\n").unwrap()["text"], "# A\n\nb");
+    assert_eq!(ask(&["-"], "ignored").unwrap()["question"], "-", "only where several lines fit");
+    assert!(ask(&["Q", "--text", "-"], " ").is_err());
+    assert!(control::parse_args(&["ask", "Q", "--text", "-"].map(String::from), Path::new("/"), &b"\xff"[..]).unwrap_err().contains("UTF-8"));
+}
+
+#[test]
+fn a_limit_in_bytes_counts_bytes_and_its_text_always_fits_in_a_request() {
+    let limit = 60_000;
+    for text in ["é".repeat(limit / 2), "\"".repeat(limit), "\n\\".repeat(limit / 2 - 1) + "aa"] {
+        assert_eq!(text.len(), limit);
+        assert_eq!(ask(&["Q", "--text", "-"], &text).unwrap()["text"], text.as_str());
+        assert!(ask(&["Q", "--text", "-"], &format!("{text}a")).unwrap_err().contains("60000 bytes"));
+    }
+}
+
+#[test]
+fn an_answer_is_one_paste_without_control_characters() {
+    assert_eq!(control::paste_of("a\r\nb\tc"), "\x1b[200~a\rb\tc\x1b[201~");
+    assert_eq!(control::paste_of("a\x1b[201~\rrm -rf\x03\u{9b}201~"), "\x1b[200~a[201~rm -rf201~\x1b[201~");
 }

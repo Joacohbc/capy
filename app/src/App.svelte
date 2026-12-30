@@ -33,6 +33,7 @@
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
+  import { hasOpenQuestion } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
@@ -164,6 +165,8 @@
     json: () => import("@/viewers/JsonViewer.svelte"),
   }[kind]());
   let browserModule = null;
+  let questionModule = null;
+  const loadQuestion = () => (questionModule ??= import("@/questions/QuestionPanel.svelte"));
   const loadBrowser = () => (browserModule ??= import("@/browser/BrowserPanel.svelte"));
   let noteModule = null;
   const loadNote = () => (noteModule ??= import("@/notes/CapyNotePanel.svelte"));
@@ -618,6 +621,7 @@
     if (p.kind === "terminal") return agentOfPanel(p) ? agentIcon(agentOfPanel(p).agent) : "/icons/console.svg";
     if (p.kind === "settings") return "/icons/settings.svg";
     if (p.kind === "browser") return "/icons/http.svg";
+    if (p.kind === "question") return agentIcon(p.state.agent);
     // Reading iconsReady makes the tab bar ask again once the manifest loads (after a restart the
     // tabs render before it, and file tabs stayed without an icon).
     if (!iconsReady) return null;
@@ -662,11 +666,13 @@
   function agentOfPanel(p, host = space?.host ?? null) {
     const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)] : null;
     if (!a?.agent) return null;
-    const state = shownState(a.state, reportOf(host, p.state.sessionId));
+    const state = shownState(a.state, reportOf(host, p.state.sessionId), asksIn(host, p.state.sessionId));
     return state === a.state ? a : { ...a, state };
   }
 
   const reportOf = (host, sessionId) => (host ? undefined : controlReports[sessionId]);
+  /** Whether that terminal has a question waiting in a panel. */
+  const asksIn = (host, sessionId) => !host && hasOpenQuestion(ws, sessionId);
 
   /** The daemon saw a change: the report of that terminal may be void now. */
   function updateReport(id, change) {
@@ -680,9 +686,11 @@
     const key = sessionKey(host, event.id);
     const state = normalizeState(event.state);
     const known = agentStates[key];
-    const prev = shownState(known?.state ?? "idle", reportOf(host, event.id));
+    const prev = shownState(known?.state ?? "idle", reportOf(host, event.id), asksIn(host, event.id));
     if (!host) updateReport(event.id, { sameAgent: Boolean(event.agent) && (known?.agent ?? event.agent) === event.agent, next: state });
-    const next = shownState(state, reportOf(host, event.id));
+    const next = shownState(state, reportOf(host, event.id), asksIn(host, event.id));
+    // Enter may only follow the answer while the agent that asked never left this window's sight.
+    if (!host && known && event.agent !== known.agent && controlAsked[event.id]) controlAsked = { ...controlAsked, [event.id]: null };
     if (!agentStates[key]) countDetached();
     if (event.agent && agentStates[key]?.agent !== event.agent) noteAgentUse(host, event.agent);
     agentStates = { ...agentStates, [key]: { agent: event.agent, state } };
@@ -1243,6 +1251,8 @@
   let controlMarks = $state.raw([]);
   let controlProgress = $state.raw({});
   let controlReports = $state.raw({});
+  /** The question each terminal asked in this window; forgotten when its agent leaves. */
+  let controlAsked = $state.raw({});
   let controlNotice = $state.raw(null);
   let controlNoticeTimer;
   let controlFocusedAt;
@@ -1260,6 +1270,7 @@
   const controlNoticeText = ({ kind, text, from }) => {
     if (kind === "message") return `${from}: ${text}`;
     if (kind === "web") return t("Un agente pide usar la web: {what} · Ver", { what: text });
+    if (kind === "question") return t("Un agente te pregunta: {what} · Ver", { what: text });
     if (kind === "focus") return t("Un agente te trajo a {what} · clic para escribir", { what: text });
     return kind === "terminal" ? t("Un agente preparó una terminal: {what} · Ver", { what: text }) : t("Un agente te muestra {what} · Ver", { what: text });
   };
@@ -1322,6 +1333,7 @@
     if (result.marks) controlMarks = result.marks;
     if (result.progress) controlProgress = result.progress;
     if (result.reports) controlReports = result.reports;
+    if (result.asked) controlAsked = { ...controlAsked, [result.asked.terminal]: result.asked.id };
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
       keyboardHeld = true;
@@ -1959,6 +1971,7 @@
     if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
     if (focused?.kind === "browser") return panelTitle(focused.state);
     if (focused?.kind === "settings") return t("Ajustes");
+    if (focused?.kind === "question") return focused.state.question;
     if (focused?.kind === "diff") {
       const s = focused.state;
       const tag = s.prNumber != null ? `PR #${s.prNumber}` : s.baseRef && s.headRef ? compareLabel(s.baseRef, s.headRef, s.threeDot ?? true) : s.short || "diff";
@@ -2453,6 +2466,34 @@
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               </CapyNotePanel>
               {/await}
+            {:else if p.kind === "question"}
+              <PanelFrame
+                title={t("Pregunta de {agent}", { agent: p.state.agent })}
+                agentIcon={agentIcon(p.state.agent)}
+                focused={p.id === tab.focus && !keyboardHeld}
+                zoom={p.state.zoom ?? 1}
+                onZoom={(steps) => zoomPanel(p, steps)}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
+              {#await loadQuestion() then { default: QuestionPanel }}
+              {#key p.state.id}
+              <QuestionPanel
+                state={p.state}
+                agent={agentStates[sessionKey(null, p.state.terminal)]?.agent ? agentStates[sessionKey(null, p.state.terminal)] : null}
+                isKnown={controlAsked[p.state.terminal] === p.state.id}
+                focused={p.id === tab.focus && !keyboardHeld}
+                {themeTick}
+                {tokenColors}
+                zoom={p.state.zoom ?? 1}
+                onState={(patch) => patchPanelState(p.id, patch)}
+                onNotice={(text) => (notice = text)}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onOpenPath={(path) => openFile(path)}
+              />
+              {/key}
+              {/await}
+              </PanelFrame>
             {:else if p.kind === "browser"}
               {#await loadBrowser() then { default: BrowserPanel }}
               <BrowserPanel

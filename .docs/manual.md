@@ -444,6 +444,7 @@ capy ui terminal --type "npm run dev"      # queda escrito; Enter lo pulsas tú
 capy ui dock right --size 40               # deja esta terminal a la derecha; lo que se abra aparece a su lado
 capy ui dock off                           # vuelve a abrir en otras pestañas
 capy ui note "Flujo" --text "$(cat f.md)"  # crea una nota desde Markdown, con diagramas ```mermaid
+capy ui ask "¿Qué base uso?" --text - --options "Postgres" --options "SQLite" < contexto.md  # pregunta con contexto
 capy ui web-open localhost:3000            # abre una página en el panel web del agente
 capy ui web-read                           # su texto, y sus botones y campos numerados
 capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
@@ -458,6 +459,12 @@ capy ui --help                             # todos los comandos
 - Pídele a tu agente, por ejemplo, «muéstrame dónde se valida el token»: abre el archivo, te lleva a esa parte y la resalta hasta que hagas clic.
 - Solo `focus` y la opción `--focus` cambian lo que miras. Si estabas escribiendo, tus teclas no van a la pestaña nueva: haz clic en ella, o usa un atajo de capy, para escribir.
 - Con el MCP conectado, cada agente recibe la indicación de informar su tarea, sus preguntas y sus subagentes, que ves en la lista de agentes. Si no lo hace, pídeselo: capy sigue detectando su estado como siempre.
+- **Preguntas de un agente (`ask`):** se abren en un panel con el contexto (Markdown y diagramas), las opciones y un editor. Elige una opción, escribe o haz ambas cosas, y pulsa **Enviar respuesta**: llega a la terminal del agente que preguntó, como si la hubieras escrito tú.
+  - Solo se envía cuando el agente terminó su turno. Si está trabajando o muestra un permiso, el panel lo dice y espera.
+  - Si reiniciaste capy después de la pregunta, la respuesta queda escrita en la terminal y Enter lo pulsas tú.
+  - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes.
+  - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
+- En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra ni cambia ajustes.
 - Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.

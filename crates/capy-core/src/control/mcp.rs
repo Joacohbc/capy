@@ -9,7 +9,7 @@ use std::path::Path;
 const MODERN: &str = "2026-07-28";
 /// Revisions with a handshake, newest first.
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const MAX_MESSAGE: u64 = 1024 * 1024;
+const MAX_MESSAGE: u64 = 4 * 1024 * 1024;
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 
 const PARSE_ERROR: i64 = -32700;
