@@ -166,8 +166,8 @@ describe("spaces and agents", () => {
   it("tells the caller apart from an agent of another machine with the same terminal number", () => {
     const { reply } = run("agents", {}, { progress: { 7: { percent: 40, text: "tests" } } });
     expect(reply.data.agents).toEqual([
-      { agent: "claude", state: "working", terminal: 7, machine: null, space: "Work", tab: "t1", you: true, progress: { percent: 40, text: "tests" } },
-      { agent: "codex", state: "waiting", terminal: 7, machine: "pi", space: "Pi", tab: "t4", you: false, progress: null },
+      { agent: "claude", state: "working", terminal: 7, machine: null, space: "Work", tab: "t1", you: true, progress: { percent: 40, text: "tests" }, task: null, subagents: [] },
+      { agent: "codex", state: "waiting", terminal: 7, machine: "pi", space: "Pi", tab: "t4", you: false, progress: null, task: null, subagents: [] },
     ]);
     expect(reply.message).toContain("40% tests");
     expect(run("agents", {}, { agentEntries: [] }).reply).toMatchObject({ ok: true, data: { agents: [] } });
@@ -234,6 +234,23 @@ describe("note", () => {
     expect([made.reply.ok, made.reply.data.path, made.reply.data.viewer]).toEqual([true, "/state/Flow.carpi", "note"]);
     const beside = run("note", args, { viewerFor, docks: { 7: { side: "left", share: 0.4 } } });
     expect(panels(beside.ws.spaces[0].tabs[0].tree).map((p) => p.kind)).toEqual(["terminal", "note"]);
+  });
+});
+
+describe("report", () => {
+  it("belongs to the caller's terminal, and agents tells it", () => {
+    const task = run("report", { state: "working", text: "Refactor" });
+    const { reports } = run("report", { state: "working", subagent: "codex", text: "tests" }, { reports: { ...task.reports, 8: { state: "done", text: "", subagents: [] } } });
+    expect(Object.keys(reports)).toEqual(["7", "8"]);
+    const { reply } = run("agents", {}, { reports });
+    expect(reply.data.agents.map((a) => [a.machine, a.task, a.subagents.length])).toEqual([[null, "Refactor", 1], ["pi", null, 0]]);
+    expect(reply.message).toMatch(/Refactor\n +- codex {2}working {2}tests/);
+    expect(pruneOwners({ marks: [], progress: {}, reports }, new Set([8])).reports).toEqual({ 8: reports[8] });
+  });
+
+  it("is refused without a terminal to tie it to", () => {
+    expect(run("report", { state: "working" }, { session: null, cwd: "/w/inner" }).reply.ok).toBe(false);
+    expect(run("report", { state: "failed" }).reports).toBeUndefined();
   });
 });
 
@@ -378,7 +395,7 @@ describe("marks", () => {
   it("go away with the terminal that sent them, as its progress does", () => {
     const marks = [{ path: "/a", owner: 7 }, { path: "/b", owner: 8 }, { path: "/c", owner: "folder:/w" }];
     const progress = { 7: { percent: 1 }, 8: { percent: 2 } };
-    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } }, docks: {} });
+    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } }, docks: {}, reports: {} });
     const same = pruneOwners({ marks, progress }, new Set([7, 8]));
     expect([same.marks, same.progress]).toEqual([marks, progress]);
     expect(same.marks).toBe(marks);

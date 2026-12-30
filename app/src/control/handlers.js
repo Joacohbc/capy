@@ -7,6 +7,7 @@ import { panelUrl } from "@/browser/webPanels.js";
 import { dockPanel, findPanel, insertBeside, panel as makePanel, panels, replacePanel } from "@/layout/model.js";
 import * as W from "@/layout/workspace.js";
 import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
+import { applyReport } from "@/agents/reports.js";
 import { addMarks, MAX_MARKS, parseProgress, removeMarks } from "@/control/marks.js";
 import { compareLabel, LOCAL_REF } from "@/git/model.js";
 
@@ -263,7 +264,7 @@ function spaces(context) {
   return ok(data.spaces.map((space) => [line(space), ...space.tabs.map(tabLine)].join("\n")).join("\n"), data);
 }
 
-function agents({ request, agentEntries, progress = {} }) {
+function agents({ request, agentEntries, progress = {}, reports = {} }) {
   const describe = (entry) => ({
     agent: entry.agent,
     state: entry.state,
@@ -273,9 +274,12 @@ function agents({ request, agentEntries, progress = {} }) {
     tab: entry.label,
     you: !entry.host && request.session != null && entry.sessionId === request.session,
     progress: entry.host ? null : (progress[entry.sessionId] ?? null),
+    task: (!entry.host && reports[entry.sessionId]?.text) || null,
+    subagents: (!entry.host && reports[entry.sessionId]?.subagents) || [],
   });
   const list = agentEntries.map(describe);
-  const line = (a) => `${a.you ? "* " : "  "}${a.agent}  ${a.state}  ${a.machine ? `${a.machine}: ` : ""}${a.space} › ${a.tab}${a.progress ? `  ${a.progress.percent}% ${a.progress.text}`.trimEnd() : ""}`;
+  const extra = (a) => [a.task && `      ${a.task}`, ...a.subagents.map((s) => `      - ${s.name}  ${s.state}  ${s.text}`.trimEnd())].filter(Boolean).map((l) => `\n${l}`).join("");
+  const line = (a) => `${a.you ? "* " : "  "}${a.agent}  ${a.state}  ${a.machine ? `${a.machine}: ` : ""}${a.space} › ${a.tab}${a.progress ? `  ${a.progress.percent}% ${a.progress.text}`.trimEnd() : ""}${extra(a)}`;
   return ok(list.map(line).join("\n") || "no agents are running", { agents: list });
 }
 
@@ -327,8 +331,8 @@ function notify({ request, notified = {}, now, labelFor, agentOf }, caller) {
   return ok("the user was notified", null, change);
 }
 
-/** The terminal a progress belongs to: the caller's, else the only agent of its Space. */
-function progressTerminal({ request, agentEntries }, caller) {
+/** The terminal a progress or report belongs to: the caller's, else the only agent of its Space. */
+function agentTerminal({ request, agentEntries }, caller) {
   if (caller.panel) return request.session;
   const here = agentEntries.filter((entry) => entry.spaceId === caller.space.id && !entry.host);
   return here.length === 1 ? here[0].sessionId : null;
@@ -338,12 +342,21 @@ function progress(context, caller) {
   const { request, progress: current = {} } = context;
   const percent = parseProgress(request.args.value);
   if (percent === undefined) return fail("progress needs a number from 0 to 100, or done");
-  const terminal = progressTerminal(context, caller);
+  const terminal = agentTerminal(context, caller);
   if (terminal == null) return fail("cannot tell which agent this progress is for: run it in its terminal");
   const { [terminal]: _, ...others } = current;
   const text = request.args.text ?? "";
   if (percent === null) return ok("done", { terminal, progress: null }, { progress: others });
   return ok(`${percent}%`, { terminal, progress: { percent, text } }, { progress: { ...others, [terminal]: { percent, text } } });
+}
+
+function report(context, caller) {
+  const { request, reports = {} } = context;
+  const terminal = agentTerminal(context, caller);
+  if (terminal == null) return fail("cannot tell which agent this is about: run it in its terminal");
+  const { report: next, error } = applyReport(reports[terminal], request.args);
+  if (error) return fail(error);
+  return ok("reported", { terminal, ...next }, { reports: { ...reports, [terminal]: next } });
 }
 
 /** The tab to switch to → `{ space, tab? }` or `{ error }`: by id anywhere, or by title in the caller's Space. */
@@ -414,7 +427,7 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, which work without knowing the caller's Space. */
 const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus"]);
@@ -425,11 +438,11 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
  * - `agentEntries`, `agentOf(host, sessionId)`, `labelFor(tab)`, `isUnsaved(panel)`
  * - `viewerFor(path)`, `previewFor(path)`, `paletteCommands`
  * - `busy`: a dialog or the palette is open
- * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`,
- *   `focusedAt`, `docks` (terminal → the side it is kept on)
+ * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `reports`,
+ *   `notified`, `focusedAt`, `docks` (terminal → the side it is kept on)
  *
- * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `notified`,
- * `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
+ * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `reports`,
+ * `notified`, `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
  * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
  * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "message", text, from?, tabId }`).
  */

@@ -5,6 +5,7 @@
   let { entries, iconFor = () => null, onSelect, rail = false } = $props();
 
   const LABELS = { working: t("trabajando"), waiting: t("esperando"), done: t("terminó"), idle: t("inactivo") };
+  const SUBAGENT_LABELS = { working: LABELS.working, asking: LABELS.waiting, done: LABELS.done, failed: t("falló") };
   const ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
   const sorted = $derived([...entries].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.label.localeCompare(b.label)));
 </script>
@@ -30,6 +31,10 @@
       <div class="text">
         <span class="name">{e.agent} <span class="state {e.state}">{LABELS[e.state] ?? e.state}</span></span>
         <span class="meta">{e.space} › {e.label}</span>
+        {#if e.report?.text}<span class="task" title={e.report.text}>{e.report.text}</span>{/if}
+        {#each e.report?.subagents ?? [] as s (s.name)}
+          <span class="meta sub" title={s.text ? `${s.name} · ${s.text}` : s.name}><span class="mark {s.state}"></span>{s.name} · {s.text || SUBAGENT_LABELS[s.state]}<span class="hidden">{SUBAGENT_LABELS[s.state]}</span></span>
+        {/each}
         {#if e.progress}
           <span class="progress" role="progressbar" aria-valuenow={e.progress.percent} aria-valuemin="0" aria-valuemax="100"><span style="width:{e.progress.percent}%"></span></span>
           <span class="meta">{e.progress.percent} %{e.progress.text ? ` · ${e.progress.text}` : ""}</span>
@@ -61,6 +66,13 @@
   .state { font-weight: normal; font-size: 11px; color: var(--fg-muted); }
   .state.waiting { color: var(--warning); }
   .meta { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { padding-left: 2px; }
+  .mark { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
+  .mark.asking { background: var(--warning); }
+  .mark.done { background: var(--success); }
+  .mark.failed { background: var(--danger); }
+  .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .progress { height: 3px; margin: 3px 0; border-radius: 2px; background: var(--line); overflow: hidden; }
   .progress span { display: block; height: 100%; background: var(--accent); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }

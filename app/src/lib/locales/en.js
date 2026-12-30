@@ -420,6 +420,7 @@ export default {
   "trabajando": "working",
   "esperando": "waiting",
   "terminó": "done",
+  "falló": "failed",
   "inactivo": "idle",
   "Agentes: {n}": "Agents: {n}",
   "Ningún agente detectado. Inicia {examples} en una terminal; agrega otros en {file}.": "No agent detected. Start {examples} in a terminal; add others in {file}.",
