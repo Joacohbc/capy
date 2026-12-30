@@ -46,6 +46,7 @@
   import Confirm from "@/lib/Confirm.svelte";
   import WebLauncher from "@/lib/WebLauncher.svelte";
   import BrowserDialog from "@/browser/BrowserDialog.svelte";
+  import { afterState, shownState } from "@/agents/reports.js";
   import { agentProfile, panelBrowser, panelTitle, parseWebPanels, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
   import { habitualChoice } from "@/lib/webUrl.js";
   import { fileSource } from "@/palette/files.js";
@@ -660,17 +661,31 @@
 
   function agentOfPanel(p, host = space?.host ?? null) {
     const a = p.kind === "terminal" && p.state.sessionId != null ? agentStates[sessionKey(host, p.state.sessionId)] : null;
-    return a && a.agent ? a : null;
+    if (!a?.agent) return null;
+    const state = shownState(a.state, reportOf(host, p.state.sessionId));
+    return state === a.state ? a : { ...a, state };
+  }
+
+  const reportOf = (host, sessionId) => (host ? undefined : controlReports[sessionId]);
+
+  /** The daemon saw a change: the report of that terminal may be void now. */
+  function updateReport(id, change) {
+    const { [id]: report, ...others } = controlReports;
+    const kept = afterState(report, change);
+    if (kept !== (report ?? null)) controlReports = kept ? { ...others, [id]: kept } : others;
   }
 
   function onAgentEvent(event) {
     const host = event.host ?? null;
     const key = sessionKey(host, event.id);
-    const next = normalizeState(event.state);
-    const prev = agentStates[key]?.state ?? "idle";
+    const state = normalizeState(event.state);
+    const known = agentStates[key];
+    const prev = shownState(known?.state ?? "idle", reportOf(host, event.id));
+    if (!host) updateReport(event.id, { sameAgent: Boolean(event.agent) && (known?.agent ?? event.agent) === event.agent, next: state });
+    const next = shownState(state, reportOf(host, event.id));
     if (!agentStates[key]) countDetached();
     if (event.agent && agentStates[key]?.agent !== event.agent) noteAgentUse(host, event.agent);
-    agentStates = { ...agentStates, [key]: { agent: event.agent, state: next } };
+    agentStates = { ...agentStates, [key]: { agent: event.agent, state } };
     const where = latestWs && locateSession(host, event.id);
     const activeTab = latestWs && W.activeTab(latestWs);
     const visible = !!where && where.tab.id === activeTab?.id && (!(activeTab.zoom || view.compact) || activeTab.focus === where.panel.id);
@@ -1221,12 +1236,13 @@
 
   /**
    * What agents left through `capy ui` or MCP (.docs/domain-model.md §7): the tab each caller got,
-   * when each last notified, the files marked and the progress of each local terminal.
+   * when each last notified, the files marked and the progress and report of each local terminal.
    */
   let controlShown = {};
   let controlNotified = {};
   let controlMarks = $state.raw([]);
   let controlProgress = $state.raw({});
+  let controlReports = $state.raw({});
   let controlNotice = $state.raw(null);
   let controlNoticeTimer;
   let controlFocusedAt;
@@ -1265,16 +1281,17 @@
 
   /** Forgets what closed terminals left. */
   function pruneControl() {
-    if (!webAgents.size && !controlMarks.length && !Object.keys(controlProgress).length && !Object.keys(controlDocks).length) return;
+    if (!webAgents.size && !controlMarks.length && !Object.keys(controlProgress).length && !Object.keys(controlReports).length && !Object.keys(controlDocks).length) return;
     const live = new Set(latestWs.spaces.filter((s) => !s.host).flatMap((s) => s.tabs.flatMap((tb) => panels(tb.tree).map((p) => p.state.sessionId))));
     // Another terminal may get the same number one day: the permission must not wait for it.
     for (const id of [...webAgents].filter((id) => !live.has(id))) {
       webAgents.delete(id);
       invoke("browser_agent_allow", { profile: agentProfile(id), allowed: false }).catch(() => {});
     }
-    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress, docks: controlDocks }, live);
+    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress, docks: controlDocks, reports: controlReports }, live);
     controlMarks = kept.marks;
     controlProgress = kept.progress;
+    controlReports = kept.reports;
     controlDocks = kept.docks;
   }
 
@@ -1293,7 +1310,7 @@
           ws: latestWs, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
-          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, focusedAt: controlFocusedAt, docks: controlDocks,
+          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
@@ -1304,6 +1321,7 @@
     if (result.docks) controlDocks = result.docks;
     if (result.marks) controlMarks = result.marks;
     if (result.progress) controlProgress = result.progress;
+    if (result.reports) controlReports = result.reports;
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
       keyboardHeld = true;
@@ -2153,7 +2171,7 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId] }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
