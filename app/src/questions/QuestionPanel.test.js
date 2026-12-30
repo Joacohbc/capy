@@ -97,6 +97,27 @@ it("does not wait for a text that the editor refused", () => {
   vi.useRealTimers();
 });
 
+it("does not leave the question waiting for a text when its panel closes", () => {
+  vi.useFakeTimers();
+  const { target, onState } = show({ isWriting: true, draft: "" });
+  target.querySelector(".write").dispatchEvent(new Event("paste", { bubbles: true }));
+  onState.mockClear();
+  unmount(shown);
+  shown = null;
+  expect(onState, "the editor may still give its text").not.toHaveBeenCalled();
+  vi.advanceTimersByTime(3000);
+  expect(onState.mock.calls).toEqual([[{ isWriting: false }, "q1"]]);
+  vi.useRealTimers();
+});
+
+it("shows the whole option that the arrow keys choose", () => {
+  const { target } = show();
+  const label = target.querySelectorAll(".options label")[1];
+  const scroll = vi.spyOn(label, "scrollIntoView").mockImplementation(() => {});
+  label.querySelector("input").click();
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+});
+
 it("starts again without the marks of a text that was not kept", () => {
   expect(show({ isWriting: true, draft: "a" }).onState).toHaveBeenCalledWith({ isWriting: false, isTooLong: false }, "q1");
 });

@@ -63,12 +63,21 @@
 
   // The editor gives its text a while after the last key, and handles these events itself. What it
   // refuses, like an image, gives no text: then nobody is writing.
-  let refused;
-  onDestroy(() => clearTimeout(refused));
+  let refused = null;
+  const report = untrack(() => onState);
+  onDestroy(() => {
+    if (refused === null) return;
+    clearTimeout(refused);
+    // The editor may still give its text, and a later question must not wait for a panel that left.
+    setTimeout(() => report({ isWriting: false }, id), NO_TEXT_AFTER_MS);
+  });
   function write() {
     if (!asked.isWriting) change({ isWriting: true });
     clearTimeout(refused);
-    refused = setTimeout(() => asked.isWriting && change({ isWriting: false }), NO_TEXT_AFTER_MS);
+    refused = setTimeout(() => {
+      refused = null;
+      if (asked.isWriting) change({ isWriting: false });
+    }, NO_TEXT_AFTER_MS);
   }
 
   /** The text the editor was opened with or gave. Another one comes from another window. */
@@ -82,6 +91,8 @@
   });
 
   function keep(draft) {
+    clearTimeout(refused);
+    refused = null;
     known = draft;
     if (bytesOf(draft) > MAX_ANSWER_BYTES) longTexts.set(id, draft);
     else longTexts.delete(id);
@@ -95,6 +106,10 @@
 
   // A click on the chosen option takes it back.
   const choose = (index) => change({ option: asked.option === index ? null : index });
+
+  // Only the options scroll: the browser would also move the panels. With the arrow keys it only
+  // brings the round button into view, not the whole option.
+  const reveal = (input) => input.closest("label").scrollIntoView({ block: "nearest" });
 
   async function send({ again = false } = {}) {
     if (isSending || (asked.answered && !again) || whyNot(asked)) return;
@@ -133,8 +148,7 @@
     const find = (selector) => root.querySelector(selector);
     const control = find(".options input:checked") ?? find(".options input") ?? find(".write [contenteditable='true']") ?? root;
     control.focus({ preventScroll: true });
-    // Only the options scroll: the browser would also move the panels.
-    if (control.matches("input")) control.closest("label").scrollIntoView({ block: "nearest" });
+    if (control.matches("input")) reveal(control);
   });
 
   function onKeyDown(e) {
@@ -182,7 +196,7 @@
               <div class="options" role="radiogroup" aria-label={asked.question}>
                 {#each asked.options as option, index (index)}
                   <label class:on={asked.option === index}>
-                    <input type="radio" name="option-{id}" checked={asked.option === index} onclick={() => choose(index)} onkeydown={(e) => onOptionKey(e, index)} />
+                    <input type="radio" name="option-{id}" checked={asked.option === index} onclick={(e) => { choose(index); reveal(e.currentTarget); }} onkeydown={(e) => onOptionKey(e, index)} />
                     <span>{option}</span>
                   </label>
                 {/each}

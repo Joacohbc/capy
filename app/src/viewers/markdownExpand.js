@@ -96,7 +96,7 @@ export function expandTargetOf(target, root) {
   if (!el || !root || !root.contains(el) || el === root) return null;
   const diagram = el.closest(".mermaid-block");
   if (diagram && root.contains(diagram)) {
-    return diagram.querySelector(".mmd-viewport svg") ? { kind: "diagram", el: diagram } : null;
+    return diagram.querySelector(".mmd-viewport .mmd-drawing") ? { kind: "diagram", el: diagram } : null;
   }
   const table = outermostTable(el, root);
   return table ? { kind: "table", el: table } : null;

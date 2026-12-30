@@ -71,7 +71,7 @@ describe("expandTargetOf / isExpandBlocked", () => {
 
   it("expands rendered diagrams only, and blocks clicks on their zoom toolbar or code toolbar", () => {
     const root = mount(
-      '<div class="mermaid-block" id="ok"><div class="mmd-toolbar"><button>+</button></div><div class="mmd-viewport"><svg><g id="node"></g></svg></div></div>' +
+      '<div class="mermaid-block" id="ok"><div class="mmd-toolbar"><button>+</button></div><div class="mmd-viewport"><div class="mmd-drawing" id="node"></div></div></div>' +
       '<div class="mermaid-block" id="raw"><pre><code>graph TD</code></pre></div>' +
       '<div class="code-block"><div class="code-toolbar"><span id="lang">js</span></div><pre><code>x</code></pre></div>',
     );

@@ -408,8 +408,8 @@ export function clampDiagramZoom(scale, min = MIN_DIAGRAM_ZOOM) {
   return Math.min(MAX_DIAGRAM_ZOOM, Math.max(min, Math.round(scale * 100) / 100));
 }
 
-export function stepDiagramZoom(current, delta) {
-  return clampDiagramZoom(current * (delta > 0 ? 1.25 : 1 / 1.25));
+export function stepDiagramZoom(current, delta, min = MIN_DIAGRAM_ZOOM) {
+  return clampDiagramZoom(current * (delta > 0 ? 1.25 : 1 / 1.25), min);
 }
 
 export function fitDiagramZoom(naturalWidth, viewportWidth, min = MIN_DIAGRAM_ZOOM) {

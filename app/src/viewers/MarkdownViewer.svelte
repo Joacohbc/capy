@@ -15,7 +15,6 @@
     mermaidConfig,
     MIN_DIAGRAM_FIT,
     parseViewBox,
-    plainLinks,
     renderMarkdown,
     resolveRelative,
     sanitizeGithubHtml,
@@ -23,6 +22,7 @@
     slugifyHeading,
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
+  import { isOtherWidth, linkOf, showDrawing } from "@/viewers/drawing.js";
   import { linkRemoteImages, loadsNothing, openDiagramFrame } from "@/viewers/offline.js";
   import {
     cloneTableForExpand,
@@ -104,6 +104,7 @@
   let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
+  let expandedSvg = null;
   let tableHost = $state(null);
   let expandCloseBtn = $state(null);
   let downAt = null;
@@ -116,6 +117,8 @@
   let resizeObserver = null;
   let resizeFrame = 0;
   const observedWidths = new WeakMap();
+  const diagramRefits = new WeakMap();
+  const diagramObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => entries.forEach(({ target }) => diagramRefits.get(target)?.()));
   const diagramData = new WeakMap();
   let findOpen = $state(false);
   let findQuery = $state("");
@@ -279,10 +282,8 @@
     const viewport = document.createElement("div");
     viewport.className = "mmd-viewport";
     viewport.setAttribute("data-zoom-self", "1");
-    viewport.innerHTML = svgMarkup;
-    plainLinks(viewport);
 
-    const svgEl = viewport.querySelector("svg");
+    const svgEl = showDrawing(viewport, svgMarkup);
     if (!svgEl) { block.replaceChildren(viewport); return; }
 
     const parsed = parseViewBox(svgEl.getAttribute("viewBox"));
@@ -290,8 +291,6 @@
     const natH = parsed?.height ?? (parseFloat(svgEl.getAttribute("height")) || 400);
     svgEl.removeAttribute("width");
     svgEl.removeAttribute("height");
-    svgEl.style.maxWidth = "none";
-    svgEl.style.display = "block";
     svgEl.style.margin = "0 auto";
 
     const mkBtn = (text, title, onClick) => {
@@ -311,12 +310,20 @@
       scale = applySvgZoom(viewport, svgEl, natW, natH, next, scale, pointer);
       pctBtn.textContent = `${Math.round(scale * 100)}%`;
     };
-    const fit = () => setScale(isBare ? fitDiagramZoom(natW, block.clientWidth - 28, MIN_DIAGRAM_FIT) : fitDiagramZoom(natW, Math.max(200, block.clientWidth - 28)));
+    const minScale = isBare ? MIN_DIAGRAM_FIT : undefined;
+    const step = (delta) => stepDiagramZoom(scale, delta, minScale);
+    let fitted = null;
+    const fit = () => {
+      setScale(fitDiagramZoom(natW, Math.max(isBare ? 1 : 200, block.clientWidth - 28), minScale));
+      fitted = { scale, width: block.clientWidth };
+    };
+    // A zoom that the user chose stays.
+    const refit = () => scale === fitted.scale && isOtherWidth(fitted.width, block.clientWidth) && fit();
 
     bar.append(
-      mkBtn("−", t("Alejar"), () => setScale(stepDiagramZoom(scale, -1))),
+      mkBtn("−", t("Alejar"), () => setScale(step(-1))),
       pctBtn,
-      mkBtn("+", t("Acercar"), () => setScale(stepDiagramZoom(scale, 1))),
+      mkBtn("+", t("Acercar"), () => setScale(step(1))),
       mkBtn(t("Ajustar"), t("Ajustar"), fit),
       mkBtn("⛶", t("Expandir diagrama"), () => openDiagram(svgMarkup, natW, natH)),
     );
@@ -325,13 +332,15 @@
       if (!e.ctrlKey) return;
       e.preventDefault();
       e.stopPropagation();
-      setScale(stepDiagramZoom(scale, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
+      setScale(step(e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
     }, { passive: false });
 
     enableDragPan(viewport);
     diagramData.set(block, { svgMarkup, natW, natH });
     block.replaceChildren(bar, viewport);
     fit();
+    diagramRefits.set(block, refit);
+    diagramObserver?.observe(block);
   }
 
   /** Moves the expanded view to <body>: panes are size containers, which would clip position:fixed. */
@@ -737,15 +746,12 @@
     tick().then(() => {
       if (!lightboxHost || expanded?.kind !== "diagram") return;
       expandCloseBtn?.focus({ preventScroll: true });
-      lightboxHost.innerHTML = svgMarkup;
-      plainLinks(lightboxHost);
-      const svgEl = lightboxHost.querySelector("svg");
+      const svgEl = showDrawing(lightboxHost, svgMarkup);
       if (!svgEl) return;
       svgEl.removeAttribute("width");
       svgEl.removeAttribute("height");
-      svgEl.style.maxWidth = "none";
-      svgEl.style.display = "block";
       svgEl.style.margin = "auto";
+      expandedSvg = svgEl;
       const fit = fitDiagramZoom(natW, Math.max(300, lightboxHost.clientWidth - 48));
       expanded = { ...expanded, scale: applySvgZoom(lightboxHost, svgEl, natW, natH, fit, 1) };
       enableDragPan(lightboxHost);
@@ -754,9 +760,8 @@
 
   function setExpandedScale(next, pointer = null) {
     if (expanded?.kind !== "diagram" || !lightboxHost) return;
-    const svgEl = lightboxHost.querySelector("svg");
-    if (!svgEl) return;
-    const scale = applySvgZoom(lightboxHost, svgEl, expanded.natW, expanded.natH, next, expanded.scale, pointer);
+    if (!expandedSvg?.isConnected) return;
+    const scale = applySvgZoom(lightboxHost, expandedSvg, expanded.natW, expanded.natH, next, expanded.scale, pointer);
     expanded = { ...expanded, scale };
   }
 
@@ -968,7 +973,7 @@
     if (suppressTableClick) {
       suppressTableClick = false;
       e.preventDefault();
-      if (!e.target.closest("button, a[href]")) maybeExpand(e, true);
+      if (!linkOf(e) && !e.target.closest("button")) maybeExpand(e, true);
       return;
     }
     const copyBtn = e.target.closest("button.copy-btn");
@@ -993,7 +998,7 @@
       if (table) openTable(table);
       return;
     }
-    const link = e.target.closest("a[href]");
+    const link = linkOf(e);
     if (!link) {
       maybeExpand(e);
       return;
@@ -1032,7 +1037,7 @@
       e.preventDefault();
       return;
     }
-    const link = e.target.closest("a[href]");
+    const link = linkOf(e);
     if (!link) return;
     closeExpanded();
     followLink(e, link);
@@ -1258,6 +1263,7 @@
   });
 
   onDestroy(() => {
+    diagramObserver?.disconnect();
     saveView();
     restorer?.stop();
     tracker?.stop();
