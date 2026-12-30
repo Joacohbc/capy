@@ -12,6 +12,7 @@ import { compareLabel, LOCAL_REF } from "@/git/model.js";
 /** A Space with this many tabs takes no more from agents. */
 export const MAX_TABS = 50;
 export const NOTIFY_INTERVAL_MS = 10_000;
+export const FOCUS_INTERVAL_MS = 1000;
 const ok = (message, data = null, change = {}) => ({ reply: { ok: true, message, data }, ...change });
 const fail = (message) => ({ reply: { ok: false, message, data: null } });
 
@@ -66,14 +67,16 @@ const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
 
 /**
  * Shows `panel` in a tab of the caller's Space without selecting it. The tab the same caller got
- * before is used again, unless the user is on it, added to it or has unsaved changes in it.
+ * before for the same kind of thing (files or changes) is used again, unless the user is on it
+ * (and did not ask to be taken to the new one), added to it or has unsaved changes in it.
  */
 function showBehind(context, caller, panel, title) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
-  const key = `${ownerOf(request)}@${caller.space.id}`;
+  const key = `${ownerOf(request)}@${caller.space.id}${panel.kind === "diff" ? "/diff" : ""}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
-  if (only && !others.length && !isShown(ws, previous) && !isUnsaved(only)) {
+  const free = request.args.focus || !isShown(ws, previous ?? {});
+  if (only && !others.length && free && !isUnsaved(only)) {
     const tab = { ...previous, title, tree: replacePanel(previous.tree, only.id, panel), focus: panel.id, zoom: false };
     return { ws: W.updateTabById(ws, tab.id, () => tab), tabId: tab.id, shown, replaced: only.id };
   }
@@ -119,13 +122,14 @@ function open(context, caller) {
   const { ws, request, viewerFor, previewFor } = context;
   const refusal = whyNoTab(caller);
   if (refusal) return fail(refusal);
-  const { path, line = null, column = 1, preview = false } = request.args;
+  const { path, line = null, end = line, column = 1, preview = false } = request.args;
+  if (end < line || (end && !line)) return fail("end needs a line before it");
   const viewer = preview ? previewFor(path) : line ? null : viewerFor(path);
   if (preview && !viewer) return fail("this kind of file has no preview");
   const kind = viewer ?? "editor";
-  const goto = line && kind === "editor" ? { line, col: column } : null;
+  const goto = line && kind === "editor" ? { line, col: column, end } : null;
   const name = path.split("/").pop();
-  const where = `${name}${goto ? `:${line}` : ""}`;
+  const where = `${name}${goto ? `:${line}${end > line ? `-${end}` : ""}` : ""}`;
   const done = (tabId, message, change) => ok(message, { space: caller.space.id, tab: tabId, path, viewer: kind }, change);
 
   const already = openedFile(caller.space, kind, path);
@@ -135,9 +139,10 @@ function open(context, caller) {
   }
   const { tab, panel } = already;
   if (isShown(ws, tab)) {
-    // Never move the cursor of the editor the user is in.
-    const reveal = goto && panel.id !== tab.focus ? { panelId: panel.id, ...goto } : null;
-    return done(tab.id, `${where} is already in view`, { reveal, notice: { kind: "file", text: where, tabId: tab.id } });
+    // Never move the cursor of the editor the user is in, unless they asked for it.
+    const reveal = goto && (request.args.focus || panel.id !== tab.focus) ? { panelId: panel.id, ...goto } : null;
+    const focused = request.args.focus ? { ws: W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id })) } : {};
+    return done(tab.id, `${where} is already in view`, { ...focused, reveal, notice: { kind: "file", text: where, tabId: tab.id } });
   }
   const next = W.updateTabById(ws, tab.id, (t) => ({ ...t, focus: panel.id, tree: goto ? replacePanel(t.tree, panel.id, { ...panel, state: { ...panel.state, goto } }) : t.tree }));
   return done(tab.id, `${where} was already open in another tab`, { ws: next, notice: { kind: "file", text: where, tabId: tab.id } });
@@ -259,6 +264,49 @@ function progress(context, caller) {
   return ok(`${percent}%`, { terminal, progress: { percent, text } }, { progress: { ...others, [terminal]: { percent, text } } });
 }
 
+/** The tab to switch to → `{ space, tab? }` or `{ error }`: by id anywhere, or by title in the caller's Space. */
+function focusTarget({ ws, request, labelFor }) {
+  const { tab: wanted } = request.args;
+  for (const space of ws.spaces.filter((s) => wanted && !s.archived)) {
+    const tab = space.tabs.find((t) => t.id === wanted);
+    if (tab) return { space, tab };
+  }
+  const caller = resolveCaller(ws, request);
+  if (caller.error) return caller;
+  const { space } = caller;
+  if (!wanted) return { space, tab: request.space ? null : caller.tab };
+  const named = space.tabs.filter((t) => labelFor(t).toLowerCase() === wanted.toLowerCase());
+  if (named.length === 1) return { space, tab: named[0] };
+  return { error: named.length ? `several tabs are called «${wanted}»; use its id (capy ui spaces --json)` : `no tab of ${space.name} is called «${wanted}»` };
+}
+
+/** Why the user cannot be moved right now, if they cannot. */
+function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
+  if (busy) return "the user is answering a dialog; try again later";
+  return now - focusedAt < FOCUS_INTERVAL_MS ? "one switch per second; try again later" : null;
+}
+
+/** Takes the user to the tab a request opened. */
+function goThere({ ws, now }, result, what) {
+  const { tab } = result.reply.data;
+  const reply = { ...result.reply, message: `the user is looking at ${what}` };
+  return { ...result, reply, ws: W.selectTab(result.ws ?? ws, tab), focusedAt: now, notice: { kind: "focus", text: what, tabId: tab } };
+}
+
+function focus(context) {
+  const { ws, now, labelFor } = context;
+  const { error, space, tab } = focusTarget(context);
+  if (error) return fail(error);
+  const target = tab ?? space.tabs.find((t) => t.id === space.activeTab);
+  const what = tab ? labelFor(tab) : space.name;
+  const data = { space: space.id, tab: target.id };
+  if (isShown(ws, target)) return ok(`${what} is already in view`, data);
+  const refusal = whyNoMove(context);
+  if (refusal) return fail(refusal);
+  const notice = { kind: "focus", text: what, tabId: target.id };
+  return ok(`the window shows ${what}`, data, { ws: W.selectTab(ws, target.id), focusedAt: now, notice });
+}
+
 function terminal({ ws, request }, caller) {
   const refusal = whyNoTab(caller);
   if (refusal) return fail(refusal);
@@ -281,26 +329,34 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, focus, terminal, commands, run };
 
 /** Commands about the whole window, which work without knowing the caller's Space. */
-const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark"]);
+const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus"]);
 
 /**
  * Handles one request. `context` holds what the window shows:
  * - `ws`, `request` (`{ command, args, session, space, cwd, repo, version }`), `now`
  * - `agentEntries`, `agentOf(host, sessionId)`, `labelFor(tab)`, `isUnsaved(panel)`
  * - `viewerFor(path)`, `previewFor(path)`, `paletteCommands`
- * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`
+ * - `busy`: a dialog or the palette is open
+ * - what earlier requests left: `shown` (caller → the tab it got), `marks`, `progress`, `notified`,
+ *   `focusedAt`
  *
- * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress` and `notified`;
+ * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `notified`
+ * and `focusedAt` (the window moved, and the keyboard waits for the user);
  * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand` and
- * `notice` (`{ kind: "file" | "terminal" | "message", text, from?, tabId }`).
+ * `notice` (`{ kind: "file" | "terminal" | "focus" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {
   const name = context.request?.command;
   if (!Object.hasOwn(HANDLERS, name)) return fail(`unknown command ${name}`);
   if (ANYWHERE.has(name)) return HANDLERS[name](context, null);
   const caller = resolveCaller(context.ws, context.request);
-  return caller.error ? fail(caller.error) : HANDLERS[name](context, caller);
+  if (caller.error) return fail(caller.error);
+  const { focus: goes = false } = context.request.args;
+  const refusal = goes ? whyNoMove(context) : null;
+  if (refusal) return fail(refusal);
+  const result = HANDLERS[name](context, caller);
+  return goes && result.reply.ok ? goThere(context, result, result.notice.text) : result;
 }

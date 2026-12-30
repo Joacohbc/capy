@@ -2,7 +2,7 @@
 // pair colors and indent colors. Pure helpers come first (unit-tested); the CodeMirror
 // extensions below only feed them the visible ranges.
 import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, GutterMarker, ViewPlugin, gutter } from "@codemirror/view";
+import { Decoration, EditorView, GutterMarker, ViewPlugin, gutter } from "@codemirror/view";
 import { StreamLanguage, language, syntaxTree } from "@codemirror/language";
 import { Chunk } from "@codemirror/merge";
 
@@ -208,6 +208,28 @@ export function bracketsIn(state, ranges) {
 // ── Git change gutter ────────────────────────────────────────────────────────────────────
 
 /** Replaces the base text (index contents) the buffer is compared against; `null` clears markers. */
+const MAX_SHOWN_LINES = 5000;
+const shownLine = Decoration.line({ class: "cm-shownLine" });
+
+/** Highlights the lines `{ from, to }` (1-based) an agent points at, until the user clicks or edits. */
+export const showLines = StateEffect.define();
+
+export const shownLines = StateField.define({
+  create: () => Decoration.none,
+  update(shown, tr) {
+    for (const effect of tr.effects) {
+      if (!effect.is(showLines)) continue;
+      const { doc } = tr.state;
+      const first = Math.min(effect.value.from, doc.lines);
+      const last = Math.min(effect.value.to, doc.lines, first + MAX_SHOWN_LINES);
+      return Decoration.set(Array.from({ length: last - first + 1 }, (_, i) => shownLine.range(doc.line(first + i).from)));
+    }
+    if (tr.isUserEvent("select") || tr.isUserEvent("input") || tr.isUserEvent("delete")) return Decoration.none;
+    return shown.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
 export const setGitBase = StateEffect.define();
 
 const changesField = StateField.define({

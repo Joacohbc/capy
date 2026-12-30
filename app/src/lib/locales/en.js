@@ -1075,6 +1075,7 @@ export default {
   "Guardar y abrir": "Save and open",
   "Un agente te muestra {what} · Ver": "An agent shows you {what} · View",
   "Un agente preparó una terminal: {what} · Ver": "An agent prepared a terminal: {what} · View",
+  "Un agente te trajo a {what} · clic para escribir": "An agent brought you to {what} · click to type",
   "1 archivo señalado": "1 marked file",
   "{n} archivos señalados": "{n} marked files",
 };

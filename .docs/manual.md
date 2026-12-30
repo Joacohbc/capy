@@ -432,16 +432,22 @@ capy mcp uninstall claude      # en OpenCode se borra «capy» de su configuraci
 
 ```bash
 capy ui open src/main.rs:42
+capy ui open src/main.rs:42-60 --focus     # te lleva a esas líneas y las resalta
 capy ui diff src/main.rs
 capy ui compare main                       # la rama actual contra main
 capy ui mark src/a.rs --color warning --note "Revisa este caso"
 capy ui progress 60 "corriendo los tests"  # y al final: capy ui progress done
 capy ui notify "La migración necesita tu respuesta"
 capy ui terminal --type "npm run dev"      # queda escrito; Enter lo pulsas tú
+capy ui focus                              # te lleva a la terminal de quien llama
+capy ui focus "server"                     # a una pestaña, por título o id
+capy ui focus --space Web                  # a otro Space
 capy ui --help                             # todos los comandos
 ```
 
 - `--json` devuelve datos para scripts y `--space <nombre>` elige el Space cuando no se llama desde una terminal de capy. Termina con 0 si salió bien, 1 si capy lo rechazó o está cerrado y 2 si el comando está mal escrito.
+- Pídele a tu agente, por ejemplo, «muéstrame dónde se valida el token»: abre el archivo, te lleva a esa parte y la resalta hasta que hagas clic.
+- Solo `focus` y la opción `--focus` cambian lo que miras. Si estabas escribiendo, tus teclas no van a la pestaña nueva: haz clic en ella, o usa un atajo de capy, para escribir.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra ni cambia ajustes.
 - Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.

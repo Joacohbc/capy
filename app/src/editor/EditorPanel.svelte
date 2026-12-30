@@ -11,7 +11,7 @@
   import { gotoLine } from "@codemirror/search";
   import { indentUnit } from "@codemirror/language";
   import { cmTheme, languageFor } from "@/editor/cm.js";
-  import { bracketColors, gitChanges, indentColors, sameGitBase, setGitBase } from "@/editor/decorations.js";
+  import { bracketColors, gitChanges, indentColors, sameGitBase, setGitBase, showLines, shownLines } from "@/editor/decorations.js";
   import { compartments, fileName, parkState, stateCache } from "@/editor/session.js";
   import { createScrollTopTracker } from "@/viewers/scrollAnchor.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
@@ -21,6 +21,9 @@
 
   const BACKUP_DEBOUNCE_MS = 1000;
   const VIEW_STATE_DEBOUNCE_MS = 2000;
+
+  /** A highlighted part with more lines than this starts at the top of the view. */
+  const LONG_PART = 20;
 
   let {
     panelId,
@@ -164,6 +167,7 @@
 
   function extensions() {
     return [
+      shownLines,
       vimConf.of([]),
       basicSetup,
       keymap.of([
@@ -220,7 +224,8 @@
   function createView(state, restore, scrollTop = restore?.scrollTop ?? 0) {
     view = new EditorView({ state, parent: host });
     scrollTracker = createScrollTopTracker(view.scrollDOM, scrollTop);
-    if (scrollTop) requestAnimationFrame(() => view && (view.scrollDOM.scrollTop = scrollTop));
+    // A line to go to wins over the position the file had.
+    if (scrollTop && !goto) requestAnimationFrame(() => view && (view.scrollDOM.scrollTop = scrollTop));
     if (restore) {
       const len = state.doc.length;
       const anchor = Math.min(restore.anchor ?? 0, len);
@@ -244,7 +249,7 @@
       createView(parked.state, null, parked.scrollTop ?? viewState?.scrollTop ?? 0);
       view.dispatch({ effects: [themeConf.reconfigure(editorTheme()), optionsConf.reconfigure(options())] });
       loadVim();
-      if (goto) gotoPosition(goto.line, goto.col);
+      if (goto) gotoPosition(goto.line, goto.col, { focus: isFocused, end: goto.end });
       // Watcher events are missed while the panel is unmounted (and other Spaces are not watched).
       verify();
       return;
@@ -279,7 +284,7 @@
       externalChange = true;
     }
     createView(state, viewState);
-    if (goto) gotoPosition(goto.line, goto.col);
+    if (goto) gotoPosition(goto.line, goto.col, { focus: isFocused, end: goto.end });
     loadLanguage();
     loadVim();
   }
@@ -372,13 +377,13 @@
     reloadFailed = false;
   }
 
-  /** Moves the cursor to a 1-based line and column and centers it. */
-  export function gotoPosition(line, col = 1, { focus = true } = {}) {
+  /** Moves the cursor to a 1-based line and column and centers it; with `end`, highlights up to that line. */
+  export function gotoPosition(line, col = 1, { focus = true, end = null } = {}) {
     if (!view) return;
     const doc = view.state.doc;
     const target = doc.line(Math.max(1, Math.min(doc.lines, line)));
     const pos = Math.min(target.to, target.from + Math.max(0, col - 1));
-    view.dispatch({ selection: EditorSelection.single(pos), effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+    view.dispatch({ selection: EditorSelection.single(pos), effects: [EditorView.scrollIntoView(pos, end - line > LONG_PART ? { y: "start", yMargin: 60 } : { y: "center" }), ...(end ? [showLines.of({ from: line, to: end })] : [])] });
     if (focus) view.focus();
   }
 

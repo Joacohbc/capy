@@ -58,7 +58,7 @@ fn a_command_line_becomes_a_request() {
     assert_eq!(args("open b.rs:7"), json!({ "path": dir.0.join("b.rs:7") }), "a file with that very name wins");
     assert_eq!(request("status --space work", &dir.0).space.as_deref(), Some("work"));
     assert!(matches!(parse("status --json", &dir.0), Ok(Parsed::Send { json: true, .. })));
-    assert!(matches!(parse("open --help", &dir.0), Ok(Parsed::Help(text)) if text.contains("[:line[:column]]")));
+    assert!(matches!(parse("open --help", &dir.0), Ok(Parsed::Help(text)) if text.contains("[:line[:column] | :line-end]")));
     for wrong in ["fly", "open", "open a.rs extra", "open missing.rs", "open sub", "open a.rs:0", "open a.rs --line x", "open a.rs --line", "open a.rs --what", "status --path a"] {
         assert!(parse(wrong, &dir.0).is_err(), "{wrong}");
     }
@@ -174,6 +174,7 @@ fn every_kind_of_argument_is_checked() {
     assert_eq!(args("compare main"), json!({ "base": "main" }));
     assert_eq!(args("mark a.rs gone.rs --color danger"), json!({ "paths": [dir.0.join("a.rs"), dir.0.join("gone.rs")], "color": "danger" }));
     assert_eq!(args("terminal --type=ls --cwd sub"), json!({ "type": "ls", "cwd": dir.0.join("sub") }));
+    assert_eq!(args("open a.rs:20-35 --focus"), json!({ "path": dir.0.join("a.rs"), "line": 20, "end": 35, "focus": true }));
     assert_eq!(args("mark -- --odd"), json!({ "paths": [dir.0.join("--odd")] }));
     for wrong in ["mark", "mark a.rs --color pink", "terminal --cwd a.rs", "run", "terminal ls"] {
         assert!(parse(wrong, &dir.0).is_err(), "{wrong}");

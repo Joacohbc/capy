@@ -182,12 +182,10 @@ fn take_positionals(command: &Command, words: Vec<String>, cwd: &Path, found: &m
             // The last text takes the remaining words, so a sentence needs no quotes.
             found.insert(arg.name.clone(), words.by_ref().collect::<Vec<_>>().join(" ").into());
         } else if let Some(word) = words.next() {
-            let (word, line, column) = if arg.kind == Kind::File { split_position(command, &word, cwd) } else { (word, None, None) };
+            let (word, position) = if arg.kind == Kind::File { split_position(command, &word, cwd) } else { (word, vec![]) };
             found.insert(arg.name.clone(), word_value(arg, &word)?);
-            for (name, number) in [("line", line), ("column", column)] {
-                if let Some(number) = number {
-                    found.entry(name).or_insert(number.into());
-                }
+            for (name, number) in position {
+                found.entry(name).or_insert(number.into());
             }
         }
     }
@@ -197,19 +195,21 @@ fn take_positionals(command: &Command, words: Vec<String>, cwd: &Path, found: &m
     }
 }
 
-/// `file.rs:20:3` → the file, the line and the column, unless a file has that very name.
-fn split_position(command: &Command, word: &str, cwd: &Path) -> (String, Option<i64>, Option<i64>) {
-    let whole = (word.to_string(), None, None);
+/// `file.rs:20:3` or `file.rs:20-35` → the file and its position, unless a file has that very name.
+fn split_position(command: &Command, word: &str, cwd: &Path) -> (String, Vec<(&'static str, i64)>) {
+    let whole = (word.to_string(), vec![]);
     if !command.args.iter().any(|a| a.name == "line") || cwd.join(word).exists() {
         return whole;
     }
     let number = |text: &str| text.parse::<i64>().ok().filter(|n| *n > 0);
-    let Some((head, last)) = word.rsplit_once(':').and_then(|(h, l)| Some((h, number(l)?))) else {
-        return whole;
-    };
+    let Some((head, last)) = word.rsplit_once(':') else { return whole };
+    if let Some((line, end)) = last.split_once('-').and_then(|(l, e)| Some((number(l)?, number(e)?))) {
+        return (head.into(), vec![("line", line), ("end", end)]);
+    }
+    let Some(last) = number(last) else { return whole };
     match head.rsplit_once(':').and_then(|(h, l)| Some((h, number(l)?))) {
-        Some((file, line)) => (file.into(), Some(line), Some(last)),
-        None => (head.into(), Some(last), None),
+        Some((file, line)) => (file.into(), vec![("line", line), ("column", last)]),
+        None => (head.into(), vec![("line", last)]),
     }
 }
 
@@ -384,7 +384,7 @@ fn placeholder(arg: &Arg) -> String {
 }
 
 fn signature(command: &Command) -> String {
-    let position = if command.args.iter().any(|a| a.name == "line") { "[:line[:column]]" } else { "" };
+    let position = if command.args.iter().any(|a| a.name == "line") { "[:line[:column] | :line-end]" } else { "" };
     let mut text = command.name.clone();
     for arg in &command.args {
         let part = match (arg.positional, arg.kind) {

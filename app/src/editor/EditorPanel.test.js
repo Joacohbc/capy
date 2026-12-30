@@ -13,6 +13,7 @@ vi.mock("@/lib/ipc.js", () => ({
 vi.mock("@/lib/bench.js", () => ({ benchConfig: async () => ({ enabled: false }), mark: () => {} }));
 vi.mock("@/icons/icons.js", () => ({ loadIcons: async () => ({}), iconUrl: () => null, setLightIcons: () => {} }));
 
+import { EditorView } from "@codemirror/view";
 import EditorPanel from "@/editor/EditorPanel.svelte";
 import { DEFAULT_SETTINGS } from "@/lib/settings.js";
 
@@ -70,20 +71,38 @@ describe("saving a file that cannot be written", () => {
 });
 
 describe("opening at a line", () => {
+  it("highlights the part an agent shows until the user edits, without taking the keyboard", async () => {
+    const { panel, target } = await mountEditor({ write: () => {} });
+    const lines = () => target.querySelectorAll(".cm-shownLine").length;
+    panel.gotoPosition(1, 1, { focus: false });
+    expect(lines()).toBe(0);
+    panel.gotoPosition(1, 1, { focus: false, end: 99 });
+    expect(lines()).toBe(1);
+    expect(target.contains(document.activeElement)).toBe(false);
+    EditorView.findFromDOM(target.querySelector(".cm-editor")).dispatch({ changes: { from: 0, insert: "x" }, userEvent: "input.type" });
+    expect(lines()).toBe(0);
+  });
+
   it("moves the cursor also when the hidden editor was kept in memory", async () => {
     mocks.invoke.mockImplementation(async (cmd) => (cmd === "file_read" ? { text: "one\ntwo\nthree", version, size: 13, read_only: false, highlight: true, lossy: false } : null));
+    let scrolled = 0;
     const show = async (goto) => {
       const target = document.createElement("div");
       document.body.append(target);
       let view = null;
-      const panel = mount(EditorPanel, { target, props: { panelId: "parked", path: "/w/a.txt", relativePath: "a.txt", goto, settings: DEFAULT_SETTINGS, tokenColors: [], onDirty: () => {}, onViewState: (v) => (view = v), onFocusRequest: () => {} } });
+      const panel = mount(EditorPanel, { target, props: { panelId: "parked", path: "/w/a.txt", relativePath: "a.txt", goto, viewState: { scrollTop: 500 }, settings: DEFAULT_SETTINGS, tokenColors: [], onDirty: () => {}, onViewState: (v) => (view = v), onFocusRequest: () => {} } });
       await vi.waitFor(() => expect(target.querySelector(".cm-content")?.textContent).toBeTruthy());
-      await tick();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      scrolled = target.querySelector(".cm-scroller").scrollTop;
       unmount(panel);
       target.remove();
       return view;
     };
     expect((await show(null)).head).toBe(0);
+    expect(scrolled).toBe(500);
     expect((await show({ line: 3, col: 2 })).head).toBe(9);
+    // The position it had must not come back over the line that was asked for.
+    expect(scrolled).not.toBe(500);
   });
 });
