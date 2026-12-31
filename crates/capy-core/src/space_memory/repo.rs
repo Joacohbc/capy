@@ -514,7 +514,8 @@ fn rename(from: &Path, to: &Path, how: libc::c_uint) -> io::Result<()> {
     let name = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
     let (from, to) = (name(from)?, name(to)?);
     // SAFETY: both are valid strings that end in zero and outlive the call.
-    match unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), how) } {
+    // The call itself, because the musl of the static builds has no `renameat2`.
+    match unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), how) } {
         0 => Ok(()),
         _ => Err(io::Error::last_os_error()),
     }

@@ -695,7 +695,7 @@ fn now() -> String {
 
 /// For the user: `2026-12-31 14:05`, in the time of this machine.
 fn local(at: SystemTime) -> String {
-    let unix = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
+    let unix = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as _;
     // SAFETY: a `tm` of zeros is valid, and both pointers outlive the call.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&unix, &mut tm) };
