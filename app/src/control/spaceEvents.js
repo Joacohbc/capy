@@ -6,7 +6,8 @@ const STATES = () => ({ open: t("libre"), doing: t("en curso"), done: t("termina
 
 /** Who did it, and to whom if it is a message. */
 export function eventAuthor({ by, to = [] }) {
-  const from = by ?? t("Tú");
+  // What the core calls a terminal without an agent.
+  const from = by === "someone" ? t("Una terminal") : (by ?? t("Tú"));
   if (!to.length) return from;
   const names = [...new Set(to.map((one) => one.agent))];
   return `${from} → ${names.join(", ")}`;

@@ -5,6 +5,7 @@ describe("what happened in a Space", () => {
   it("names who did it and who it is for", () => {
     expect(eventAuthor({ by: "codex" })).toBe("codex");
     expect(eventAuthor({ by: null })).toBe("Tú");
+    expect(eventAuthor({ by: "someone" })).toBe("Una terminal");
     expect(eventAuthor({ by: "codex", to: [{ agent: "agy", terminal: 1 }, { agent: "agy", terminal: 2 }, { agent: "claude", terminal: 3 }] })).toBe("codex → agy, claude");
   });
 

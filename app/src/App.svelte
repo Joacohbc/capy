@@ -471,6 +471,8 @@
   /** The last event the user saw of each Space, in this session. */
   let seenEvents = $state({});
 
+  const eventsSignal = $derived(spaceEvents.id === space?.id ? spaceEvents.signal : null);
+  const unseenEvents = $derived(unseenCount(spaceEvents.events, seenEvents[spaceEvents.id]));
   let eventsSeq = 0;
   let eventsTimer;
   async function loadSpaceEvents() {
@@ -1645,6 +1647,7 @@
   const hasRemoteSpaces = $derived(Boolean(ws?.spaces.some((s) => s.host)));
   const navSections = $derived([
     { key: "agents", title: t("Agentes"), badge: `(${agentListEntries.length})` },
+    ...(eventsSignal && spaceEvents.events.length ? [{ key: "activity", title: t("Actividad"), badge: unseenEvents ? `(${unseenEvents})` : "" }] : []),
     ...pluginSections(loadedPlugins).map((s) => ({
       ...s,
       badge: pluginHeaders[s.key]?.badge ?? "",
@@ -2076,7 +2079,6 @@
     invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...(eventsSignal ? [eventsSignal] : [])], host: space?.host ?? null });
   });
 
-  const eventsSignal = $derived(spaceEvents.id === space?.id ? spaceEvents.signal : null);
   const eventsSpaceKey = $derived(space ? `${space.id}\0${space.host ?? ""}` : null);
   $effect(() => {
     if (eventsSpaceKey) untrack(loadSpaceEvents);
@@ -2280,9 +2282,8 @@
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
             {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
-            {#if mode !== "compact" && mode !== "rail" && eventsSignal && spaceEvents.events.length}
-              <SpaceEvents events={spaceEvents.events} unseen={unseenCount(spaceEvents.events, seenEvents[spaceEvents.id])} onSeen={() => (seenEvents = { ...seenEvents, [spaceEvents.id]: spaceEvents.events[0].id })} onOpen={() => { drawer = null; openMemory(); }} />
-            {/if}
+          {:else if section.key === "activity"}
+            {#if mode !== "rail"}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} onSeen={() => (seenEvents = { ...seenEvents, [spaceEvents.id]: spaceEvents.events[0].id })} onOpen={() => { drawer = null; openMemory(); }} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />

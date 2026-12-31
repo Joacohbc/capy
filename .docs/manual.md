@@ -482,7 +482,7 @@ capy ui --help                             # todos los comandos
   - Cerrar o archivar el Space no la borra. Se necesita git, y no existe en los Spaces SSH.
   - Si dos agentes cambian el mismo tema a la vez, el segundo recibe un aviso y tiene que juntar los dos textos: nadie borra lo del otro sin verlo.
   - No guardes claves ahí: quedan en el historial.
-- **Actividad del espacio:** bajo la lista de agentes, una fila muestra lo último que pasó en la memoria, o el último mensaje, con quién fue y hace cuánto. Cambia sola. El número son las novedades que no viste; haz clic para ver las 20 últimas y abrir la memoria.
+- **Actividad:** esta sección de la barra lateral muestra los 20 últimos cambios de la memoria y mensajes entre agentes del Space, con quién fue y hace cuánto. Se actualiza sola y aparece cuando hay algo; plegada, deja ver lo último. Lo nuevo lleva una marca hasta que pasas el puntero por encima. Un clic abre la memoria, y al dejar el puntero sobre una fila se ve completa.
 - **Mensajes entre agentes:** los agentes de un Space se escriben con `tell` y se esperan con `wait`. Un mensaje se guarda hasta que lo lee cada destinatario, aunque reinicies capy (hasta 200 por Space). capy no interrumpe a un agente ni escribe en su terminal: uno que ya terminó su turno se entera cuando lo retomes y use la memoria, o antes si dejó `wait` corriendo.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
