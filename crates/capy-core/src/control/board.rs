@@ -146,6 +146,58 @@ impl Guard {
     }
 }
 
+/// Tells a window that the boards keep busy, at once or in bursts, from one that only waits, such as for
+/// a machine that does not answer.
+pub struct Pulse {
+    at: Instant,
+    cpu: Duration,
+    busy: Duration,
+}
+
+/// The time without a free moment, and working, that ends the boards. Free time takes away half of its length.
+const MAX_BUSY: Duration = Duration::from_secs(2);
+
+impl Pulse {
+    pub fn new() -> Self {
+        Pulse { at: Instant::now(), cpu: main_thread_cpu(), busy: Duration::ZERO }
+    }
+
+    /// `is_free`: the window had a free moment since the last time. Whether it is busy too often.
+    pub fn is_stuck(&mut self, is_free: bool) -> bool {
+        let (now, cpu) = (Instant::now(), main_thread_cpu());
+        let (passed, worked) = (now - self.at, cpu.saturating_sub(self.cpu));
+        (self.at, self.cpu) = (now, cpu);
+        self.add(is_free, passed, worked)
+    }
+
+    fn add(&mut self, is_free: bool, passed: Duration, worked: Duration) -> bool {
+        self.busy = if is_free || worked < passed / 2 { self.busy.saturating_sub(passed / 2) } else { self.busy + passed };
+        let is_stuck = self.busy > MAX_BUSY;
+        if is_stuck {
+            // The next board starts from nothing.
+            self.busy = Duration::ZERO;
+        }
+        is_stuck
+    }
+}
+
+impl Default for Pulse {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The time the thread of the window has used.
+fn main_thread_cpu() -> Duration {
+    let pid = std::process::id();
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/stat")).unwrap_or_default();
+    // After the name: state, parent, … `utime` and `stime` are the 12th and 13th.
+    let ticks: u64 = stat.rsplit_once(") ").into_iter().flat_map(|(_, rest)| rest.split(' ').skip(11).take(2)).filter_map(|n| n.parse::<u64>().ok()).sum();
+    // SAFETY: it only takes a number.
+    let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+    Duration::from_millis(ticks * 1000 / per_second)
+}
+
 fn total_mb(pids: &[u32]) -> u64 {
     pids.iter().map(|pid| memory_mb(*pid)).sum()
 }
@@ -274,6 +326,20 @@ mod tests {
         capy.kill().unwrap();
         capy.wait().unwrap();
         std::fs::remove_file(link).unwrap();
+    }
+
+    #[test]
+    fn a_window_is_stuck_when_it_works_without_a_pause_or_in_bursts_and_not_when_it_waits() {
+        let turn = Duration::from_millis(200);
+        // How many turns of each kind until it is stuck, in ten seconds: busy ones, then free ones.
+        let turns = |busy: usize, free: usize, worked: Duration| {
+            let mut pulse = Pulse::new();
+            (1..=50).find(|n| pulse.add((n - 1) % (busy + free) >= busy, turn, worked))
+        };
+        assert_eq!(turns(50, 0, turn), Some(11));
+        assert!(turns(5, 2, turn).is_some_and(|n| n < 25), "in bursts");
+        assert_eq!(turns(50, 0, turn / 10), None, "it waits for something else");
+        assert_eq!(turns(1, 2, turn), None, "a normal load");
     }
 
     #[test]

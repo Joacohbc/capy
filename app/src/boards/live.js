@@ -69,6 +69,7 @@ export class LiveBoards {
     this.#opened.add(id);
     if (!this.#makeRoom(panel)) return this.#set(panel, board, "full");
     board.log = [];
+    board.why = "";
     const load = (board.load = ++this.#loads);
     const isLast = () => this.#boards.get(panel) === board && board.load === load && this.#isRunning(board);
     this.#set(panel, board, "loading");

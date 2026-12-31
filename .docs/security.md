@@ -53,7 +53,7 @@ Inyectar input en una terminal equivale a ejecutar código como el usuario.
   - **Recursos:** sin audio ni vídeo, tampoco con Web Audio, porque algunos formatos abren conexiones propias que no pasan por el CSP ni por el proxy. Tampoco WebGL, porque la tarjeta gráfica se comparte con el escritorio. capy nunca interpreta el HTML del agente en su ventana: lo une como texto y solo lo lee el proceso del tablero. Un hilo aparte (`Guard`, `capy_core::control::board`) mira cada 200 ms, sin depender del de la ventana, y termina:
     - el tablero que pasa de 512 MB; entre dos miradas puede pasarse (se midieron 3,4 GB/s), y por eso el kernel lo elige primero si falta memoria (`oom_score_adj`);
     - todos, si crece 512 MB el proceso de red, que es uno para todo capy y guarda los `Blob`, o el de capy, al que el motor avisa de cada marco, recurso y navegación de un tablero;
-    - todos, si la ventana pasa 2 s sin un momento libre, porque esos avisos pueden congelarla. Un tablero que intenta navegar más de 200 veces por segundo termina antes.
+    - todos, si la ventana junta 2 s de trabajo sin un momento libre, seguidos o a ráfagas (el tiempo libre resta la mitad), porque esos avisos pueden congelarla; si solo espera, como a una máquina que no responde, siguen. Mientras tanto capy puede llegar a unos 800 MB y tardar unos 3 s en responder. Un tablero que intenta navegar más de 200 veces por segundo termina antes.
   - **Límites conocidos:**
     - Un tablero a la vista puede seleccionar su propio texto, y en X11 eso reemplaza lo que pega el botón central del ratón. Tras un clic en él, también puede copiar al portapapeles. WebKitGTK no permite impedirlo.
     - El menú de un `<select>`, que solo abre el usuario, puede salir del panel.

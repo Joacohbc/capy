@@ -11,7 +11,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use capy_core::control::board::{Guard, Inbox, Message, Names, Rate, Received, CSP};
+use capy_core::control::board::{Guard, Inbox, Message, Names, Pulse, Rate, Received, CSP};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -31,8 +31,6 @@ const TURNED_OFF: &[&str] = &[
 ];
 /// A board can take gigabytes in a second, so it is asked often.
 const LOOK_EVERY: Duration = Duration::from_millis(200);
-/// A window that is this long without a free moment is being kept busy by a board.
-const MAX_STUCK: Duration = Duration::from_secs(2);
 const PROCESSES: Names = Names { page: "WebKitWebProcess", shared: "WebKitNetworkProcess" };
 /// `bridge.js`, and the world of its own where it runs.
 const BRIDGE: &str = include_str!("../../src/boards/bridge.js");
@@ -356,18 +354,18 @@ fn look_after(stage: &mut Stage) {
     }
     let watch = stage.watch.clone();
     let run = move || loop {
-        let (is_free, mut asked) = (Arc::new(AtomicBool::new(true)), Instant::now());
+        let (is_free, mut pulse) = (Arc::new(AtomicBool::new(true)), Pulse::new());
         loop {
             let boards = watch.boards.load(Ordering::Relaxed);
             if boards == 0 {
                 break;
             }
-            if is_free.swap(false, Ordering::Relaxed) {
-                asked = Instant::now();
+            let had_a_moment = is_free.swap(false, Ordering::Relaxed);
+            if had_a_moment {
                 let is_free = is_free.clone();
                 glib::MainContext::default().invoke_with_priority(glib::Priority::DEFAULT_IDLE, move || is_free.store(true, Ordering::Relaxed));
             }
-            watch.guard.lock().unwrap_or_else(|e| e.into_inner()).look(&PROCESSES, boards, asked.elapsed() > MAX_STUCK);
+            watch.guard.lock().unwrap_or_else(|e| e.into_inner()).look(&PROCESSES, boards, pulse.is_stuck(had_a_moment));
             thread::sleep(LOOK_EVERY);
         }
         thread::park();

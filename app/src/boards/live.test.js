@@ -244,5 +244,7 @@ describe("a board that fails", () => {
     expect(boards.reportOf("p", "b-p")).toEqual({ status: "loading", errors: [], why: "" });
     tell("p", { kind: "ended", flood: true });
     expect(boards.reportOf("p", "b-p").why).toBe("flood");
+    await boards.show("p", "b-p", async () => READ, { click: true });
+    expect(boards.reportOf("p", "b-p")).toEqual({ status: "loading", errors: [], why: "" });
   });
 });
