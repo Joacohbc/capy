@@ -59,6 +59,8 @@
   import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
+  import SpaceEvents from "@/control/SpaceEvents.svelte";
+  import { unseenCount } from "@/control/spaceEvents.js";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
   import { agentIconUrl, closeAgentsPrompt, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
@@ -462,6 +464,24 @@
     if (!opened || space.id !== id) return;
     openFile(opened.path);
     if (opened.notice) notice = opened.notice;
+  }
+
+  /** Of the active Space, when it is of this machine: what its agents did or told each other. */
+  let spaceEvents = $state({ id: null, signal: null, events: [] });
+  /** The last event the user saw of each Space, in this session. */
+  let seenEvents = $state({});
+
+  let eventsSeq = 0;
+  let eventsTimer;
+  async function loadSpaceEvents() {
+    const seq = ++eventsSeq;
+    const { host, id, name, cwd } = space ?? {};
+    if (!id || host) return (spaceEvents = { id: null, signal: null, events: [] });
+    const loaded = await invoke("space_events", { space: { id, name, folder: cwd } }).catch((e) => void console.error("space_events", e));
+    if (!loaded || seq !== eventsSeq || space?.id !== id) return;
+    // What was there before opening capy is not news.
+    if (!(id in seenEvents)) seenEvents = { ...seenEvents, [id]: loaded.events[0]?.id ?? null };
+    spaceEvents = { id, ...loaded };
   }
 
   /** A palette note lives only in its staging folder until Ctrl+S asks where to save it. */
@@ -2053,7 +2073,13 @@
       : "",
   );
   $effect(() => {
-    invoke("file_watch", { paths: openPaths ? openPaths.split("\n") : [], host: space?.host ?? null });
+    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...(eventsSignal ? [eventsSignal] : [])], host: space?.host ?? null });
+  });
+
+  const eventsSignal = $derived(spaceEvents.id === space?.id ? spaceEvents.signal : null);
+  const eventsSpaceKey = $derived(space ? `${space.id}\0${space.host ?? ""}` : null);
+  $effect(() => {
+    if (eventsSpaceKey) untrack(loadSpaceEvents);
   });
 
   const spaceGitKey = $derived(space ? `${space.id}\0${space.cwd}\0${space.host ?? ""}` : null);
@@ -2166,6 +2192,11 @@
         });
     }
     const stopGit = await listen("git-changed", () => refreshGit());
+    const stopSpaceEvents = await listen("file-changed", (ev) => {
+      if (ev.payload !== eventsSignal) return;
+      clearTimeout(eventsTimer);
+      eventsTimer = setTimeout(loadSpaceEvents, 100);
+    });
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
     const stopBoards = await hearBoards({ onFocus: focusBoard, onOpen: openFromBoard, onZoom: zoomBoard });
     const stopUiControl = await listen("ui-control", (ev) => onUiControl(ev.payload));
@@ -2176,7 +2207,7 @@
       countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); stopPetControl(); stopUiControl(); stopBoards(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -2189,7 +2220,7 @@
     mark("ready");
   });
 
-  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); });
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); });
 </script>
 
 <svelte:window onkeydowncapture={(e) => { recordIntent(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); recordIntent(e); }} onclickcapture={recordIntent} />
@@ -2249,6 +2280,9 @@
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
             {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact" && mode !== "rail" && eventsSignal && spaceEvents.events.length}
+              <SpaceEvents events={spaceEvents.events} unseen={unseenCount(spaceEvents.events, seenEvents[spaceEvents.id])} onSeen={() => (seenEvents = { ...seenEvents, [spaceEvents.id]: spaceEvents.events[0].id })} onOpen={() => { drawer = null; openMemory(); }} />
+            {/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />

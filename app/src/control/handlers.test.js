@@ -53,10 +53,10 @@ describe("capy ui catalogue", () => {
 });
 
 describe("the memory of a Space", () => {
-  const COMMANDS = ["memory", "remember", "decide", "tasks", "task"];
+  const COMMANDS = ["memory", "remember", "decide", "tasks", "task", "tell", "messages", "wait"];
 
   it("is always the one of the caller's terminal", () => {
-    for (const command of COMMANDS) {
+    for (const command of COMMANDS.filter((name) => name !== "tell")) {
       const { reply, ws } = run(command);
       expect(reply.data.memory.space).toEqual({ id: "s1", name: "Work", folder: "/w" });
       expect(ws).toBeUndefined();
@@ -68,6 +68,22 @@ describe("the memory of a Space", () => {
     }
     const archived = W.archiveSpace(workspace(), "s1");
     expect(run("memory", {}, {}, archived).reply.data.memory.space.id).toBe("s1");
+  });
+
+  it("finds who a message is for only among the other agents of that Space", () => {
+    const agent = (name, sessionId, spaceId = "s1", host = null) => ({ agent: name, state: "idle", sessionId, host, spaceId, space: "", label: "" });
+    const agentEntries = [agent("claude", 7), agent("codex", 21), agent("codex", 22), agent("agy", 23), agent("agy", 24, "s2"), agent("agy", 25, "s1", "pi")];
+    const to = (name, more) => run("tell", { to: name, text: "x" }, { agentEntries, ...more }).reply;
+    const terminals = (reply) => reply.data.to.map((one) => one.terminal);
+    expect(terminals(to("codex"))).toEqual([21, 22]);
+    expect(terminals(to("22"))).toEqual([22]);
+    expect(terminals(to("all"))).toEqual([21, 22, 23]);
+    expect(to("all").data.memory.space.id).toBe("s1");
+    expect(to("codex").message).toContain("sent to codex (terminal 21), codex (terminal 22)");
+    expect(to("claude").message, "not itself").toMatch(/no other agent claude.*agy \(terminal 23\)/);
+    expect(to("24").ok, "of another Space").toBe(false);
+    expect(run("tell", { to: "all", text: "x" }).reply.message).toBe("there is no other agent in this Space");
+    expect(to("codex", { session: 9 }).ok, "a terminal of another machine").toBe(false);
   });
 
   it("refuses another Space before it reaches the window too", () => {

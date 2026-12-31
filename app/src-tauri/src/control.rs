@@ -1,7 +1,7 @@
 //! `capy ui …` and `capy mcp` (`capy_core::control`): the client side, and the window's side of
 //! `ctl` requests from `ui.sock`.
 
-use crate::focus::{connect_own, Replies};
+use crate::focus::{connect_own, Replies, Turn, MAX_WAITING};
 use capy_core::browser::{self, Action, Outcome, Pool};
 use capy_core::control::shelf::Shelf;
 use capy_core::control::{self, Parsed, Reply, Request};
@@ -11,8 +11,10 @@ use capy_host::cmd;
 use capy_host::HostState;
 use capy_proto::{AgentState, SessionInfo};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{Manager, State};
@@ -26,6 +28,9 @@ const MEMORY_TIMEOUT: Duration = Duration::from_secs(40);
 /// Several agents may save something at the same moment.
 const ADMIT_TIME: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
+/// Seconds of `wait`: less than what the clients of MCP give to a tool.
+const DEFAULT_WAIT: u64 = 50;
+static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, serde::Serialize)]
 struct Asked {
@@ -86,14 +91,14 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 /// Answers a `ctl` line that arrived through `stream`.
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
     let session = caller_session(stream);
-    let mut reply = respond(app, session, line);
+    let mut reply = respond(app, stream, session, line);
     if !reply.ok && session.is_none() && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
         reply.message = format!("{}. {}", reply.message, control::SHARED_HINT);
     }
     reply
 }
 
-fn respond(app: &tauri::AppHandle, session: Option<u64>, line: &str) -> Reply {
+fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, line: &str) -> Reply {
     let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
         Err(message) => return Reply::refused(message),
@@ -115,7 +120,7 @@ fn respond(app: &tauri::AppHandle, session: Option<u64>, line: &str) -> Reply {
         return asked.and_then(|asked| Ok(replies.ask(app, "ui-control", asked, REPLY_TIMEOUT)?)).unwrap_or_else(Reply::refused);
     }
     if space_memory::COMMANDS.contains(&request.command.as_str()) {
-        return memory(app, &replies, request, session).unwrap_or_else(Reply::refused);
+        return memory(app, &replies, stream, request, session).unwrap_or_else(Reply::refused);
     }
     if request.command == "report" {
         return report(app, &replies, request, session).unwrap_or_else(Reply::refused);
@@ -155,8 +160,9 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
     })
 }
 
-/// `memory`, `remember`, `decide`, `tasks` and `task`: the window only tells the Space of the terminal.
-fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, session: Option<u64>) -> Result<Reply, String> {
+/// The commands of the shared memory: the window only tells the Space of the terminal, and who a
+/// message is for.
+fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, request: Request, session: Option<u64>) -> Result<Reply, String> {
     replies.admit_within(ADMIT_TIME)?;
     let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), session, None), REPLY_TIMEOUT)?;
     if !told.ok {
@@ -164,7 +170,45 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
     }
     let memory = take_memory(&mut told)?.ok_or("the window did not tell the Space")?;
     let terminal = session.ok_or("this terminal is unknown")?;
-    memory.run(&request, &author_of(app, terminal)?.0)
+    let author = author_of(app, terminal)?.0;
+    let mut reply = match request.command.as_str() {
+        "tell" => {
+            let to = serde_json::from_value(told.data["to"].take()).map_err(|e| e.to_string())?;
+            let text = request.args.get("text").and_then(|text| text.as_str()).unwrap_or_default();
+            memory.tell(to, text, &author)?;
+            told
+        }
+        "wait" => {
+            let _turn = Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents wait at once; try again when one ends")?;
+            return memory.wait(wait_time(&request), &author, || is_gone(stream));
+        }
+        _ => memory.run(&request, &author)?,
+    };
+    if request.command != "messages" {
+        mention_messages(&memory, &author, &mut reply);
+    }
+    Ok(reply)
+}
+
+/// An agent that does not wait learns here that there is something for it.
+fn mention_messages(memory: &Memory, author: &Author, reply: &mut Reply) {
+    match memory.unheard(author) {
+        0 => {}
+        1 => reply.message += "\n(1 new message for you from another agent: run messages)",
+        n => reply.message += &format!("\n({n} new messages for you from other agents: run messages)"),
+    }
+}
+
+fn wait_time(request: &Request) -> Duration {
+    Duration::from_secs(request.args.get("seconds").and_then(|seconds| seconds.as_u64()).unwrap_or(DEFAULT_WAIT))
+}
+
+/// The client closed its side, or was stopped.
+fn is_gone(stream: &UnixStream) -> bool {
+    let mut byte = [0u8; 1];
+    // SAFETY: the buffer holds the one byte that is asked for, and the descriptor is open.
+    let got = unsafe { libc::recv(stream.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    got == 0 || (got < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock)
 }
 
 /// `report`: the window shows it, and the result of a turn also stays in the memory of the Space.
@@ -178,7 +222,9 @@ fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
         let (Some(memory), Some(terminal)) = (take_memory(&mut reply)?, session) else { return Ok(()) };
         let (author, folder) = author_of(app, terminal)?;
         let work = folder.or(cwd).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
-        memory.finished(&author, &summary, work)
+        memory.finished(&author, &summary, work)?;
+        mention_messages(&memory, &author, &mut reply);
+        Ok(())
     };
     if let Err(e) = keep() {
         reply.message += &format!("; not saved in the memory of the Space: {e}");
@@ -360,11 +406,12 @@ fn caller_session(stream: &UnixStream) -> Option<u64> {
 }
 
 /// How long the command line waits for an answer.
-fn wait_of(command: &str) -> Duration {
-    match command {
+fn wait_of(request: &Request) -> Duration {
+    match request.command.as_str() {
+        "wait" => wait_time(request) + MEMORY_TIMEOUT,
         "report" => MEMORY_TIMEOUT,
-        _ if command.starts_with("web-") => WEB_TIMEOUT,
-        _ if space_memory::COMMANDS.contains(&command) => MEMORY_TIMEOUT,
+        command if command.starts_with("web-") => WEB_TIMEOUT,
+        command if space_memory::COMMANDS.contains(&command) => MEMORY_TIMEOUT,
         _ => REPLY_TIMEOUT + Duration::from_secs(1),
     }
 }
@@ -373,6 +420,7 @@ fn wait_of(command: &str) -> Duration {
 fn no_answer(command: &str) -> &'static str {
     match command {
         "remember" | "decide" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
+        "tell" => "capy did not answer in time, but it may still send it: look with messages --all before you try again",
         _ => crate::focus::NO_ANSWER,
     }
 }
@@ -384,7 +432,7 @@ fn send(request: &Request) -> Reply {
 fn exchange(request: &Request) -> Result<Reply, String> {
     let stopped = "capy is not running, or this sandbox cannot reach it";
     let mut stream = connect_own().ok_or(stopped)?;
-    let _ = stream.set_read_timeout(Some(wait_of(&request.command)));
+    let _ = stream.set_read_timeout(Some(wait_of(request)));
     let line = control::request_line(request);
     if line.len() > control::MAX_REQUEST {
         return Err("the request is too large".into());
@@ -478,8 +526,22 @@ mod tests {
     #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
-            assert_eq!(no_answer(command).contains("may still save it"), !matches!(command, "memory" | "tasks"), "{command}");
+            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "wait"), "{command}");
         }
+    }
+
+    #[test]
+    fn a_wait_ends_when_its_client_leaves() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        assert!(!is_gone(&ours));
+        drop(theirs);
+        assert!(is_gone(&ours));
+        let wait = |seconds: Option<u64>| {
+            let args = seconds.map(|n| ("seconds".to_string(), n.into())).into_iter().collect();
+            Request { v: 1, command: "wait".into(), args, space: None, cwd: None }
+        };
+        assert_eq!(wait_time(&wait(None)), Duration::from_secs(50));
+        assert!(wait_of(&wait(Some(3600))) > Duration::from_secs(3600), "the client outlasts the wait");
     }
 
     #[test]

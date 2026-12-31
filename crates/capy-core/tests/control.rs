@@ -338,7 +338,7 @@ fn an_answer_is_one_paste_without_control_characters() {
 #[test]
 fn the_memory_is_only_about_the_space_of_the_terminal() {
     let dir = Dir::new("memory");
-    for line in ["memory", "memory api", "tasks", "task Write the tests --state doing", "remember api --text x", "decide Use Postgres --text x"] {
+    for line in ["memory", "memory api", "tasks", "task Write the tests --state doing", "remember api --text x --version 1f --add", "decide Use Postgres --text x", "tell codex --text x", "messages --all", "wait --seconds 5"] {
         assert!(parse(line, &dir.0).is_ok(), "{line}");
         assert!(parse(&format!("{line} --space other"), &dir.0).unwrap_err().contains("takes no space"), "{line}");
         let sent = Request { space: Some("other".into()), ..request(line, &dir.0) };

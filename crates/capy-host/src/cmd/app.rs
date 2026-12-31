@@ -1,7 +1,7 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
-use capy_core::space_memory::{self, Memory, Space, Texts};
+use capy_core::space_memory::{self, Event, Memory, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -58,6 +58,20 @@ pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<
     let (path, old) = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open()).map_err(|e| format!("No se pudo abrir la memoria del espacio: {}", said(e)))?;
     let notice = old.map(|e| format!("La página de la memoria puede estar desactualizada: {}", said(e)));
     Ok(OpenedMemory { path: path.to_string_lossy().into_owned(), notice })
+}
+
+/// The last things that the agents of a Space did or told each other (D71). `signal` changes with
+/// each new one: `file_watch` tells when.
+#[derive(serde::Serialize)]
+pub struct SpaceEvents {
+    signal: String,
+    events: Vec<Event>,
+}
+
+pub fn space_events(_st: &HostState, space: Space) -> Result<SpaceEvents, String> {
+    let folder = space_memory::root().join(&space.id);
+    let (events, signal) = Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| memory.events()).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
+    Ok(SpaceEvents { signal, events })
 }
 
 /// What an agent is told in English, for the user.

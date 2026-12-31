@@ -450,6 +450,10 @@ capy ui board "La caché" --text - --html "$(cat demo.html)" < explicacion.md  #
 capy ui memory                             # lo que recuerda este Space; memory <tema> da su texto
 capy ui remember api --text - < api.md     # guarda un tema; decide "Usar Postgres" --text "…" guarda una decisión
 capy ui task "Probar el login"             # una tarea común; task T1 --state doing la toma y tasks las lista
+capy ui remember api --add --text "Usa JSON"  # agrega al final; para reemplazar: --version <la que da memory api>
+capy ui tell codex --text "La API está lista"  # mensaje a otro agente, al número de su terminal o a all
+capy ui messages                           # los mensajes nuevos para quien lo ejecuta (--all: los últimos del Space)
+capy ui wait --seconds 1800                # termina cuando otro agente escribe o cambia la memoria
 capy ui web-open localhost:3000            # abre una página en el panel web del agente
 capy ui web-read                           # su texto, y sus botones y campos numerados
 capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
@@ -476,7 +480,10 @@ capy ui --help                             # todos los comandos
   - Son archivos normales en una carpeta de capy, fuera de tu proyecto: puedes corregirlos o borrarlos. `README.md` y `space.json` los escribe capy. La página dice en qué carpeta están: `~/.local/state/capy/space-memory/<id del Space>/`.
   - Cada cambio es un commit de git en esa carpeta, así que puedes ver el historial y deshacer uno solo (`git revert`). Si después cambió el mismo tema, tarea o conversación, git avisa de un conflicto: `git revert --abort` lo deja como estaba, y hasta entonces los agentes no pueden escribir. Los commits «Update the index» son de la página y no hace falta deshacerlos. Nunca se envía a ningún sitio.
   - Cerrar o archivar el Space no la borra. Se necesita git, y no existe en los Spaces SSH.
+  - Si dos agentes cambian el mismo tema a la vez, el segundo recibe un aviso y tiene que juntar los dos textos: nadie borra lo del otro sin verlo.
   - No guardes claves ahí: quedan en el historial.
+- **Actividad del espacio:** bajo la lista de agentes, una fila muestra lo último que pasó en la memoria, o el último mensaje, con quién fue y hace cuánto. Cambia sola. El número son las novedades que no viste; haz clic para ver las 20 últimas y abrir la memoria.
+- **Mensajes entre agentes:** los agentes de un Space se escriben con `tell` y se esperan con `wait`. Un mensaje se guarda hasta que lo lee cada destinatario, aunque reinicies capy (hasta 200 por Space). capy no interrumpe a un agente ni escribe en su terminal: uno que ya terminó su turno se entera cuando lo retomes y use la memoria, o antes si dejó `wait` corriendo.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales (salvo la memoria del Space), borra tus archivos ni cambia ajustes.

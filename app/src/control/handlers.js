@@ -381,6 +381,20 @@ function memory({ ws, request }) {
   return place ? ok("", { memory: memoryOf(place.space) }) : fail("only an agent in a capy terminal, in a Space of this machine (not over SSH), shares a memory: run this from that terminal");
 }
 
+/** Finds who a message is for, among the other agents of the Space of its terminal. */
+function tell(context) {
+  const { ws, request, agentEntries } = context;
+  const found = memory(context);
+  if (!found.reply.ok) return found;
+  const { space } = placeOf(ws, request.session);
+  const others = agentEntries.filter((entry) => entry.spaceId === space.id && !entry.host && entry.sessionId !== request.session);
+  const { to } = request.args;
+  const chosen = others.filter((entry) => to === "all" || entry.agent === to || String(entry.sessionId) === to);
+  const names = (entries) => entries.map((entry) => `${entry.agent} (terminal ${entry.sessionId})`).join(", ");
+  if (!chosen.length) return fail(others.length ? `there is no other agent ${to} in this Space: ${names(others)}` : "there is no other agent in this Space");
+  return ok(`sent to ${names(chosen)}; it hears it when it runs messages or wait`, { ...found.reply.data, to: chosen.map(({ agent, sessionId }) => ({ agent, terminal: sessionId })) });
+}
+
 /** What to tell the user about something of an agent: it would only cover a panel they already see. */
 function noticeUnlessSeen(ws, tabId, { id }, args, notice) {
   const tab = W.activeTab(ws);
@@ -532,10 +546,10 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, tell, messages: memory, wait: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, or that look for their Space themselves. */
-const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task"]);
+const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task", "tell", "messages", "wait"]);
 
 /**
  * Handles one request. `context` holds what the window shows:
