@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-pub use caller::session_of;
+pub use caller::{is_from_service, session_of, SHARED_HINT};
 
 /// Version of the request line; both ends must match.
 pub const CONTROL_PROTOCOL: u32 = 1;

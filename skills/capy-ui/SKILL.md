@@ -49,4 +49,5 @@ capy ui terminal --type "npm run dev"           # typed, not run: the user press
 - Use `notify` only when they must act now. It is limited to one every 10 seconds.
 - Exit code 1 means capy refused or is closed, and 2 a wrong command; the message says why. If capy is closed, continue your work without it.
 - If it answers that it cannot tell which Space this is for, choose one from `capy ui spaces` and pass `--space <name>`.
+- If it says that opencode shares one service, capy cannot tell your terminal from the others: tell the user to start you with `opencode --standalone`. Do not try to work around it.
 - Apart from the memory, capy never returns file or terminal contents: read files with your own tools.

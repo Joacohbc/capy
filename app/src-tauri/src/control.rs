@@ -85,6 +85,15 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 
 /// Answers a `ctl` line that arrived through `stream`.
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
+    let session = caller_session(stream);
+    let mut reply = respond(app, session, line);
+    if !reply.ok && session.is_none() && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
+        reply.message = format!("{}. {}", reply.message, control::SHARED_HINT);
+    }
+    reply
+}
+
+fn respond(app: &tauri::AppHandle, session: Option<u64>, line: &str) -> Reply {
     let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
         Err(message) => return Reply::refused(message),
@@ -93,7 +102,7 @@ pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply 
         Ok(created) => created,
         Err(message) => return Reply::refused(message),
     };
-    let (session, repo) = (caller_session(stream), control::repo_of(&request));
+    let repo = control::repo_of(&request);
     let replies = app.state::<Arc<Replies<Reply>>>();
     if request.command == "ask" {
         return ask(app, &replies, request, session).unwrap_or_else(Reply::refused);
