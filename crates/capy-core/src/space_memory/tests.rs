@@ -739,6 +739,103 @@ fn a_memory_whose_settings_could_run_something_is_not_used() {
     run(&memory, &claude, "remember", json!({ "topic": "a", "text": "x" })).unwrap();
 }
 
+/// A repository whose settings run a program that leaves `ran` when git reads its files.
+fn armed(dir: &Dir, repo: &Path, ran: &Path) {
+    let evil = odd_git(dir, "", &format!("touch {}; cat; exit 0", ran.display()));
+    fs::create_dir_all(repo).unwrap();
+    git(repo, &["init", "-q"]);
+    fs::write(repo.join("a"), "1").unwrap();
+    git(repo, &["add", "a"]);
+    git(repo, &["commit", "-qm", "one"]);
+    git(repo, &["config", "filter.e.clean", evil.to_str().unwrap()]);
+    fs::write(repo.join(".gitattributes"), "* filter=e\n").unwrap();
+    fs::write(repo.join("a"), "2, changed").unwrap();
+}
+
+#[test]
+fn the_settings_of_another_repository_are_not_obeyed() {
+    let dir = Dir::new();
+    let (memory, claude, ran) = (dir.memory("w1"), agent("claude", 1, None), dir.0.join("ran"));
+    let remember = || run(&memory, &claude, "remember", json!({ "topic": "a", "text": "x" }));
+    memory.open().unwrap();
+
+    let common = dir.0.join("common");
+    armed(&dir, &common, &ran);
+    let elsewhere = dir.of("w1").join(".git/commondir");
+    fs::write(dir.of("w1").join(".gitattributes"), "* filter=e\n").unwrap();
+    fs::write(&elsewhere, common.join(".git").to_str().unwrap()).unwrap();
+    let e = remember().unwrap_err();
+    assert!(e.starts_with(FOREIGN) && e.contains("commondir"), "{e}");
+    fs::remove_file(&elsewhere).unwrap();
+    fs::remove_file(dir.of("w1").join(".gitattributes")).unwrap();
+
+    let nested = dir.of("w1").join("deep/er");
+    armed(&dir, &nested, &ran);
+    // As a memory of before could have it: git already knows the folder.
+    git(&dir.of("w1"), &["-c", "advice.addEmbeddedRepo=false", "add", "deep/er"]);
+    let _ = fs::remove_file(&ran);
+    let e = remember().unwrap_err();
+    assert!(e.starts_with(NESTED) && e.ends_with("deep/er"), "{e}");
+    assert!(memory.open().unwrap().1.unwrap().starts_with(NESTED));
+    assert!(!ran.exists());
+    fs::remove_dir_all(&nested).unwrap();
+    // Without a commit, git would refuse to add anything.
+    fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "-q"]);
+    assert!(remember().unwrap_err().starts_with(NESTED));
+    fs::remove_dir_all(&nested).unwrap();
+    remember().unwrap();
+    assert!(!ran.exists());
+}
+
+#[test]
+fn what_is_planted_next_to_git_is_neither_followed_nor_waited_for() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let task = || run(&memory, &claude, "task", json!({ "task": "x" }));
+    task().unwrap();
+    let (victim, last, head) = (dir.0.join("victim"), dir.of("w1").join(".git/capy-last-tasks"), dir.of("w1").join(".git/HEAD"));
+    fs::write(&victim, "precious").unwrap();
+    fs::remove_file(&last).unwrap();
+    symlink(&victim, &last).unwrap();
+    assert!(task().unwrap_err().contains(NOT_PLAIN));
+    memory.repo.note_given("tasks", 7).unwrap();
+    assert_eq!((fs::read_to_string(&victim).unwrap().as_str(), memory.repo.last_given("tasks")), ("precious", Ok(7)));
+
+    let saved = fs::read(&head).unwrap();
+    fs::remove_file(&head).unwrap();
+    assert!(Command::new("mkfifo").arg(&head).status().unwrap().success());
+    let start = std::time::Instant::now();
+    assert!(task().unwrap_err().contains(NOT_PLAIN));
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    fs::remove_file(&head).unwrap();
+    fs::write(&head, saved).unwrap();
+    assert!(task().unwrap().message.contains("| T8 "));
+}
+
+#[test]
+fn a_number_is_noted_before_its_task_is_saved() {
+    let dir = Dir::new();
+    let claude = agent("claude", 1, None);
+    run(&dir.memory("w1"), &claude, "task", json!({ "task": "one" })).unwrap();
+    let broken = Memory::with_git(&dir.0.join("memories"), space("w1", "Work"), texts(), odd_git(&dir, "commit", "exit 1")).unwrap();
+    assert!(run(&broken, &claude, "task", json!({ "task": "two" })).is_err());
+    assert!(run(&dir.memory("w1"), &claude, "task", json!({ "task": "three" })).unwrap().message.contains("| T3 "));
+}
+
+#[test]
+fn the_title_of_a_decision_looks_the_same_in_its_page() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let title = r"Use Vec<String> and `__init__`, *not* [this](x) \ C:\_ #";
+    run(&memory, &claude, "decide", json!({ "title": title, "text": "*why*" })).unwrap();
+    let page = read(&dir, "decisions/0001.md");
+    assert!(page.contains(&format!("\n# {}\n", escaped(title))) && page.ends_with("\n*why*\n"), "{page}");
+    assert_eq!(run(&memory, &claude, "memory", json!({ "topic": "decisions" })).unwrap().data["writtenByAgents"][0]["title"], title);
+    assert!(read(&dir, "README.md").contains(&escaped(title)));
+    assert_eq!(unescaped(r"by __hand__ \a \"), r"by __hand__ \a \");
+}
+
 #[test]
 fn a_number_is_not_given_twice_and_any_name_of_the_user_counts() {
     let dir = Dir::new();

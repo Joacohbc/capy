@@ -32,6 +32,8 @@ const MAX_KIB: u64 = 512 * 1024;
 /// The commits of a write that is not finished: what a crash leaves is completed by the next one.
 const JOURNAL: &str = ".git/capy-write.json";
 const DRAFT: &str = ".git/capy-draft";
+const HEAD: &str = ".git/HEAD";
+const MAX_HEAD: usize = 4096;
 
 pub const NO_GIT: &str = "git is not installed, and the memory of the Space needs it";
 pub const BUSY: &str = "the user is in the middle of a git operation in the memory of the Space, and it must end first";
@@ -40,6 +42,7 @@ pub const LOCKED: &str = "the memory of the Space is in use";
 pub const TOO_LARGE: &str = "the history of the memory is too large, and the user has to shorten it";
 pub const SLOW: &str = "git took too long in the memory of the Space";
 pub const FOREIGN: &str = "the git configuration of the memory of the Space has settings that could run programs";
+pub const NESTED: &str = "there is another git repository inside the memory of the Space, and the user has to take it out";
 pub const NOT_PLAIN: &str = "not a regular file or folder";
 
 /// What the user may set in that repository. Anything else could name a program, and an agent may have written it.
@@ -136,15 +139,16 @@ impl Repo {
             check_folder(&git_dir)?;
         }
         self.check_settings()?;
-        if !git_dir.join("HEAD").exists() {
+        self.check_nested()?;
+        // Before git, which would wait for a pipe.
+        if self.head()?.is_none() {
             self.git(&["init", "--quiet", "--template="])?;
         }
         // A conflict of `git stash pop` leaves none of those files.
         if IN_PROGRESS.iter().any(|name| git_dir.join(name).exists()) || !self.git(&["ls-files", "--unmerged"])?.is_empty() {
             return Err(format!("{BUSY}: {}", self.dir.display()));
         }
-        let head = fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
-        if !head.starts_with("ref: ") {
+        if !self.head()?.unwrap_or_default().starts_with("ref: ") {
             return Err(format!("{OLD_COMMIT}: {}", self.dir.display()));
         }
         self.finish_interrupted()?;
@@ -170,10 +174,27 @@ impl Repo {
     /// Before the first file of a write.
     pub fn start(&self, commits: &[Commit]) -> Result<(), String> {
         let journal = serde_json::to_vec(commits).unwrap_or_default();
-        fs::write(self.path(JOURNAL), journal).map_err(|e| format!("could not write in {}: {e}", self.dir.display()))
+        self.write_own(JOURNAL, &journal)
+    }
+
+    /// A file of capy next to git's. The rename replaces a link instead of following it.
+    fn write_own(&self, file: &str, bytes: &[u8]) -> Result<(), String> {
+        let draft = self.path(DRAFT);
+        let _ = fs::remove_file(&draft);
+        let written = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft).and_then(|mut out| out.write_all(bytes));
+        written.and_then(|()| fs::rename(&draft, self.path(file))).map_err(|e| format!("could not write {}: {e}", self.path(file).display()))
+    }
+
+    fn head(&self) -> Result<Option<String>, String> {
+        Ok(read_plain(&self.path(HEAD), MAX_HEAD)?.map(|(bytes, _)| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
     fn check_settings(&self) -> Result<(), String> {
+        // With it git would obey the settings of another folder.
+        let elsewhere = self.path(".git/commondir");
+        if elsewhere.symlink_metadata().is_ok() {
+            return Err(format!("{FOREIGN}: {}", elsewhere.display()));
+        }
         let config = self.path(".git/config");
         if read_plain(&config, 0)?.is_none() {
             return Ok(());
@@ -189,9 +210,36 @@ impl Repo {
         }
     }
 
+    /// Git goes into a repository that is inside another one, and obeys its settings.
+    fn check_nested(&self) -> Result<(), String> {
+        let start = Instant::now();
+        let mut folders = vec![self.dir.clone()];
+        while let Some(folder) = folders.pop() {
+            let failed = |e: io::Error| format!("could not read {}: {e}", folder.display());
+            let entries = match fs::read_dir(&folder) {
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                entries => entries.map_err(failed)?,
+            };
+            for entry in entries {
+                let entry = entry.map_err(failed)?;
+                let is_git = entry.file_name().eq_ignore_ascii_case(".git");
+                if is_git && folder != self.dir {
+                    return Err(format!("{NESTED}: {}", folder.display()));
+                }
+                if !is_git && entry.file_type().map_err(failed)?.is_dir() {
+                    folders.push(entry.path());
+                }
+                if start.elapsed() > self.time {
+                    return Err(format!("{SLOW}: {}", self.dir.display()));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The locks that a git which was stopped leaves.
     fn locks(&self) -> Vec<PathBuf> {
-        let head = fs::read_to_string(self.path(".git/HEAD")).unwrap_or_default();
+        let head = self.head().ok().flatten().unwrap_or_default();
         let branch = head.trim_end().strip_prefix("ref: ").filter(|name| name.starts_with("refs/heads/") && !name.contains("..")).unwrap_or("HEAD");
         let locks = ["index.lock".into(), "HEAD.lock".into(), format!("{branch}.lock")].map(|name| self.path(".git").join(name));
         locks.into_iter().filter(|lock| lock.symlink_metadata().is_ok()).collect()
@@ -349,13 +397,13 @@ impl Repo {
     }
 
     /// The highest number that was given in a folder, also to a file that is gone.
-    pub fn last_given(&self, folder: &str) -> u64 {
-        let noted = read_plain(&self.path(&format!(".git/capy-last-{folder}")), 32).ok().flatten();
-        noted.and_then(|(bytes, _)| String::from_utf8(bytes).ok()?.trim().parse().ok()).unwrap_or(0)
+    pub fn last_given(&self, folder: &str) -> Result<u64, String> {
+        let noted = read_plain(&self.path(&last_file(folder)), 32)?;
+        Ok(noted.and_then(|(bytes, _)| String::from_utf8(bytes).ok()?.trim().parse().ok()).unwrap_or(0))
     }
 
-    pub fn note_given(&self, folder: &str, number: u64) {
-        let _ = fs::write(self.path(&format!(".git/capy-last-{folder}")), number.to_string());
+    pub fn note_given(&self, folder: &str, number: u64) -> Result<(), String> {
+        self.write_own(&last_file(folder), number.to_string().as_bytes())
     }
 
     fn check_size(&self) -> Result<(), String> {
@@ -444,6 +492,10 @@ fn rename(from: &Path, to: &Path, how: libc::c_uint) -> io::Result<()> {
         0 => Ok(()),
         _ => Err(io::Error::last_os_error()),
     }
+}
+
+fn last_file(folder: &str) -> String {
+    format!(".git/capy-last-{folder}")
 }
 
 fn not_plain(path: &Path) -> String {

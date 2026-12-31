@@ -68,12 +68,16 @@ fn in_spanish(e: &str, folder: &str) -> String {
         (space_memory::OLD_COMMIT, "hay un commit antiguo abierto, y hay que volver a una rama"),
         (space_memory::LOCKED, "la memoria está en uso; prueba otra vez en unos segundos"),
         (space_memory::SLOW, "git tardó demasiado"),
-        (space_memory::FOREIGN, "la configuración de git de la memoria tiene ajustes que podrían ejecutar programas; quítalos de .git/config"),
+        (space_memory::FOREIGN, "la configuración de git de la memoria tiene ajustes que podrían ejecutar programas; quítalos de .git/config, y borra .git/commondir si existe"),
+        (space_memory::NESTED, "hay otro repositorio de git dentro de la memoria del espacio; sácalo de ahí"),
+        (space_memory::CHANGING, "un archivo de la memoria cambia sin parar; prueba otra vez en unos segundos"),
         (space_memory::TOO_LARGE, "el historial de la memoria es demasiado grande, y hay que reducirlo"),
         (space_memory::NOT_PLAIN, "hay un enlace u otra cosa donde debería haber un archivo o una carpeta normal"),
     ];
     match known.iter().find(|(english, _)| e.contains(english)) {
         Some((space_memory::NO_GIT, spanish)) => spanish.to_string(),
+        // The one to take out, not the memory.
+        Some((space_memory::NESTED, spanish)) => format!("{spanish} (carpeta {})", e.split_once(": ").map_or(folder, |(_, nested)| nested)),
         Some((_, spanish)) => format!("{spanish} (carpeta {folder})"),
         None => {
             let starts = [("git failed in ", "git falló en "), ("could not write ", "no se pudo escribir "), ("could not create ", "no se pudo crear "), ("could not read ", "no se pudo leer "), ("could not lock the memory of the Space", "no se pudo reservar la memoria")];
@@ -92,6 +96,12 @@ mod tests {
         assert!(busy.starts_with("hay una operación de git a medias") && busy.ends_with("(carpeta /m/w1)"));
         assert_eq!(in_spanish("git failed in /m/w1: x", "/m/w1"), "git falló en /m/w1: x");
         assert!(in_spanish(&format!("/m/w1/.git is {}", space_memory::NOT_PLAIN), "/m/w1").starts_with("hay un enlace"));
+        for english in [space_memory::OLD_COMMIT, space_memory::LOCKED, space_memory::SLOW, space_memory::FOREIGN, space_memory::CHANGING, space_memory::TOO_LARGE] {
+            let spanish = in_spanish(&format!("{english}: x"), "/m/w1");
+            assert!(!spanish.contains(english) && spanish.ends_with("(carpeta /m/w1)"), "{spanish}");
+        }
+        assert!(in_spanish(&format!("{}: /m/w1/a", space_memory::NESTED), "/m/w1").ends_with("sácalo de ahí (carpeta /m/w1/a)"));
+        assert_eq!(in_spanish("could not write /m/w1/.git/capy-write.json: x", "/m/w1"), "no se pudo escribir /m/w1/.git/capy-write.json: x");
         assert_eq!(in_spanish(space_memory::NO_GIT, "/m/w1"), "git no está instalado, y la memoria del espacio lo necesita");
     }
 }

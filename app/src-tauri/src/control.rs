@@ -360,6 +360,14 @@ fn wait_of(command: &str) -> Duration {
     }
 }
 
+/// A write goes on after nobody waits for it: one that is repeated would be there twice.
+fn no_answer(command: &str) -> &'static str {
+    match command {
+        "remember" | "decide" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
+        _ => crate::focus::NO_ANSWER,
+    }
+}
+
 fn send(request: &Request) -> Reply {
     exchange(request).unwrap_or_else(Reply::refused)
 }
@@ -379,7 +387,7 @@ fn exchange(request: &Request) -> Result<Reply, String> {
     if reply.is_empty() {
         sent.map_err(|_| stopped)?;
     }
-    read.map_err(|_| "capy did not answer")?;
+    read.map_err(|_| no_answer(&request.command))?;
     serde_json::from_str(&reply).map_err(|_| "capy did not answer; it may be an older version: restart it".into())
 }
 
@@ -456,6 +464,13 @@ mod tests {
         let shown = |ok| Ok(Reply { ok, message: String::new(), data: serde_json::Value::Null });
         assert!(may_show(&shown(true)) && may_show(&Err(crate::focus::NO_ANSWER)));
         assert!(!may_show(&shown(false)) && !may_show(&Err("too many commands; try again in a second")));
+    }
+
+    #[test]
+    fn a_write_without_an_answer_may_be_saved() {
+        for command in space_memory::COMMANDS {
+            assert_eq!(no_answer(command).contains("may still save it"), !matches!(command, "memory" | "tasks"), "{command}");
+        }
     }
 
     #[test]

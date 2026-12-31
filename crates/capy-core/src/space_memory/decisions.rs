@@ -12,7 +12,7 @@ pub struct Decision {
     pub text: String,
 }
 
-/// `shown`: the same moment as `at`, for the user. The comment does not show in the page.
+/// `title`: already escaped. `shown`: the same moment as `at`, for the user. The comment does not show in the page.
 pub fn page(title: &str, text: &str, by: &str, at: &str, shown: &str) -> String {
     format!("{MARK}{at} {by} -->\n# {title}\n\n> {by}, {shown}\n\n{}\n", text.trim_end())
 }
@@ -29,7 +29,7 @@ pub fn parse(page: &str) -> Decision {
     };
     let text = text.trim_start();
     let signature = mark.and_then(|_| text.strip_prefix(&format!("> {by}, "))).map(|rest| rest.split_once('\n').map_or("", |(_, text)| text));
-    Decision { title: title.trim().into(), by: by.into(), at: at.into(), text: signature.unwrap_or(text).trim().into() }
+    Decision { title: super::unescaped(title.trim()), by: by.into(), at: at.into(), text: signature.unwrap_or(text).trim().into() }
 }
 
 #[cfg(test)]
