@@ -2,6 +2,7 @@
 // user's answer becomes, and when it can be sent.
 
 import { panels } from "@/layout/model.js";
+import { lastPanelOf } from "@/layout/workspace.js";
 import { t } from "@/lib/i18n.js";
 
 /** Longest written answer, in UTF-8 bytes. It is kept with the panel, so it must stay small. */
@@ -11,19 +12,8 @@ export const bytesOf = (text) => new TextEncoder().encode(text).length;
 
 const isOpen = (panel) => panel.kind === "question" && !panel.state.answered;
 
-/**
- * The question panel of a local terminal, answered or not → `{ tab, panel }`. Ids sort by age: opening
- * a closed tab again can bring back an older question, which is no longer the one that counts.
- */
-export function questionOf(ws, terminal) {
-  let last = null;
-  for (const tab of ws.spaces.filter((s) => !s.host).flatMap((s) => s.tabs)) {
-    for (const panel of panels(tab.tree)) {
-      if (panel.kind === "question" && panel.state.terminal === terminal && !(last?.panel.state.id >= panel.state.id)) last = { tab, panel };
-    }
-  }
-  return last;
-}
+/** The question panel of a local terminal, answered or not → `{ tab, panel }`. */
+export const questionOf = (ws, terminal) => lastPanelOf(ws, "question", terminal);
 
 /**
  * Whether the state of that panel, in any tab, takes `patch` from the question `id`: it still shows

@@ -572,3 +572,17 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
   const { host: _h, ...shared } = remote;
   return { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), tabs, activeTab, mru };
 }
+
+/**
+ * The last panel of that kind that an agent opened from a local terminal → `{ tab, panel }`. Ids sort
+ * by age: opening a closed tab again can bring back an older one, which is no longer the one that counts.
+ */
+export function lastPanelOf(ws, kind, terminal) {
+  let last = null;
+  for (const tab of ws.spaces.filter((s) => !s.host).flatMap((s) => s.tabs)) {
+    for (const panel of panels(tab.tree)) {
+      if (panel.kind === kind && panel.state.terminal === terminal && !(last?.panel.state.id >= panel.state.id)) last = { tab, panel };
+    }
+  }
+  return last;
+}

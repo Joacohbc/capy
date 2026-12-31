@@ -445,6 +445,7 @@ capy ui dock right --size 40               # deja esta terminal a la derecha; lo
 capy ui dock off                           # vuelve a abrir en otras pestañas
 capy ui note "Flujo" --text "$(cat f.md)"  # crea una nota desde Markdown, con diagramas ```mermaid
 capy ui ask "¿Qué base uso?" --text - --options "Postgres" --options "SQLite" < contexto.md  # pregunta con contexto
+capy ui board "La caché" --text - --html "$(cat demo.html)" < explicacion.md  # un tablero con una parte viva
 capy ui web-open localhost:3000            # abre una página en el panel web del agente
 capy ui web-read                           # su texto, y sus botones y campos numerados
 capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
@@ -465,6 +466,7 @@ capy ui --help                             # todos los comandos
   - Lo que lleves escrito se conserva al cambiar de pestaña o reiniciar capy. Hasta 20 000 bytes, sin imágenes; un texto más largo no se envía ni sobrevive al reinicio.
   - `Ctrl+Enter` envía desde el editor. `Esc` y después `Tab` salen de él con el teclado.
   - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
+- **Tableros de un agente (`board`):** un panel con una explicación en Markdown y, debajo, una parte viva que se puede tocar: pasos, pestañas, tablas, simulaciones. Sigue el tema de capy y no tiene red. Un enlace a un archivo lo abre en capy. Si no responde, elige **Esperar** o **Detener**. Al cambiar de pestaña más de 30 segundos empieza de cero, y tras reiniciar capy hay que pulsar **Cargar**.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra tus archivos ni cambia ajustes.

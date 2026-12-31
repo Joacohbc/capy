@@ -12,38 +12,46 @@ const MARK: &str = "sent";
 
 pub struct Shelf {
     folder: PathBuf,
-    extension: &'static str,
+    /// Of the files of each entry; every entry has the first one.
+    extensions: &'static [&'static str],
     keep: usize,
 }
 
 impl Shelf {
-    pub fn new(folder: PathBuf, extension: &'static str, keep: usize) -> Self {
-        Self { folder, extension, keep }
+    pub fn new(folder: PathBuf, extensions: &'static [&'static str], keep: usize) -> Self {
+        Self { folder, extensions, keep }
     }
 
     /// The questions of `ask`.
     pub fn questions() -> Self {
-        Self::new(crate::state::state_dir().join("agent-questions"), "md", 200)
+        Self::new(crate::state::state_dir().join("agent-questions"), &["md"], 200)
     }
 
-    /// Writes a new file and returns its id. Call `prune` once it is in use.
-    pub fn add(&self, text: &str) -> io::Result<String> {
+    /// The boards of `board`: its Markdown and its HTML.
+    pub fn boards() -> Self {
+        Self::new(crate::state::state_dir().join("agent-boards"), &["md", "html"], 100)
+    }
+
+    /// Writes the files of a new entry, one text per extension, and returns its id. Call `prune` once it is in use.
+    pub fn add(&self, texts: &[&str]) -> io::Result<String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
         let millis = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
         // Sorted by name they are sorted by age.
         let id = format!("{millis:013}-{:08x}-{}", NEXT.fetch_add(1, Ordering::Relaxed), std::process::id());
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.file(&id, self.extension)?)?;
-        file.write_all(text.as_bytes()).inspect_err(|_| self.remove(&id))?;
+        for (extension, text) in self.extensions.iter().zip(texts) {
+            let write = || OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.file(&id, extension)?)?.write_all(text.as_bytes());
+            write().inspect_err(|_| self.remove(&id))?;
+        }
         Ok(id)
     }
 
-    pub fn path(&self, id: &str) -> io::Result<PathBuf> {
-        self.file(id, self.extension)
+    pub fn path(&self, id: &str, extension: &str) -> io::Result<PathBuf> {
+        self.file(id, extension)
     }
 
     pub fn remove(&self, id: &str) {
-        for extension in [self.extension, MARK] {
+        for extension in self.extensions.iter().chain(&[MARK]) {
             let _ = self.file(id, extension).and_then(fs::remove_file);
         }
     }
@@ -76,13 +84,13 @@ impl Shelf {
         Ok(self.folder.join(format!("{id}.{extension}")))
     }
 
-    /// Removes the oldest files over the limit, never `newest`, and the marks without a file.
+    /// Removes the oldest entries over the limit, never `newest`, and the marks without a file.
     pub fn prune(&self, newest: &str) {
         let names = || fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|entry| entry.path());
         let ids_of = |extension: &str| -> Vec<String> {
             names().filter(|path| path.extension().is_some_and(|e| e == extension)).filter_map(|path| Some(path.file_stem()?.to_str()?.to_string())).collect()
         };
-        let mut ids = ids_of(self.extension);
+        let mut ids = ids_of(self.extensions[0]);
         ids.retain(|id| id != newest);
         ids.sort_unstable();
         let extra = (ids.len() + 1).saturating_sub(self.keep);
@@ -108,7 +116,7 @@ mod tests {
             Self(folder)
         }
         fn shelf(&self, keep: usize) -> Shelf {
-            Shelf::new(self.0.clone(), "md", keep)
+            Shelf::new(self.0.clone(), &["md"], keep)
         }
     }
     impl Drop for Folder {
@@ -121,29 +129,29 @@ mod tests {
     fn files_are_private_and_the_oldest_leave_with_their_mark() {
         let folder = Folder::new("keep");
         let shelf = folder.shelf(200);
-        let ids: Vec<String> = (0..200).map(|i| shelf.add(&i.to_string()).unwrap()).collect();
+        let ids: Vec<String> = (0..200).map(|i| shelf.add(&[&i.to_string()]).unwrap()).collect();
         assert!(shelf.claim(&ids[0]).unwrap());
-        assert!(ids.iter().all(|id| shelf.path(id).unwrap().exists()), "200 fit");
+        assert!(ids.iter().all(|id| shelf.path(id, "md").unwrap().exists()), "200 fit");
         shelf.prune(&ids[199]);
-        assert!(shelf.path(&ids[0]).unwrap().exists(), "200 fit");
-        let last = shelf.add("new").unwrap();
+        assert!(shelf.path(&ids[0], "md").unwrap().exists(), "200 fit");
+        let last = shelf.add(&["new"]).unwrap();
         fs::write(folder.0.join("0-lost.sent"), "").unwrap();
         shelf.prune(&last);
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&folder.0), mode(&shelf.path(&last).unwrap())), (0o700, 0o600));
+        assert_eq!((mode(&folder.0), mode(&shelf.path(&last, "md").unwrap())), (0o700, 0o600));
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 200, "the oldest and its mark are gone, and the mark without a file");
-        assert!(!shelf.path(&ids[0]).unwrap().exists() && shelf.path(&ids[1]).unwrap().exists());
+        assert!(!shelf.path(&ids[0], "md").unwrap().exists() && shelf.path(&ids[1], "md").unwrap().exists());
     }
 
     #[test]
     fn the_new_file_stays_when_the_clock_went_back() {
         let folder = Folder::new("clock");
         let shelf = folder.shelf(1);
-        shelf.add("a").unwrap();
+        shelf.add(&["a"]).unwrap();
         fs::write(folder.0.join("9999999999999-0-0.md"), "from the future").unwrap();
-        let id = shelf.add("b").unwrap();
+        let id = shelf.add(&["b"]).unwrap();
         shelf.prune(&id);
-        assert_eq!(fs::read_to_string(shelf.path(&id).unwrap()).unwrap(), "b");
+        assert_eq!(fs::read_to_string(shelf.path(&id, "md").unwrap()).unwrap(), "b");
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
     }
 
@@ -151,7 +159,7 @@ mod tests {
     fn only_one_of_many_takes_the_turn() {
         let folder = Folder::new("turn");
         let shelf = folder.shelf(5);
-        let id = shelf.add("q").unwrap();
+        let id = shelf.add(&["q"]).unwrap();
         let winners = || std::thread::scope(|scope| {
             let tries: Vec<_> = (0..20).map(|_| scope.spawn(|| shelf.claim(&id).unwrap())).collect();
             tries.into_iter().map(|t| t.join().unwrap()).filter(|won| *won).count()
@@ -168,7 +176,7 @@ mod tests {
     fn an_id_never_leaves_the_folder() {
         let shelf = Folder::new("id").shelf(5);
         for id in ["", "../a", "a/b", "a.md", "é"] {
-            assert!(shelf.path(id).is_err() && shelf.claim(id).is_err(), "{id}");
+            assert!(shelf.path(id, "md").is_err() && shelf.claim(id).is_err(), "{id}");
         }
     }
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { findPanel, panels } from "@/layout/model.js";
+import { findPanel, panel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addTerminalTab, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, DEFAULT_SPACE_UI, deserialize, emptyWorkspace,
-  gotoTab, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
+  gotoTab, lastPanelOf, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -456,4 +456,18 @@ describe("addTerminalTab", () => {
     expect(activeTab(next).tree.state).toMatchObject({ cwd: "/b/x", draft: "claude --resume id" });
     expect(addTerminalTab(back, "missing", { cwd: "/" })).toBe(back);
   });
+});
+
+it("finds the last panel an agent opened, although an older one comes back to the front", () => {
+  const tab = (id, terminal = 7) => {
+    const tree = panel("board", { id, terminal });
+    return { id: `t-${id}`, title: null, tree, focus: tree.id, zoom: false };
+  };
+  let ws = addTab(base(), tab("002"));
+  ws = addTab(gotoTab(ws, 1), tab("001"));
+  ws = addTab(ws, tab("003", 8));
+  expect(activeSpace(ws).tabs.map((t) => t.id).slice(1)).toEqual(["t-001", "t-003", "t-002"]);
+  expect(lastPanelOf(ws, "board", 7).panel.state.id).toBe("002");
+  expect(lastPanelOf(addTab(gotoTab(ws, 9), tab("000")), "board", 7).panel.state.id).toBe("002");
+  expect(lastPanelOf(ws, "question", 7)).toBeNull();
 });

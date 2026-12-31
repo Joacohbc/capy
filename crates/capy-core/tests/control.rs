@@ -310,6 +310,17 @@ fn a_limit_in_bytes_counts_bytes_and_its_text_always_fits_in_a_request() {
 }
 
 #[test]
+fn a_board_has_room_for_its_live_part_and_no_more() {
+    let board = |html: &str| control::parse_args(&["board", "T", "--html", "-"].map(String::from), Path::new("/"), html.as_bytes());
+    for text in ["é".repeat(250_000), "\"".repeat(500_000)] {
+        let Ok(Parsed::Send { request, .. }) = board(&text) else { panic!("it fits") };
+        assert_eq!(request.args["html"], text.as_str());
+        assert!(control::parse_request_line(&control::request_line(&request)).is_ok(), "also as a request");
+        assert!(board(&format!("{text}a")).unwrap_err().contains("500000 bytes"));
+    }
+}
+
+#[test]
 fn an_answer_is_one_paste_without_control_characters() {
     assert_eq!(control::paste_of("a\u{e0041}b\u{200b}c 👩‍💻❤️"), "\x1b[200~abc 👩‍💻❤️\x1b[201~", "nothing the user did not see");
     assert_eq!(control::paste_of("a\u{200d}b\u{200c}c\u{200e}می\u{200c}خواهم"), "\x1b[200~abcمی\u{200c}خواهم\x1b[201~", "joiners only where a script uses them");

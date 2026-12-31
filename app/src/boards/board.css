@@ -1,0 +1,85 @@
+/* The look of every board: capy's tokens, which `document.js` puts before this, and its components. */
+* { box-sizing: border-box; }
+html { background: var(--bg-card); color: var(--fg); font: 13px/1.5 var(--font-ui); overflow-wrap: anywhere; }
+body { margin: 0; padding: 12px; }
+h1, h2, h3, h4 { margin: 1em 0 0.4em; font-weight: 600; line-height: 1.3; }
+h1 { font-size: 18px; } h2 { font-size: 15px; } h3, h4 { font-size: 13px; }
+p, ul, ol, table, pre { margin: 0 0 10px; }
+:is(h1, h2, h3, h4, p, ul, ol, table, pre):first-child { margin-top: 0; }
+/* What holds others ends where its last one does. */
+:is(body, section, td, li, blockquote, capy-card, capy-callout) > :last-child { margin-bottom: 0; }
+a { color: var(--accent); }
+small { color: var(--fg-muted); font-size: 11px; }
+hr { border: 0; border-top: 1px solid var(--line); }
+code, pre, kbd { font-family: var(--font-mono); font-size: 12px; }
+:not(pre) > code { padding: 1px 4px; border-radius: var(--radius-chip); background: var(--bg-selected); color: var(--fg); }
+a code { padding: 0; background: none; color: inherit; }
+code a { color: inherit; }
+pre { padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-raised); }
+table { width: 100%; border-collapse: collapse; }
+th, td { overflow-wrap: break-word; padding: 5px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { background: var(--bg-raised); font-weight: 600; }
+img, svg, canvas, video { max-width: 100%; }
+[hidden] { display: none !important; }
+button, input, select, textarea { max-width: 100%; min-height: 28px; padding: 0 10px; border: 1px solid var(--line-focus); border-radius: var(--radius-ctl); background: var(--bg-raised); color: var(--fg); font: inherit; }
+::placeholder { color: var(--fg-muted); opacity: 1; }
+textarea { padding: 6px 10px; }
+select { appearance: none; padding-right: 26px; background: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%) right 13px center / 5px 5px no-repeat, linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%) right 8px center / 5px 5px no-repeat, var(--bg-raised); }
+select:is([multiple], [size]) { padding-right: 10px; background: var(--bg-raised); }
+button { padding-block: 3px; background: var(--bg-selected); border-color: var(--line); font-weight: 600; cursor: pointer; transition: background var(--ease), border-color var(--ease); }
+button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-focus); }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary, capy-button[primary] > button { background: var(--accent); border-color: transparent; color: var(--accent-fg); }
+button.primary:hover:not(:disabled), capy-button[primary] > button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); border-color: transparent; }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+input[type="range"] { min-height: 0; padding: 0; vertical-align: middle; accent-color: var(--accent); }
+input:is([type="checkbox"], [type="radio"]) { appearance: none; flex: none; display: inline-grid; place-content: center; width: 14px; height: 14px; min-height: 0; margin: 0; padding: 0; border-radius: var(--radius-chip); vertical-align: middle; }
+input:is([type="checkbox"], [type="radio"]):checked { border-color: var(--accent); background: var(--accent); }
+input[type="checkbox"]:checked::before { content: ""; width: 7px; height: 4px; border: solid var(--accent-fg); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+input[type="radio"] { border-radius: 50%; }
+input[type="radio"]:checked::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fg); }
+
+capy-button, capy-file { display: inline-block; max-width: 100%; margin: 2px 0; }
+capy-tabs, capy-steps, capy-card, capy-callout, capy-compare, capy-table, capy-checklist, capy-progress, capy-code { display: block; margin: 0 0 12px; }
+capy-tabs > [role="tablist"] { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+capy-tabs > [role="tablist"] > button { min-height: 24px; border: 0; background: none; color: var(--fg-muted); }
+capy-tabs > [role="tablist"] > button:hover { background: var(--bg-hover); color: var(--fg); }
+capy-tabs > [role="tablist"] > button[aria-selected="true"] { background: var(--bg-selected); color: var(--fg); }
+capy-steps > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+capy-steps > header > strong { flex: 1 1 140px; }
+capy-steps > header > div { display: flex; flex-wrap: wrap; gap: 6px; }
+capy-card, capy-steps, capy-compare > section { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg-raised); }
+:is(capy-card, capy-callout, capy-compare > section, capy-code) > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+capy-callout { padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--tone); border-radius: var(--radius-ctl); background: color-mix(in srgb, var(--tone) 10%, transparent); }
+capy-callout[kind="info"] { --tone: var(--accent); }
+capy-callout[kind="success"] { --tone: var(--success); }
+capy-callout[kind="warning"] { --tone: var(--warning); }
+capy-callout[kind="danger"] { --tone: var(--danger); }
+capy-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px; }
+capy-compare > section[recommended] { border-color: var(--accent); }
+capy-compare .tag { padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--radius-chip); font-size: 10.5px; }
+capy-table > div { overflow-x: auto; }
+capy-table table { margin: 0; }
+capy-table > input { width: min(260px, 100%); margin-bottom: 8px; }
+capy-table th > button { display: flex; gap: 6px; width: calc(100% + 8px); max-width: none; min-height: 0; margin: 0 -4px; padding: 0 4px; border: 0; background: none; text-align: left; }
+capy-table th > button::after { content: "↕"; margin-left: auto; color: var(--fg-muted); }
+capy-table th > button:hover::after { color: var(--fg); }
+capy-table th[aria-sort="ascending"] > button::after { content: "↑"; color: var(--fg); }
+capy-table th[aria-sort="descending"] > button::after { content: "↓"; color: var(--fg); }
+capy-checklist ul, capy-checklist ol { margin: 4px 0 0; padding: 0; list-style: none; }
+capy-checklist label { display: flex; gap: 8px; padding: 4px 6px; border-radius: var(--radius-ctl); cursor: pointer; }
+capy-checklist label > input { margin-top: calc((1lh - 14px) / 2 + 4px); }
+capy-checklist input:checked + span { color: var(--fg-muted); text-decoration: line-through; }
+capy-checklist label:hover { background: var(--bg-hover); }
+capy-checklist label:hover :is(span, a, small) { color: var(--fg); }
+capy-progress > div { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+capy-progress b { flex-shrink: 0; white-space: nowrap; }
+capy-progress > progress { display: block; appearance: none; width: 100%; height: 3px; border: 0; border-radius: 2px; background: var(--bg-selected); overflow: hidden; }
+capy-progress > progress::-webkit-progress-bar { background: var(--bg-selected); }
+capy-progress > progress::-webkit-progress-value { border-radius: 2px; background: var(--accent); }
+capy-code > pre { margin: 0; }
+capy-code span[data-line]::before { content: attr(data-line); display: inline-block; min-width: 2.5em; margin-right: 1em; text-align: right; color: var(--fg-muted); user-select: none; }
+capy-file > button { min-height: 0; padding: 1px 6px; border-color: var(--line); background: var(--bg-raised); font-family: var(--font-mono); font-size: 12px; font-weight: 400; text-align: left; }
+capy-file > button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-focus); }
+capy-callout :is(a, small), capy-callout capy-checklist input:checked + span, capy-callout capy-tabs > [role="tablist"] > button { color: var(--fg); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

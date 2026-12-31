@@ -366,6 +366,11 @@ dependencies = [
  "capy-proto",
  "capy-rpc",
  "dbus",
+ "gdk",
+ "gio",
+ "glib",
+ "gtk",
+ "javascriptcore-rs",
  "libc",
  "notify",
  "notify-rust",
@@ -375,6 +380,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
+ "webkit2gtk",
  "x11rb",
 ]
 

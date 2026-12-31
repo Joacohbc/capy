@@ -33,6 +33,7 @@
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
+  import { boards, hearBoards } from "@/boards/boards.js";
   import { hasOpenQuestion, questionOf, stillAsked, takesPatch } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
@@ -167,6 +168,8 @@
   let browserModule = null;
   let questionModule = null;
   const loadQuestion = () => (questionModule ??= import("@/questions/QuestionPanel.svelte"));
+  let boardModule = null;
+  const loadBoard = () => (boardModule ??= import("@/boards/BoardPanel.svelte"));
   const loadBrowser = () => (browserModule ??= import("@/browser/BrowserPanel.svelte"));
   let noteModule = null;
   const loadNote = () => (noteModule ??= import("@/notes/CapyNotePanel.svelte"));
@@ -232,6 +235,7 @@
     }, SAVE_DEBOUNCE_MS);
     countDetached();
     pruneControl();
+    boards.keep(new Set(allPanels().filter(({ panel }) => panel.kind === "board").map(({ panel }) => panel.id)));
   }
 
   // Running terminals of the current machine with no panel here: the tab bar offers them only
@@ -625,6 +629,7 @@
     if (p.kind === "settings") return "/icons/settings.svg";
     if (p.kind === "browser") return "/icons/http.svg";
     if (p.kind === "question") return agentIcon(p.state.agent);
+    if (p.kind === "board") return "/icons/html.svg";
     // Reading iconsReady makes the tab bar ask again once the manifest loads (after a restart the
     // tabs render before it, and file tabs stayed without an icon).
     if (!iconsReady) return null;
@@ -1328,12 +1333,14 @@
         return invoke("ui_control_reply", { id, reply: { ok: false, message: String(e?.message ?? e), data: null } }).catch(() => {});
       }
     }
+    if (request.command === "board-components") request.components = (await import("@/boards/document.js")).componentsText();
     const result = latestWs
       ? handleControl({
           ws: latestWs, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
+          boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
           busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
@@ -1345,6 +1352,7 @@
     if (result.marks) controlMarks = result.marks;
     if (result.progress) controlProgress = result.progress;
     if (result.reports) controlReports = result.reports;
+    if (result.board) boards.allow(result.board);
     if (result.asked) controlAsked = { ...controlAsked, [result.asked.terminal]: result.asked.id };
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
@@ -1356,8 +1364,37 @@
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false, end: result.reveal.end });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
     if (result.load && W.activeTab(latestWs)?.id !== result.load.tabId) loadBehind(result.load);
-    if (result.notice) showControlNotice(result.notice);
-    invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
+    // Who pressed a file in a board sees it open.
+    if (result.notice && !(request.from && result.notice.tabId === W.activeTab(latestWs)?.id)) showControlNotice(result.notice);
+    if (id !== null) invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
+    return result.reply.ok;
+  }
+
+  /** A click inside a board, which the page does not see: its panel gets the focus. */
+  function focusBoard(panelId) {
+    releaseKeyboard();
+    palette = null;
+    // When the board gives the keyboard back, what the user types must not go on to a terminal.
+    document.activeElement?.blur();
+    if (tab.focus !== panelId && findPanel(tab.tree, panelId)) setTab((t) => ({ ...t, focus: panelId }));
+  }
+
+  function zoomBoard(panelId, steps) {
+    const panel = findPanel(tab.tree, panelId);
+    if (panel) zoomPanel(panel, steps);
+  }
+
+  /** `capy-file` of a board: the same as if its agent ran `capy ui open`. */
+  async function openFromBoard(panelId, { path, line, end }) {
+    const place = latestWs && allPanels().find(({ panel }) => panel.id === panelId);
+    if (!place) return;
+    // The user reads nothing the board wrote; the reason goes to its agent.
+    const args = await invoke("board_file", { path, line, end, folder: place.space.cwd }).catch((e) => void boards.note(panelId, `capy-file: ${e?.message ?? e}`));
+    const isOpen = args && (await onUiControl({ id: null, request: { command: "open", from: panelId, args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
+    if (isOpen) return;
+    // It leaves by itself: a board hides under what covers it.
+    const text = (notice = t("El tablero pidió un archivo que no se puede abrir"));
+    setTimeout(() => notice === text && (notice = ""), 6000);
   }
 
   /** Loads the page of an agent whose panel is not in view: the panel takes it over when it is shown. */
@@ -1644,6 +1681,7 @@
     }
     applySettings(settings);
     themeTick++;
+    if (boardModule) import("@/boards/document.js").then(({ fontFaces, fontFamilies, themeCss }) => boards.theme(themeCss(), fontFaces(), String(fontFamilies())));
   }
 
   async function loadSettings() {
@@ -1871,7 +1909,7 @@
       // The compact view already shows one panel; the zoom is shared with the other clients (D45).
       if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
     });
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question"].includes(p.kind)) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
     commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
@@ -1984,6 +2022,7 @@
     if (focused?.kind === "browser") return panelTitle(focused.state);
     if (focused?.kind === "settings") return t("Ajustes");
     if (focused?.kind === "question") return focused.state.question;
+    if (focused?.kind === "board") return focused.state.title;
     if (focused?.kind === "diff") {
       const s = focused.state;
       const tag = s.prNumber != null ? `PR #${s.prNumber}` : s.baseRef && s.headRef ? compareLabel(s.baseRef, s.headRef, s.threeDot ?? true) : s.short || "diff";
@@ -2116,6 +2155,7 @@
     }
     const stopGit = await listen("git-changed", () => refreshGit());
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
+    const stopBoards = await hearBoards({ onFocus: focusBoard, onOpen: openFromBoard, onZoom: zoomBoard });
     const stopUiControl = await listen("ui-control", (ev) => onUiControl(ev.payload));
     const onWindowFocus = () => {
       refreshGit(0);
@@ -2124,7 +2164,7 @@
       countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); stopPetControl(); stopUiControl(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopPetControl(); stopUiControl(); stopBoards(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -2508,6 +2548,33 @@
               {/key}
               {/await}
               </PanelFrame>
+            {:else if p.kind === "board"}
+              <PanelFrame
+                title={p.state.title}
+                iconName="panel"
+                focused={p.id === tab.focus && !keyboardHeld}
+                zoom={p.state.zoom ?? 1}
+                onZoom={(steps) => zoomPanel(p, steps)}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+              >
+                {#snippet controls()}{@render paneControls(p)}{/snippet}
+              {#await loadBoard() then { default: BoardPanel }}
+              {#key p.state.id}
+              <BoardPanel
+                panelId={p.id}
+                state={p.state}
+                isLocal={!space.host}
+                focused={p.id === tab.focus && !keyboardHeld}
+                {themeTick}
+                {tokenColors}
+                zoom={p.state.zoom ?? 1}
+                onNotice={(text) => (notice = text)}
+                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
+                onOpenPath={(path) => openFile(path)}
+              />
+              {/key}
+              {/await}
+              </PanelFrame>
             {:else if p.kind === "browser"}
               {#await loadBrowser() then { default: BrowserPanel }}
               <BrowserPanel
@@ -2759,7 +2826,7 @@
   /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */
   main { flex: 1; min-width: 0; position: relative; min-height: 0; margin: calc(var(--gap) / -2); }
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
-  .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
+  .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--fg); text-align: left; cursor: pointer; z-index: 5; }
   kbd { font-family: var(--font-mono); font-size: 11px; }
   :global(.waiting-dot) { display: inline-block; vertical-align: top; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); margin-left: -2px; }
 </style>
