@@ -125,6 +125,11 @@ pub fn term_list(st: &HostState, host: Option<String>) -> Result<Vec<SessionInfo
     }
 }
 
+/// Of this machine: the number of each open terminal and when it started.
+pub fn open_terminals(st: &HostState) -> Result<Vec<(u64, u64)>, String> {
+    Ok(term_list(st, None)?.into_iter().filter(|terminal| terminal.alive).map(|terminal| (terminal.id, terminal.started_unix)).collect())
+}
+
 pub fn term_cwd(st: &HostState, host: Option<String>, id: SessionId) -> Result<Option<String>, String> {
     match st.daemons.get(host.as_deref())?.request(|req| ClientMsg::Cwd { req, id })? {
         DaemonMsg::Cwd { path, .. } => Ok(path.map(|p| p.to_string_lossy().into_owned())),

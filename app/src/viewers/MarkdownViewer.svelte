@@ -22,7 +22,7 @@
     slugifyHeading,
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
-  import { isOtherWidth, linkOf, showDrawing } from "@/viewers/drawing.js";
+  import { isOtherWidth, linkOf, showDrawing, themeTokens } from "@/viewers/drawing.js";
   import { isSharedMemory, linkRemoteImages, loadsNothing, openDiagramFrame } from "@/viewers/offline.js";
   import {
     cloneTableForExpand,
@@ -215,20 +215,6 @@
     if (gen === renderGen && findOpen && findQuery) {
       runFind({ preserveIndex: true, scroll: false });
     }
-  }
-
-  function readThemeTokens() {
-    const style = getComputedStyle(document.documentElement);
-    const get = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
-    return {
-      bg: get("--bg-card", "#18181b"),
-      raised: get("--bg-raised", "#202024"),
-      fg: get("--fg", "#e4e4e7"),
-      muted: get("--fg-muted", "#8b8b93"),
-      border: get("--border", "#ffffff17"),
-      accent: get("--accent", "#7aa2f7"),
-      font: get("--font-ui", "sans-serif"),
-    };
   }
 
   function applySvgZoom(viewport, svgEl, natW, natH, nextScale, prevScale, pointer = null) {
@@ -782,7 +768,7 @@
     const blocks = [...article.querySelectorAll(".mermaid-block")].slice(0, MAX_MERMAID);
     if (!blocks.length) return;
     const isLight = document.documentElement.dataset.light === "1";
-    const config = mermaidConfig(readThemeTokens(), isLight);
+    const config = mermaidConfig(themeTokens(), isLight);
     if (isFromAgent) {
       const frame = await openDiagramFrame(config).catch(() => null);
       if (!frame) {

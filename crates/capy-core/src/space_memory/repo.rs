@@ -102,18 +102,9 @@ impl Repo {
 
     /// One writer at a time, of any process, until the file is dropped.
     pub fn lock(&self) -> Result<File, String> {
-        self.lock_on("lock")
-    }
-
-    /// The same for something else, which does not wait for the writers of the memory.
-    pub fn lock_as(&self, what: &str) -> Result<File, String> {
-        self.lock_on(&format!("{what}.lock"))
-    }
-
-    fn lock_on(&self, name: &str) -> Result<File, String> {
         let failed = |e: io::Error| format!("could not lock the memory of the Space: {e}");
         self.make_root()?;
-        let path = self.beside(name);
+        let path = self.beside("lock");
         let file = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path).map_err(failed)?;
         let start = Instant::now();
         // SAFETY: `file` owns a valid descriptor; closing it releases the lock.

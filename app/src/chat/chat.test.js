@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { conversationOf, conversations, isFollowUp, unreadForUser } from "@/chat/chat.js";
+
+let number = 0;
+const message = (from, extra) => ({ number: ++number, at: 100, from, agent: from === "user" ? null : from, isUser: from === "user", channel: "global", target: null, members: {}, space: null, text: "hi", files: [], heard: [], ...extra });
+const world = { spaces: [{ id: "s1", name: "Shop" }], agents: [{ agent: "codex", sessionId: 2, spaceId: "s1", space: "Shop" }], currentSpace: "s1" };
+const chat = (messages = [], extra = {}) => ({ messages, open: [[1, 5], [2, 5]], connected: [{ name: "backend", agent: "claude", terminal: 1, started: 5, space: { id: "s2", name: "Api" }, topics: ["api"] }], seen: {}, ...extra });
+const find = (rooms, title) => rooms.find((room) => room.title === title);
+
+describe("the chat of the agents", () => {
+  it("offers everyone, the Space, the topics and each open agent before there is any message", () => {
+    const rooms = conversations(chat(), world);
+    expect(rooms.map(({ kind, title, room }) => [kind, title, room])).toEqual([
+      ["global", "Todos", "global"],
+      ["space", "Shop", { space: "s1" }],
+      ["topic", "#api", { topic: "api" }],
+      ["direct", "backend", { direct: [[1, 5]] }],
+      ["direct", "codex", { direct: [[2, 5]] }],
+    ]);
+  });
+
+  it("puts what the user answers in the same conversation", () => {
+    const both = { "1:5": "claude", "2:5": "codex" };
+    const rooms = conversations(chat([message("claude", { channel: "direct", members: both }), message("user", { channel: "direct", members: both }), message("claude", { channel: "direct", members: { "1:5": "claude" } })]), world);
+    expect(find(rooms, "backend · codex").messages).toHaveLength(2);
+    expect(find(rooms, "backend").messages).toHaveLength(1);
+  });
+
+  it("keeps the conversation of an agent that closed, without a way to write", () => {
+    const old = message("claude", { channel: "direct", members: { "1:4": "old" } });
+    const rooms = conversations(chat([old]), world);
+    expect(find(rooms, "old")).toMatchObject({ room: null, messages: [old], members: [{ agent: "claude" }] });
+    expect(find(rooms, "backend").messages).toEqual([]);
+  });
+
+  it("counts what the user has not seen, and apart what is only for the user", () => {
+    const direct = message("claude", { channel: "direct", members: { "1:5": "claude" } });
+    const messages = [message("claude"), message("user"), message("claude"), direct];
+    const rooms = conversations(chat(messages, { seen: { global: messages[0].number } }), world);
+    expect(find(rooms, "Todos").unread).toBe(1);
+    expect(unreadForUser(rooms)).toEqual({ count: 1, first: direct.number });
+    expect(conversationOf(rooms, direct.number)).toBe("direct:1:5");
+    expect(conversationOf(rooms, null)).toBeNull();
+  });
+
+  it("names a Space that this window does not have", () => {
+    const rooms = conversations(chat([message("claude", { channel: "space", target: "s9", space: { id: "s9", name: "Far" } })]), world);
+    expect(find(rooms, "Far").messages).toHaveLength(1);
+  });
+
+  it("groups what one agent says in a row", () => {
+    const first = message("claude");
+    expect(isFollowUp(message("claude", { at: 200 }), first)).toBe(true);
+    expect(isFollowUp(message("claude", { at: 900 }), first)).toBe(false);
+    expect(isFollowUp(message("codex"), first)).toBe(false);
+    expect(isFollowUp(first, undefined)).toBe(false);
+  });
+});

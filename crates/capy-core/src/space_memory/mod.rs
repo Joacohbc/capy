@@ -2,7 +2,7 @@
 //! as plain files in a git repository of capy's own, outside of the project. Agents write only
 //! through the commands `memory`, `remember`, `decide`, `tasks`, `task` and `report done`; every
 //! write is a local commit. The user may edit the files: their changes get a commit of their own.
-//! Next to it is their bus (D71): the messages between them, and what each one already heard.
+//! The bus of the agents (D71) is next to it.
 
 mod bus;
 mod decisions;
@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use bus::{Event, Recipient};
+pub use bus::{Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 8] = ["memory", "remember", "decide", "tasks", "task", "tell", "messages", "wait"];
+pub const COMMANDS: [&str; 10] = ["memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;
@@ -168,11 +168,17 @@ pub struct Memory {
     space: Space,
     texts: Texts,
     repo: Repo,
+    bus: Repo,
 }
 
 /// Where the memories of all Spaces are. Not in the data folder, which `uninstall.sh` removes.
 pub fn root() -> PathBuf {
     crate::state::state_dir().join("space-memory")
+}
+
+/// There is one bus for all the memories. It has no repository, only the files next to it.
+fn bus_of(root: &Path) -> Repo {
+    Repo::new(root.with_file_name("agent-bus").join("bus"), PathBuf::new())
 }
 
 impl Memory {
@@ -185,7 +191,8 @@ impl Memory {
             return Err("this Space has an invalid id".into());
         }
         let repo = Repo::new(root.join(&space.id), git);
-        Ok(Self { space, texts, repo })
+        let bus = bus_of(root);
+        Ok(Self { space, texts, repo, bus })
     }
 
     /// Runs one of [`COMMANDS`], already checked against the catalogue.
@@ -328,7 +335,7 @@ impl Memory {
         lines.extend(and_more(left.len(), INDEX_LINES));
         lines.extend(broken);
         let (commit, changes) = log.map_or((None, vec![]), |(commit, changes)| (Some(commit), changes));
-        lines.push("Last changes, the newest first; wait tells you the next one:".into());
+        lines.push("Last changes, the newest first; listen tells you the next one:".into());
         lines.extend(changes.iter().take(SHOWN_CHANGES).map(bus::Event::line));
         let tasks: Vec<Value> = left.iter().take(INDEX_LINES).map(|task| task_data(task)).collect();
         let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks, "changes": changes.iter().take(SHOWN_CHANGES).collect::<Vec<_>>() } });

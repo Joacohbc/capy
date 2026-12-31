@@ -28,3 +28,18 @@ export function linkOf(event) {
 
 /** A width that changed enough to fit a drawing again: less can be a scrollbar that comes and goes. */
 export const isOtherWidth = (before, now) => now > 0 && Math.abs(now - before) > 16;
+
+/** The colors of capy, for `mermaidConfig`. */
+export function themeTokens() {
+  const style = getComputedStyle(document.documentElement);
+  const get = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+  return {
+    bg: get("--bg-card", "#18181b"),
+    raised: get("--bg-raised", "#202024"),
+    fg: get("--fg", "#e4e4e7"),
+    muted: get("--fg-muted", "#8b8b93"),
+    border: get("--border", "#ffffff17"),
+    accent: get("--accent", "#7aa2f7"),
+    font: get("--font-ui", "sans-serif"),
+  };
+}

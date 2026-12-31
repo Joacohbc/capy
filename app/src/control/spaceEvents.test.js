@@ -6,7 +6,10 @@ describe("what happened in a Space", () => {
     expect(eventAuthor({ by: "codex" })).toBe("codex");
     expect(eventAuthor({ by: null })).toBe("Tú");
     expect(eventAuthor({ by: "someone" })).toBe("Una terminal");
-    expect(eventAuthor({ by: "codex", to: [{ agent: "agy", terminal: 1 }, { agent: "agy", terminal: 2 }, { agent: "claude", terminal: 3 }] })).toBe("codex → agy, claude");
+    expect(eventAuthor({ by: "codex", channel: "direct", to: ["agy", "agy", "web"] })).toBe("codex → agy, web");
+    expect(eventAuthor({ by: "codex", channel: "topic", to: ["api"] })).toBe("codex → #api");
+    expect(eventAuthor({ by: "codex", channel: "space" })).toBe("codex → todo el espacio");
+    expect(eventAuthor({ by: "codex", channel: "global" })).toBe("codex → todos");
   });
 
   it("says each kind in words", () => {

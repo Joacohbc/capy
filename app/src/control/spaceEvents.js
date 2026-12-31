@@ -5,12 +5,13 @@ import { t } from "@/lib/i18n.js";
 const STATES = () => ({ open: t("libre"), doing: t("en curso"), done: t("terminada") });
 
 /** Who did it, and to whom if it is a message. */
-export function eventAuthor({ by, to = [] }) {
+export function eventAuthor({ by, channel, to = [] }) {
   // What the core calls a terminal without an agent.
-  const from = by === "someone" ? t("Una terminal") : (by ?? t("Tú"));
-  if (!to.length) return from;
-  const names = [...new Set(to.map((one) => one.agent))];
-  return `${from} → ${names.join(", ")}`;
+  const name = (who) => ({ someone: t("Una terminal"), user: t("Tú") })[who] ?? who ?? t("Tú");
+  const from = name(by);
+  if (!channel) return from;
+  const target = { space: t("todo el espacio"), global: t("todos"), topic: `#${to[0]}` }[channel] ?? [...new Set(to.map(name))].join(", ");
+  return `${from} → ${target}`;
 }
 
 export function eventText({ kind, what, state }) {

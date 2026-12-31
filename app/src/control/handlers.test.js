@@ -53,10 +53,10 @@ describe("capy ui catalogue", () => {
 });
 
 describe("the memory of a Space", () => {
-  const COMMANDS = ["memory", "remember", "decide", "tasks", "task", "tell", "messages", "wait"];
+  const COMMANDS = ["memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"];
 
   it("is always the one of the caller's terminal", () => {
-    for (const command of COMMANDS.filter((name) => name !== "tell")) {
+    for (const command of COMMANDS) {
       const { reply, ws } = run(command);
       expect(reply.data.memory.space).toEqual({ id: "s1", name: "Work", folder: "/w" });
       expect(ws).toBeUndefined();
@@ -70,20 +70,11 @@ describe("the memory of a Space", () => {
     expect(run("memory", {}, {}, archived).reply.data.memory.space.id).toBe("s1");
   });
 
-  it("finds who a message is for only among the other agents of that Space", () => {
+  it("tells the bus which agents are in that Space", () => {
     const agent = (name, sessionId, spaceId = "s1", host = null) => ({ agent: name, state: "idle", sessionId, host, spaceId, space: "", label: "" });
-    const agentEntries = [agent("claude", 7), agent("codex", 21), agent("codex", 22), agent("agy", 23), agent("agy", 24, "s2"), agent("agy", 25, "s1", "pi")];
-    const to = (name, more) => run("tell", { to: name, text: "x" }, { agentEntries, ...more }).reply;
-    const terminals = (reply) => reply.data.to.map((one) => one.terminal);
-    expect(terminals(to("codex"))).toEqual([21, 22]);
-    expect(terminals(to("22"))).toEqual([22]);
-    expect(terminals(to("all"))).toEqual([21, 22, 23]);
-    expect(to("all").data.memory.space.id).toBe("s1");
-    expect(to("codex").message).toContain("sent to codex (terminal 21), codex (terminal 22)");
-    expect(to("claude").message, "not itself").toMatch(/no other agent claude.*agy \(terminal 23\)/);
-    expect(to("24").ok, "of another Space").toBe(false);
-    expect(run("tell", { to: "all", text: "x" }).reply.message).toBe("there is no other agent in this Space");
-    expect(to("codex", { session: 9 }).ok, "a terminal of another machine").toBe(false);
+    const agentEntries = [agent("claude", 7), agent("codex", 21), agent("agy", 24, "s2"), agent("agy", 25, "s1", "pi")];
+    for (const command of ["tell", "peers"]) expect(run(command, {}, { agentEntries }).reply.data.near).toEqual([{ agent: "claude", terminal: 7 }, { agent: "codex", terminal: 21 }]);
+    expect(run("listen", {}, { agentEntries }).reply.data.near).toBeUndefined();
   });
 
   it("refuses another Space before it reaches the window too", () => {

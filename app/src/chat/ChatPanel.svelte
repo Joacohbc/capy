@@ -1,0 +1,287 @@
+<script module>
+  /** What the user is writing in each conversation, while the window lasts. */
+  const drafts = new Map();
+</script>
+
+<script>
+  // The chat of the agents (D71): the conversations on the left, one of them on the right.
+  import { tick, untrack } from "svelte";
+  import { dateTimeAgo, relativeTime } from "@/git/model.js";
+  import { invoke } from "@/lib/ipc.js";
+  import Icon from "@/lib/Icon.svelte";
+  import { t } from "@/lib/i18n.js";
+  import { isFollowUp, nameOf } from "@/chat/chat.js";
+  import ChatFile from "@/chat/ChatFile.svelte";
+  import ChatText from "@/chat/ChatText.svelte";
+
+  let {
+    rooms,
+    agents = [],
+    selected = null,
+    focused = false,
+    zoom = 1,
+    themeTick = 0,
+    tokenColors = null,
+    agentIcon = () => null,
+    onSelect = () => {},
+    onChanged = () => {},
+    onNotice = () => {},
+    onFocusRequest = () => {},
+    onOpenPath = () => {},
+  } = $props();
+
+  const TICK_MS = 30_000;
+  const NEAR_END_PX = 40;
+  const EMPTY = { text: "", files: [] };
+  const GROUPS = () => [
+    [t("General"), ["global", "space"]],
+    [t("Temas"), ["topic"]],
+    [t("Directos"), ["direct"]],
+  ];
+
+  const room = $derived(rooms.find((one) => one.key === selected) ?? rooms[0] ?? null);
+  const groups = $derived(GROUPS().map(([title, kinds]) => ({ title, rooms: rooms.filter((one) => kinds.includes(one.kind)) })).filter((group) => group.rooms.length));
+  let now = $state(Date.now() / 1000);
+  let isWindowActive = $state(document.hasFocus());
+  /** In a narrow panel there is only room for the list or for the conversation. */
+  let isListing = $state(untrack(() => !selected));
+  let scroller = $state(null);
+  let content = $state(null);
+  let input = $state(null);
+  let pathInput = $state(null);
+  let isAtEnd = true;
+  let draft = $state(EMPTY);
+  let path = $state("");
+  let isAdding = $state(false);
+  let isSending = $state(false);
+  let error = $state("");
+
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now() / 1000), TICK_MS);
+    return () => clearInterval(timer);
+  });
+
+  const key = $derived(room?.key ?? null);
+  $effect(() => {
+    draft = drafts.get(key) ?? EMPTY;
+    untrack(() => {
+      isAdding = false;
+      path = error = "";
+      isAtEnd = true;
+    });
+    tick().then(goToEnd);
+  });
+
+  const goToEnd = () => scroller && isAtEnd && (scroller.scrollTop = scroller.scrollHeight);
+  // Diagrams and previews make it taller after the message is there.
+  $effect(() => {
+    if (!content) return;
+    const observer = new ResizeObserver(goToEnd);
+    observer.observe(content);
+    return () => observer.disconnect();
+  });
+  const onScroll = () => (isAtEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_END_PX);
+
+  // Only what is in front of the user counts as seen.
+  let asked = "";
+  $effect(() => {
+    if (!focused || !isWindowActive || !room?.unread) return;
+    const mark = `${room.key} ${room.last}`;
+    if (mark === asked) return;
+    asked = mark;
+    invoke("chat_see", { conversation: room.key, number: room.last }).then(onChanged, (e) => console.error("chat_see", e));
+  });
+
+  $effect(() => {
+    void key;
+    if (focused && !isListing) input?.focus({ preventScroll: true });
+  });
+
+  function choose(next) {
+    isListing = false;
+    onSelect(next);
+  }
+
+  function edit(change) {
+    draft = { ...draft, ...change };
+    drafts.set(key, draft);
+  }
+
+  function addPath() {
+    const file = path.trim();
+    if (file && !file.startsWith("/")) return (error = t("Escribe la ruta completa del archivo"));
+    if (file && !draft.files.includes(file)) edit({ files: [...draft.files, file] });
+    path = error = "";
+    isAdding = false;
+    input?.focus();
+  }
+
+  async function send() {
+    if (isSending || !room?.room || (!draft.text.trim() && !draft.files.length)) return;
+    isSending = true;
+    error = "";
+    const [target, sent] = [key, draft];
+    try {
+      const names = agents.map(({ agent, sessionId }) => ({ agent, terminal: sessionId }));
+      await invoke("chat_say", { room: room.room, text: sent.text, files: sent.files, names });
+      if (drafts.get(target) === sent) drafts.delete(target);
+      if (key === target && draft === sent) draft = EMPTY;
+      isAtEnd = true;
+      onChanged();
+    } catch (e) {
+      error = String(e?.message ?? e);
+    }
+    isSending = false;
+  }
+
+  function onInputKey(e) {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    send();
+  }
+  function onPathKey(e) {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") path = "";
+    addPath();
+  }
+  function startPath() {
+    isAdding = true;
+    tick().then(() => pathInput?.focus());
+  }
+
+  const iconOf = (one) => (one.kind === "direct" && one.members.length === 1 && one.members[0].agent ? agentIcon(one.members[0].agent) : null);
+  const previewOf = (one) => {
+    const last = one.messages.at(-1);
+    return last ? `${nameOf(last.from)}: ${last.text.replace(/\s+/g, " ").slice(0, 120) || last.files[0]}` : "";
+  };
+</script>
+
+<svelte:window onfocus={() => (isWindowActive = true)} onblur={() => (isWindowActive = false)} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="chat" class:is-listing={isListing} style="font-size:{13 * zoom}px" onmousedown={onFocusRequest}>
+  <nav aria-label={t("Conversaciones")}>
+    {#each groups as group (group.title)}
+      <h3>{group.title}</h3>
+      {#each group.rooms as one (one.key)}
+        <button class="room" class:selected={one.key === key} aria-current={one.key === key} onclick={() => choose(one.key)}>
+          {#if iconOf(one)}<img src={iconOf(one)} alt="" width="16" height="16" />{:else}<Icon name={{ global: "globe", space: "panel", topic: "chat", direct: "agents" }[one.kind]} size={16} />{/if}
+          <span class="about">
+            <span class="title">{one.title}</span>
+            {#if previewOf(one)}<span class="last">{previewOf(one)}</span>{/if}
+          </span>
+          {#if one.unread}<span class="unread" aria-label={t("Sin leer: {n}", { n: one.unread })}>{one.unread}</span>{/if}
+        </button>
+      {/each}
+    {/each}
+  </nav>
+  {#if room}
+    <section>
+      <header>
+        <button class="back" aria-label={t("Conversaciones")} onclick={() => (isListing = true)}><Icon name="chevronLeft" size={14} /></button>
+        <b>{room.title}</b>
+        {#if room.kind === "direct"}<span>{room.members.map((one) => [one.agent, one.space].filter(Boolean).join(", ")).filter(Boolean).join(" · ")}</span>
+        {:else if room.kind === "global"}<span>{t("Los agentes conectados de todos los espacios")}</span>
+        {:else if room.kind === "topic"}<span>{t("Los agentes que siguen este tema")}</span>
+        {:else}<span>{t("Los agentes de este espacio")}</span>{/if}
+      </header>
+      <div class="messages" bind:this={scroller} onscroll={onScroll}>
+        <div bind:this={content} role="log">
+          {#each room.messages as message, i (message.number)}
+            <article class:mine={message.isUser} class:follows={isFollowUp(message, room.messages[i - 1])}>
+              {#if !isFollowUp(message, room.messages[i - 1])}
+                <div class="head">
+                  {#if message.agent}<img src={agentIcon(message.agent)} alt="" width="14" height="14" />{/if}
+                  <b>{nameOf(message.from)}</b>
+                  {#if message.agent && message.agent !== message.from}<span>{message.agent}</span>{/if}
+                  {#if message.space && room.kind !== "space"}<span>{message.space.name}</span>{/if}
+                  <time title={dateTimeAgo(message.at, now)}>{relativeTime(message.at, now)}</time>
+                </div>
+              {/if}
+              <div class="bubble">
+                {#if message.text}<ChatText text={message.text} {themeTick} {onOpenPath} {onNotice} />{/if}
+                {#each message.files as file (file)}<ChatFile path={file} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/each}
+              </div>
+              {#if message.heard.length}<p class="heard">{t("Leído por {names}", { names: message.heard.map(nameOf).join(", ") })}</p>{/if}
+            </article>
+          {:else}
+            <p class="empty">{t("Aún no hay mensajes. Lo que escribas aquí le llega a cada agente cuando lee sus mensajes o usa listen: no lo interrumpe.")}</p>
+          {/each}
+        </div>
+      </div>
+      <footer>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+        {#if !room.room}
+          <p class="empty">{t("Este agente ya no está abierto")}</p>
+        {:else}
+          <div class="composer">
+            {#if draft.files.length || isAdding}
+              <div class="files">
+                {#each draft.files as file (file)}
+                  <span class="file" title={file}>{file.split("/").pop()}<button aria-label={t("Quitar")} onclick={() => edit({ files: draft.files.filter((one) => one !== file) })}><Icon name="close" size={11} /></button></span>
+                {/each}
+                {#if isAdding}<input bind:this={pathInput} bind:value={path} placeholder={t("Ruta completa del archivo")} onkeydown={onPathKey} onblur={() => path.trim() ? addPath() : (isAdding = false)} />{/if}
+              </div>
+            {/if}
+            <div class="write">
+              <button title={t("Adjuntar la ruta de un archivo")} aria-label={t("Adjuntar la ruta de un archivo")} onclick={startPath}><Icon name="paperclip" size={15} /></button>
+              <textarea bind:this={input} rows={Math.min(8, draft.text.split("\n").length)} value={draft.text} oninput={(e) => edit({ text: e.currentTarget.value })} onkeydown={onInputKey} placeholder={t("Escribe a {name}", { name: room.title })} aria-label={t("Mensaje")}></textarea>
+              <button class="send" title={t("Enviar (Enter); otra línea: Mayús+Enter")} aria-label={t("Enviar mensaje")} disabled={isSending || (!draft.text.trim() && !draft.files.length)} onclick={send}><Icon name="push" size={15} /></button>
+            </div>
+          </div>
+        {/if}
+      </footer>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .chat { position: absolute; inset: 0; display: flex; container: chat / inline-size; color: var(--fg); }
+  nav { width: 220px; flex-shrink: 0; padding: 6px; border-right: 1px solid var(--line); overflow-y: auto; }
+  h3 { margin: 8px 8px 4px; font-size: 0.85em; font-weight: 600; color: var(--fg-muted); }
+  button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .room { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; }
+  .room:hover { background: var(--bg-hover); }
+  .room.selected { background: var(--bg-raised); }
+  .about { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .about span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .last { font-size: 0.85em; color: var(--fg-muted); }
+  .unread { flex-shrink: 0; min-width: 18px; padding: 1px 5px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-size: 0.8em; font-weight: 600; text-align: center; }
+  section { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  header span { overflow: hidden; color: var(--fg-muted); font-size: 0.9em; text-overflow: ellipsis; }
+  .back { display: none; padding: 2px; }
+  .messages { flex: 1; min-height: 0; overflow-y: auto; }
+  .messages > div { display: flex; flex-direction: column; padding: 12px 14px; }
+  article { display: flex; flex-direction: column; align-items: flex-start; max-width: min(92%, 760px); margin-top: 12px; }
+  article.follows { margin-top: 4px; }
+  article.mine { align-items: flex-end; align-self: flex-end; }
+  .head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; font-size: 0.9em; }
+  .head span, time, .heard { color: var(--fg-muted); font-size: 0.9em; }
+  .bubble { display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 7px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised); }
+  .bubble:has(:global(.preview)), .bubble:has(:global(.drawing)) { width: min(760px, 88cqw); }
+  .mine .bubble { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); }
+  .heard { margin: 2px 4px 0; font-size: 0.82em; }
+  .empty { margin: 0; color: var(--fg-muted); }
+  footer { padding: 8px 14px 12px; }
+  .error { margin: 0 0 6px; color: var(--danger); }
+  .files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .file { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .files input { flex: 1; min-width: 180px; }
+  .write { display: flex; align-items: flex-end; gap: 6px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-card); }
+  .write:focus-within { border-color: var(--accent); }
+  .write button { display: flex; padding: 6px; border-radius: 6px; color: var(--fg-muted); }
+  .write button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  .write .send:not(:disabled) { background: var(--accent); color: var(--accent-fg); }
+  .write .send:disabled { opacity: 0.5; cursor: default; }
+  textarea { flex: 1; min-width: 0; padding: 5px 2px; border: 0; outline: 0; background: none; color: inherit; font: inherit; line-height: 1.4; resize: none; }
+  .files input { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-card); color: inherit; font: inherit; }
+  @container chat (max-width: 560px) {
+    nav { display: none; }
+    .back { display: flex; }
+    .is-listing nav { display: block; flex: 1; width: auto; border: 0; }
+    .is-listing section { display: none; }
+  }
+</style>

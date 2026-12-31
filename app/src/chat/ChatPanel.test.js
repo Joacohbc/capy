@@ -1,0 +1,117 @@
+// @vitest-environment happy-dom
+import { flushSync, mount, unmount } from "svelte";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), draw: vi.fn() }));
+vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isWebMode: () => false, isTauriRuntime: () => true, listen: async () => () => {} }));
+vi.mock("@/icons/icons.js", () => ({ loadIcons: async () => {}, iconUrl: () => "" }));
+vi.mock("@/chat/diagrams.js", () => ({ drawDiagram: mocks.draw }));
+
+import ChatPanel from "@/chat/ChatPanel.svelte";
+
+const said = (number, extra = {}) => ({ number, at: 100, from: "claude", agent: "claude", isUser: false, channel: "direct", target: null, members: { "1:5": "claude" }, space: null, text: "hi", files: [], heard: [], ...extra });
+const roomOf = (key, messages, extra = {}) => ({ key, kind: "direct", title: key, members: [{ name: key, agent: "claude", isOpen: true, space: "" }], room: { direct: [[1, 5]] }, messages, last: messages.at(-1)?.number ?? 0, unread: 0, ...extra });
+let shown = null;
+
+function show(rooms, props = {}) {
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(ChatPanel, { target, props: { rooms, selected: rooms[0].key, ...props } });
+  flushSync();
+  const write = (text) => {
+    const area = target.querySelector("textarea");
+    area.value = text;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    return area;
+  };
+  return { target, write, press: (element, key, extra = {}) => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra })) };
+}
+
+beforeEach(() => {
+  mocks.invoke.mockReset().mockResolvedValue(undefined);
+  mocks.draw.mockReset().mockResolvedValue('<svg viewBox="0 0 10 10"></svg>');
+});
+afterEach(() => {
+  if (shown) unmount(shown);
+  shown = null;
+  document.body.replaceChildren();
+});
+
+it("sends with Enter, once, and keeps the text when it fails", async () => {
+  const { write, press, target } = show([roomOf("a", [])], { agents: [{ agent: "claude", sessionId: 1 }] });
+  mocks.invoke.mockRejectedValueOnce("ese agente ya no está abierto");
+  const area = write("Hello");
+  press(area, "Enter", { shiftKey: true });
+  press(area, "Enter", { isComposing: true });
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  press(area, "Enter");
+  press(area, "Enter");
+  await vi.waitFor(() => expect(target.textContent).toContain("ya no está abierto"));
+  expect(mocks.invoke.mock.calls).toEqual([["chat_say", { room: { direct: [[1, 5]] }, text: "Hello", files: [], names: [{ agent: "claude", terminal: 1 }] }]]);
+  expect(area.value).toBe("Hello");
+  press(area, "Enter");
+  await vi.waitFor(() => expect(area.value).toBe(""));
+});
+
+it("attaches a path, not the file", async () => {
+  const { target, press } = show([roomOf("b", [])]);
+  target.querySelector('[aria-label="Adjuntar la ruta de un archivo"]').click();
+  flushSync();
+  const input = target.querySelector(".files input");
+  input.value = "/p/plan.md";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  press(input, "Enter");
+  flushSync();
+  target.querySelector(".send").click();
+  await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("chat_say", expect.objectContaining({ text: "", files: ["/p/plan.md"] })));
+});
+
+it("reads an attached file only when it is clicked", async () => {
+  mocks.invoke.mockResolvedValue({ text: "let a = 1;" });
+  const { target } = show([roomOf("c", [said(1, { files: ["/p/a.js"] })])]);
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  target.querySelector(".chip .name").click();
+  await vi.waitFor(() => expect(target.querySelector("pre")?.textContent).toBe("let a = 1;"));
+  expect(mocks.invoke).toHaveBeenCalledWith("file_read", { path: "/p/a.js", host: null });
+});
+
+it("draws the diagrams, loads no image and opens a linked path in capy", async () => {
+  const onOpenPath = vi.fn();
+  const text = "# app\n\n![x](https://e.com/a.png)\n\n[plan](/p/my%20plan.md)\n\n<script>1</script>\n\n```mermaid\ngraph TD; A-->B\n```";
+  const { target } = show([roomOf("d", [said(1, { text })])], { onOpenPath });
+  await vi.waitFor(() => expect(target.querySelector(".drawing")).not.toBeNull());
+  expect(mocks.draw).toHaveBeenCalledWith("graph TD; A-->B");
+  expect(target.querySelector(".text img, .text script, .text [id]")).toBeNull();
+  [...target.querySelectorAll(".text a")].find((a) => a.textContent === "plan").click();
+  expect(onOpenPath).toHaveBeenCalledWith("/p/my plan.md");
+});
+
+it("marks as seen only what is in front of the user", () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const rooms = [roomOf("e", [said(4)], { unread: 1 })];
+  show(rooms);
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  unmount(shown);
+  show(rooms, { focused: true });
+  expect(mocks.invoke).toHaveBeenCalledWith("chat_see", { conversation: "e", number: 4 });
+});
+
+it("does not let the user write to an agent that closed", () => {
+  const { target } = show([roomOf("f", [said(1)], { room: null })]);
+  expect(target.querySelector("textarea")).toBeNull();
+});
+
+it("takes the keyboard to the conversation that is chosen, and keeps each draft", async () => {
+  const onSelect = vi.fn();
+  const { target, write } = show([roomOf("g", []), roomOf("h", [])], { selected: null, focused: true, onSelect });
+  target.querySelectorAll(".room")[0].click();
+  flushSync();
+  expect(document.activeElement).toBe(target.querySelector("textarea"));
+  expect(onSelect).toHaveBeenCalledWith("g");
+  write("half a thought");
+  unmount(shown);
+  document.body.replaceChildren();
+  expect(show([roomOf("h", [])]).target.querySelector("textarea").value).toBe("");
+  unmount(shown);
+  expect(show([roomOf("g", [])]).target.querySelector("textarea").value).toBe("half a thought");
+});

@@ -19,7 +19,7 @@
 
 <div class="events" role="presentation" onpointerenter={() => { if (unseen) onSeen(); }}>
   {#each shown as event, i (event.id)}
-    <button class:is-new={i < unseen} title={`${dateTimeAgo(event.at, now)}\n${eventAuthor(event)}: ${eventText(event)}`} onclick={() => { onSeen(); onOpen(); }}>
+    <button class:is-new={i < unseen} title={`${dateTimeAgo(event.at, now)}\n${eventAuthor(event)}: ${eventText(event)}`} onclick={() => { onSeen(); onOpen(event); }}>
       <span class="head"><b>{eventAuthor(event)}</b><span class="when">{relativeTime(event.at, now)}</span></span>
       {#if eventText(event)}<span class="what">{eventText(event)}</span>{/if}
     </button>

@@ -263,7 +263,7 @@ const WRITE_TIME: Duration = Duration::from_secs(5);
 
 /// `ctl` requests served at once: each may be long, and wait a while for a page.
 const MAX_SERVED: usize = 24 + MAX_WAITING;
-/// Of those, the ones that only `wait` for other agents, which can last an hour.
+/// Of those, the ones that only `listen` to other agents, which can last long.
 pub const MAX_WAITING: usize = 16;
 static SERVED: AtomicUsize = AtomicUsize::new(0);
 
