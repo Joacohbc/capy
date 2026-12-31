@@ -2826,7 +2826,7 @@
   /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */
   main { flex: 1; min-width: 0; position: relative; min-height: 0; margin: calc(var(--gap) / -2); }
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
-  .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--warning); text-align: left; cursor: pointer; z-index: 5; }
+  .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--fg); text-align: left; cursor: pointer; z-index: 5; }
   kbd { font-family: var(--font-mono); font-size: 11px; }
   :global(.waiting-dot) { display: inline-block; vertical-align: top; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); margin-left: -2px; }
 </style>

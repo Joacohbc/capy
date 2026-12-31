@@ -54,7 +54,7 @@ export class LiveBoards {
   /** What its agent reads: the errors of its code since it loaded, and whether it runs. */
   reportOf(panel, id) {
     const board = this.#boards.get(panel);
-    return { status: this.statusOf(panel, id), errors: board?.id === id ? board.log : [] };
+    return { status: this.statusOf(panel, id), errors: board?.id === id ? board.log : [], why: board?.id === id ? (board.why ?? "") : "" };
   }
 
   /** The panel is on the screen. `read` gives `{ document, fonts, families }`. `click`: the user asked for it. */

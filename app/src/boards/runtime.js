@@ -13,10 +13,18 @@
   };
   addEventListener("error", (e) => report(e.message ? `${e.message}${place(e)}` : `could not load ${e.target?.tagName?.toLowerCase() ?? "something"}`), true);
   addEventListener("unhandledrejection", (e) => report(e.reason?.stack ? `${e.reason}` : e.reason));
+  // What a page writes never fails, whatever it is.
+  const textOf = (part) => {
+    try {
+      return typeof part === "object" && part && !(part instanceof Error) ? (JSON.stringify(part) ?? "") : String(part);
+    } catch {
+      return Object.prototype.toString.call(part);
+    }
+  };
   const write = console.error;
   console.error = (...parts) => {
     write.apply(console, parts);
-    report(parts.join(" "));
+    report(parts.map(textOf).join(" "));
   };
 
   const make = (tag, attributes = {}, ...children) => {

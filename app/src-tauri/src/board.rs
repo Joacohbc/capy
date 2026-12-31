@@ -6,10 +6,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use capy_core::control::board::{children, end_child, give_up_first, memory_mb, Inbox, Message, Received, CSP};
+use capy_core::control::board::{Guard, Inbox, Message, Names, Rate, Received, CSP};
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -24,16 +26,14 @@ const DEAD_PROXY: &str = "socks5://127.0.0.1:1";
 const TURNED_OFF: &[&str] = &[
     "LinkPreconnect", "LinkPreconnectEarlyHints", "LinkDNSPrefetch", "LinkPrefetch", "LinkPreload", "SpeculationRulesPrefetch",
     "InteractiveFormValidation", "DataListElement", "FullScreen", "AsyncClipboardAPI",
-    "InputTypeColor", "InputTypeDate", "InputTypeDateTimeLocal", "InputTypeMonth", "InputTypeTime", "InputTypeWeek",
+    "InputTypeColor", "InputTypeDate", "InputTypeDateTimeLocal", "InputTypeMonth", "InputTypeTime", "InputTypeWeek", "ScreenWakeLockAPI",
     "WebLocksAPI", "BroadcastChannel", "SharedWorker", "ServiceWorkers", "CacheAPI", "StorageAPI", "SessionStorage", "Cookie",
 ];
-/// In MB. A board that needs more ends.
-const MAX_MEMORY: u64 = 512;
-/// A board can take gigabytes in a second, so its processes are asked often; looking for new ones costs more.
-const MEMORY_EVERY: Duration = Duration::from_millis(200);
-const LOOK_EVERY: u32 = 25;
-const WEB_PROCESS: &str = "WebKitWebProcess";
-const NETWORK_PROCESS: &str = "WebKitNetworkProcess";
+/// A board can take gigabytes in a second, so it is asked often.
+const LOOK_EVERY: Duration = Duration::from_millis(200);
+/// A window that is this long without a free moment is being kept busy by a board.
+const MAX_STUCK: Duration = Duration::from_secs(2);
+const PROCESSES: Names = Names { page: "WebKitWebProcess", shared: "WebKitNetworkProcess" };
 /// `bridge.js`, and the world of its own where it runs.
 const BRIDGE: &str = include_str!("../../src/boards/bridge.js");
 const BRIDGE_WORLD: &str = "capy-bridge";
@@ -77,14 +77,16 @@ struct Stage {
     main: WebView,
     overlay: gtk::Overlay,
     boards: HashMap<String, Board>,
-    /// What was there before the first board: capy's own web processes, and the memory of the network one.
-    own: Vec<u32>,
-    network_mb: u64,
-    is_watching: bool,
-    /// The processes of the boards.
-    watched: Vec<u32>,
+    watch: Arc<Watch>,
+    watcher: Option<thread::Thread>,
     /// Where each view goes, in the window.
     places: Rc<RefCell<HashMap<gtk::Widget, gdk::Rectangle>>>,
+}
+
+/// What the thread that looks after the boards shares with the one of the window.
+struct Watch {
+    boards: AtomicUsize,
+    guard: Mutex<Guard>,
 }
 
 struct Board {
@@ -158,7 +160,7 @@ fn build_stage(main: WebView) -> Result<Stage, String> {
         }
     });
     overlay.connect_get_child_position(move |_, child| known.borrow().get(child).copied());
-    Ok(Stage { main, overlay, boards: HashMap::new(), own: Vec::new(), network_mb: 0, is_watching: false, watched: Vec::new(), places })
+    Ok(Stage { main, overlay, boards: HashMap::new(), watch: Arc::new(Watch { boards: AtomicUsize::new(0), guard: Mutex::new(Guard::new(&PROCESSES)) }), watcher: None, places })
 }
 
 fn build_view(voice: &Voice, main: &WebView) -> WebView {
@@ -206,7 +208,15 @@ fn build_view(voice: &Voice, main: &WebView) -> WebView {
 
     // Only the document capy gives it, once: `load_html` is a navigation to its address.
     let (page, is_loaded) = (address(voice), Cell::new(false));
-    view.connect_decide_policy(move |_, decision, kind| {
+    // Each attempt to leave costs time of capy, although it goes nowhere.
+    let (window, rate) = (voice.clone(), RefCell::new(Rate::default()));
+    view.connect_decide_policy(move |view, decision, kind| {
+        if rate.borrow_mut().is_over(Instant::now()) {
+            decision.ignore();
+            window.say(Event::Ended { flood: true });
+            view.terminate_web_process();
+            return true;
+        }
         use webkit2gtk::{NavigationPolicyDecision, NavigationPolicyDecisionExt, URIRequestExt};
         let uri = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|d| d.navigation_action()).and_then(|a| a.request()).and_then(|r| r.uri());
         if kind == PolicyDecisionType::NavigationAction && uri.as_deref() == Some(page.as_str()) && !is_loaded.replace(true) {
@@ -337,42 +347,32 @@ fn each_feature(settings: Option<&webkit2gtk::Settings>, mut stays: impl FnMut(&
     }
 }
 
-/// Ends the boards that take too much memory. From outside, because the engine only looks at its own
-/// between two tasks, and what a board keeps in blobs is in the network process, one for all of capy.
-fn watch_memory(stage: &mut Stage) {
-    if stage.boards.is_empty() {
-        stage.own = children(WEB_PROCESS);
-        stage.network_mb = children(NETWORK_PROCESS).into_iter().map(memory_mb).sum();
+/// Wakes the thread that ends the boards that ask too much. From outside, because the engine only looks
+/// at its own memory between two tasks, and from another thread, because what a board makes the engine
+/// tell capy can keep this one busy for good.
+fn look_after(stage: &mut Stage) {
+    if let Some(watcher) = &stage.watcher {
+        return watcher.unpark();
     }
-    if std::mem::replace(&mut stage.is_watching, true) {
-        return;
-    }
-    let mut turns = 0;
-    glib::timeout_add_local(MEMORY_EVERY, move || {
-        STAGE.with_borrow_mut(|stage| {
-            let Some(stage) = stage else { return glib::ControlFlow::Break };
-            if stage.boards.is_empty() {
-                stage.is_watching = false;
-                stage.watched.clear();
-                return glib::ControlFlow::Break;
+    let watch = stage.watch.clone();
+    let run = move || loop {
+        let (is_free, mut asked) = (Arc::new(AtomicBool::new(true)), Instant::now());
+        loop {
+            let boards = watch.boards.load(Ordering::Relaxed);
+            if boards == 0 {
+                break;
             }
-            turns += 1;
-            let is_turn = turns % LOOK_EVERY == 0;
-            if is_turn || stage.watched.len() < stage.boards.len() {
-                let known = std::mem::take(&mut stage.watched);
-                stage.watched = children(WEB_PROCESS).into_iter().filter(|pid| !stage.own.contains(pid)).collect();
-                stage.watched.iter().filter(|pid| !known.contains(pid)).for_each(|pid| give_up_first(*pid));
+            if is_free.swap(false, Ordering::Relaxed) {
+                asked = Instant::now();
+                let is_free = is_free.clone();
+                glib::MainContext::default().invoke_with_priority(glib::Priority::DEFAULT_IDLE, move || is_free.store(true, Ordering::Relaxed));
             }
-            stage.watched.iter().filter(|pid| memory_mb(**pid) > MAX_MEMORY).for_each(|pid| end_child(*pid, WEB_PROCESS));
-            if is_turn && children(NETWORK_PROCESS).into_iter().map(memory_mb).sum::<u64>() > stage.network_mb + MAX_MEMORY {
-                for (panel, board) in stage.boards.iter().map(|(panel, board)| (panel.clone(), board.voice.clone())).collect::<Vec<_>>() {
-                    board.say(Event::Ended { flood: true });
-                    remove(stage, &panel);
-                }
-            }
-            glib::ControlFlow::Continue
-        })
-    });
+            watch.guard.lock().unwrap_or_else(|e| e.into_inner()).look(&PROCESSES, boards, asked.elapsed() > MAX_STUCK);
+            thread::sleep(LOOK_EVERY);
+        }
+        thread::park();
+    };
+    stage.watcher = thread::Builder::new().name("boards".into()).spawn(run).ok().map(|handle| handle.thread().clone());
 }
 
 /// What a turn of the wheel adds to `turned` → what is left for the next one, and the steps of zoom.
@@ -432,13 +432,17 @@ pub async fn board_open(app: AppHandle, panel: String, load: u64, document: Stri
         if stage.boards.get(&panel).is_some_and(|board| board.voice.load > load) {
             return Ok(());
         }
-        watch_memory(stage);
         remove(stage, &panel);
+        if stage.boards.is_empty() {
+            *stage.watch.guard.lock().unwrap_or_else(|e| e.into_inner()) = Guard::new(&PROCESSES);
+        }
         let voice = Voice { app: app.clone(), panel: panel.clone(), load };
         let view = build_view(&voice, &stage.main);
         stage.overlay.add_overlay(&view);
         view.load_html(&document, Some(&address(&voice)));
         stage.boards.insert(panel, Board { voice, placed: 0, view });
+        stage.watch.boards.store(stage.boards.len(), Ordering::Relaxed);
+        look_after(stage);
         Ok(())
     })
     .await
@@ -542,6 +546,7 @@ fn remove(stage: &mut Stage, panel: &str) {
     stage.overlay.remove(&board);
     stage.places.borrow_mut().remove(board.upcast_ref::<gtk::Widget>());
     board.terminate_web_process();
+    stage.watch.boards.store(stage.boards.len(), Ordering::Relaxed);
 }
 
 #[cfg(test)]

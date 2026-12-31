@@ -312,6 +312,9 @@ describe("board", () => {
     expect(answer("loading")).toMatch(/still loading/);
     expect(answer("stuck", ["boom"])).toMatch(/- boom\n.*does not answer/);
     expect(answer("ended")).toMatch(/^it stopped/);
+    const ended = (why) => run("board-log", {}, { boardReportOf: () => ({ status: "ended", errors: [], why }) }, ws).reply.message;
+    expect(ended("flood")).toMatch(/too much/);
+    expect(ended("no file")).toBe("it could not load: no file");
     expect(run("board-log", {}, {}, show("Flow", "b1", { board: made("b1", { html: null }) }).ws).reply.message).toMatch(/no live part/);
     const other = { ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.tree.kind === "board" ? { ...t, tree: { ...t.tree, state: { ...t.tree.state, terminal: 99 } } } : t)) })) };
     expect(run("board-log", {}, { boardReportOf }, other).reply.ok).toBe(false);
@@ -325,6 +328,17 @@ describe("board", () => {
     const next = show("New", "b2", { started: 9 }, ws).ws;
     expect(shown(next).map((p) => p.state.id).sort()).toEqual(["b1", "b2"]);
     expect(shown(show("Newer", "b3", { started: 9 }, next).ws).map((p) => p.state.id).sort()).toEqual(["b1", "b3"]);
+  });
+
+  it("shows a file of its tab when it covered it", () => {
+    const { ws, docks } = run("dock", { side: "left" });
+    const { ws: opened } = run("open", { path: "/w/b.rs" }, { docks }, W.selectTab(ws, "t1"));
+    const tab = W.activeTab(opened);
+    const covered = W.updateTab(opened, (t) => ({ ...t, zoom: true, focus: "p1" }));
+    const next = run("open", { path: "/w/b.rs", line: 12 }, { docks, from: "p1" }, covered);
+    expect(W.activeTab(next.ws)).toMatchObject({ id: tab.id, zoom: false, focus: "p1" });
+    expect(panels(W.activeTab(next.ws).tree).find((p) => p.kind === "editor").state.goto).toMatchObject({ line: 12 });
+    expect(run("open", { path: "/w/b.rs", line: 12 }, { docks }, covered).ws, "an agent never uncovers it").toBeUndefined();
   });
 
   it("answers the elements of capy from anywhere", () => {

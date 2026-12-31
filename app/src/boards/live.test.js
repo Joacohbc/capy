@@ -238,9 +238,11 @@ describe("a board that fails", () => {
     tell("p", { kind: "message", message: { type: "open", path: "a.js" } });
     tell("gone", { kind: "message", message: { type: "error", text: "x" } });
     expect(["p", "q", "gone"].map((panel) => boards.reportOf(panel, `b-${panel}`).errors)).toEqual([["boom"], [], []]);
-    expect(boards.reportOf("p", "another"), "not the ones of the board before").toEqual({ status: "asks", errors: [] });
+    expect(boards.reportOf("p", "another"), "not the ones of the board before").toEqual({ status: "asks", errors: [], why: "" });
     boards.stop("p");
     await boards.show("p", "b-p", async () => READ, { click: true });
-    expect(boards.reportOf("p", "b-p")).toEqual({ status: "loading", errors: [] });
+    expect(boards.reportOf("p", "b-p")).toEqual({ status: "loading", errors: [], why: "" });
+    tell("p", { kind: "ended", flood: true });
+    expect(boards.reportOf("p", "b-p").why).toBe("flood");
   });
 });

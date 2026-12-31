@@ -118,8 +118,9 @@
   :global(.slot.floating) .gap { margin-bottom: 14px; }
   .gap p { margin: 0; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 6px; }
-  button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; }
+  button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; transition: background var(--ease), border-color var(--ease); }
   button:hover { background: var(--bg-hover); }
+  button:hover:not(.danger) { border-color: var(--line-focus); }
   button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   .danger { border-color: var(--danger); }
 </style>

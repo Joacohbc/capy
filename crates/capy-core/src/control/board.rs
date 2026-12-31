@@ -46,8 +46,25 @@ pub enum Received {
 pub struct Inbox {
     errors: usize,
     opened: Option<Instant>,
+    rate: Rate,
+}
+
+/// Counts what a board makes capy do.
+#[derive(Default)]
+pub struct Rate {
     second: Option<Instant>,
     in_second: usize,
+}
+
+impl Rate {
+    /// One more. Whether they are too many for one second.
+    pub fn is_over(&mut self, now: Instant) -> bool {
+        if self.second.is_none_or(|start| now - start >= Duration::from_secs(1)) {
+            (self.second, self.in_second) = (Some(now), 0);
+        }
+        self.in_second += 1;
+        self.in_second > MAX_PER_SECOND
+    }
 }
 
 impl Inbox {
@@ -56,12 +73,9 @@ impl Inbox {
     }
 
     fn receive_at(&mut self, text: &str, now: Instant) -> Received {
-        if self.second.is_none_or(|start| now - start >= Duration::from_secs(1)) {
-            (self.second, self.in_second) = (Some(now), 0);
-        }
-        self.in_second += 1;
+        let is_over = self.rate.is_over(now);
         // `bridge.js` keeps the same limits before a message costs anything here, and says `flood`.
-        if text == "flood" || self.in_second > MAX_PER_SECOND || text.len() > MAX_MESSAGE {
+        if text == "flood" || is_over || text.len() > MAX_MESSAGE {
             return Received::Flood;
         }
         match serde_json::from_str(text) {
@@ -80,8 +94,64 @@ impl Inbox {
     }
 }
 
+/// Looks after the boards from a thread of its own, because one of them can keep the one of the window busy.
+pub struct Guard {
+    own: Vec<u32>,
+    known: Vec<u32>,
+    shared: Vec<u32>,
+    shared_mb: u64,
+    capy_mb: u64,
+    turns: u32,
+}
+
+/// The names of the processes: one for each page, and one that holds the blobs of all.
+pub struct Names {
+    pub page: &'static str,
+    pub shared: &'static str,
+}
+
+/// In MB. A board that needs more ends.
+pub const MAX_MEMORY: u64 = 512;
+/// Looking for new processes costs more than asking for the memory of the known ones.
+const LOOK_EVERY: u32 = 25;
+
+impl Guard {
+    /// Before the first board: the pages there are now are of capy.
+    pub fn new(names: &Names) -> Self {
+        let shared = children(names.shared);
+        Guard { own: children(names.page), known: Vec::new(), shared_mb: total_mb(&shared), shared, capy_mb: memory_mb(std::process::id()), turns: 0 }
+    }
+
+    /// One look. `boards`: how many there are. `is_stuck`: capy's window does not answer. Ends one that
+    /// takes too much, and all of them when what grows, or does not answer, is what they share.
+    pub fn look(&mut self, names: &Names, boards: usize, is_stuck: bool) {
+        self.known.retain(|pid| is_child(*pid, names.page));
+        if self.turns % LOOK_EVERY == 0 || self.known.len() < boards {
+            self.shared = children(names.shared);
+            for pid in children(names.page) {
+                if !self.own.contains(&pid) && !self.known.contains(&pid) {
+                    give_up_first(pid);
+                    self.known.push(pid);
+                }
+            }
+        }
+        self.turns = self.turns.wrapping_add(1);
+        let (shared, capy) = (total_mb(&self.shared), memory_mb(std::process::id()));
+        let is_too_much = shared > self.shared_mb + MAX_MEMORY || capy > self.capy_mb + MAX_MEMORY;
+        if is_too_much {
+            // What is left when they are gone is not of the next ones.
+            (self.shared_mb, self.capy_mb) = (shared, capy);
+        }
+        self.known.iter().filter(|pid| is_stuck || is_too_much || memory_mb(**pid) > MAX_MEMORY).for_each(|pid| end_child(*pid, names.page));
+    }
+}
+
+fn total_mb(pids: &[u32]) -> u64 {
+    pids.iter().map(|pid| memory_mb(*pid)).sum()
+}
+
 /// The processes of that name that this one started. The kernel keeps 15 characters of a name.
-pub fn children(name: &str) -> Vec<u32> {
+fn children(name: &str) -> Vec<u32> {
     let pids = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok());
     pids.filter(|pid| is_child(*pid, name)).collect()
 }
@@ -95,7 +165,7 @@ fn is_child(pid: u32, name: &str) -> bool {
 }
 
 /// Ends that child at once, if it still is one.
-pub fn end_child(pid: u32, name: &str) {
+fn end_child(pid: u32, name: &str) {
     // SAFETY: both calls only take numbers and a null `siginfo`. The number of a process that ended can
     // pass to another one; the descriptor cannot, so what is checked is what is ended.
     unsafe {
@@ -111,12 +181,12 @@ pub fn end_child(pid: u32, name: &str) {
 }
 
 /// If the machine runs out of memory, the kernel ends this one before any other.
-pub fn give_up_first(pid: u32) {
+fn give_up_first(pid: u32) {
     let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), "1000");
 }
 
 /// Memory a process has in use now, swapped out or not. 0 when it is gone.
-pub fn memory_mb(pid: u32) -> u64 {
+fn memory_mb(pid: u32) -> u64 {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
     let sizes = status.lines().filter_map(|line| line.strip_prefix("VmRSS:").or(line.strip_prefix("VmSwap:"))?.split_whitespace().next()?.parse::<u64>().ok());
     sizes.sum::<u64>() / 1024
@@ -167,6 +237,51 @@ mod tests {
             assert_eq!(Inbox::default().receive(&open(path)), Received::Ignored, "{path:?}");
         }
         assert!(matches!(Inbox::default().receive(&open("año/a.js")), Received::Message(_)));
+    }
+
+    #[test]
+    fn a_guard_ends_every_board_when_the_window_does_not_answer_and_nothing_of_capy() {
+        // Names of its own, as other tests start processes at the same time.
+        let link = std::env::temp_dir().join(format!("pg-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/usr/bin/sleep", &link).unwrap();
+        let page: &'static str = Box::leak(link.file_name().unwrap().to_str().unwrap().to_string().into_boxed_str());
+        let names = Names { page, shared: "none-of-these" };
+        let start = |count: usize| {
+            use std::os::unix::process::CommandExt;
+            let child = std::process::Command::new(&link).arg0("sleep").arg("30").spawn().unwrap();
+            let is_there = (0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                children(page).len() == count
+            });
+            assert!(is_there);
+            child
+        };
+        let mut capy = start(1);
+        let mut guard = Guard::new(&names);
+        let mut first = start(2);
+        guard.look(&names, 1, false);
+        assert!(is_child(first.id(), page), "it does nothing wrong");
+        first.kill().unwrap();
+        first.wait().unwrap();
+        // One that takes the place of another is looked after at once.
+        let mut second = start(2);
+        guard.look(&names, 1, false);
+        assert_eq!(guard.known, [second.id()]);
+        guard.look(&names, 1, true);
+        assert!(!second.wait().unwrap().success());
+        assert!(is_child(capy.id(), page), "it was there before the boards");
+        capy.kill().unwrap();
+        capy.wait().unwrap();
+        std::fs::remove_file(link).unwrap();
+    }
+
+    #[test]
+    fn counts_what_a_board_does_in_each_second() {
+        let (mut rate, start) = (Rate::default(), Instant::now());
+        assert!((0..MAX_PER_SECOND).all(|_| !rate.is_over(start)));
+        assert!(rate.is_over(start));
+        assert!(!rate.is_over(start + Duration::from_secs(1)));
     }
 
     #[test]

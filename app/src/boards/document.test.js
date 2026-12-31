@@ -125,6 +125,9 @@ describe("the components", () => {
       return [...el.querySelectorAll("tbody tr")].map((row) => row.textContent);
     };
     expect(sorted(["1.25", "1.5", "-3", "2", "-10"])).toEqual(["-10", "-3", "1.25", "1.5", "2"]);
+    expect(sorted(["1.5 ms", "-3 ms", "1.25 ms", "-10 ms"])).toEqual(["-10 ms", "-3 ms", "1.25 ms", "1.5 ms"]);
+    expect(sorted(["1,200", "900", "1,5"])).toEqual(["1,5", "900", "1,200"]);
+    expect(sorted(["1.10.0", "1.9.0"])).toEqual(["1.9.0", "1.10.0"]);
     expect(sorted(["v10", "v9"])).toEqual(["v9", "v10"]);
   });
 
@@ -150,6 +153,27 @@ describe("the components", () => {
   it("ask capy for one thing: a file", () => {
     press(put('<capy-file path="a.js" line="3" end="5"></capy-file>').querySelector("button"));
     expect(sent).toEqual([{ type: "open", path: "a.js", line: 3, end: 5 }]);
+  });
+
+  it("keep a button whose text changes", async () => {
+    const el = put("<capy-button>Play</capy-button>");
+    el.querySelector("button").focus();
+    el.textContent = "Pause";
+    el.toggleAttribute("disabled", false);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(el.querySelector("button").textContent).toBe("Pause");
+    el.textContent = "Stop";
+    el.toggleAttribute("disabled", true);
+    expect(el.innerHTML).toContain("Stop</button>");
+    expect(el.querySelector("button").disabled).toBe(true);
+  });
+
+  it("write anything as an error without failing", () => {
+    console.error("a", Object.create(null), Symbol("s"), { n: 1 }, new Error("e"), undefined);
+    const loop = {};
+    loop.self = loop;
+    console.error(loop, null);
+    expect(sent.map(({ text }) => text)).toEqual(['a {} Symbol(s) {"n":1} Error: e undefined', "[object Object] null"]);
   });
 
   it("tell capy the errors of the board", () => {
@@ -191,4 +215,5 @@ it("has no muted text over the tint of a callout, where it is hard to read", () 
   const [[inCallout]] = rules.filter(([selector, body]) => selector.startsWith("capy-callout") && body.includes("color: var(--fg);"));
   expect(muted).toContain("small");
   for (const selector of muted) expect(inCallout, selector).toContain(selector);
+  expect(rules.find(([selector]) => selector === ":not(pre) > code")[1], "over its chip").toContain("color: var(--fg);");
 });
