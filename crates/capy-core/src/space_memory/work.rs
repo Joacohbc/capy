@@ -2,6 +2,7 @@
 
 use super::plain_file;
 use crate::exec;
+use std::collections::HashSet;
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
@@ -161,6 +162,9 @@ impl<'a> Borrowed<'a> {
         let end = Instant::now() + TIME;
         let mut files = if !has_commit { vec![] } else { self.names(&["diff", "--name-only", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "-z", "HEAD", "--"], end) };
         files.extend(self.names(&["ls-files", "--others", "--exclude-standard", "-z"], end));
+        // One that was only taken out of the index is in both lists.
+        let mut seen = HashSet::new();
+        files.retain(|file| seen.insert(file.clone()));
         files
     }
 

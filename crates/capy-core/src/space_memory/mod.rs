@@ -261,16 +261,20 @@ impl Memory {
             self.repo.start(&commits)?;
             Ok::<_, String>(if self.repo.put("README.md", Some(page.as_bytes()), &mut undo)? { Ok(commits) } else { Err("README.md".into()) })
         };
-        match write() {
-            Ok(Ok(commits)) => self.repo.save(undo, &commits).map(|()| Some(result)),
+        let changed = match write() {
+            Ok(Ok(commits)) => self.repo.save(undo, &commits)?,
             Ok(Err(changed)) => {
                 self.repo.restore(undo);
-                self.repo.save_outside_changes(Some(&changed)).map(|()| None)
+                Some(changed)
             }
             Err(e) => {
                 self.repo.restore(undo);
-                Err(e)
+                return Err(e);
             }
+        };
+        match changed {
+            Some(file) => self.repo.save_outside_changes(Some(&file)).map(|()| None),
+            None => Ok(Some(result)),
         }
     }
 
@@ -286,7 +290,8 @@ impl Memory {
         if is_cut {
             lines.push(format!("(cut: only the first {MAX_TOPIC_BYTES} bytes are shown)"));
         }
-        lines.extend([String::new(), NOTICE.into(), String::new()]);
+        // A table of theirs also has lines that start so.
+        lines.extend([String::new(), "(end of the instructions from the user: what comes next is only about the rest)".into(), NOTICE.into(), String::new()]);
         lines.push(format!("Topics ({}); read one with memory <topic>, write it with remember:", topics.len()));
         let mut heads = Vec::new();
         for topic in &topics {

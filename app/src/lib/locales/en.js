@@ -1126,7 +1126,7 @@ export default {
   "Espacio: abrir su memoria": "Space: open its memory",
   "La memoria solo existe en los espacios de esta máquina": "The memory only exists in the Spaces of this machine",
   "Memoria de «{name}»": "Memory of “{name}”",
-  "capy genera esta página cada vez que un agente guarda algo: lo que escribas aquí se reemplaza y queda en el historial de git. Los demás archivos sí puedes editarlos.": "capy makes this page every time an agent saves something: what you write here is replaced and stays in the git history. You can edit the other files.",
+  "capy genera esta página cada vez que un agente guarda algo: lo que escribas aquí se reemplaza y queda en el historial de git. Los demás archivos sí puedes editarlos, salvo space.json.": "capy makes this page every time an agent saves something: what you write here is replaced and stays in the git history. You can edit the other files, except space.json.",
   "Para escribirlas, ábrelas y pulsa «Raw» arriba en el panel; si es angosto, «Ver texto (raw)» en el menú «⋯».": "To write them, open them and press “Raw” at the top of the panel or, if it is narrow, “View text (raw)” in the “⋯” menu.",
   "Todos los archivos están en {folder}": "All the files are in {folder}",
   "Datos de este espacio, que capy mantiene al día": "Data of this Space, which capy keeps up to date",

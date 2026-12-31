@@ -1565,6 +1565,7 @@
     padding: 0.12em 0.35em;
     border-radius: var(--radius-chip);
     background: color-mix(in srgb, var(--fg) 9%, transparent);
+    overflow-wrap: break-word;
   }
   .md :global(.code-block) { position: relative; margin: 0.9em 0; }
   .md :global(.code-toolbar) {

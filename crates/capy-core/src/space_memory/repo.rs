@@ -34,6 +34,7 @@ const JOURNAL: &str = ".git/capy-write.json";
 const DRAFT: &str = ".git/capy-draft";
 const HEAD: &str = ".git/HEAD";
 const MAX_HEAD: usize = 4096;
+const MAX_CONFIG: usize = 64 * 1024;
 
 pub const NO_GIT: &str = "git is not installed, and the memory of the Space needs it";
 pub const BUSY: &str = "the user is in the middle of a git operation in the memory of the Space, and it must end first";
@@ -196,13 +197,19 @@ impl Repo {
             return Err(format!("{FOREIGN}: {}", elsewhere.display()));
         }
         let config = self.path(".git/config");
-        if read_plain(&config, 0)?.is_none() {
-            return Ok(());
+        match read_plain(&config, MAX_CONFIG)? {
+            None => return Ok(()),
+            // The list of a large one is cut, and what is left out would not be seen.
+            Some((_, true)) => return Err(format!("{FOREIGN}, or too many: {}", config.display())),
+            Some(_) => {}
         }
         // From outside of the repository git only lists them: it neither obeys nor includes anything.
         let mut cmd = self.command(&["config", "--file", &config.to_string_lossy(), "--list", "--name-only", "-z"]);
         cmd.env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").current_dir("/");
         let names = self.run(cmd)?;
+        if names.len() >= exec::MAX_STDOUT {
+            return Err(format!("{FOREIGN}, or too many: {}", config.display()));
+        }
         let is_known = |name: &str| CORE_SETTINGS.contains(&name) || SETTINGS.iter().any(|section| name.starts_with(section));
         match names.split('\0').find(|name| !name.is_empty() && !is_known(name)) {
             Some(name) => Err(format!("{FOREIGN}: {} in {}", super::one_line(name), config.display())),
@@ -258,10 +265,12 @@ impl Repo {
                 let now = self.read(file, usize::MAX - 1)?.map(|(bytes, _)| mark_of(&bytes));
                 // One that is gone can only be committed if git knew it.
                 if now == *mark && (now.is_some() || !self.git(&["ls-files", "--", file])?.is_empty()) {
-                    done.push(file.as_str());
+                    done.push((file.as_str(), *mark));
                 }
             }
-            self.commit_files(&done, &message)?;
+            if self.commit_files(&done, &message)?.is_some() {
+                self.unstage();
+            }
         }
         self.finish();
         Ok(())
@@ -357,18 +366,21 @@ impl Repo {
     }
 
     /// Makes the commits of a write. If one fails, its files and the next ones are left as they were.
-    pub fn save(&self, mut undo: Undo, commits: &[Commit]) -> Result<(), String> {
+    /// The same when the user changed a file after [`Self::put`]: then it gives which one.
+    pub fn save(&self, mut undo: Undo, commits: &[Commit]) -> Result<Option<String>, String> {
         for Commit { message, files } in commits {
             let is_mine = |written: &Written| files.iter().any(|(file, _)| *file == written.file);
-            let changed: Vec<&str> = undo.0.iter().filter(|w| is_mine(w)).map(|w| w.file.as_str()).collect();
-            if let Err(e) = self.commit_files(&changed, message) {
+            let changed: Vec<_> = undo.0.iter().filter(|w| is_mine(w)).map(|w| (w.file.as_str(), w.after.as_deref().map(mark_of))).collect();
+            let saved = self.commit_files(&changed, message);
+            if !matches!(saved, Ok(None)) {
+                let saved = saved.map(|file| file.map(String::from));
                 self.restore(undo);
-                return Err(e);
+                return saved;
             }
             undo.0.retain(|written| !is_mine(written));
         }
         self.finish();
-        Ok(())
+        Ok(None)
     }
 
     /// Puts back what a write changed, except what the user changed after it.
@@ -376,16 +388,28 @@ impl Repo {
         for Written { file, before, after } in undo.0.iter().rev() {
             let _ = self.replace(file, after.as_deref(), before.as_deref());
         }
-        let _ = self.git(&["read-tree", "HEAD"]).or_else(|_| self.git(&["read-tree", "--empty"]));
+        self.unstage();
         self.finish();
     }
 
-    fn commit_files(&self, files: &[&str], message: &str) -> Result<(), String> {
+    fn unstage(&self) {
+        let _ = self.git(&["read-tree", "HEAD"]).or_else(|_| self.git(&["read-tree", "--empty"]));
+    }
+
+    /// Files with the mark of what they have to say. Some: one says something else, and there is no commit.
+    fn commit_files<'a>(&self, files: &[(&'a str, Option<u64>)], message: &str) -> Result<Option<&'a str>, String> {
         if files.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-        self.git(&[&["add", "--force", "--"], files].concat())?;
-        self.commit(message)
+        let names: Vec<&str> = files.iter().map(|(file, _)| *file).collect();
+        self.git(&[&["add", "--force", "--"], names.as_slice()].concat())?;
+        // Read after git took them: a change of the user that went in is still there.
+        for (file, mark) in files {
+            if self.read(file, usize::MAX - 1)?.map(|(bytes, _)| mark_of(&bytes)) != *mark {
+                return Ok(Some(file));
+            }
+        }
+        self.commit(message).map(|()| None)
     }
 
     fn commit(&self, message: &str) -> Result<(), String> {
@@ -453,6 +477,8 @@ impl Repo {
         }
         super::work::use_only(&mut cmd, &self.path(".git"), &self.dir);
         super::work::stay_here(&mut cmd);
+        // Whatever this git prefers: the other formats need settings that are refused, and have other locks.
+        cmd.env("GIT_DEFAULT_HASH", "sha1").env("GIT_DEFAULT_REF_FORMAT", "files");
         for who in ["AUTHOR", "COMMITTER"] {
             cmd.env(format!("GIT_{who}_NAME"), "capy").env(format!("GIT_{who}_EMAIL"), "capy@localhost");
         }

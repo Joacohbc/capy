@@ -455,10 +455,11 @@
   }
 
   async function openMemory() {
-    const { host } = space;
+    const { host, id } = space;
     if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
     const opened = await invoke("space_memory_open", memoryOf(space)).catch((e) => void (notice = String(e)));
-    if (!opened) return;
+    // It can wait for the agents that are writing: the page of a Space does not open in another.
+    if (!opened || space.id !== id) return;
     openFile(opened.path);
     if (opened.notice) notice = opened.notice;
   }
