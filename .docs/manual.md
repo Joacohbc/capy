@@ -446,6 +446,9 @@ capy ui dock off                           # vuelve a abrir en otras pestañas
 capy ui note "Flujo" --text "$(cat f.md)"  # crea una nota desde Markdown, con diagramas ```mermaid
 capy ui ask "¿Qué base uso?" --text - --options "Postgres" --options "SQLite" < contexto.md  # pregunta con contexto
 capy ui board "La caché" --text - --html "$(cat demo.html)" < explicacion.md  # un tablero con una parte viva
+capy ui memory                             # lo que recuerda este Space; memory <tema> da su texto
+capy ui remember api --text - < api.md     # guarda un tema; decide "Usar Postgres" --text "…" guarda una decisión
+capy ui task "Probar el login"             # una tarea común; task T1 --state doing la toma y tasks las lista
 capy ui web-open localhost:3000            # abre una página en el panel web del agente
 capy ui web-read                           # su texto, y sus botones y campos numerados
 capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
@@ -467,9 +470,15 @@ capy ui --help                             # todos los comandos
   - `Ctrl+Enter` envía desde el editor. `Esc` y después `Tab` salen de él con el teclado.
   - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
 - **Tableros de un agente (`board`):** un panel con una explicación en Markdown y, debajo, una parte viva que se puede tocar: pasos, pestañas, tablas, simulaciones. Sigue el tema de capy y no tiene red. Un enlace a un archivo lo abre en capy. Si no responde, elige **Esperar** o **Detener**. Al cambiar de pestaña más de 30 segundos empieza de cero, y tras reiniciar capy hay que pulsar **Cargar**.
+- **Memoria de un Space:** lo que los agentes de un Space se dejan entre sí: temas, decisiones, tareas y qué hizo cada conversación. Se guarda sola, sin pedirte permiso.
+  - Ábrela con **Espacio: abrir su memoria** en la paleta. Escribe en `instructions.md` lo que quieres que sepan todos los agentes de ese Space.
+  - Son archivos normales en una carpeta de capy, fuera de tu proyecto: puedes corregirlos o borrarlos. `README.md` se genera solo.
+  - Cada cambio es un commit de git en esa carpeta, así que puedes ver el historial y deshacerlo (`git revert`). Nunca se envía a ningún sitio.
+  - Cerrar o archivar el Space no la borra. Se necesita git, y no existe en los Spaces SSH.
+  - No guardes claves ahí: quedan en el historial.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
-- Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales, borra tus archivos ni cambia ajustes.
+- Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales (salvo la memoria del Space), borra tus archivos ni cambia ajustes.
 - Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.
 - La skill [`capy-ui`](../skills/capy-ui/SKILL.md) enseña lo mismo a un agente sin MCP: `ln -s "$PWD/skills/capy-ui" ~/.claude/skills/` (o `~/.agents/skills/`).
 

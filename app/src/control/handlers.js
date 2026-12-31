@@ -11,6 +11,7 @@ import { applyReport } from "@/agents/reports.js";
 import { boardOf } from "@/boards/boards.js";
 import { isHalfAnswered, questionOf } from "@/questions/questions.js";
 import { addMarks, MAX_MARKS, parseProgress, removeMarks } from "@/control/marks.js";
+import { memoryOf } from "@/control/memory.js";
 import { compareLabel, LOCAL_REF } from "@/git/model.js";
 
 /** A Space with this many tabs takes no more from agents. */
@@ -368,7 +369,16 @@ function report(context, caller) {
   if (terminal == null) return fail("cannot tell which agent this is about: run it in its terminal");
   const { report: next, error } = applyReport(reports[terminal], request.args);
   if (error) return fail(error);
-  return ok("reported", { terminal, ...next }, { reports: { ...reports, [terminal]: next } });
+  const { state, subagent } = request.args;
+  const isResult = state === "done" && !subagent && caller.panel && !request.space;
+  return ok("reported", { terminal, ...next, ...(isResult ? { memory: memoryOf(caller.space) } : {}) }, { reports: { ...reports, [terminal]: next } });
+}
+
+/** The commands of the shared memory run in capy's own process; the window only says of which Space. */
+function memory({ ws, request }) {
+  if (request.space) return fail(`${request.command} is only about the Space of this terminal: it takes no space`);
+  const place = placeOf(ws, request.session);
+  return place ? ok("", { memory: memoryOf(place.space) }) : fail("only an agent in a capy terminal shares a memory: run this from that terminal");
 }
 
 /** What to tell the user about something of an agent: it would only cover a panel they already see. */
@@ -522,10 +532,10 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
-/** Commands about the whole window, which work without knowing the caller's Space. */
-const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus", "board-components"]);
+/** Commands about the whole window, or that look for their Space themselves. */
+const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task"]);
 
 /**
  * Handles one request. `context` holds what the window shows:

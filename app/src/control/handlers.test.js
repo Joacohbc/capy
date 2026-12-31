@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import catalog from "@assets/control/commands.json";
 import { HANDLERS, handleControl, resolveCaller } from "@/control/handlers.js";
+import { setLang } from "@/lib/i18n.js";
 import { panel, panels } from "@/layout/model.js";
 import * as W from "@/layout/workspace.js";
 import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
@@ -48,6 +49,50 @@ describe("capy ui catalogue", () => {
     expect(Object.keys(HANDLERS).sort()).toEqual(served.sort());
     expect(run("fly").reply.ok).toBe(false);
     expect(run("toString").reply.ok).toBe(false);
+  });
+});
+
+describe("the memory of a Space", () => {
+  const COMMANDS = ["memory", "remember", "decide", "tasks", "task"];
+
+  it("is always the one of the caller's terminal", () => {
+    for (const command of COMMANDS) {
+      const { reply, ws } = run(command);
+      expect(reply.data.memory.space).toEqual({ id: "s1", name: "Work", folder: "/w" });
+      expect(ws).toBeUndefined();
+      expect(run(command, {}, { session: 8 }).reply.data.memory.space.id).toBe("s2");
+      expect(run(command, {}, { space: "other" }).reply.message).toMatch(/takes no space/);
+      expect(run(command, {}, { space: "Work" }).reply.ok).toBe(false);
+      expect(run(command, {}, { session: null, cwd: "/w" }).reply.message).toMatch(/capy terminal/);
+      expect(run(command, {}, { session: 9, cwd: "/w" }).reply.ok, "a terminal of another machine").toBe(false);
+    }
+    const archived = W.archiveSpace(workspace(), "s1");
+    expect(run("memory", {}, {}, archived).reply.data.memory.space.id).toBe("s1");
+  });
+
+  it("refuses another Space before it reaches the window too", () => {
+    expect(catalog.commands.filter((c) => c.ownSpace).map((c) => c.name)).toEqual(COMMANDS);
+  });
+
+  it("keeps the result of a turn, not of a subagent nor of someone outside", () => {
+    const kept = (args, more) => run("report", args, more).reply.data?.memory?.space.id;
+    expect(kept({ state: "done", text: "Ready" })).toBe("s1");
+    expect(kept({ state: "working", text: "x" })).toBeUndefined();
+    expect(kept({ state: "asking", text: "x" })).toBeUndefined();
+    expect(kept({ state: "done", subagent: "tests" })).toBeUndefined();
+    expect(kept({ state: "done" }, { space: "Work" })).toBeUndefined();
+    const outside = run("report", { state: "done" }, { session: null, space: "Work" });
+    expect([outside.reply.ok, outside.reply.data.memory]).toEqual([true, undefined]);
+  });
+
+  it("gives the texts of its page in the language of the window", () => {
+    expect(run("memory").reply.data.memory.texts).toMatchObject({ title: "Memoria de «Work»", tasks: "Tareas pendientes: {n}" });
+    setLang("en");
+    try {
+      expect(run("memory").reply.data.memory.texts).toMatchObject({ title: "Memory of «Work»", tasks: "Tasks to do: {n}" });
+    } finally {
+      setLang("es");
+    }
   });
 });
 

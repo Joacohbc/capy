@@ -7,7 +7,7 @@
 #
 # Removes capy, capyd, the menu entry, the icons and the cache of remote capyd binaries. Settings
 # (~/.config/capy) and state (~/.local/state/capy: workspace, backups of unsaved buffers, note
-# staging, saved terminals) stay unless --purge, which also removes sockets, SSH control
+# staging, saved terminals, the memory of the Spaces) stay unless --purge, which also removes sockets, SSH control
 # connections and exported prompts. A running capyd owns every terminal and agent, so it is only
 # stopped with --stop.
 #

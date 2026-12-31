@@ -1,6 +1,7 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
+use capy_core::space_memory::{self, Memory, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -41,4 +42,11 @@ pub fn space_state_save(st: &HostState, id: String, base_rev: u64, json: String,
 
 pub fn space_state_delete(st: &HostState, id: String, host: Option<String>) -> Result<(), String> {
     st.workspaces.run(host, move |w| w.space_state_delete(id))
+}
+
+/// `README.md` of the memory the agents of a Space of this machine share (D70), created if missing.
+pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<String, String> {
+    let opened = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open());
+    let path = opened.map_err(|e| if e == space_memory::NO_GIT { "git no está instalado, y la memoria del Space lo necesita".into() } else { format!("no se pudo abrir la memoria del Space: {e}") })?;
+    Ok(path.to_string_lossy().into_owned())
 }

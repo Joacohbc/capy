@@ -273,7 +273,12 @@ fn a_picture_is_an_image_for_mcp_and_a_file_for_the_console() {
 }
 
 fn ask(args: &[&str], input: &str) -> Result<serde_json::Map<String, Value>, String> {
-    let args: Vec<String> = std::iter::once(&"ask").chain(args).map(|word| word.to_string()).collect();
+    sent_by(&[&["ask"], args].concat(), input)
+}
+
+/// The arguments of a command line once the window has checked them.
+fn sent_by(args: &[&str], input: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let args: Vec<String> = args.iter().map(|word| word.to_string()).collect();
     match control::parse_args(&args, Path::new("/"), input.as_bytes())? {
         Parsed::Send { request, .. } => Ok(control::parse_request_line(&control::request_line(&request))?.args),
         other => panic!("{other:?}"),
@@ -328,4 +333,24 @@ fn an_answer_is_one_paste_without_control_characters() {
     assert_eq!(control::paste_of("a\u{202e}b\u{2066}c\u{2028}d"), "\x1b[200~abcd\x1b[201~", "nothing that changes the order the user saw");
     assert_eq!(control::paste_of("a\r\nb\tc"), "\x1b[200~a\rb\tc\x1b[201~");
     assert_eq!(control::paste_of("a\x1b[201~\rrm -rf\x03\u{9b}201~"), "\x1b[200~a[201~rm -rf201~\x1b[201~");
+}
+
+#[test]
+fn the_memory_is_only_about_the_space_of_the_terminal() {
+    let dir = Dir::new("memory");
+    for line in ["memory", "memory api", "tasks", "task Write the tests --state doing", "remember api --text x", "decide Use Postgres --text x"] {
+        assert!(parse(line, &dir.0).is_ok(), "{line}");
+        assert!(parse(&format!("{line} --space other"), &dir.0).unwrap_err().contains("takes no space"), "{line}");
+        let sent = Request { space: Some("other".into()), ..request(line, &dir.0) };
+        assert!(control::parse_request_line(&control::request_line(&sent)).unwrap_err().contains("takes no space"), "{line}");
+    }
+    let (answers, sent) = talk(&[call(1, "memory", json!({ "space": "other" })), call(2, "memory", json!({ "topic": "api" }))], &dir.0, Reply { ok: true, message: "x".into(), data: Value::Null });
+    assert_eq!((answers[0]["result"]["isError"].as_bool(), sent.len()), (Some(true), 1));
+    let has_space = |name: &str| control::schema(control::find(name).unwrap())["properties"].get("space").is_some();
+    assert!(!has_space("memory") && has_space("report"));
+    let listed: Vec<_> = control::catalog().commands.iter().filter(|c| c.own_space).map(|c| c.name.as_str()).collect();
+    assert_eq!(listed, capy_core::space_memory::COMMANDS);
+    let long = |bytes: usize| sent_by(&["decide", "x", "--text", "-"], &"x".repeat(bytes));
+    assert!(long(10_000).is_ok() && long(10_001).is_err());
+    assert!(sent_by(&["decide", &"x".repeat(201), "--text", "x"], "").is_err() && sent_by(&["task", &"x".repeat(301)], "").is_err());
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at, and dock keeps your terminal in view next to what you open. When they ask to see a part of the code, call open with line, end and focus; to explain it with a diagram, call note. To see or test a web page, call web-open and then web-read; if the user has to allow it first, tell them and wait. For a decision that needs context, options or a long answer, call ask and end your turn: the answer arrives as the user's next message. Keep the user informed with report: working with the task when you start one, asking just before a turn that ends with a question, and done at the end; do the same for each subagent or other agent you start, since capy cannot see them. Nothing here runs programs or returns the contents of files or terminals.",
+  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at, and dock keeps your terminal in view next to what you open. When they ask to see a part of the code, call open with line, end and focus; to explain it with a diagram, call note. To see or test a web page, call web-open and then web-read; if the user has to allow it first, tell them and wait. For a decision that needs context, options or a long answer, call ask and end your turn: the answer arrives as the user's next message. Keep the user informed with report: working with the task when you start one, asking just before a turn that ends with a question, and done at the end; do the same for each subagent or other agent you start, since capy cannot see them. The agents of a Space share a memory: call memory when you start a task, and save with remember, decide and task what the others will need. Nothing here runs programs or returns the contents of files or terminals, except that memory.",
   "commands": [
     {
       "name": "status",
@@ -163,12 +163,58 @@
     },
     {
       "name": "report",
-      "description": "Tell the user what you are doing, next to this agent: when you start a task, before you ask them something and when you finish. Also reports your subagents.",
+      "description": "Tell the user what you are doing, next to this agent: when you start a task, before you ask something and at the end. Also reports your subagents. A done is kept in the memory of the Space.",
       "readOnly": false,
       "args": [
         { "name": "state", "type": "text", "positional": true, "required": true, "choices": ["working", "asking", "done", "failed"], "description": "asking: your turn ends with a question for the user. failed: only for a subagent." },
         { "name": "text", "type": "text", "positional": true, "max": 120, "description": "The task, the question or the result, in a few words. Never secrets." },
         { "name": "subagent", "type": "text", "max": 60, "description": "Name of the subagent, or of the other agent you started, that this is about. Default: you." }
+      ]
+    },
+    {
+      "name": "memory",
+      "description": "Read what this Space remembers: the user's instructions, topics, latest decisions and tasks to do. With a topic, its text. Call it when you start a task.",
+      "readOnly": true,
+      "ownSpace": true,
+      "args": [
+        { "name": "topic", "type": "text", "positional": true, "max": 60, "description": "A topic of the list, or decisions for the last 50 decisions." }
+      ]
+    },
+    {
+      "name": "remember",
+      "description": "Save what the other agents of this Space should know about a topic, as Markdown. It replaces the text the topic had: read it first. Never secrets: git keeps every version.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "topic", "type": "text", "positional": true, "required": true, "max": 60, "description": "Its name: lowercase letters, digits and dashes." },
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 60000, "description": "Everything the topic says from now on, in Markdown." }
+      ]
+    },
+    {
+      "name": "decide",
+      "description": "Save a decision and its reasons, so that the other agents of this Space respect it. Never secrets: git keeps every version.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "title", "type": "text", "positional": true, "required": true, "max": 200, "description": "The decision, in one sentence." },
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 10000, "description": "Why, and what was discarded, in Markdown." }
+      ]
+    },
+    {
+      "name": "tasks",
+      "description": "List the tasks that the agents of this Space share, and who does each one.",
+      "readOnly": true,
+      "ownSpace": true,
+      "args": []
+    },
+    {
+      "name": "task",
+      "description": "Add a shared task, or show, take or end one by its id. Only one agent can have a task: take it with --state doing before you start.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "task", "type": "text", "positional": true, "required": true, "max": 300, "description": "The text of a new task, or the id of one, like T3." },
+        { "name": "state", "type": "text", "choices": ["open", "doing", "done"], "description": "doing: you do it now. done: it is ready. open: nobody does it; also frees the task of an agent that is gone." }
       ]
     },
     {
