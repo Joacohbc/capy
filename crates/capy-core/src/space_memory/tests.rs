@@ -36,7 +36,7 @@ fn space(id: &str, name: &str) -> Space {
 
 fn texts() -> Texts {
     let t = |s: &str| s.to_string();
-    Texts { title: t("Memory of «Work»"), generated: t("Made by capy"), instructions: t("Your instructions"), topics: t("Topics"), none: t("None yet"), decisions: t("Decisions: {n}"), tasks: t("Tasks to do: {n}"), sessions: t("Conversations") }
+    Texts { title: t("Memory of «Work»"), generated: t("Made by capy"), edit: t("Press edit"), instructions: t("Your instructions"), topics: t("Topics"), none: t("None yet"), decisions: t("Decisions: {n}"), tasks: t("Tasks to do: {n}"), sessions: t("Conversations") }
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -89,14 +89,81 @@ fn a_topic_is_replaced_and_the_one_before_stays_in_git() {
     assert!(again.message.contains("replaced"));
     assert_eq!(read(&dir, "memory/api.md"), "new\n");
     assert_eq!(git(&dir.of("w1"), &["show", "HEAD~1:memory/api.md"]), "old\n");
-    assert_eq!(dir.log(), ["capy capy@localhost Remember api"; 2]);
+    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Remember api", "capy capy@localhost Create the memory"]);
     assert!(git(&dir.of("w1"), &["log", "-1", "--format=%b"]).contains("By claude in terminal 1, conversation c-1"));
     // Every write can be undone with git, and the next one goes on from there.
     git(&dir.of("w1"), &["revert", "--no-edit", "HEAD"]);
     assert_eq!(read(&dir, "memory/api.md"), "old\n");
     run(&memory, &claude, "remember", json!({ "topic": "db", "text": "x" })).unwrap();
     run(&memory, &claude, "remember", json!({ "topic": "db", "text": "x" })).unwrap();
-    assert_eq!(dir.log().len(), 4, "the same text is no new commit");
+    assert_eq!(dir.log()[..2], ["capy capy@localhost Remember db", "capy capy@localhost Update the index"]);
+    assert_eq!(dir.log().len(), 6, "the same text is no new commit");
+}
+
+#[test]
+fn any_write_can_be_undone_alone() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "first", "text": "x" })).unwrap();
+    run(&memory, &claude, "decide", json!({ "title": "Postgres", "text": "x" })).unwrap();
+    run(&memory, &claude, "remember", json!({ "topic": "last", "text": "x" })).unwrap();
+    for title in ["Remember first", "Decide: Postgres"] {
+        let commit = git(&dir.of("w1"), &["log", "--format=%H", &format!("--grep=^{title}$")]);
+        git(&dir.of("w1"), &["revert", "--no-edit", commit.lines().last().unwrap()]);
+    }
+    let left = |file: &str| dir.of("w1").join(file).exists();
+    assert_eq!(["memory/first.md", "decisions.md", "memory/last.md", "instructions.md", "space.json"].map(left), [false, false, true, true, true]);
+    memory.open().unwrap();
+    let readme = read(&dir, "README.md");
+    assert!(!readme.contains("first") && !readme.contains("Decisions") && readme.contains("[last]"), "the page is of now: {readme}");
+}
+
+#[test]
+fn what_the_user_saves_during_a_write_is_kept() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "old" })).unwrap();
+    let api = dir.of("w1").join("memory/api.md");
+    let write_while = |saved: &str, times: u32| {
+        let done = AtomicU32::new(0);
+        memory.write(|| {
+            if done.fetch_add(1, Ordering::Relaxed) < times {
+                fs::write(&api, format!("{saved} {}", done.load(Ordering::Relaxed))).unwrap();
+            }
+            Ok(Change { files: vec![("memory/other.md".into(), b"x".to_vec()), ("memory/api.md".into(), b"of the agent".to_vec())], message: "Agent".into(), result: () })
+        })
+    };
+    write_while("mine", 1).unwrap();
+    assert_eq!((read(&dir, "memory/api.md").as_str(), git(&dir.of("w1"), &["show", "HEAD~1:memory/api.md"]).as_str()), ("of the agent", "mine 1"));
+    assert_eq!(dir.log()[..3], ["capy capy@localhost Agent", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy"]);
+    git(&dir.of("w1"), &["rm", "-q", "memory/other.md"]);
+    assert!(write_while("again", 99).unwrap_err().contains("is changing the same file"));
+    assert_eq!(read(&dir, "memory/api.md"), "again 5", "the last thing the user wrote stays");
+    assert!(!dir.of("w1").join("memory/other.md").exists(), "nothing of a write that was not made");
+    // Even one that arrives after the last look at the file.
+    let changed = memory.repo.replace("memory/api.md", Some(b"another"), b"of the agent");
+    assert_eq!((changed.unwrap(), read(&dir, "memory/api.md").as_str()), (false, "again 5"));
+    assert!(!memory.repo.replace("memory/api.md", None, b"of the agent").unwrap());
+    assert!(!memory.repo.replace("memory/none.md", Some(b"x"), b"of the agent").unwrap());
+    // And one that the user told git to ignore.
+    fs::write(dir.of("w1").join(".gitignore"), "memory/draft*").unwrap();
+    fs::write(dir.of("w1").join("memory/draft.md"), "mine").unwrap();
+    run(&memory, &claude, "remember", json!({ "topic": "draft", "text": "x" })).unwrap();
+    assert_eq!(git(&dir.of("w1"), &["show", "HEAD~1:memory/draft.md"]), "mine");
+    assert_eq!(read(&dir, "memory/draft.md"), "x\n");
+}
+
+#[test]
+fn a_write_cut_by_a_crash_is_finished_with_its_own_message() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    memory.open().unwrap();
+    memory.repo.start(&[Commit { message: "Remember api".into(), files: vec!["memory/api.md".into(), "memory/never.md".into()] }]).unwrap();
+    fs::write(dir.of("w1").join("memory/api.md"), "x").unwrap();
+    fs::write(dir.of("w1").join(".git/index.lock"), "").unwrap();
+    run(&memory, &claude, "decide", json!({ "title": "One", "text": "x" })).unwrap();
+    assert_eq!(dir.log(), ["Decide: One", "Update the index", "Remember api", "Create the memory"].map(|title| format!("capy capy@localhost {title}")));
+    assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
 }
 
 #[test]
@@ -119,6 +186,7 @@ fn only_one_agent_gets_a_task() {
     assert!(set(&winner, "doing").is_ok(), "it already has it");
     assert!(set(&agent("claude", 1, None), "done").is_err());
     assert!(run(&memory, &winner, "tasks", json!({})).unwrap().message.contains("[doing, codex in terminal"));
+    assert!(read(&dir, "README.md").contains("  - Write the tests \\(codex\\)\n"), "{}", read(&dir, "README.md"));
     set(&winner, "done").unwrap();
     assert!(set(&agent("claude", 1, None), "doing").unwrap_err().contains("already done by codex"));
     set(&agent("claude", 1, None), "open").unwrap();
@@ -222,22 +290,66 @@ fn the_work_of_an_agent_is_read_without_running_what_the_repository_configures()
     git(&dir.0, &["add", "."]);
     git(&dir.0, &["commit", "-qm", "x"]);
     fs::write(dir.0.join(".gitattributes"), "* filter=evil\n").unwrap();
+    git(&dir.0, &["checkout", "-qb", "feat/x"]);
+    git(&dir.0, &["pack-refs", "--all"]);
     for key in ["core.fsmonitor", "filter.evil.clean", "filter.evil.process", "diff.external", "filter.a=b.clean"] {
         git(&dir.0, &["config", key, evil.to_str().unwrap()]);
     }
     git(&dir.0, &["config", "filter.evil.required", "true"]);
     let _ = fs::remove_file(&ran);
     fs::write(dir.0.join("f01"), "2").unwrap();
-    assert_eq!(work_of(&dir.0).files, Vec::<String>::new(), "a filter that cannot be turned off");
-    git(&dir.0, &["config", "--unset", "filter.a=b.clean"]);
+    fs::write(dir.0.join("f02"), "1").unwrap();
     let work = work_of(&dir.0);
-    assert_eq!((work.files, work.more), (vec!["f01".to_string(), ".gitattributes".into()], 0));
+    assert_eq!((work.branch.as_deref(), work.files, work.more), (Some("feat/x"), vec!["f01".to_string(), ".gitattributes".into()], 0), "f02 says the same");
+    assert_eq!(work.commit.unwrap(), git(&dir.0, &["rev-parse", "HEAD"]).trim());
     assert!(!ran.exists());
     for key in ["core.fsmonitor", "filter.evil.process"] {
         git(&dir.0, &["config", "--unset", key]);
     }
     git(&dir.0, &["add", "f01"]);
     assert!(ran.exists(), "the trap works: a plain add runs it");
+    // An object that is missing would be fetched with the program that the repository names.
+    fs::remove_file(&ran).unwrap();
+    fs::write(&evil, format!("#!/bin/sh\ntouch {}\nexit 1\n", ran.display())).unwrap();
+    for (key, value) in [("extensions.partialClone", "evil"), ("remote.evil.promisor", "true"), ("remote.evil.url", "."), ("remote.evil.uploadpack", evil.to_str().unwrap()), ("core.repositoryFormatVersion", "1")] {
+        git(&dir.0, &["config", key, value]);
+    }
+    let head = git(&dir.0, &["rev-parse", "HEAD"]);
+    let object = dir.0.join(".git/objects").join(&head[..2]).join(head[2..].trim());
+    fs::remove_file(object).unwrap();
+    work_of(&dir.0);
+    assert!(!ran.exists());
+    let _ = Command::new("git").arg("-C").arg(&dir.0).args(["cat-file", "-p", "HEAD"]).output();
+    assert!(ran.exists(), "the trap works: a plain read runs it");
+    // Its configuration is not even opened: this one never ends.
+    let pipe = dir.0.join("pipe");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    fs::write(dir.0.join(".git/config"), format!("[include]\n\tpath = {}\n", pipe.display())).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(work_of(&dir.0).branch.as_deref(), Some("feat/x"));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn a_linked_worktree_has_its_own_branch_and_no_name_leaves_the_repository() {
+    let dir = Dir::new();
+    let main = dir.0.join("main");
+    fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q", "-b", "main"]);
+    fs::write(main.join("a"), "1").unwrap();
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-qm", "x"]);
+    git(&main, &["worktree", "add", "-q", "-b", "other", "../linked"]);
+    let linked = dir.0.join("linked");
+    fs::write(linked.join("a"), "2").unwrap();
+    let work = work_of(&linked);
+    assert_eq!((work.branch.as_deref(), work.files), (Some("other"), vec!["a".to_string()]));
+    assert_eq!(work.commit.unwrap(), git(&main, &["rev-parse", "HEAD"]).trim());
+    fs::write(dir.0.join("secret"), "0123456789012345678901234567890123456789").unwrap();
+    fs::write(main.join(".git/HEAD"), "ref: refs/heads/../../../../secret\n").unwrap();
+    assert_eq!((work_of(&main).branch, work_of(&main).commit), (None, None));
+    let left = fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("capy-work-{}-", std::process::id()))).count();
+    assert!(left < 8, "only those of the tests that run now: {left}");
 }
 
 #[test]
@@ -251,9 +363,9 @@ fn what_the_user_changes_by_hand_gets_its_own_commit() {
     fs::write(dir.of("w1").join("instructions.md"), "Speak Spanish").unwrap();
     fs::write(dir.of("w1").join("README.md"), "mine").unwrap();
     run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
-    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
-    assert_eq!(git(&dir.of("w1"), &["show", "HEAD~1:README.md"]), "mine");
-    assert_eq!(git(&dir.of("w1"), &["show", "--name-only", "--format=", "HEAD~1"]), "README.md\ninstructions.md\n");
+    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
+    assert_eq!(git(&dir.of("w1"), &["show", "HEAD~2:README.md"]), "mine");
+    assert_eq!(git(&dir.of("w1"), &["show", "--name-only", "--format=", "HEAD~2"]), "README.md\ninstructions.md\n");
     let readme = read(&dir, "README.md");
     assert!(readme.contains("> Made by capy") && readme.contains("- [api](memory/api.md)") && readme.contains("(instructions.md)"), "{readme}");
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
@@ -364,6 +476,8 @@ fn every_list_has_a_limit() {
     let shown = run(&memory, &claude, "memory", json!({ "topic": "decisions" })).unwrap();
     assert!(shown.message.contains("(1950 older ones are omitted") && shown.message.contains("| last (claude"));
     assert_eq!(shown.data["writtenByAgents"].as_array().unwrap().len(), 50);
+    fs::write(dir.of("w1").join("decisions.md"), "x".repeat(MAX_DECISIONS_BYTES - 10)).unwrap();
+    assert!(run(&memory, &claude, "decide", json!({ "title": "more", "text": "x" })).unwrap_err().contains("2097152 bytes"));
 }
 
 #[test]
@@ -388,7 +502,7 @@ fn neither_hooks_nor_the_configuration_of_the_user_are_used() {
     let out = Command::new(me).args(["--exact", "space_memory::tests::writes_in_the_folder_of_the_environment", "--ignored"])
         .env("CAPY_TEST_MEMORY", &dir.0).env("XDG_CONFIG_HOME", &home).env("GIT_DIR", "/nowhere").env("GIT_AUTHOR_NAME", "Real").env("GIT_INDEX_FILE", "/nowhere").output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
-    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
+    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
     assert!(git(&dir.of("w1"), &["ls-files"]).contains("instructions.md\nmemory/api.md\nmemory/mine.md\n"), "what the user ignores elsewhere counts here");
     assert!(!git(&dir.of("w1"), &["cat-file", "-p", "HEAD"]).contains("latin1"));
     plant(&dir.of("w1").join(".git/hooks"));
@@ -423,7 +537,8 @@ fn twenty_writes_at_once_are_all_kept() {
             });
         }
     });
-    assert_eq!(dir.log().len(), 20);
+    let own = ["Create the memory", "Update the index"];
+    assert_eq!(dir.log().iter().filter(|line| !own.iter().any(|title| line.ends_with(title))).count(), 20);
     git(&dir.of("w1"), &["fsck", "--strict"]);
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
     assert_eq!(dir.memory("w1").topics().unwrap().len(), 7);

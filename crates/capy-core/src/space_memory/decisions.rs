@@ -15,7 +15,12 @@ pub struct Decision {
 pub fn entry(title: &str, text: &str, by: &str, at: &str) -> String {
     // A line of the text that looks like the mark would start another decision.
     let text: Vec<String> = text.trim_end().lines().map(|line| if line.trim_start().starts_with(MARK) { format!("\\{}", line.trim_start()) } else { line.into() }).collect();
-    format!("{MARK}{at} {by} -->\n## {title}\n\n{}\n\n", text.join("\n"))
+    format!("{MARK}{at} {by} -->\n## {title}\n\n{}\n\n{}\n\n", signature(by, at), text.join("\n"))
+}
+
+/// Who decided it and when, for the user: the mark does not show in the page.
+fn signature(by: &str, at: &str) -> String {
+    format!("> {by}, {at}")
 }
 
 pub fn parse(file: &str) -> Vec<Decision> {
@@ -29,6 +34,7 @@ pub fn parse(file: &str) -> Vec<Decision> {
         let Some(last) = all.last_mut() else { continue };
         match line.strip_prefix("## ") {
             Some(title) if last.title.is_empty() && last.text.trim().is_empty() => last.title = title.into(),
+            _ if last.text.trim().is_empty() && line == signature(&last.by, &last.at) => {}
             _ => {
                 last.text += line;
                 last.text.push('\n');

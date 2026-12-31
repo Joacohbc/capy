@@ -47,6 +47,11 @@ pub fn space_state_delete(st: &HostState, id: String, host: Option<String>) -> R
 /// `README.md` of the memory the agents of a Space of this machine share (D70), created if missing.
 pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<String, String> {
     let opened = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open());
-    let path = opened.map_err(|e| if e == space_memory::NO_GIT { "git no está instalado, y la memoria del Space lo necesita".into() } else { format!("no se pudo abrir la memoria del Space: {e}") })?;
+    let path = opened.map_err(|e| match e.as_str() {
+        space_memory::NO_GIT => "git no está instalado, y la memoria del espacio lo necesita".into(),
+        e if e.starts_with(space_memory::BUSY) => "hay una operación de git a medias en la memoria del espacio: termínala antes de abrirla".into(),
+        e if e.starts_with(space_memory::OLD_COMMIT) => "la memoria del espacio tiene un commit antiguo abierto: vuelve a una rama antes de abrirla".into(),
+        e => format!("no se pudo abrir la memoria del espacio: {e}"),
+    })?;
     Ok(path.to_string_lossy().into_owned())
 }

@@ -8,13 +8,14 @@ mod repo;
 mod work;
 
 use crate::control::{plain, Reply, Request};
-use repo::{Repo, Undo};
+use repo::{read_plain, Commit, Repo, Undo};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use repo::NO_GIT;
+pub use repo::{BUSY, NO_GIT, OLD_COMMIT};
 pub use work::{work_of, Work};
 
 pub const COMMANDS: [&str; 5] = ["memory", "remember", "decide", "tasks", "task"];
@@ -27,10 +28,14 @@ pub const MAX_CONVERSATIONS: usize = 2000;
 pub const MAX_RESULTS: usize = 20;
 /// Every report rewrites this file, so it also has a limit in bytes.
 const MAX_SESSIONS_BYTES: usize = 8 * 1024 * 1024;
-const MAX_FILE: usize = 64 * 1024 * 1024;
+const MAX_DECISIONS_BYTES: usize = 2 * 1024 * 1024;
+const MAX_FILE: usize = 16 * 1024 * 1024;
+/// The user may be saving a file at the very moment an agent writes it.
+const ATTEMPTS: usize = 5;
 const SHOWN_DECISIONS: usize = 50;
 const SHOWN_DONE: usize = 20;
 const INDEX_LINES: usize = 50;
+const README_LINES: usize = 10;
 /// A topic with this name would hide the decisions.
 const DECISIONS: &str = "decisions";
 
@@ -49,6 +54,8 @@ pub struct Space {
 pub struct Texts {
     pub title: String,
     pub generated: String,
+    /// How to write in a file.
+    pub edit: String,
     pub instructions: String,
     pub topics: String,
     pub none: String,
@@ -107,7 +114,7 @@ struct Task {
     by: Option<Author>,
     #[serde(default)]
     updated: String,
-    /// What the user added by hand stays.
+    /// The fields that the user added to a task stay.
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -172,6 +179,10 @@ impl Memory {
     /// Runs one of [`COMMANDS`], already checked against the catalogue.
     pub fn run(&self, request: &Request, author: &Author) -> Result<Reply, String> {
         let text = |name: &str| request.args.get(name).and_then(Value::as_str);
+        // The files can be large, and many agents can ask at once. A write waits for its turn elsewhere.
+        static READING: Mutex<()> = Mutex::new(());
+        let is_reading = matches!(request.command.as_str(), "memory" | "tasks");
+        let _turn = is_reading.then(|| READING.lock().unwrap_or_else(PoisonError::into_inner));
         let need = |name: &str| text(name).ok_or(format!("{} needs {name}", request.command));
         match request.command.as_str() {
             "memory" => match text("topic") {
@@ -187,33 +198,67 @@ impl Memory {
         }
     }
 
-    /// `README.md`, for the user to open. Creates the memory if there is none.
+    /// `README.md` as it should be now, for the user to open. Creates the memory if there is none.
     pub fn open(&self) -> Result<PathBuf, String> {
-        if self.repo.read("README.md", 0)?.is_none() {
-            self.write(|| Ok(Change { files: vec![], message: "Create the memory".into(), result: () }))?;
+        let updated = self.write(|| Ok(Change { files: vec![], message: String::new(), result: () }));
+        // An older page is better than none.
+        match updated {
+            Err(e) if !matches!(self.repo.read("README.md", 0), Ok(Some(_))) => Err(e),
+            _ => Ok(self.repo.path("README.md")),
         }
-        Ok(self.repo.path("README.md"))
     }
 
-    /// Every change goes through here: one at a time, whole, and in a commit.
-    fn write<T>(&self, change: impl FnOnce() -> Result<Change<T>, String>) -> Result<T, String> {
+    /// Every change goes through here: one at a time, whole, and in a commit that can be undone alone.
+    fn write<T>(&self, change: impl Fn() -> Result<Change<T>, String>) -> Result<T, String> {
         let _turn = self.repo.lock()?;
         let is_new = self.repo.prepare()?;
-        self.repo.save_outside_changes()?;
-        let Change { mut files, message, result } = change()?;
-        if is_new && self.repo.read("instructions.md", 0)?.is_none() {
-            files.push(("instructions.md".into(), vec![]));
+        self.repo.save_outside_changes(None)?;
+        for _ in 0..ATTEMPTS {
+            if let Some(result) = self.try_write(is_new, change()?)? {
+                return Ok(result);
+            }
         }
-        files.push(("space.json".into(), pretty(&self.space)));
+        Err("the user is changing the same file of the memory: try again".into())
+    }
+
+    /// None when the user changed one of the files meanwhile; their change already has its commit.
+    fn try_write<T>(&self, is_new: bool, change: Change<T>) -> Result<Option<T>, String> {
+        let Change { files, message, result } = change;
+        // What capy makes goes in a commit before: undoing the write does not conflict with it.
+        let own = Commit { message: if is_new { "Create the memory" } else { "Update the index" }.into(), files: ["README.md", "space.json", "instructions.md"].map(String::from).into() };
+        let commits = [own, Commit { message, files: files.iter().map(|(file, _)| file.clone()).collect() }];
+        self.repo.start(&commits)?;
         let mut undo = Undo::default();
-        // The index names what the other files say, so it is written last.
-        let written = files.iter().try_for_each(|(file, bytes)| self.repo.put(file, bytes, &mut undo)).and_then(|()| self.repo.put("README.md", self.readme()?.as_bytes(), &mut undo));
-        if let Err(e) = written {
-            self.repo.restore(undo);
-            return Err(e);
+        let written = self.put_all(is_new, &files, &mut undo);
+        match written {
+            Ok(None) => self.repo.save(undo, &commits).map(|()| Some(result)),
+            Ok(Some(changed)) => {
+                self.repo.restore(undo);
+                self.repo.save_outside_changes(Some(&changed)).map(|()| None)
+            }
+            Err(e) => {
+                self.repo.restore(undo);
+                Err(e)
+            }
         }
-        self.repo.save(undo, &message)?;
-        Ok(result)
+    }
+
+    /// The name of the file that the user is changing, if any: then the rest is not written.
+    fn put_all(&self, is_new: bool, files: &[(String, Vec<u8>)], undo: &mut Undo) -> Result<Option<String>, String> {
+        let mut put = |file: &str, bytes: &[u8]| Ok::<_, String>((!self.repo.put(file, bytes, undo)?).then(|| file.to_string()));
+        for (file, bytes) in files {
+            if let Some(changed) = put(file, bytes)? {
+                return Ok(Some(changed));
+            }
+        }
+        if is_new && self.repo.read("instructions.md", 0)?.is_none() {
+            put("instructions.md", b"")?;
+        }
+        if let Some(changed) = put("space.json", &pretty(&self.space))? {
+            return Ok(Some(changed));
+        }
+        // It names what the other files say, so it is written last.
+        put("README.md", self.readme()?.as_bytes())
     }
 
     fn index(&self) -> Result<Reply, String> {
@@ -313,6 +358,9 @@ impl Memory {
                 file.extend(b"\n\n");
             }
             file.extend(decisions::entry(title, text, author.name(), &now()).into_bytes());
+            if file.len() > MAX_DECISIONS_BYTES {
+                return Err(format!("the decisions take up to {MAX_DECISIONS_BYTES} bytes: the user can remove old ones from decisions.md"));
+            }
             Ok(Change { files: vec![("decisions.md".into(), file)], message: signed(&format!("Decide: {title}"), author), result: () })
         })?;
         Ok(reply("the decision was saved".into(), json!({ "title": title })))
@@ -366,7 +414,7 @@ impl Memory {
         self.write(|| {
             let mut all: Vec<Conversation> = self.json("sessions.json")?;
             let at = now();
-            let outcome = Outcome { at: at.clone(), summary: summary.into(), branch: work.branch, commit: work.commit, files: work.files, more: work.more, other: Map::new() };
+            let outcome = Outcome { at: at.clone(), summary: summary.into(), branch: work.branch.clone(), commit: work.commit.clone(), files: work.files.clone(), more: work.more, other: Map::new() };
             let known = all.iter().position(|c| c.id.is_some() && c.id == author.conversation && c.agent == author.agent);
             let mut entry = match known {
                 Some(i) => all.remove(i),
@@ -432,16 +480,23 @@ impl Memory {
         let t = &self.texts;
         let has = |file: &str| self.repo.path(file).is_file();
         let count = |text: &str, n: usize| text.replace("{n}", &n.to_string());
-        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md)\n", escaped(&t.title), t.generated, t.instructions);
+        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n", escaped(&t.title), t.generated, t.instructions, t.edit);
         if has("tasks.json") {
-            let left = self.task_list().map(|tasks| tasks.iter().filter(|task| task.state != State::Done).count());
-            out += &format!("- [{}](tasks.json)\n", left.map_or("tasks.json".into(), |n| count(&t.tasks, n)));
+            let left = self.task_list().map(|tasks| tasks.into_iter().filter(|task| task.state != State::Done).collect::<Vec<_>>());
+            out += &format!("- [{}](tasks.json)\n", left.as_ref().map_or("tasks.json".into(), |left| count(&t.tasks, left.len())));
+            out.extend(left.iter().flatten().take(README_LINES).map(|task| {
+                let who = task.by.as_ref().map_or(String::new(), |by| format!(" ({})", by.name()));
+                format!("  - {}\n", escaped(&format!("{}{who}", task.text)))
+            }));
         }
         if has("decisions.md") {
             out += &format!("- [{}](decisions.md)\n", count(&t.decisions, self.decision_list()?.len()));
         }
         if has("sessions.json") {
             out += &format!("- [{}](sessions.json)\n", t.sessions);
+            let all: Vec<Conversation> = self.json("sessions.json").unwrap_or_default();
+            let last = all.iter().rev().take(README_LINES).filter_map(|c| Some((c, c.results.last()?)));
+            out.extend(last.map(|(c, result)| format!("  - {}: {}\n", escaped(&format!("{}, {}", c.agent.as_deref().unwrap_or("?"), result.at)), escaped(&result.summary))));
         }
         out += &format!("\n## {}\n\n", t.topics);
         let topics = self.topics()?;
@@ -496,7 +551,12 @@ fn task_data(task: &Task) -> Value {
 }
 
 fn answer_of(task: &Task) -> Reply {
-    reply(shown(task), json!({ "notice": NOTICE_DATA, "writtenByAgents": task_data(task) }))
+    reply(format!("{}\n({NOTICE})", shown(task)), json!({ "notice": NOTICE_DATA, "writtenByAgents": task_data(task) }))
+}
+
+/// A regular file that is not larger than `max`.
+fn plain_file(path: &Path, max: usize) -> Option<Vec<u8>> {
+    read_plain(path, max).ok().flatten().filter(|(_, is_cut)| !is_cut).map(|(bytes, _)| bytes)
 }
 
 fn one_line(text: &str) -> String {

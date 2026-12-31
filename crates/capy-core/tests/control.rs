@@ -348,6 +348,11 @@ fn the_memory_is_only_about_the_space_of_the_terminal() {
     assert_eq!((answers[0]["result"]["isError"].as_bool(), sent.len()), (Some(true), 1));
     let has_space = |name: &str| control::schema(control::find(name).unwrap())["properties"].get("space").is_some();
     assert!(!has_space("memory") && has_space("report"));
+    let help = |line: &str| match parse(line, &dir.0) {
+        Ok(Parsed::Help(text)) => text,
+        other => panic!("{other:?}"),
+    };
+    assert!(!help("memory --help").contains("--space") && help("report --help").contains("--space"));
     let listed: Vec<_> = control::catalog().commands.iter().filter(|c| c.own_space).map(|c| c.name.as_str()).collect();
     assert_eq!(listed, capy_core::space_memory::COMMANDS);
     let long = |bytes: usize| sent_by(&["decide", "x", "--text", "-"], &"x".repeat(bytes));

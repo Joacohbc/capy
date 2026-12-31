@@ -99,6 +99,11 @@ pub fn run(argv: &[String], cwd: Option<&str>, timeout: Duration) -> Result<Exec
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
+    capture(cmd, name, timeout)
+}
+
+/// Runs what [`command`] made, with its caps and a timeout.
+pub fn capture(mut cmd: Command, name: &str, timeout: Duration) -> Result<ExecResult, String> {
     let mut child = cmd.spawn().map_err(|e| format!("{name}: {e}"))?;
     let mut out = child.stdout.take().ok_or("sin stdout")?;
     let mut err = child.stderr.take().ok_or("sin stderr")?;

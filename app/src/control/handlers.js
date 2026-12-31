@@ -378,7 +378,7 @@ function report(context, caller) {
 function memory({ ws, request }) {
   if (request.space) return fail(`${request.command} is only about the Space of this terminal: it takes no space`);
   const place = placeOf(ws, request.session);
-  return place ? ok("", { memory: memoryOf(place.space) }) : fail("only an agent in a capy terminal shares a memory: run this from that terminal");
+  return place ? ok("", { memory: memoryOf(place.space) }) : fail("only an agent in a capy terminal, in a Space of this machine (not over SSH), shares a memory: run this from that terminal");
 }
 
 /** What to tell the user about something of an agent: it would only cover a panel they already see. */
