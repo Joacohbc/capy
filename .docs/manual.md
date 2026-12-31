@@ -471,9 +471,9 @@ capy ui --help                             # todos los comandos
   - Mientras la pregunta siga abierta, el agente aparece «esperando». Cerrar el panel la descarta.
 - **Tableros de un agente (`board`):** un panel con una explicación en Markdown y, debajo, una parte viva que se puede tocar: pasos, pestañas, tablas, simulaciones. Sigue el tema de capy y no tiene red. Un enlace a un archivo lo abre en capy. Si no responde, elige **Esperar** o **Detener**. Al cambiar de pestaña más de 30 segundos empieza de cero, y tras reiniciar capy hay que pulsar **Cargar**.
 - **Memoria de un Space:** lo que los agentes de un Space se dejan entre sí: temas, decisiones, tareas y qué hizo cada conversación. Se guarda sola, sin pedirte permiso.
-  - Ábrela con **Espacio: abrir su memoria** en la paleta. Escribe en `instructions.md` lo que quieres que sepan todos los agentes de ese Space: ábrelo desde la página y elige **Ver texto (raw)** en el menú **⋯** del panel.
+  - Ábrela con **Espacio: abrir su memoria** en la paleta. Escribe en `instructions.md` lo que quieres que sepan todos los agentes de ese Space: ábrelo desde la página y pulsa **Raw** arriba en el panel (si es angosto, **Ver texto (raw)** en el menú **⋯**).
   - Son archivos normales en una carpeta de capy, fuera de tu proyecto: puedes corregirlos o borrarlos. `README.md` se genera solo.
-  - Cada cambio es un commit de git en esa carpeta, así que puedes ver el historial y deshacer uno solo (`git revert`). Los commits «Update the index» son de la página y no hace falta deshacerlos. Nunca se envía a ningún sitio.
+  - Cada cambio es un commit de git en esa carpeta, así que puedes ver el historial y deshacer uno solo (`git revert`). Si después cambió el mismo tema, tarea o conversación, git avisa de un conflicto: `git revert --abort` lo deja como estaba, y hasta entonces los agentes no pueden escribir. Los commits «Update the index» son de la página y no hace falta deshacerlos. Nunca se envía a ningún sitio.
   - Cerrar o archivar el Space no la borra. Se necesita git, y no existe en los Spaces SSH.
   - No guardes claves ahí: quedan en el historial.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.

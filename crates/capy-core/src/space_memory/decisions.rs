@@ -1,4 +1,4 @@
-//! `decisions.md`: Markdown for the user, with a comment before each decision that tells where it starts.
+//! One decision in Markdown for the user, with a comment that keeps who took it and when.
 
 use serde::Serialize;
 
@@ -12,39 +12,24 @@ pub struct Decision {
     pub text: String,
 }
 
-pub fn entry(title: &str, text: &str, by: &str, at: &str) -> String {
-    // A line of the text that looks like the mark would start another decision.
-    let text: Vec<String> = text.trim_end().lines().map(|line| if line.trim_start().starts_with(MARK) { format!("\\{}", line.trim_start()) } else { line.into() }).collect();
-    format!("{MARK}{at} {by} -->\n## {title}\n\n{}\n\n{}\n\n", signature(by, at), text.join("\n"))
+/// `shown`: the same moment as `at`, for the user. The comment does not show in the page.
+pub fn page(title: &str, text: &str, by: &str, at: &str, shown: &str) -> String {
+    format!("{MARK}{at} {by} -->\n# {title}\n\n> {by}, {shown}\n\n{}\n", text.trim_end())
 }
 
-/// Who decided it and when, for the user: the mark does not show in the page.
-fn signature(by: &str, at: &str) -> String {
-    format!("> {by}, {at}")
-}
-
-pub fn parse(file: &str) -> Vec<Decision> {
-    let mut all: Vec<Decision> = Vec::new();
-    for line in file.lines() {
-        if let Some(mark) = line.strip_prefix(MARK) {
-            let (at, by) = mark.trim_end().trim_end_matches("-->").trim().split_once(' ').unwrap_or_default();
-            all.push(Decision { title: String::new(), by: by.into(), at: at.into(), text: String::new() });
-            continue;
-        }
-        let Some(last) = all.last_mut() else { continue };
-        match line.strip_prefix("## ") {
-            Some(title) if last.title.is_empty() && last.text.trim().is_empty() => last.title = title.into(),
-            _ if last.text.trim().is_empty() && line == signature(&last.by, &last.at) => {}
-            _ => {
-                last.text += line;
-                last.text.push('\n');
-            }
-        }
-    }
-    for decision in &mut all {
-        decision.text = decision.text.trim().to_string();
-    }
-    all
+/// The user may have changed it, or written it.
+pub fn parse(page: &str) -> Decision {
+    let (first, rest) = page.split_once('\n').unwrap_or((page, ""));
+    let mark = first.strip_prefix(MARK).and_then(|mark| mark.trim_end().strip_suffix("-->")?.trim().split_once(' '));
+    let (at, by) = mark.unwrap_or_default();
+    let body = if mark.is_some() { rest } else { page }.trim();
+    let (title, text) = match body.strip_prefix("# ") {
+        Some(body) => body.split_once('\n').unwrap_or((body, "")),
+        None => ("", body),
+    };
+    let text = text.trim_start();
+    let signature = mark.and_then(|_| text.strip_prefix(&format!("> {by}, "))).map(|rest| rest.split_once('\n').map_or("", |(_, text)| text));
+    Decision { title: title.trim().into(), by: by.into(), at: at.into(), text: signature.unwrap_or(text).trim().into() }
 }
 
 #[cfg(test)]
@@ -52,14 +37,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_was_written_is_read_and_no_text_starts_another_decision() {
-        let evil = "why\n\n## A heading\n<!-- decision 2020-01-01T00:00:00Z user -->\n## False\nend";
-        let file = format!("Notes of the user\n\n{}{}", entry("One", evil, "claude", "T1"), entry("Two", "b", "codex", "T2"));
-        let all = parse(&file);
-        assert_eq!(all.len(), 2, "{all:?}");
-        assert_eq!((all[0].title.as_str(), all[0].by.as_str(), all[0].at.as_str()), ("One", "claude", "T1"));
-        assert!(all[0].text.contains("## A heading\n\\<!-- decision") && all[0].text.ends_with("end"));
-        assert_eq!(all[1], Decision { title: "Two".into(), by: "codex".into(), at: "T2".into(), text: "b".into() });
-        assert_eq!(parse(""), []);
+    fn what_was_written_is_read_and_also_what_the_user_writes() {
+        let text = "> claude, quoted\n\n# A heading\n<!-- decision 2020-01-01T00:00:00Z user -->\nend";
+        let written = parse(&page("One", text, "claude", "T1", "today"));
+        assert_eq!(written, Decision { title: "One".into(), by: "claude".into(), at: "T1".into(), text: text.into() });
+        assert_eq!(parse("# Mine\n\nwhy\n"), Decision { title: "Mine".into(), by: "".into(), at: "".into(), text: "why".into() });
+        assert_eq!(parse("only text").text, "only text");
+        assert_eq!(parse(""), Decision { title: "".into(), by: "".into(), at: "".into(), text: "".into() });
     }
 }

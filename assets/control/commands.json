@@ -186,8 +186,8 @@
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "topic", "type": "text", "positional": true, "required": true, "max": 60, "description": "Its name: lowercase letters, digits and dashes." },
-        { "name": "text", "type": "lines", "required": true, "maxBytes": 60000, "description": "Everything the topic says from now on, in Markdown." }
+        { "name": "topic", "type": "text", "positional": true, "required": true, "max": 60, "description": "Its name: up to 60 lowercase letters, digits and dashes." },
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 60000, "description": "Everything the topic says from now on, in Markdown. Up to 60000 bytes." }
       ]
     },
     {
@@ -196,8 +196,8 @@
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "title", "type": "text", "positional": true, "required": true, "max": 200, "description": "The decision, in one sentence." },
-        { "name": "text", "type": "lines", "required": true, "maxBytes": 10000, "description": "Why, and what was discarded, in Markdown." }
+        { "name": "title", "type": "text", "positional": true, "required": true, "max": 200, "description": "The decision, in one sentence of up to 200 characters." },
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 10000, "description": "Why, and what was discarded, in Markdown. Up to 10000 bytes." }
       ]
     },
     {
@@ -213,7 +213,7 @@
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "task", "type": "text", "positional": true, "required": true, "max": 300, "description": "The text of a new task, or the id of one, like T3." },
+        { "name": "task", "type": "text", "positional": true, "required": true, "max": 300, "description": "The text of a new task, up to 300 characters, or the id of one, like T3." },
         { "name": "state", "type": "text", "choices": ["open", "doing", "done"], "description": "doing: you do it now. done: it is ready. open: nobody does it; also frees the task of an agent that is gone." }
       ]
     },

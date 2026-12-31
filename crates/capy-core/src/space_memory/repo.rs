@@ -1,17 +1,21 @@
 //! The git repository behind the memory of a Space. Only capy's own identity and settings are used:
 //! not the user's git configuration, hooks or signature. Nothing is ever pushed.
 
+use crate::exec;
 use std::ffi::CString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const LOCK_WAIT: Duration = Duration::from_secs(20);
+const GIT_TIME: Duration = Duration::from_secs(15);
+const FOLDERS: [&str; 4] = ["memory", "decisions", "tasks", "sessions"];
 /// Every write leaves whole copies of its files until git packs them together.
 const MAX_LOOSE_KIB: u64 = 64 * 1024;
 /// What git leaves in its folder while the user is in the middle of something.
@@ -31,12 +35,15 @@ const DRAFT: &str = ".git/capy-draft";
 pub const NO_GIT: &str = "git is not installed, and the memory of the Space needs it";
 pub const BUSY: &str = "the user is in the middle of a git operation in the memory of the Space, and it must end first";
 pub const OLD_COMMIT: &str = "the user has an old commit checked out in the memory of the Space, which must be on a branch";
+pub const LOCKED: &str = "the memory of the Space is in use";
+pub const TOO_LARGE: &str = "the history of the memory is too large, and the user has to shorten it";
+pub const NOT_PLAIN: &str = "not a regular file or folder";
 
-/// A file that a write replaced: what it said and what it says.
+/// A file that a write changed: what it said and what it says. None: it does not exist.
 struct Written {
     file: String,
     before: Option<Vec<u8>>,
-    after: Vec<u8>,
+    after: Option<Vec<u8>>,
 }
 
 /// To put the files back if their commit fails.
@@ -46,8 +53,28 @@ pub struct Undo(Vec<Written>);
 /// Files that go together in a commit, and its message.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Commit {
-    pub message: String,
-    pub files: Vec<String>,
+    message: String,
+    /// With a mark of what each one will say: after a crash, the user may have changed it.
+    files: Vec<(String, Option<u64>)>,
+}
+
+impl Commit {
+    pub fn new<'a>(message: &str, files: impl Iterator<Item = (&'a str, Option<&'a [u8]>)>) -> Self {
+        Self { message: message.into(), files: files.map(|(file, bytes)| (file.into(), bytes.map(mark_of))).collect() }
+    }
+}
+
+pub fn mark_of(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A file of a folder, without its extension.
+pub struct Entry {
+    pub name: String,
+    pub changed: SystemTime,
+    pub bytes: u64,
 }
 
 impl Repo {
@@ -61,7 +88,7 @@ impl Repo {
 
     /// One writer at a time, of any process, until the file is dropped.
     pub fn lock(&self) -> Result<File, String> {
-        let failed = |e: io::Error| format!("could not lock the memory of the Space: {e}");
+        let failed = |e: io::Error| format!("{LOCKED}: {e}");
         let (Some(parent), Some(name)) = (self.dir.parent(), self.dir.file_name().and_then(|n| n.to_str())) else {
             return Err("the memory of the Space has no folder".into());
         };
@@ -83,8 +110,10 @@ impl Repo {
     /// Creates the repository when it is missing. True when it is new.
     pub fn prepare(&self) -> Result<bool, String> {
         // Before creating anything: without git there would be a folder and no memory.
-        self.git(&["--version"])?;
-        for folder in [self.dir.clone(), self.path("memory")] {
+        if !self.git.is_file() {
+            return Err(NO_GIT.into());
+        }
+        for folder in std::iter::once(self.dir.clone()).chain(FOLDERS.map(|name| self.path(name))) {
             match DirBuilder::new().mode(0o700).create(&folder) {
                 Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(format!("could not create {}: {e}", folder.display())),
                 _ => check_folder(&folder)?,
@@ -104,7 +133,7 @@ impl Repo {
         if !head.starts_with("ref: ") {
             return Err(format!("{OLD_COMMIT}: {}", self.dir.display()));
         }
-        self.finish_interrupted()?;
+        self.finish_interrupted(head.trim_end().trim_start_matches("ref: "))?;
         self.check_size()?;
         Ok(self.git(&["rev-parse", "--quiet", "--verify", "HEAD"]).is_err())
     }
@@ -118,8 +147,10 @@ impl Repo {
         if self.git(&["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
             return Ok(());
         }
-        self.git(&["add", "--all"])?;
-        self.commit("Changes made outside of capy")
+        self.start(&[])?;
+        let saved = self.git(&["add", "--all"]).and_then(|_| self.commit("Changes made outside of capy"));
+        self.finish();
+        saved
     }
 
     /// Before the first file of a write.
@@ -128,14 +159,23 @@ impl Repo {
         fs::write(self.path(JOURNAL), journal).map_err(|e| format!("could not write in {}: {e}", self.dir.display()))
     }
 
-    fn finish_interrupted(&self) -> Result<(), String> {
+    fn finish_interrupted(&self, branch: &str) -> Result<(), String> {
         let Some((journal, _)) = self.read(JOURNAL, 1024 * 1024)? else { return Ok(()) };
         // Of the git that was stopped with its write.
-        let _ = fs::remove_file(self.path(".git/index.lock"));
+        for lock in ["index.lock".into(), "HEAD.lock".into(), format!("{branch}.lock")] {
+            let _ = fs::remove_file(self.path(".git").join(lock));
+        }
         let commits: Vec<Commit> = serde_json::from_slice(&journal).unwrap_or_default();
         for Commit { message, files } in commits {
-            let files: Vec<&str> = files.iter().map(String::as_str).filter(|file| self.path(file).exists()).collect();
-            self.commit_files(&files, &message)?;
+            let mut done = Vec::new();
+            for (file, mark) in &files {
+                let now = self.read(file, usize::MAX - 1)?.map(|(bytes, _)| mark_of(&bytes));
+                // One that is gone can only be committed if git knew it.
+                if now == *mark && (now.is_some() || !self.git(&["ls-files", "--", file])?.is_empty()) {
+                    done.push(file.as_str());
+                }
+            }
+            self.commit_files(&done, &message)?;
         }
         self.finish();
         Ok(())
@@ -155,6 +195,17 @@ impl Repo {
         Ok(path.is_dir().then_some(path))
     }
 
+    /// The regular files of a folder with that extension.
+    pub fn list(&self, folder: &str, extension: &str) -> Result<Vec<Entry>, String> {
+        let entries = self.folder(folder)?.and_then(|folder| fs::read_dir(folder).ok()).into_iter().flatten().flatten();
+        let entry = |found: fs::DirEntry| {
+            let name = found.file_name().to_str()?.strip_suffix(extension)?.to_string();
+            let meta = found.metadata().ok().filter(|meta| meta.is_file())?;
+            Some(Entry { name, changed: meta.modified().ok()?, bytes: meta.len() })
+        };
+        Ok(entries.filter_map(entry).collect())
+    }
+
     /// A file of the memory, up to `max` bytes, and whether it holds more. Never through a link.
     pub fn read(&self, file: &str, max: usize) -> Result<Option<(Vec<u8>, bool)>, String> {
         let path = self.path(file);
@@ -162,11 +213,11 @@ impl Repo {
         read_plain(&path, max)
     }
 
-    /// Writes a file as a whole, unless it already says that. False: the user changed it after
+    /// Writes or removes a file as a whole, unless it is already so. False: the user changed it after
     /// [`Self::save_outside_changes`], and what they wrote stays.
-    pub fn put(&self, file: &str, bytes: &[u8], undo: &mut Undo) -> Result<bool, String> {
+    pub fn put(&self, file: &str, bytes: Option<&[u8]>, undo: &mut Undo) -> Result<bool, String> {
         let before = self.read(file, usize::MAX - 1)?.map(|(bytes, _)| bytes);
-        if before.as_deref() == Some(bytes) {
+        if before.as_deref() == bytes {
             return Ok(true);
         }
         // What is about to be replaced has to be in the history.
@@ -175,23 +226,30 @@ impl Repo {
         }
         let is_written = self.replace(file, before.as_deref(), bytes).map_err(|e| format!("could not write {}: {e}", self.path(file).display()))?;
         if is_written {
-            undo.0.push(Written { file: file.into(), before, after: bytes.into() });
+            undo.0.push(Written { file: file.into(), before, after: bytes.map(Vec::from) });
         }
         Ok(is_written)
     }
 
-    /// Changes a file in one step, only if it still says `before`.
-    pub fn replace(&self, file: &str, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<bool> {
+    /// Changes a file in one step, only if it still says `before`. None: no file.
+    pub fn replace(&self, file: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> io::Result<bool> {
         // Next to git's own files, so that one left by a crash is not taken for a file of the user.
         let (draft, path) = (self.path(DRAFT), self.path(file));
         let _ = fs::remove_file(&draft);
-        let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
+        if let Some(bytes) = after {
+            let mut out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
+            out.write_all(bytes)?;
+            out.sync_all()?;
+        }
         let says = |path: &Path| read_plain(path, usize::MAX - 1).ok().flatten().map(|(bytes, _)| bytes);
-        let how = if before.is_some() { libc::RENAME_EXCHANGE } else { libc::RENAME_NOREPLACE };
-        let is_done = match rename(&draft, &path, how) {
-            // The two files changed places, so the draft is now what was there.
+        // Where there was a file, it ends in the draft: there it is seen what was really replaced.
+        let (from, to, how) = match (before, after) {
+            (None, None) => return Ok(says(&path).is_none()),
+            (Some(_), Some(_)) => (&draft, &path, libc::RENAME_EXCHANGE),
+            (None, Some(_)) => (&draft, &path, libc::RENAME_NOREPLACE),
+            (Some(_), None) => (&path, &draft, libc::RENAME_NOREPLACE),
+        };
+        let is_done = match rename(from, to, how) {
             Ok(()) if before.is_some() && says(&draft).as_deref() != before => {
                 rename(&draft, &path, how)?;
                 false
@@ -202,7 +260,7 @@ impl Repo {
             Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) => {
                 let is_same = says(&path).as_deref() == before;
                 if is_same {
-                    fs::rename(&draft, &path)?;
+                    fs::rename(from, to)?;
                 }
                 is_same
             }
@@ -212,26 +270,25 @@ impl Repo {
         Ok(is_done)
     }
 
-    /// Makes the commits of a write, or leaves its files as they were.
-    pub fn save(&self, undo: Undo, commits: &[Commit]) -> Result<(), String> {
+    /// Makes the commits of a write. If one fails, its files and the next ones are left as they were.
+    pub fn save(&self, mut undo: Undo, commits: &[Commit]) -> Result<(), String> {
         for Commit { message, files } in commits {
-            let files: Vec<&str> = files.iter().map(String::as_str).filter(|file| undo.0.iter().any(|w| w.file == *file)).collect();
-            if let Err(e) = self.commit_files(&files, message) {
+            let is_mine = |written: &Written| files.iter().any(|(file, _)| *file == written.file);
+            let changed: Vec<&str> = undo.0.iter().filter(|w| is_mine(w)).map(|w| w.file.as_str()).collect();
+            if let Err(e) = self.commit_files(&changed, message) {
                 self.restore(undo);
                 return Err(e);
             }
+            undo.0.retain(|written| !is_mine(written));
         }
         self.finish();
         Ok(())
     }
 
+    /// Puts back what a write changed, except what the user changed after it.
     pub fn restore(&self, undo: Undo) {
         for Written { file, before, after } in undo.0.iter().rev() {
-            let _ = match before {
-                Some(before) => self.replace(file, Some(after), before).map(drop),
-                None if matches!(self.read(file, after.len()), Ok(Some((now, false))) if now == *after) => fs::remove_file(self.path(file)),
-                None => Ok(()),
-            };
+            let _ = self.replace(file, after.as_deref(), before.as_deref());
         }
         let _ = self.git(&["read-tree", "HEAD"]).or_else(|_| self.git(&["read-tree", "--empty"]));
         self.finish();
@@ -242,12 +299,15 @@ impl Repo {
             return Ok(());
         }
         self.git(&[&["add", "--force", "--"], files].concat())?;
-        // It fails when there is something to commit.
-        if self.git(&["diff", "--cached", "--quiet"]).is_ok() { Ok(()) } else { self.commit(message) }
+        self.commit(message)
     }
 
     fn commit(&self, message: &str) -> Result<(), String> {
-        self.git_with(&["commit", "--quiet", "--cleanup=whitespace", "--file=-"], message).map(drop)
+        // It fails when there is something to commit.
+        if self.git(&["diff", "--cached", "--quiet"]).is_ok() {
+            return Ok(());
+        }
+        self.git(&["commit", "--quiet", "--cleanup=whitespace", "-m", message]).map(drop)
     }
 
     fn check_size(&self) -> Result<(), String> {
@@ -258,7 +318,7 @@ impl Repo {
             self.pack();
         }
         if loose + kib("size-pack: ") > MAX_KIB {
-            return Err(format!("the history of the memory takes more than {} MB: the user has to shorten it in {}", MAX_KIB / 1024, self.dir.display()));
+            return Err(format!("{TOO_LARGE} to less than {} MB: {}", MAX_KIB / 1024, self.dir.display()));
         }
         Ok(())
     }
@@ -270,23 +330,13 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, String> {
-        self.git_with(args, "")
-    }
-
-    fn git_with(&self, args: &[&str], input: &str) -> Result<String, String> {
-        let failed = |e: io::Error| match e.kind() {
-            ErrorKind::NotFound => NO_GIT.to_string(),
-            _ => format!("could not run git: {e}"),
-        };
-        let mut child = self.command(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(failed)?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.as_bytes());
+        let mut cmd = self.command(args);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let out = exec::capture(cmd, "git", GIT_TIME)?;
+        if out.code == Some(0) {
+            return Ok(out.stdout);
         }
-        let out = child.wait_with_output().map_err(failed)?;
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-        }
-        Err(format!("git failed in {}: {}", self.dir.display(), String::from_utf8_lossy(&out.stderr).trim()))
+        Err(format!("git failed in {}: {}", self.dir.display(), out.stderr.trim()))
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -338,13 +388,13 @@ fn rename(from: &Path, to: &Path, how: libc::c_uint) -> io::Result<()> {
 }
 
 fn not_plain(path: &Path) -> String {
-    format!("{} is not a regular file", path.display())
+    format!("{} is {NOT_PLAIN}", path.display())
 }
 
 fn check_folder(path: &Path) -> Result<(), String> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(format!("{} is not a regular folder", path.display())),
+        Ok(_) => Err(format!("{} is {NOT_PLAIN}", path.display())),
         Err(e) => Err(format!("could not read {}: {e}", path.display())),
     }
 }

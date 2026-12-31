@@ -457,8 +457,10 @@
   async function openMemory() {
     const { host } = space;
     if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
-    const path = await invoke("space_memory_open", memoryOf(space)).catch((e) => void (notice = String(e)));
-    if (path) openFile(path);
+    const opened = await invoke("space_memory_open", memoryOf(space)).catch((e) => void (notice = String(e)));
+    if (!opened) return;
+    openFile(opened.path);
+    if (opened.notice) notice = opened.notice;
   }
 
   /** A palette note lives only in its staging folder until Ctrl+S asks where to save it. */

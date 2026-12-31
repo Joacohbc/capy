@@ -8,14 +8,14 @@ mod repo;
 mod work;
 
 use crate::control::{plain, Reply, Request};
-use repo::{read_plain, Commit, Repo, Undo};
+use repo::{mark_of, read_plain, Commit, Entry, Repo, Undo};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use repo::{BUSY, NO_GIT, OLD_COMMIT};
+pub use repo::{BUSY, LOCKED, NOT_PLAIN, NO_GIT, OLD_COMMIT, TOO_LARGE};
 pub use work::{work_of, Work};
 
 pub const COMMANDS: [&str; 5] = ["memory", "remember", "decide", "tasks", "task"];
@@ -26,14 +26,13 @@ pub const MAX_DECISIONS: usize = 2000;
 pub const MAX_TASKS: usize = 500;
 pub const MAX_CONVERSATIONS: usize = 2000;
 pub const MAX_RESULTS: usize = 20;
-/// Every report rewrites this file, so it also has a limit in bytes.
-const MAX_SESSIONS_BYTES: usize = 8 * 1024 * 1024;
-const MAX_DECISIONS_BYTES: usize = 2 * 1024 * 1024;
-const MAX_FILE: usize = 16 * 1024 * 1024;
+const MAX_SESSIONS_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_FILE: usize = 4 * 1024 * 1024;
 /// The user may be saving a file at the very moment an agent writes it.
 const ATTEMPTS: usize = 5;
 const SHOWN_DECISIONS: usize = 50;
 const SHOWN_DONE: usize = 20;
+const SHOWN_TITLES: usize = 10;
 const INDEX_LINES: usize = 50;
 const README_LINES: usize = 10;
 /// A topic with this name would hide the decisions.
@@ -57,11 +56,15 @@ pub struct Texts {
     /// How to write in a file.
     pub edit: String,
     pub instructions: String,
+    pub config: String,
     pub topics: String,
     pub none: String,
     pub decisions: String,
     pub tasks: String,
     pub sessions: String,
+    pub more: String,
+    /// `{file}` cannot be used until the user corrects it.
+    pub broken: String,
 }
 
 /// Who runs a command.
@@ -106,6 +109,8 @@ impl State {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Task {
+    /// The name of its file.
+    #[serde(skip)]
     id: String,
     text: String,
     state: State,
@@ -145,9 +150,9 @@ struct Outcome {
     other: Map<String, Value>,
 }
 
-/// The files a command changes, and the message of their commit.
+/// The files a command writes, or removes, and the message of their commit.
 struct Change<T> {
-    files: Vec<(String, Vec<u8>)>,
+    files: Vec<(String, Option<Vec<u8>>)>,
     message: String,
     result: T,
 }
@@ -199,12 +204,12 @@ impl Memory {
     }
 
     /// `README.md` as it should be now, for the user to open. Creates the memory if there is none.
-    pub fn open(&self) -> Result<PathBuf, String> {
+    /// If it cannot be updated, the last one, and why.
+    pub fn open(&self) -> Result<(PathBuf, Option<String>), String> {
         let updated = self.write(|| Ok(Change { files: vec![], message: String::new(), result: () }));
-        // An older page is better than none.
         match updated {
             Err(e) if !matches!(self.repo.read("README.md", 0), Ok(Some(_))) => Err(e),
-            _ => Ok(self.repo.path("README.md")),
+            updated => Ok((self.repo.path("README.md"), updated.err())),
         }
     }
 
@@ -224,15 +229,37 @@ impl Memory {
     /// None when the user changed one of the files meanwhile; their change already has its commit.
     fn try_write<T>(&self, is_new: bool, change: Change<T>) -> Result<Option<T>, String> {
         let Change { files, message, result } = change;
+        let space = pretty(&self.space);
+        let mut own = vec![("space.json", space.as_slice())];
+        // The page leads to it, so it is always there for the user to write.
+        if self.repo.read("instructions.md", 0)?.is_none() {
+            own.push(("instructions.md", b""));
+        }
         // What capy makes goes in a commit before: undoing the write does not conflict with it.
-        let own = Commit { message: if is_new { "Create the memory" } else { "Update the index" }.into(), files: ["README.md", "space.json", "instructions.md"].map(String::from).into() };
-        let commits = [own, Commit { message, files: files.iter().map(|(file, _)| file.clone()).collect() }];
-        self.repo.start(&commits)?;
+        let title = if is_new { "Create the memory" } else { "Update the index" };
+        let commits = |own: &[(&str, &[u8])]| {
+            [Commit::new(title, own.iter().map(|(file, bytes)| (*file, Some(*bytes)))), Commit::new(&message, files.iter().map(|(file, bytes)| (file.as_str(), bytes.as_deref())))]
+        };
+        self.repo.start(&commits(&own))?;
         let mut undo = Undo::default();
-        let written = self.put_all(is_new, &files, &mut undo);
-        match written {
-            Ok(None) => self.repo.save(undo, &commits).map(|()| Some(result)),
-            Ok(Some(changed)) => {
+        let mut write = || {
+            for (file, bytes) in files.iter().map(|(file, bytes)| (file.as_str(), bytes.as_deref())).chain(own.iter().map(|(file, bytes)| (*file, Some(*bytes)))) {
+                if !self.repo.put(file, bytes, &mut undo)? {
+                    return Ok(Err(file.to_string()));
+                }
+            }
+            // It names what the other files say, so it is written last.
+            let page = self.readme()?;
+            own.push(("README.md", b""));
+            let mut all = own.clone();
+            all.last_mut().expect("just added").1 = page.as_bytes();
+            let commits = commits(&all);
+            self.repo.start(&commits)?;
+            Ok::<_, String>(if self.repo.put("README.md", Some(page.as_bytes()), &mut undo)? { Ok(commits) } else { Err("README.md".into()) })
+        };
+        match write() {
+            Ok(Ok(commits)) => self.repo.save(undo, &commits).map(|()| Some(result)),
+            Ok(Err(changed)) => {
                 self.repo.restore(undo);
                 self.repo.save_outside_changes(Some(&changed)).map(|()| None)
             }
@@ -243,31 +270,12 @@ impl Memory {
         }
     }
 
-    /// The name of the file that the user is changing, if any: then the rest is not written.
-    fn put_all(&self, is_new: bool, files: &[(String, Vec<u8>)], undo: &mut Undo) -> Result<Option<String>, String> {
-        let mut put = |file: &str, bytes: &[u8]| Ok::<_, String>((!self.repo.put(file, bytes, undo)?).then(|| file.to_string()));
-        for (file, bytes) in files {
-            if let Some(changed) = put(file, bytes)? {
-                return Ok(Some(changed));
-            }
-        }
-        if is_new && self.repo.read("instructions.md", 0)?.is_none() {
-            put("instructions.md", b"")?;
-        }
-        if let Some(changed) = put("space.json", &pretty(&self.space))? {
-            return Ok(Some(changed));
-        }
-        // It names what the other files say, so it is written last.
-        put("README.md", self.readme()?.as_bytes())
-    }
-
     fn index(&self) -> Result<Reply, String> {
         let (instructions, is_cut) = self.text("instructions.md", MAX_TOPIC_BYTES)?.unwrap_or_default();
         let instructions = instructions.trim_end().to_string();
         let topics = self.topics()?;
-        let decisions = self.decision_list()?;
-        // One broken file does not hide the rest.
-        let tasks = self.task_list();
+        let numbers = self.numbers("decisions", "", ".md")?;
+        let (tasks, broken) = self.task_list()?;
         let mut lines = vec![format!("Memory of the Space {} ({})", one_line(&self.space.name), one_line(&self.space.folder)), String::new()];
         lines.push("Instructions from the user, in instructions.md:".into());
         lines.push(if instructions.trim().is_empty() { "(none)".into() } else { instructions.clone() });
@@ -283,21 +291,16 @@ impl Memory {
             lines.push(format!("| {topic}: {head}"));
             heads.push(json!({ "topic": topic, "start": head }));
         }
-        lines.push(format!("Decisions ({}); read them with memory {DECISIONS}, add one with decide:", decisions.len()));
-        let last: Vec<_> = decisions.iter().rev().take(10).map(|d| d.title.clone()).collect();
+        lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, add one with decide:", numbers.len()));
+        let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|n| Some(self.decision(*n).ok()??.title)).collect();
         lines.extend(last.iter().map(|title| format!("| {title}")));
-        match &tasks {
-            Ok(tasks) => {
-                let left: Vec<&Task> = tasks.iter().filter(|task| task.state != State::Done).collect();
-                lines.push(format!("Tasks to do ({}); see all with tasks, take one with task <id> --state doing:", left.len()));
-                lines.extend(left.iter().take(INDEX_LINES).map(|task| shown(task)));
-                if left.len() > INDEX_LINES {
-                    lines.push(format!("(and {} more)", left.len() - INDEX_LINES));
-                }
-            }
-            Err(e) => lines.push(format!("Tasks: {e}")),
-        }
-        let tasks = tasks.map(|tasks| tasks.iter().filter(|t| t.state != State::Done).take(INDEX_LINES).map(task_data).collect::<Vec<_>>()).unwrap_or_default();
+        lines.extend(and_more(numbers.len(), SHOWN_TITLES));
+        let left: Vec<&Task> = tasks.iter().filter(|task| task.state != State::Done).collect();
+        lines.push(format!("Tasks to do ({}); see all with tasks, take one with task <id> --state doing:", left.len()));
+        lines.extend(left.iter().take(INDEX_LINES).map(|task| shown(task)));
+        lines.extend(and_more(left.len(), INDEX_LINES));
+        lines.extend(broken);
+        let tasks: Vec<Value> = left.iter().take(INDEX_LINES).map(|task| task_data(task)).collect();
         let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks } });
         Ok(reply(lines.join("\n"), data))
     }
@@ -314,12 +317,12 @@ impl Memory {
     }
 
     fn decisions(&self) -> Result<Reply, String> {
-        let all = self.decision_list()?;
-        let omitted = all.len().saturating_sub(SHOWN_DECISIONS);
-        let last = &all[omitted..];
-        let mut parts = vec![if all.is_empty() { "No decisions yet.".to_string() } else { format!("Decisions, the newest last. {NOTICE}") }];
+        let numbers = self.numbers("decisions", "", ".md")?;
+        let omitted = numbers.len().saturating_sub(SHOWN_DECISIONS);
+        let last = numbers[omitted..].iter().filter_map(|n| self.decision(*n).transpose()).collect::<Result<Vec<_>, _>>()?;
+        let mut parts = vec![if numbers.is_empty() { "No decisions yet.".to_string() } else { format!("Decisions, the newest last. {NOTICE}") }];
         if omitted > 0 {
-            parts.push(format!("({omitted} older ones are omitted: they are in {})", self.repo.path("decisions.md").display()));
+            parts.push(format!("({omitted} older ones are omitted: they are in {})", self.repo.path("decisions").display()));
         }
         parts.extend(last.iter().map(|d| marked(&format!("{} ({}, {})\n{}", d.title, d.by, d.at, d.text))));
         let data = json!({ "notice": NOTICE_DATA, "omitted": omitted, "writtenByAgents": last });
@@ -340,7 +343,7 @@ impl Memory {
             if !is_known && topics.len() >= MAX_TOPICS {
                 return Err(format!("the memory already has {MAX_TOPICS} topics: write in one of them"));
             }
-            let files = vec![(topic_file(topic), format!("{}\n", text.trim_end()).into_bytes())];
+            let files = vec![(topic_file(topic), Some(format!("{}\n", text.trim_end()).into_bytes()))];
             Ok(Change { files, message: signed(&format!("Remember {topic}"), author), result: is_known })
         })?;
         let message = if replaced { format!("{topic} was replaced; the previous text is in the history of git") } else { format!("remembered as {topic}") };
@@ -349,25 +352,19 @@ impl Memory {
 
     fn decide(&self, title: &str, text: &str, author: &Author) -> Result<Reply, String> {
         self.write(|| {
-            let mut file = self.whole("decisions.md")?.unwrap_or_default();
-            if decisions::parse(&String::from_utf8_lossy(&file)).len() >= MAX_DECISIONS {
-                return Err(format!("the memory already has {MAX_DECISIONS} decisions: the user can remove old ones from decisions.md"));
+            let numbers = self.numbers("decisions", "", ".md")?;
+            if numbers.len() >= MAX_DECISIONS {
+                return Err(format!("the memory already has {MAX_DECISIONS} decisions: the user can remove old ones from {}", self.repo.path("decisions").display()));
             }
-            // The user may have left the last line open.
-            if !file.is_empty() && !file.ends_with(b"\n") {
-                file.extend(b"\n\n");
-            }
-            file.extend(decisions::entry(title, text, author.name(), &now()).into_bytes());
-            if file.len() > MAX_DECISIONS_BYTES {
-                return Err(format!("the decisions take up to {MAX_DECISIONS_BYTES} bytes: the user can remove old ones from decisions.md"));
-            }
-            Ok(Change { files: vec![("decisions.md".into(), file)], message: signed(&format!("Decide: {title}"), author), result: () })
+            let page = decisions::page(title, text, author.name(), &now(), &local(SystemTime::now()));
+            let file = decision_file(numbers.last().map_or(1, |last| last.saturating_add(1)));
+            Ok(Change { files: vec![(file, Some(page.into_bytes()))], message: signed(&format!("Decide: {title}"), author), result: () })
         })?;
         Ok(reply("the decision was saved".into(), json!({ "title": title })))
     }
 
     fn tasks(&self) -> Result<Reply, String> {
-        let all = self.task_list()?;
+        let (all, broken) = self.task_list()?;
         let (done, left): (Vec<&Task>, Vec<&Task>) = all.iter().partition(|task| task.state == State::Done);
         let omitted = done.len().saturating_sub(SHOWN_DONE);
         let list: Vec<&Task> = left.into_iter().chain(done.into_iter().skip(omitted)).collect();
@@ -376,6 +373,7 @@ impl Memory {
         if omitted > 0 {
             lines.push(format!("({omitted} older done ones are omitted)"));
         }
+        lines.extend(broken);
         let data = json!({ "notice": NOTICE_DATA, "omitted": omitted, "writtenByAgents": list.iter().map(|task| task_data(task)).collect::<Vec<_>>() });
         Ok(reply(lines.join("\n"), data))
     }
@@ -384,27 +382,26 @@ impl Memory {
     fn task(&self, task: &str, state: Option<State>, author: &Author) -> Result<Reply, String> {
         let id = task.to_ascii_uppercase();
         let is_id = id.strip_prefix('T').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+        let known = || self.task_of(&id)?.ok_or(format!("there is no task {id}"));
         if is_id && state.is_none() {
-            let tasks = self.task_list()?;
-            return Ok(answer_of(tasks.iter().find(|task| task.id == id).ok_or(format!("there is no task {id}"))?));
+            return Ok(answer_of(&known()?));
         }
         let saved = self.write(|| {
-            let mut tasks = self.task_list()?;
-            let at = if is_id {
-                tasks.iter().position(|task| task.id == id).ok_or(format!("there is no task {id}"))?
-            } else if tasks.len() >= MAX_TASKS {
-                return Err(format!("the memory already has {MAX_TASKS} tasks: the user can remove old ones from tasks.json"));
+            let mut saved = if is_id {
+                known()?
             } else {
-                let last = tasks.iter().filter_map(|task| task.id.strip_prefix('T')?.parse::<u64>().ok()).max().unwrap_or(0);
-                tasks.push(Task { id: format!("T{}", last.saturating_add(1)), text: task.into(), state: State::Open, by: None, updated: now(), other: Map::new() });
-                tasks.len() - 1
+                let numbers = self.numbers("tasks", "T", ".json")?;
+                if numbers.len() >= MAX_TASKS {
+                    return Err(format!("the memory already has {MAX_TASKS} tasks: the user can remove old ones from {}", self.repo.path("tasks").display()));
+                }
+                let id = format!("T{}", numbers.last().map_or(1, |last| last.saturating_add(1)));
+                Task { id, text: task.into(), state: State::Open, by: None, updated: now(), other: Map::new() }
             };
             if let Some(state) = state {
-                move_task(&mut tasks[at], state, author)?;
+                move_task(&mut saved, state, author)?;
             }
-            let saved = tasks[at].clone();
             let message = signed(&format!("Task {}, {}: {}", saved.id, saved.state.name(), one_line(&saved.text)), author);
-            Ok(Change { files: vec![("tasks.json".into(), rows(&tasks))], message, result: saved })
+            Ok(Change { files: vec![(task_file(&saved.id), Some(pretty(&saved)))], message, result: saved })
         })?;
         Ok(answer_of(&saved))
     }
@@ -412,44 +409,85 @@ impl Memory {
     /// `report done`: what a conversation did.
     pub fn finished(&self, author: &Author, summary: &str, work: Work) -> Result<(), String> {
         self.write(|| {
-            let mut all: Vec<Conversation> = self.json("sessions.json")?;
             let at = now();
-            let outcome = Outcome { at: at.clone(), summary: summary.into(), branch: work.branch.clone(), commit: work.commit.clone(), files: work.files.clone(), more: work.more, other: Map::new() };
-            let known = all.iter().position(|c| c.id.is_some() && c.id == author.conversation && c.agent == author.agent);
-            let mut entry = match known {
-                Some(i) => all.remove(i),
-                None => Conversation { id: author.conversation.clone(), agent: author.agent.clone(), started: at.clone(), updated: String::new(), results: vec![], other: Map::new() },
+            let new = || Conversation { id: author.conversation.clone(), agent: author.agent.clone(), started: at.clone(), updated: String::new(), results: vec![], other: Map::new() };
+            let (file, mut entry) = match &author.conversation {
+                Some(id) => {
+                    let file = session_file(&format!("{}.{id}", author.name()));
+                    let known = self.item(&file)?;
+                    (file, known.unwrap_or_else(new))
+                }
+                None => {
+                    let when = at.replace(['-', ':'], "");
+                    let free = (1..).map(|n| session_file(&format!("{}.{when}-{n}", author.name()))).find(|file| !self.repo.path(file).exists());
+                    (free.ok_or("no name is free")?, new())
+                }
             };
-            entry.updated = at;
-            entry.results.push(outcome);
+            entry.updated = at.clone();
+            entry.results.push(Outcome { at: at.clone(), summary: summary.into(), branch: work.branch.clone(), commit: work.commit.clone(), files: work.files.clone(), more: work.more, other: Map::new() });
             let extra = entry.results.len().saturating_sub(MAX_RESULTS);
             entry.results.drain(..extra);
-            // The last one to report goes last, so the oldest is the first.
-            all.push(entry);
-            let extra = all.len().saturating_sub(MAX_CONVERSATIONS);
-            all.drain(..extra);
-            let mut file = rows(&all);
-            while file.len() > MAX_SESSIONS_BYTES && all.len() > 1 {
-                all.drain(..all.len().div_ceil(10).min(all.len() - 1));
-                file = rows(&all);
+            let page = pretty(&entry);
+            let others: Vec<Entry> = self.sessions()?.into_iter().filter(|other| session_path(other) != file).collect();
+            let (mut count, mut size) = (others.len() + 1, others.iter().map(|other| other.bytes).sum::<u64>() + page.len() as u64);
+            let mut files = vec![(file, Some(page))];
+            for oldest in &others {
+                if count <= MAX_CONVERSATIONS && size <= MAX_SESSIONS_BYTES {
+                    break;
+                }
+                files.push((session_path(oldest), None));
+                (count, size) = (count - 1, size - oldest.bytes);
             }
-            Ok(Change { files: vec![("sessions.json".into(), file)], message: signed("Report a result", author), result: () })
+            Ok(Change { files, message: signed("Report a result", author), result: () })
         })
     }
 
     fn topics(&self) -> Result<Vec<String>, String> {
-        let entries = self.repo.folder("memory")?.and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
-        let mut topics: Vec<String> = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".md")?.to_string())).filter(|name| check_topic(name).is_ok()).collect();
+        let mut topics: Vec<String> = self.repo.list("memory", ".md")?.into_iter().map(|entry| entry.name).filter(|name| check_topic(name).is_ok()).collect();
         topics.sort_unstable();
         Ok(topics)
     }
 
-    fn decision_list(&self) -> Result<Vec<decisions::Decision>, String> {
-        Ok(decisions::parse(&plain(&String::from_utf8_lossy(&self.whole("decisions.md")?.unwrap_or_default()))))
+    /// Those of the files `<prefix><number><extension>` of a folder, in order.
+    fn numbers(&self, folder: &str, prefix: &str, extension: &str) -> Result<Vec<u64>, String> {
+        let is_number = |text: &&str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let mut numbers: Vec<u64> = self.repo.list(folder, extension)?.iter().filter_map(|entry| entry.name.strip_prefix(prefix).filter(is_number)?.parse().ok()).collect();
+        numbers.sort_unstable();
+        Ok(numbers)
     }
 
-    fn task_list(&self) -> Result<Vec<Task>, String> {
-        self.json("tasks.json")
+    /// None if the user removed it meanwhile.
+    fn decision(&self, number: u64) -> Result<Option<decisions::Decision>, String> {
+        let Some((page, _)) = self.text(&decision_file(number), MAX_TOPIC_BYTES)? else { return Ok(None) };
+        let mut decision = decisions::parse(&page);
+        if decision.title.is_empty() {
+            decision.title = format!("{number:04}");
+        }
+        Ok(Some(decision))
+    }
+
+    fn task_of(&self, id: &str) -> Result<Option<Task>, String> {
+        let task: Option<Task> = self.item(&task_file(id))?;
+        Ok(task.map(|task| Task { id: id.into(), ..task }))
+    }
+
+    /// The tasks, and what is wrong with those that the user left broken: they do not hide the rest.
+    fn task_list(&self) -> Result<(Vec<Task>, Vec<String>), String> {
+        let (mut tasks, mut broken) = (vec![], vec![]);
+        for number in self.numbers("tasks", "T", ".json")? {
+            match self.task_of(&format!("T{number}")) {
+                Ok(task) => tasks.extend(task),
+                Err(e) => broken.push(e),
+            }
+        }
+        Ok((tasks, broken))
+    }
+
+    /// The files of the conversations, the one that has been quiet the longest first.
+    fn sessions(&self) -> Result<Vec<Entry>, String> {
+        let mut all = self.repo.list("sessions", ".json")?;
+        all.sort_by(|a, b| (a.changed, &a.name).cmp(&(b.changed, &b.name)));
+        Ok(all)
     }
 
     /// A text for an agent: without what a terminal would obey or a person would not see.
@@ -463,41 +501,55 @@ impl Memory {
         Ok(Some((plain(&String::from_utf8_lossy(&bytes)), is_cut)))
     }
 
-    fn whole(&self, file: &str) -> Result<Option<Vec<u8>>, String> {
-        match self.repo.read(file, MAX_FILE)? {
-            Some((_, true)) => Err(format!("{} is too large", self.repo.path(file).display())),
-            read => Ok(read.map(|(bytes, _)| bytes)),
+    /// What a JSON file says. One that the user left broken is never replaced.
+    fn item<T: DeserializeOwned>(&self, file: &str) -> Result<Option<T>, String> {
+        let path = self.repo.path(file);
+        let Some((bytes, is_cut)) = self.repo.read(file, MAX_FILE)? else { return Ok(None) };
+        if is_cut {
+            return Err(format!("{} is too large", path.display()));
         }
-    }
-
-    /// The list in a JSON file. One that the user left broken is never replaced.
-    fn json<T: DeserializeOwned>(&self, file: &str) -> Result<Vec<T>, String> {
-        let Some(bytes) = self.whole(file)? else { return Ok(vec![]) };
-        serde_json::from_slice(&bytes).map_err(|e| format!("{} is not valid and was left as it is; the user has to correct it: {e}", self.repo.path(file).display()))
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{} is not valid and was left as it is; the user has to correct it: {}", path.display(), one_line(&e.to_string())))
     }
 
     fn readme(&self) -> Result<String, String> {
         let t = &self.texts;
-        let has = |file: &str| self.repo.path(file).is_file();
         let count = |text: &str, n: usize| text.replace("{n}", &n.to_string());
-        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n", escaped(&t.title), t.generated, t.instructions, t.edit);
-        if has("tasks.json") {
-            let left = self.task_list().map(|tasks| tasks.into_iter().filter(|task| task.state != State::Done).collect::<Vec<_>>());
-            out += &format!("- [{}](tasks.json)\n", left.as_ref().map_or("tasks.json".into(), |left| count(&t.tasks, left.len())));
-            out.extend(left.iter().flatten().take(README_LINES).map(|task| {
-                let who = task.by.as_ref().map_or(String::new(), |by| format!(" ({})", by.name()));
-                format!("  - {}\n", escaped(&format!("{}{who}", task.text)))
-            }));
+        let more = |all: usize| if all > README_LINES { format!("- {}\n", count(&t.more, all - README_LINES)) } else { String::new() };
+        let broken = |file: &str| format!("- {}\n", t.broken.replace("{file}", &format!("[{file}]({file})")));
+        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n- [{}](space.json)\n", escaped(&t.title), t.generated, t.instructions, t.edit, t.config);
+
+        let numbers = self.numbers("tasks", "T", ".json")?;
+        let tasks: Vec<(String, Option<Task>)> = numbers.iter().map(|n| (format!("T{n}"), self.task_of(&format!("T{n}")).ok().flatten())).collect();
+        let left: Vec<&Task> = tasks.iter().filter_map(|(_, task)| task.as_ref().filter(|task| task.state != State::Done)).collect();
+        out += &format!("\n## {}\n\n", count(&t.tasks, left.len()));
+        for task in left.iter().take(README_LINES) {
+            let who = task.by.as_ref().map_or(String::new(), |by| format!(" ({})", by.name()));
+            out += &format!("- [{0}]({1}): {2}\n", task.id, task_file(&task.id), escaped(&format!("{}{who}", task.text)));
         }
-        if has("decisions.md") {
-            out += &format!("- [{}](decisions.md)\n", count(&t.decisions, self.decision_list()?.len()));
+        out += &more(left.len());
+        out.extend(tasks.iter().filter(|(_, task)| task.is_none()).map(|(id, _)| broken(&task_file(id))));
+
+        let numbers = self.numbers("decisions", "", ".md")?;
+        out += &format!("\n## {}\n\n", count(&t.decisions, numbers.len()));
+        for number in numbers.iter().rev().take(README_LINES) {
+            out.extend(self.decision(*number)?.map(|decision| format!("- [{}]({})\n", escaped(&decision.title), decision_file(*number))));
         }
-        if has("sessions.json") {
-            out += &format!("- [{}](sessions.json)\n", t.sessions);
-            let all: Vec<Conversation> = self.json("sessions.json").unwrap_or_default();
-            let last = all.iter().rev().take(README_LINES).filter_map(|c| Some((c, c.results.last()?)));
-            out.extend(last.map(|(c, result)| format!("  - {}: {}\n", escaped(&format!("{}, {}", c.agent.as_deref().unwrap_or("?"), result.at)), escaped(&result.summary))));
+        out += &more(numbers.len());
+
+        let sessions = self.sessions()?;
+        out += &format!("\n## {}\n\n", count(&t.sessions, sessions.len()));
+        for entry in sessions.iter().rev().take(README_LINES) {
+            let file = session_path(entry);
+            out += &match self.item::<Conversation>(&file) {
+                Ok(Some(talk)) => {
+                    let who = format!("{}, {}", talk.agent.as_deref().unwrap_or("?"), local(entry.changed));
+                    format!("- [{}]({file}): {}\n", escaped(&who), escaped(talk.results.last().map_or("", |result| &result.summary)))
+                }
+                _ => broken(&file),
+            };
         }
+        out += &more(sessions.len());
+
         out += &format!("\n## {}\n\n", t.topics);
         let topics = self.topics()?;
         if topics.is_empty() {
@@ -577,6 +629,28 @@ fn topic_file(topic: &str) -> String {
     format!("memory/{topic}.md")
 }
 
+fn decision_file(number: u64) -> String {
+    format!("decisions/{number:04}.md")
+}
+
+fn task_file(id: &str) -> String {
+    format!("tasks/{id}.json")
+}
+
+/// An id that cannot be the name of a file gives another one, always the same.
+fn session_file(name: &str) -> String {
+    let is_plain = name.len() <= 100 && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    if is_plain { format!("sessions/{name}.json") } else { format!("sessions/{:016x}.json", mark_of(name.as_bytes())) }
+}
+
+fn session_path(entry: &Entry) -> String {
+    format!("sessions/{}.json", entry.name)
+}
+
+fn and_more(all: usize, shown: usize) -> Option<String> {
+    (all > shown).then(|| format!("(and {} more)", all - shown))
+}
+
 fn signed(title: &str, author: &Author) -> String {
     let conversation = author.conversation.as_ref().map_or(String::new(), |id| format!(", conversation {id}"));
     format!("{title}\n\nBy {} in terminal {}{conversation}\n", author.name(), author.terminal)
@@ -593,14 +667,17 @@ fn pretty(value: &impl Serialize) -> Vec<u8> {
     bytes
 }
 
-/// A JSON list with one item per line, which git can compare and pack well.
-fn rows<T: Serialize>(items: &[T]) -> Vec<u8> {
-    let lines: Vec<String> = items.iter().map(|item| serde_json::to_string(item).unwrap_or_default()).collect();
-    if lines.is_empty() { b"[]\n".to_vec() } else { format!("[\n{}\n]\n", lines.join(",\n")).into_bytes() }
-}
-
 fn now() -> String {
     iso(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+}
+
+/// For the user: `2026-12-31 14:05`, in the time of this machine.
+fn local(at: SystemTime) -> String {
+    let unix = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
+    // SAFETY: a `tm` of zeros is valid, and both pointers outlive the call.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&unix, &mut tm) };
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
 }
 
 /// Seconds since 1970 → `2026-12-31T14:05:00Z`.

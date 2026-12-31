@@ -3,6 +3,9 @@
 
 const FRAME_TIME_MS = 15_000;
 
+/** What the agents of a Space wrote in its memory, which the user opens as any other file. */
+export const isSharedMemory = (path) => path.includes("/capy/space-memory/");
+
 /** The remote images of a document, as links. */
 export function linkRemoteImages(root) {
   for (const img of root.querySelectorAll("img[data-src]")) {

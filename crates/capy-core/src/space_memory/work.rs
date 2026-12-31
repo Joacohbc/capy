@@ -4,16 +4,22 @@ use super::plain_file;
 use crate::exec;
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 pub const MAX_FILES: usize = 50;
 const MAX_NAME: usize = 300;
 const MAX_REFS: usize = 16 * 1024 * 1024;
 const MAX_INDEX: usize = 64 * 1024 * 1024;
-const TIME: Duration = Duration::from_secs(3);
+/// A small object can say that it is huge.
+const MAX_DATA: libc::rlim_t = 512 * 1024 * 1024;
+/// Parts of an index that git keeps in several files.
+const MAX_SHARED: usize = 8;
+pub const TIME: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Work {
@@ -30,6 +36,9 @@ pub struct Work {
 /// its configuration is never read: branch and commit come from its files, and git compares the
 /// folder from a repository of capy's own that borrows the index and the objects.
 pub fn work_of(folder: &Path) -> Work {
+    // Many agents can end at once, and each git may use up to `MAX_DATA`.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _turn = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(project) = folder.ancestors().find_map(Project::at) else { return Work::default() };
     let (branch, commit) = project.head();
     let mut files = Borrowed::new(&project, commit.as_deref()).map(|borrowed| borrowed.changes(commit.is_some())).unwrap_or_default();
@@ -106,10 +115,15 @@ impl<'a> Borrowed<'a> {
         let index = project.git.join("index");
         if index.symlink_metadata().is_ok() {
             write("index", &plain_file(&index, MAX_INDEX)?)?;
+            let shared = fs::read_dir(&project.git).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| name.starts_with("sharedindex."));
+            for name in shared.take(MAX_SHARED) {
+                write(&name, &plain_file(&project.git.join(&name), MAX_INDEX)?)?;
+            }
         }
         write("refs/none", b"")?;
         write("objects/info/alternates", format!("{}\n", objects.to_str().filter(|path| !path.contains('\n'))?).as_bytes())?;
-        write("info/exclude", &plain_file(&project.common.join("info/exclude"), MAX_REFS).unwrap_or_default())?;
+        let ignored = [plain_file(&project.common.join("info/exclude"), MAX_REFS), ignored_everywhere()].map(Option::unwrap_or_default);
+        write("info/exclude", &ignored.join(&b'\n'))?;
         Some(borrowed)
     }
 
@@ -126,6 +140,13 @@ impl<'a> Borrowed<'a> {
         use_only(&mut cmd, &self.dir, self.root);
         // Neither from the network nor from a program, should an object be missing.
         cmd.current_dir(self.root).env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
+        // SAFETY: only makes a system call, which is allowed between fork and exec.
+        unsafe {
+            cmd.pre_exec(|| match libc::setrlimit(libc::RLIMIT_DATA, &libc::rlimit { rlim_cur: MAX_DATA, rlim_max: MAX_DATA }) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
         let out = exec::capture(cmd, "git", TIME).map(|out| out.stdout).unwrap_or_default();
         // Each name ends in a zero: one that does not was cut.
         out.split_inclusive('\0').filter_map(|name| Some(name.strip_suffix('\0')?.to_string())).collect()
@@ -136,6 +157,17 @@ impl Drop for Borrowed<'_> {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+/// What the user told git to ignore in every project. This configuration is theirs, not the project's.
+fn ignored_everywhere() -> Option<Vec<u8>> {
+    let args = ["config", "--global", "--type=path", "--get", "core.excludesFile"].map(String::from);
+    let mut cmd = exec::command(&exec::resolve_program("git")?, &args);
+    cmd.current_dir("/");
+    let named = exec::capture(cmd, "git", TIME).ok().filter(|out| out.code == Some(0)).map(|out| PathBuf::from(out.stdout.trim_end()));
+    let usual = || Some(crate::config::config_dir().parent()?.join("git/ignore"));
+    // Theirs may be a link to where they keep their settings.
+    plain_file(&fs::canonicalize(named.or_else(usual)?).ok()?, MAX_REFS)
 }
 
 /// Runs git on one repository, without looking for another nor reading the configuration of the user.

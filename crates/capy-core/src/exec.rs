@@ -118,6 +118,8 @@ pub fn capture(mut cmd: Command, name: &str, timeout: Duration) -> Result<ExecRe
         buf
     });
     let start = Instant::now();
+    // Most commands end in a few milliseconds.
+    let mut pause = Duration::from_millis(1);
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break Some(status);
@@ -127,7 +129,8 @@ pub fn capture(mut cmd: Command, name: &str, timeout: Duration) -> Result<ExecRe
             let _ = child.wait();
             break None;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(20));
     };
     let stdout = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
     let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).into_owned();

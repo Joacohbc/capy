@@ -23,7 +23,7 @@
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
   import { isOtherWidth, linkOf, showDrawing } from "@/viewers/drawing.js";
-  import { linkRemoteImages, loadsNothing, openDiagramFrame } from "@/viewers/offline.js";
+  import { isSharedMemory, linkRemoteImages, loadsNothing, openDiagramFrame } from "@/viewers/offline.js";
   import {
     cloneTableForExpand,
     EXPAND_CLICK_DELAY_MS,
@@ -133,6 +133,9 @@
   let findGroups = [];
   let findTimer = null;
   let blobs = [];
+  let isEmpty = $state(false);
+  // It may not use the network: an address can carry what the agent read.
+  const isFromAgent = $derived(isBare || isSharedMemory(path));
   let renderGen = 0;
   let loadGen = 0;
   let lastText = null;
@@ -160,7 +163,7 @@
   async function loadImages() {
     if (!article) return;
     releaseImages();
-    if (isBare) linkRemoteImages(article);
+    if (isFromAgent) linkRemoteImages(article);
     const images = [...article.querySelectorAll("img[data-src]")].slice(0, MAX_IMAGES);
     for (const img of images) {
       const src = img.dataset.src;
@@ -780,7 +783,7 @@
     if (!blocks.length) return;
     const isLight = document.documentElement.dataset.light === "1";
     const config = mermaidConfig(readThemeTokens(), isLight);
-    if (isBare) {
+    if (isFromAgent) {
       const frame = await openDiagramFrame(config).catch(() => null);
       if (!frame) {
         if (gen === renderGen) for (const block of blocks) explain(block, t("No se pudo renderizar el diagrama Mermaid"));
@@ -830,7 +833,7 @@
       try {
         const svg = await draw(id, raw);
         if (gen !== renderGen) return;
-        if (isBare && !loadsNothing(svg)) explain(block, t("Este diagrama podría cargar algo de la red, así que se muestra como código"));
+        if (isFromAgent && !loadsNothing(svg)) explain(block, t("Este diagrama podría cargar algo de la red, así que se muestra como código"));
         else mountMermaidInteractive(block, svg);
       } catch {
         document.getElementById(id)?.remove();
@@ -860,6 +863,7 @@
         if (req !== loadGen) return LOAD.superseded;
         text = file.text;
         lastText = text;
+        isEmpty = !text.trim();
       }
       if (mode === "github") {
         loading = true;
@@ -1341,6 +1345,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions, a11y_mouse_events_have_key_events -->
   <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onmousedown={onMouseDown} onclick={onClick} ondblclick={onTableDoubleClick} onkeydown={onKeyDown} onmouseover={handleTableTooltipHover} onmouseout={handleTableTooltipHover} oncopy={clearTableTooltips}>
     {#if error}<p class="error">{error}</p>{/if}
+    {#if isEmpty && !isBare && !error}<p class="blank">{t("Este archivo está vacío. Para escribir en él, pulsa «Raw» arriba en el panel; si es angosto, «Ver texto (raw)» en el menú «⋯».")}</p>{/if}
     <article class={mode === "github" ? "markdown-body" : "md"} class:bare={isBare} bind:this={article}>{@html html}</article>
   </div>
   {#if findOpen}
@@ -1907,6 +1912,7 @@
   .md :global(.fn-back) { margin-left: 4px; text-decoration: none; }
 
   .error { color: var(--danger); padding: 12px; }
+  .blank { color: var(--fg-muted); padding: 12px; }
 
   /* In-document search bar & match highlights */
   .find-btn { display: inline-flex; align-items: center; min-height: 20px; }

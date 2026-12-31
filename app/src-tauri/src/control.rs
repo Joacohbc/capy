@@ -162,7 +162,9 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
 fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, session: Option<u64>) -> Result<Reply, String> {
     let summary = request.args.get("text").and_then(|text| text.as_str()).unwrap_or_default().to_string();
     let cwd = request.cwd.clone();
-    let mut reply = replies.ask(app, "ui-control", Asked::new(request, session, None), REPLY_TIMEOUT)?;
+    // A result must not be lost because many agents end at once.
+    replies.admit_within(ADMIT_TIME)?;
+    let mut reply = replies.send(app, "ui-control", Asked::new(request, session, None), REPLY_TIMEOUT)?;
     let keep = || -> Result<(), String> {
         let (Some(memory), Some(terminal)) = (take_memory(&mut reply)?, session) else { return Ok(()) };
         let (author, folder) = author_of(app, terminal)?;
@@ -458,7 +460,7 @@ mod tests {
 
     #[test]
     fn the_reply_of_the_window_names_the_memory_only_for_us() {
-        let texts = serde_json::json!({ "title": "", "generated": "", "edit": "e", "instructions": "", "topics": "", "none": "", "decisions": "", "tasks": "", "sessions": "" });
+        let texts = serde_json::json!({ "title": "", "generated": "", "edit": "", "config": "", "more": "", "broken": "", "instructions": "", "topics": "", "none": "", "decisions": "", "tasks": "", "sessions": "" });
         let told = |id: &str| Reply { ok: true, message: "reported".into(), data: serde_json::json!({ "terminal": 7, "memory": { "space": { "id": id, "name": "Work", "folder": "/w" }, "texts": texts.clone() } }) };
         let mut reply = told("w1");
         assert!(take_memory(&mut reply).unwrap().is_some());

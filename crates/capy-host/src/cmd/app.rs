@@ -44,14 +44,48 @@ pub fn space_state_delete(st: &HostState, id: String, host: Option<String>) -> R
     st.workspaces.run(host, move |w| w.space_state_delete(id))
 }
 
+/// The page of a memory, and why it could not be brought up to date, if so.
+#[derive(serde::Serialize)]
+pub struct OpenedMemory {
+    path: String,
+    notice: Option<String>,
+}
+
 /// `README.md` of the memory the agents of a Space of this machine share (D70), created if missing.
-pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<String, String> {
-    let opened = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open());
-    let path = opened.map_err(|e| match e.as_str() {
-        space_memory::NO_GIT => "git no está instalado, y la memoria del espacio lo necesita".into(),
-        e if e.starts_with(space_memory::BUSY) => "hay una operación de git a medias en la memoria del espacio: termínala antes de abrirla".into(),
-        e if e.starts_with(space_memory::OLD_COMMIT) => "la memoria del espacio tiene un commit antiguo abierto: vuelve a una rama antes de abrirla".into(),
-        e => format!("no se pudo abrir la memoria del espacio: {e}"),
-    })?;
-    Ok(path.to_string_lossy().into_owned())
+pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<OpenedMemory, String> {
+    let folder = space_memory::root().join(&space.id);
+    let said = |e: String| in_spanish(&e, &folder.to_string_lossy());
+    let (path, old) = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open()).map_err(said)?;
+    let notice = old.map(|e| format!("La página de la memoria puede estar desactualizada: {}", said(e)));
+    Ok(OpenedMemory { path: path.to_string_lossy().into_owned(), notice })
+}
+
+/// What an agent is told in English, for the user.
+fn in_spanish(e: &str, folder: &str) -> String {
+    let known = [
+        (space_memory::NO_GIT, "git no está instalado, y la memoria del espacio lo necesita"),
+        (space_memory::BUSY, "hay una operación de git a medias, y hay que terminarla"),
+        (space_memory::OLD_COMMIT, "hay un commit antiguo abierto, y hay que volver a una rama"),
+        (space_memory::LOCKED, "la memoria está en uso; prueba otra vez en unos segundos"),
+        (space_memory::TOO_LARGE, "el historial de la memoria es demasiado grande, y hay que reducirlo"),
+        (space_memory::NOT_PLAIN, "hay un enlace u otra cosa donde debería haber un archivo o una carpeta normal"),
+    ];
+    match known.iter().find(|(english, _)| e.contains(english)) {
+        Some((space_memory::NO_GIT, spanish)) => spanish.to_string(),
+        Some((_, spanish)) => format!("{spanish} (carpeta {folder})"),
+        None => format!("no se pudo actualizar la memoria del espacio: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_user_reads_in_spanish_why_and_where() {
+        let busy = in_spanish(&format!("{}: /m/w1", space_memory::BUSY), "/m/w1");
+        assert_eq!(busy, "hay una operación de git a medias, y hay que terminarla (carpeta /m/w1)");
+        assert!(in_spanish(&format!("/m/w1/.git is {}", space_memory::NOT_PLAIN), "/m/w1").starts_with("hay un enlace"));
+        assert_eq!(in_spanish(space_memory::NO_GIT, "/m/w1"), "git no está instalado, y la memoria del espacio lo necesita");
+    }
 }

@@ -17,7 +17,9 @@ fn uninstall(home: &Path, args: &[&str]) -> String {
 fn the_memory_of_the_spaces_only_goes_away_with_purge() {
     let home = std::env::temp_dir().join(format!("capy-uninstall-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home);
-    let memory = home.join(".local/state/capy/space-memory/w1/instructions.md");
+    // Where it really is, seen from this home.
+    let root = capy_core::space_memory::root();
+    let memory = home.join(".local/state/capy").join(root.strip_prefix(capy_core::state::state_dir()).unwrap()).join("w1/instructions.md");
     for file in [&memory, &home.join(".local/share/capy/uninstall.sh"), &home.join("bin/pgrep"), &home.join("bin/pkill")] {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "#!/bin/sh\nexit 1\n").unwrap();

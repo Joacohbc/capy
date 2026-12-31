@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { plainLinks } from "@/viewers/markdown.js";
-import { linkRemoteImages, loadsNothing } from "@/viewers/offline.js";
+import { isSharedMemory, linkRemoteImages, loadsNothing } from "@/viewers/offline.js";
 
 describe("a document that must not use the network", () => {
   it("shows remote images as links, and keeps the local ones", () => {
@@ -35,6 +35,11 @@ describe("a document that must not use the network", () => {
     plainLinks(root);
     expect([...root.querySelectorAll("a[href]")].map((a) => a.getAttribute("href"))).toEqual(["/diagram.html", "https://b.example"]);
     expect(root.innerHTML).not.toContain("xlink");
+  });
+
+  it("knows what the agents of a Space wrote", () => {
+    expect(isSharedMemory("/h/.local/state/capy/space-memory/s1/memory/api.md")).toBe(true);
+    expect(isSharedMemory("/h/capy/README.md")).toBe(false);
   });
 
   it("shows the usual drawings", () => {
