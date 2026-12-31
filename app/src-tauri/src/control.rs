@@ -523,7 +523,12 @@ fn listen(mut request: Request, json: bool) -> i32 {
     loop {
         let left = end.map_or(LISTEN_SLICE, |end| end.saturating_duration_since(Instant::now()).as_secs().clamp(1, LISTEN_SLICE));
         request.args.insert("seconds".into(), left.into());
+        let asked_at = Instant::now();
         let answer = exchange(&request);
+        // Cut in its first wait: capy was there. One that is closed or too old answers at once.
+        if heard_at.is_none() && asked_at.elapsed() > Duration::from_secs(1) {
+            heard_at = Some(Instant::now());
+        }
         if is_away(&answer) && heard_at.is_some_and(|at: Instant| at.elapsed() < RESTART_TIME) {
             std::thread::sleep(Duration::from_secs(2));
             continue;
