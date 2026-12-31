@@ -32,6 +32,7 @@
   import { emptyWorld, eraseDrawn, foodSpots, liquidFloors, worldArea, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
+  import { memoryOf } from "@/control/memory.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
   import { boards, hearBoards } from "@/boards/boards.js";
   import { hasOpenQuestion, questionOf, stillAsked, takesPatch } from "@/questions/questions.js";
@@ -451,6 +452,16 @@
       return;
     }
     setWs(W.splitFocused(ws, editor, autoDir(layout.panelRect(tab.focus))));
+  }
+
+  async function openMemory() {
+    const { host, id } = space;
+    if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
+    const opened = await invoke("space_memory_open", memoryOf(space)).catch((e) => void (notice = String(e)));
+    // It can wait for the agents that are writing: the page of a Space does not open in another.
+    if (!opened || space.id !== id) return;
+    openFile(opened.path);
+    if (opened.notice) notice = opened.notice;
   }
 
   /** A palette note lives only in its staging folder until Ctrl+S asks where to save it. */
@@ -1883,6 +1894,7 @@
     commands.register("font.terminal", t("Fuente: elegir fuente de la terminal"), () => pickFont("terminal.fontFamily", true));
     commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
     commands.register("font.ui", t("Fuente: elegir fuente de la interfaz"), () => pickFont("ui.fontFamily", false));
+    commands.register("space.memory", t("Espacio: abrir su memoria"), openMemory);
     commands.register("space.setRoot", t("Espacio: usar la carpeta de la terminal como raíz"), async () => {
       const cwd = await focusedCwd();
       setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd, name: cwd.split("/").filter(Boolean).pop() ?? s.name, explorer: [] })));

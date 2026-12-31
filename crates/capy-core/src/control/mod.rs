@@ -38,6 +38,9 @@ pub struct Command {
     pub name: String,
     pub description: String,
     pub read_only: bool,
+    /// Only for the Space of the terminal it is run in: `--space` is refused.
+    #[serde(default)]
+    pub own_space: bool,
     pub args: Vec<Arg>,
 }
 
@@ -201,6 +204,7 @@ pub fn parse_args(args: &[String], cwd: &Path, input: impl Read) -> Result<Parse
     take_positionals(command, words, cwd, &mut found)?;
     read_input(command, input, &mut found)?;
     let args = validate(command, found, cwd).map_err(|e| format!("{e}\n\n{}", command_usage(command)))?;
+    check_target(command, space.as_deref())?;
     let request = Request { v: CONTROL_PROTOCOL, command: command.name.clone(), args, space, cwd: Some(cwd.to_path_buf()) };
     Ok(Parsed::Send { request, json })
 }
@@ -339,8 +343,12 @@ fn check_lines(arg: &Arg, text: &str) -> Result<Value, String> {
 /// `text` as one bracketed paste for a terminal. Without control characters it can neither end the
 /// paste early nor press a key.
 pub fn paste_of(text: &str) -> String {
-    let typed: String = seen(&text.replace("\r\n", "\n")).chars().filter(|&c| !is_unsafe(c) || matches!(c, '\n' | '\t')).collect();
-    format!("\x1b[200~{}\x1b[201~", typed.replace('\n', "\r"))
+    format!("\x1b[200~{}\x1b[201~", plain(text).replace('\n', "\r"))
+}
+
+/// `text` without what a terminal would obey or a person would not see.
+pub fn plain(text: &str) -> String {
+    seen(&text.replace("\r\n", "\n")).chars().filter(|&c| !is_unsafe(c) || matches!(c, '\n' | '\t')).collect()
 }
 
 fn check_text(arg: &Arg, text: &str) -> Result<Value, String> {
@@ -367,6 +375,14 @@ fn check_space(name: &str) -> Result<String, String> {
         return Err("space must be the name or id of a Space".into());
     }
     Ok(name.to_string())
+}
+
+/// An agent must not read or write what another Space keeps.
+fn check_target(command: &Command, space: Option<&str>) -> Result<(), String> {
+    if command.own_space && space.is_some() {
+        return Err(format!("{} is only about the Space of this terminal: it takes no space", command.name));
+    }
+    Ok(())
 }
 
 fn is_unsafe(c: char) -> bool {
@@ -463,6 +479,7 @@ pub fn parse_request_line(line: &str) -> Result<Request, String> {
     // Only absolute paths: this process runs in another folder than the caller.
     request.cwd = request.cwd.filter(|cwd| cwd.is_absolute());
     request.space = request.space.as_deref().map(check_space).transpose()?;
+    check_target(command, request.space.as_deref())?;
     request.args = validate(command, request.args, request.cwd.as_deref().unwrap_or(Path::new("/")))?;
     Ok(request)
 }
@@ -486,7 +503,9 @@ pub fn schema(command: &Command) -> Value {
         property["description"] = arg.description.clone().into();
         properties.insert(arg.name.clone(), property);
     }
-    properties.insert("space".into(), json!({ "type": "string", "description": "Another Space, by name or id. Default: the one this agent runs in." }));
+    if !command.own_space {
+        properties.insert("space".into(), json!({ "type": "string", "description": "Another Space, by name or id. Default: the one this agent runs in." }));
+    }
     let required: Vec<&str> = command.args.iter().filter(|a| a.required).map(|a| a.name.as_str()).collect();
     let mut schema = json!({ "type": "object", "properties": properties, "additionalProperties": false });
     if !required.is_empty() {
@@ -521,12 +540,13 @@ fn signature(command: &Command) -> String {
 pub fn usage() -> String {
     let commands: String = catalog().commands.iter().map(|c| format!("  {}\n      {}\n", signature(c), c.description)).collect();
     format!(
-        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input. For a text that is only a dash: printf -- - | capy ui …\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
+        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder; not for the memory of the Space)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input. For a text that is only a dash: printf -- - | capy ui …\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
     )
 }
 
 fn command_usage(command: &Command) -> String {
     let options: String = command.args.iter().map(|a| format!("  {:<10} {}\n", a.name, a.description)).collect();
     let input = if command.args.iter().any(|a| a.kind == Kind::Lines) { "\nGive - to read the text from the standard input. For a text that is only a dash: printf -- - | capy ui …" } else { "" };
-    format!("usage: capy ui {} [--space <name|id>] [--json]\n\n{}\n\n{options}{input}", signature(command), command.description).trim_end().to_string()
+    let space = if command.own_space { "" } else { " [--space <name|id>]" };
+    format!("usage: capy ui {}{space} [--json]\n\n{}\n\n{options}{input}", signature(command), command.description).trim_end().to_string()
 }

@@ -99,6 +99,11 @@ pub fn run(argv: &[String], cwd: Option<&str>, timeout: Duration) -> Result<Exec
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
+    capture(cmd, name, timeout)
+}
+
+/// Runs what [`command`] made, with its caps and a timeout.
+pub fn capture(mut cmd: Command, name: &str, timeout: Duration) -> Result<ExecResult, String> {
     let mut child = cmd.spawn().map_err(|e| format!("{name}: {e}"))?;
     let mut out = child.stdout.take().ok_or("sin stdout")?;
     let mut err = child.stderr.take().ok_or("sin stderr")?;
@@ -113,6 +118,8 @@ pub fn run(argv: &[String], cwd: Option<&str>, timeout: Duration) -> Result<Exec
         buf
     });
     let start = Instant::now();
+    // Most commands end in a few milliseconds.
+    let mut pause = Duration::from_millis(1);
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break Some(status);
@@ -122,7 +129,8 @@ pub fn run(argv: &[String], cwd: Option<&str>, timeout: Duration) -> Result<Exec
             let _ = child.wait();
             break None;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(20));
     };
     let stdout = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
     let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).into_owned();

@@ -62,6 +62,17 @@ impl<R> Replies<R> {
         if is_allowed { Ok(()) } else { Err("too many commands; try again in a second") }
     }
 
+    /// [`Self::admit`] for a request that must not be lost: waits for its turn up to `limit`.
+    pub fn admit_within(&self, limit: Duration) -> Result<(), &'static str> {
+        let end = Instant::now() + limit;
+        loop {
+            match self.admit() {
+                Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+                admitted => return admitted,
+            }
+        }
+    }
+
     /// [`Self::ask`] for a request already counted by [`Self::admit`].
     pub fn send<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -251,7 +262,7 @@ fn write_reply(stream: &UnixStream, reply: &impl serde::Serialize, limit: Durati
 const WRITE_TIME: Duration = Duration::from_secs(5);
 
 /// `ctl` requests served at once: each may be long, and wait a while for a page.
-const MAX_SERVED: usize = 16;
+const MAX_SERVED: usize = 24;
 static SERVED: AtomicUsize = AtomicUsize::new(0);
 
 /// The turn of one request, until it is dropped.
@@ -357,6 +368,19 @@ mod tests {
         assert!(Turn::take(&served).is_none());
         turns.pop();
         assert!(Turn::take(&served).is_some(), "the turn of the one that ended");
+    }
+
+    #[test]
+    fn many_requests_that_wait_are_all_admitted() {
+        let replies = Replies::<Reply>::default();
+        std::thread::scope(|scope| {
+            let waiting: Vec<_> = (0..RATE + 4).map(|_| scope.spawn(|| replies.admit_within(Duration::from_secs(5)))).collect();
+            assert!(waiting.into_iter().all(|one| one.join().unwrap().is_ok()));
+        });
+        for _ in 0..RATE {
+            let _ = replies.admit();
+        }
+        assert!(replies.admit_within(Duration::ZERO).is_err());
     }
 
     #[test]

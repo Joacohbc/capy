@@ -27,11 +27,13 @@ pub mod re {
     pub use capy_core::gh::{GithubMarkdown, PrInfo, PullRequest};
     pub use capy_core::git::{Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
     pub use capy_core::search::Options as SearchOptions;
+    pub use capy_core::space_memory::{Space as MemorySpace, Texts as MemoryTexts};
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
     pub use capy_proto::{AgentReport, AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
     pub use capy_core::sysinfo::{Port, Snapshot};
+    pub use crate::cmd::OpenedMemory;
     pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
 }
@@ -83,6 +85,7 @@ macro_rules! host_commands {
             json fn space_state_load(id: String, host: Option<String>) -> Option<$crate::re::StoredSpace>, String;
             json fn space_state_save(id: String, base_rev: u64, json: String, host: Option<String>) -> $crate::re::SaveOutcome, String;
             json fn space_state_delete(id: String, host: Option<String>) -> (), String;
+            json fn space_memory_open(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts) -> $crate::re::OpenedMemory, String;
             // Search
             ordered fn search_start(id: u64, root: String, query: String, options: $crate::re::SearchOptions, host: Option<String>) stream events -> (), String;
             ordered fn search_cancel(host: Option<String>) -> (), String;

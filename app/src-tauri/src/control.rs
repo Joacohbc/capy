@@ -5,6 +5,8 @@ use crate::focus::{connect_own, Replies};
 use capy_core::browser::{self, Action, Outcome, Pool};
 use capy_core::control::shelf::Shelf;
 use capy_core::control::{self, Parsed, Reply, Request};
+use capy_core::recovery::TerminalRecoveryStore;
+use capy_core::space_memory::{self, Author, Memory, Target};
 use capy_host::cmd;
 use capy_host::HostState;
 use capy_proto::{AgentState, SessionInfo};
@@ -19,6 +21,10 @@ use tauri::{Manager, State};
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// A page may take this long to load or to run what the agent asked.
 const WEB_TIMEOUT: Duration = Duration::from_secs(50);
+/// Writing the shared memory waits for the other writers and runs git.
+const MEMORY_TIMEOUT: Duration = Duration::from_secs(40);
+/// Several agents may save something at the same moment.
+const ADMIT_TIME: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, serde::Serialize)]
@@ -99,6 +105,12 @@ pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply 
         let asked = started_of(app, session).map(|started| Asked { started, ..Asked::new(request, session, None) });
         return asked.and_then(|asked| Ok(replies.ask(app, "ui-control", asked, REPLY_TIMEOUT)?)).unwrap_or_else(Reply::refused);
     }
+    if space_memory::COMMANDS.contains(&request.command.as_str()) {
+        return memory(app, &replies, request, session).unwrap_or_else(Reply::refused);
+    }
+    if request.command == "report" {
+        return report(app, &replies, request, session).unwrap_or_else(Reply::refused);
+    }
     if request.command.starts_with("web-") {
         return use_web(app, &replies, request, session, repo).unwrap_or_else(Reply::refused);
     }
@@ -132,6 +144,54 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
         Outcome::Text(message) => Reply { ok: true, message, data: serde_json::Value::Null },
         Outcome::Picture(image) => Reply { ok: true, message: String::new(), data: serde_json::json!({ "image": image }) },
     })
+}
+
+/// `memory`, `remember`, `decide`, `tasks` and `task`: the window only tells the Space of the terminal.
+fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, session: Option<u64>) -> Result<Reply, String> {
+    replies.admit_within(ADMIT_TIME)?;
+    let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), session, None), REPLY_TIMEOUT)?;
+    if !told.ok {
+        return Ok(told);
+    }
+    let memory = take_memory(&mut told)?.ok_or("the window did not tell the Space")?;
+    let terminal = session.ok_or("this terminal is unknown")?;
+    memory.run(&request, &author_of(app, terminal)?.0)
+}
+
+/// `report`: the window shows it, and the result of a turn also stays in the memory of the Space.
+fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, session: Option<u64>) -> Result<Reply, String> {
+    let summary = request.args.get("text").and_then(|text| text.as_str()).unwrap_or_default().to_string();
+    let cwd = request.cwd.clone();
+    // A result must not be lost because many agents end at once.
+    replies.admit_within(ADMIT_TIME)?;
+    let mut reply = replies.send(app, "ui-control", Asked::new(request, session, None), REPLY_TIMEOUT)?;
+    let keep = || -> Result<(), String> {
+        let (Some(memory), Some(terminal)) = (take_memory(&mut reply)?, session) else { return Ok(()) };
+        let (author, folder) = author_of(app, terminal)?;
+        let work = folder.or(cwd).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
+        memory.finished(&author, &summary, work)
+    };
+    if let Err(e) = keep() {
+        reply.message += &format!("; not saved in the memory of the Space: {e}");
+    }
+    Ok(reply)
+}
+
+/// The memory that the window named in its reply, which no longer says it.
+fn take_memory(reply: &mut Reply) -> Result<Option<Memory>, String> {
+    let Some(target) = reply.data.as_object_mut().and_then(|data| data.remove("memory")) else { return Ok(None) };
+    let Target { space, texts } = serde_json::from_value(target).map_err(|e| e.to_string())?;
+    Memory::new(&space_memory::root(), space, texts).map(Some)
+}
+
+/// The agent of a terminal with its conversation, and the folder where the terminal is.
+fn author_of(app: &tauri::AppHandle, terminal: u64) -> Result<(Author, Option<PathBuf>), String> {
+    let info = terminal_of(app, terminal)?.ok_or("the terminal was closed")?;
+    let saved = TerminalRecoveryStore::new(capy_core::state::state_dir().join("terminals")).get(terminal);
+    let conversation = saved.filter(|saved| saved.agent.is_some() && saved.agent == info.agent).and_then(|saved| saved.conversation_id);
+    let host = app.state::<Arc<HostState>>();
+    let folder = cmd::term_cwd(&host, None, terminal).ok().flatten().map(PathBuf::from).or(info.cwd);
+    Ok((Author { agent: info.agent, conversation, terminal, started: info.started_unix }, folder))
 }
 
 /// `ask`: writes the context of the question, which the window shows in a panel.
@@ -290,6 +350,24 @@ fn caller_session(stream: &UnixStream) -> Option<u64> {
     control::session_of(caller, capyd)
 }
 
+/// How long the command line waits for an answer.
+fn wait_of(command: &str) -> Duration {
+    match command {
+        "report" => MEMORY_TIMEOUT,
+        _ if command.starts_with("web-") => WEB_TIMEOUT,
+        _ if space_memory::COMMANDS.contains(&command) => MEMORY_TIMEOUT,
+        _ => REPLY_TIMEOUT + Duration::from_secs(1),
+    }
+}
+
+/// A write goes on after nobody waits for it: one that is repeated would be there twice.
+fn no_answer(command: &str) -> &'static str {
+    match command {
+        "remember" | "decide" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
+        _ => crate::focus::NO_ANSWER,
+    }
+}
+
 fn send(request: &Request) -> Reply {
     exchange(request).unwrap_or_else(Reply::refused)
 }
@@ -297,7 +375,7 @@ fn send(request: &Request) -> Reply {
 fn exchange(request: &Request) -> Result<Reply, String> {
     let stopped = "capy is not running, or this sandbox cannot reach it";
     let mut stream = connect_own().ok_or(stopped)?;
-    let _ = stream.set_read_timeout(Some(if request.command.starts_with("web-") { WEB_TIMEOUT } else { REPLY_TIMEOUT + Duration::from_secs(1) }));
+    let _ = stream.set_read_timeout(Some(wait_of(&request.command)));
     let line = control::request_line(request);
     if line.len() > control::MAX_REQUEST {
         return Err("the request is too large".into());
@@ -309,7 +387,7 @@ fn exchange(request: &Request) -> Result<Reply, String> {
     if reply.is_empty() {
         sent.map_err(|_| stopped)?;
     }
-    read.map_err(|_| "capy did not answer")?;
+    read.map_err(|_| no_answer(&request.command))?;
     serde_json::from_str(&reply).map_err(|_| "capy did not answer; it may be an older version: restart it".into())
 }
 
@@ -386,6 +464,24 @@ mod tests {
         let shown = |ok| Ok(Reply { ok, message: String::new(), data: serde_json::Value::Null });
         assert!(may_show(&shown(true)) && may_show(&Err(crate::focus::NO_ANSWER)));
         assert!(!may_show(&shown(false)) && !may_show(&Err("too many commands; try again in a second")));
+    }
+
+    #[test]
+    fn a_write_without_an_answer_may_be_saved() {
+        for command in space_memory::COMMANDS {
+            assert_eq!(no_answer(command).contains("may still save it"), !matches!(command, "memory" | "tasks"), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_reply_of_the_window_names_the_memory_only_for_us() {
+        let texts = serde_json::json!({ "title": "", "generated": "", "edit": "", "config": "", "more": "", "broken": "", "place": "", "instructions": "", "topics": "", "none": "", "decisions": "", "tasks": "", "sessions": "" });
+        let told = |id: &str| Reply { ok: true, message: "reported".into(), data: serde_json::json!({ "terminal": 7, "memory": { "space": { "id": id, "name": "Work", "folder": "/w" }, "texts": texts.clone() } }) };
+        let mut reply = told("w1");
+        assert!(take_memory(&mut reply).unwrap().is_some());
+        assert_eq!(reply.data, serde_json::json!({ "terminal": 7 }));
+        assert!(take_memory(&mut reply).unwrap().is_none(), "a report that is not kept");
+        assert!(take_memory(&mut told("../x")).is_err());
     }
 
     #[test]
