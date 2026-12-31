@@ -37,7 +37,7 @@ const agentOf = (host, id) => AGENTS.find((a) => a.host === (host ?? null) && a.
 const PALETTE = [{ id: "git.history", title: "Git: history" }, { id: "tab.close", title: "Close" }];
 
 const run = (command, args = {}, { session = 7, ...more } = {}, ws = workspace()) =>
-  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { web: more.web, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
+  handleControl({ ws, now: 0, viewerFor, previewFor, agentEntries: AGENTS, agentOf, labelFor: (t) => t.title ?? t.id, isUnsaved: () => false, paletteCommands: PALETTE, ...more, request: { web: more.web, question: more.question, repo: more.repo, command, args, session, space: more.space, cwd: more.cwd, version: "1.2.3" } });
 
 const front = (ws) => [ws.activeSpace, ...ws.spaces.map((s) => s.activeTab)];
 
@@ -216,6 +216,15 @@ describe("showing a part of a file", () => {
     expect([reveal, focusedAt]).toEqual([{ panelId: "p2", line: 50, col: 1, end: 60 }, 5000]);
   });
 
+  it("does not replace a terminal that the user opened in the tab it had", () => {
+    const first = run("open", { path: "/w/b.rs" });
+    const id = first.reply.data.tab;
+    const withTerminal = W.updateTabById(first.ws, id, (t) => ({ ...t, tree: terminal("mine", 21), focus: "mine" }));
+    const next = run("open", { path: "/w/c.rs" }, { shown: first.shown }, withTerminal);
+    expect(next.reply.data.tab).not.toBe(id);
+    expect(next.ws.spaces[0].tabs.find((t) => t.id === id).tree.id).toBe("mine");
+  });
+
   it("reuses the tab the user was taken to, and changes nothing when it cannot move them", () => {
     const first = show({ path: "/w/b.rs" });
     const second = show({ path: "/w/c.rs" }, { shown: first.shown }, first.ws);
@@ -234,6 +243,68 @@ describe("note", () => {
     expect([made.reply.ok, made.reply.data.path, made.reply.data.viewer]).toEqual([true, "/state/Flow.carpi", "note"]);
     const beside = run("note", args, { viewerFor, docks: { 7: { side: "left", share: 0.4 } } });
     expect(panels(beside.ws.spaces[0].tabs[0].tree).map((p) => p.kind)).toEqual(["terminal", "note"]);
+  });
+});
+
+describe("ask", () => {
+  const question = (id) => ({ id, context: null, agent: "claude", started: 5 });
+  const ask = (text, more = {}, ws) => run("ask", { question: text, ...more.args }, { question: question("q1"), ...more }, ws);
+  const questions = (ws) => ws.spaces.flatMap((s) => s.tabs).flatMap((t) => panels(t.tree)).filter((p) => p.kind === "question");
+  const answering = (ws, patch) => ({ ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.map((t) => (t.tree.kind === "question" ? { ...t, tree: { ...t.tree, state: { ...t.tree.state, ...patch } } } : t)) })) });
+
+  it("opens a panel behind the user and says who asked", () => {
+    const { reply, ws, asked, notice } = ask("Which database?", { args: { options: ["Postgres", "SQLite"] } });
+    expect(reply).toMatchObject({ ok: true, message: expect.stringMatching(/End your turn/) });
+    expect(front(ws)).toEqual(front(workspace()));
+    expect(questions(ws)[0].state).toEqual({ id: "q1", context: null, agent: "claude", started: 5, terminal: 7, question: "Which database?", options: ["Postgres", "SQLite"] });
+    expect([asked, notice.kind]).toEqual([{ terminal: 7, id: "q1" }, "question"]);
+    expect(questions(W.deserialize(W.serialize(ws), "/w"))[0].state.question).toBe("Which database?");
+    const taken = ask("Q", { args: { focus: true } });
+    expect(taken.reply.message, "the agent still has to stop").toMatch(/End your turn/);
+    expect(front(taken.ws)).toEqual(["s1", reply.data.tab, "t3", "t4"].map((id, i) => (i === 1 ? expect.any(String) : id)));
+  });
+
+  it("puts a new question in the panel of the last one, unless the user is answering it", () => {
+    const first = ask("One?");
+    const second = ask("Two?", { question: question("q2") }, first.ws);
+    expect(questions(second.ws).map((p) => p.state.question)).toEqual(["Two?"]);
+    expect(second.reply.data.tab).toBe(first.reply.data.tab);
+    expect(second.ws.spaces[0].tabs.find((t) => t.id === first.reply.data.tab).title).toBe("Two?");
+    for (const half of [{ option: 0 }, { draft: "a" }, { isWriting: true }]) expect(ask("Two?", {}, answering(first.ws, half)).reply).toMatchObject({ ok: false, message: expect.stringMatching(/answering/) });
+    const full = structuredClone(first.ws);
+    while (full.spaces[0].tabs.length < MAX_TABS) full.spaces[0].tabs.push(tabOf(`x${full.spaces[0].tabs.length}`, terminal("p", null)));
+    expect(ask("Two?", { question: question("q2") }, full).reply.ok, "it needs no new tab").toBe(true);
+    const answered = ask("Two?", {}, answering(first.ws, { option: 0, answered: "sent" }));
+    const inFront = W.selectTab(first.ws, first.ws.spaces[0].tabs.find((t) => panels(t.tree).some((p) => p.kind === "question")).id);
+    const zoomed = (focus) => W.updateTab(inFront, (t) => ({ ...t, zoom: true, focus: focus ?? t.focus }));
+    expect(ask("Two?", { question: question("q2") }, zoomed()).notice, "it fills the tab").toBeNull();
+    expect(ask("Two?", { question: question("q2") }, zoomed("p1")).notice.kind, "another panel covers it").toBe("question");
+    expect(questions(answered.ws)[0].state).not.toHaveProperty("answered");
+    expect(questions(answered.ws)).toHaveLength(1);
+  });
+
+  it("goes next to a docked terminal, with the file and the web page the agent shows", () => {
+    const { ws, docks } = run("dock", { side: "left" });
+    const file = run("open", { path: "/w/b.rs" }, { docks }, ws);
+    const both = ask("Q", { docks, shown: file.shown }, file.ws);
+    const tab = both.ws.spaces[0].tabs[0];
+    expect(both.notice.kind).toBe("question");
+    expect(ask("Q", { docks }, W.selectTab(ws, "t1")).notice, "it is already in view").toBeNull();
+    expect(panels(tab.tree).map((p) => p.kind).sort()).toEqual(["editor", "question", "terminal"]);
+    expect(tab.focus).toBe("p1");
+    const next = run("open", { path: "/w/c.rs" }, { docks, shown: both.shown }, both.ws);
+    expect(panels(next.ws.spaces[0].tabs[0].tree).map((p) => p.kind).sort()).toEqual(["editor", "question", "terminal"]);
+  });
+
+  it("shares the side of the web page alone, without taking room from the terminal", () => {
+    const { ws, docks } = run("dock", { side: "left" });
+    const web = run("web-open", { url: "https://a.test/" }, { docks, web: { browser: "chrome", profile: "agent.7", allowed: true } }, ws);
+    const { tree } = ask("Q", { docks, shown: web.shown }, web.ws).ws.spaces[0].tabs[0];
+    expect([tree.a.id, panels(tree.b).map((p) => p.kind).sort()]).toEqual(["p1", ["browser", "question"]]);
+  });
+
+  it("needs a terminal of this machine", () => {
+    expect(ask("Q", { session: null, cwd: "/w/src" }).reply.ok).toBe(false);
   });
 });
 

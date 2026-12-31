@@ -6,14 +6,14 @@
 //!   the `pet-control` event and answers through `pet_control_reply`.
 //! - `ctl <json>` (`capy ui …` and `capy mcp`): see `control.rs`.
 
-use capy_core::control::MAX_REQUEST;
+use capy_core::control::{Reply, MAX_REQUEST};
 use capy_core::petctl::{self, PetReply, PetRequest};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -46,18 +46,30 @@ struct Asked<T> {
     request: T,
 }
 
+/// The window got the request but did not answer in time: it may still act on it.
+pub const NO_ANSWER: &str = "capy did not answer";
+
 impl<R> Replies<R> {
     /// Sends `request` to the window as `event` and waits for its [`Self::answer`].
     pub fn ask<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
-        if !self.recent.lock().unwrap_or_else(|e| e.into_inner()).allow(Instant::now()) {
-            return Err("too many commands; try again in a second");
-        }
+        self.admit()?;
+        self.send(app, event, request, timeout)
+    }
+
+    /// Counts one more request, unless there were too many in the last second.
+    pub fn admit(&self) -> Result<(), &'static str> {
+        let is_allowed = self.recent.lock().unwrap_or_else(|e| e.into_inner()).allow(Instant::now());
+        if is_allowed { Ok(()) } else { Err("too many commands; try again in a second") }
+    }
+
+    /// [`Self::ask`] for a request already counted by [`Self::admit`].
+    pub fn send<T: Clone + serde::Serialize>(&self, app: &tauri::AppHandle, event: &str, request: T, timeout: Duration) -> Result<R, &'static str> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.waiting().insert(id, tx);
         let sent = app.emit(event, Asked { id, request });
         let reply = match sent {
-            Ok(()) => rx.recv_timeout(timeout).map_err(|_| "capy did not answer"),
+            Ok(()) => rx.recv_timeout(timeout).map_err(|_| NO_ANSWER),
             Err(_) => Err("capy could not reach its window"),
         };
         self.waiting().remove(&id);
@@ -196,17 +208,83 @@ fn activate_window() -> Result<bool, Box<dyn std::error::Error>> {
     Ok(sent)
 }
 
+/// One line, in `limit` as a whole: a client that sends little by little must not hold its memory.
+/// Only `ctl` lines may be long.
+fn read_request(stream: impl Read, limit: Duration) -> Option<String> {
+    let end = std::time::Instant::now() + limit;
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    loop {
+        let part = reader.fill_buf().ok()?;
+        let (taken, is_over) = match part.iter().position(|&b| b == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (part.len(), part.is_empty()),
+        };
+        line.extend_from_slice(&part[..taken]);
+        reader.consume(taken);
+        // One byte over the limit tells a request that is too long apart from one that fits.
+        let max = if line.starts_with(b"ctl ") { MAX_REQUEST } else { MAX_LINE };
+        if is_over || line.len() > max {
+            return String::from_utf8(line).ok();
+        }
+        if std::time::Instant::now() > end {
+            return None;
+        }
+    }
+}
+
+/// One line within `limit` as a whole: a client that does not read must not hold its thread.
+fn write_reply(stream: &UnixStream, reply: &impl serde::Serialize, limit: Duration) {
+    let end = std::time::Instant::now() + limit;
+    let text = format!("{}\n", serde_json::to_string(reply).unwrap_or_default());
+    let mut left = text.as_bytes();
+    while !left.is_empty() {
+        let Some(time) = end.checked_duration_since(std::time::Instant::now()).filter(|time| !time.is_zero()) else { return };
+        let _ = stream.set_write_timeout(Some(time));
+        match (&*stream).write(left) {
+            Ok(sent) if sent > 0 => left = &left[sent..],
+            _ => return,
+        }
+    }
+}
+
+const WRITE_TIME: Duration = Duration::from_secs(5);
+
+/// `ctl` requests served at once: each may be long, and wait a while for a page.
+const MAX_SERVED: usize = 16;
+static SERVED: AtomicUsize = AtomicUsize::new(0);
+
+/// The turn of one request, until it is dropped.
+struct Turn<'a>(&'a AtomicUsize);
+
+impl<'a> Turn<'a> {
+    fn take(served: &'a AtomicUsize) -> Option<Self> {
+        let turn = Self(served);
+        (served.fetch_add(1, Ordering::AcqRel) < MAX_SERVED).then_some(turn)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut line = String::new();
-    // One byte over the limit, so a request that is too long is told apart from one that fits.
-    if BufReader::new(&stream).take(MAX_REQUEST as u64 + 1).read_line(&mut line).is_err() {
+    let mut kind = [0; 4];
+    if stream.read_exact(&mut kind).is_err() {
         return;
     }
-    if line.starts_with("ctl ") {
+    let is_control = kind == *b"ctl ";
+    let turn = if is_control { Turn::take(&SERVED) } else { None };
+    if is_control && turn.is_none() {
+        return write_reply(&stream, &Reply::refused("too many commands at once; try again when one ends"), WRITE_TIME);
+    }
+    let Some(line) = read_request(kind.chain(&stream), Duration::from_secs(5)) else { return };
+    if is_control {
         let reply = crate::control::answer(&app, &stream, &line);
-        let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
-        return;
+        return write_reply(&stream, &reply, WRITE_TIME);
     }
     if line.trim() == "focus" {
         let handle = app.clone();
@@ -218,7 +296,7 @@ fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
         Some(request) => ask_window(&app, request),
         None => refused("unknown request"),
     };
-    let _ = stream.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap_or_default()).as_bytes());
+    write_reply(&stream, &reply, WRITE_TIME);
 }
 
 /// Serves focus, pet and control requests while this window lives. Only the first capy window listens; later
@@ -248,11 +326,61 @@ pub fn listen(app: tauri::AppHandle) {
                 continue;
             }
             let app = app.clone();
-            // One thread per request: a pet command waiting for the window never delays `--focus`.
+            // One thread per request: a command waiting for the window never delays `--focus`.
             let _ = std::thread::Builder::new().name("capy-ui-sock".into()).spawn(move || serve(app, stream));
         }
     });
     if let Err(e) = spawned {
         eprintln!("capy: --focus disabled: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_one_line_with_the_limit_of_its_kind() {
+        let read = |text: String| read_request(text.as_bytes(), Duration::from_secs(5)).map(|line| line.len());
+        assert_eq!(read("focus\npet {}\n".into()), Some(6));
+        assert_eq!(read("pet {}".into()), Some(6));
+        assert_eq!(read(format!("ctl {}\n", "x".repeat(100_000))), Some(100_005));
+        let long = read(format!("pet {}\n", "x".repeat(MAX_REQUEST))).unwrap();
+        assert!(long > MAX_LINE && long < 64 * 1024, "{long}");
+        assert!(read(format!("ctl {}\n", "x".repeat(MAX_REQUEST))).unwrap() > MAX_REQUEST);
+    }
+
+    #[test]
+    fn only_some_requests_are_served_at_once() {
+        let served = AtomicUsize::new(0);
+        let mut turns: Vec<_> = (0..MAX_SERVED).map(|_| Turn::take(&served).unwrap()).collect();
+        assert!(Turn::take(&served).is_none());
+        turns.pop();
+        assert!(Turn::take(&served).is_some(), "the turn of the one that ended");
+    }
+
+    #[test]
+    fn a_client_that_does_not_read_is_left() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let start = std::time::Instant::now();
+        write_reply(&ours, &"x".repeat(4 << 20), Duration::from_millis(200));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(theirs);
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        write_reply(&ours, &"hi", Duration::from_secs(1));
+        assert_eq!(read_request(&theirs, Duration::from_secs(1)).as_deref(), Some("\"hi\"\n"));
+    }
+
+    #[test]
+    fn a_slow_client_does_not_hold_its_memory() {
+        struct Slow;
+        impl Read for Slow {
+            fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(10));
+                into[0] = b'a';
+                Ok(1)
+            }
+        }
+        assert_eq!(read_request(Slow, Duration::from_millis(50)), None);
     }
 }

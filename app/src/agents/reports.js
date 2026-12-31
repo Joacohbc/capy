@@ -27,8 +27,11 @@ function withoutOldestOver(subagents) {
   return i < 0 ? null : subagents.toSpliced(i, 1);
 }
 
-/** The state to show: a turn that ended with a question waits for the user. */
-export const shownState = (state, report) => (report?.state === "asking" && (state === "done" || state === "idle") ? "waiting" : state);
+/**
+ * The state to show: a turn that ended with a question waits for the user. `hasQuestion`: it asked
+ * in a panel that is still open.
+ */
+export const shownState = (state, report, hasQuestion = false) => ((hasQuestion || report?.state === "asking") && (state === "done" || state === "idle") ? "waiting" : state);
 
 /**
  * The report once the daemon says the agent is in `next`, or null when it is void. A question is

@@ -2,6 +2,7 @@
 // Options: `window` (the user's own browser, as an app window), `browser=<id>`, `profile=<name>`: one of
 // capy's, or with `window` one of the user's (`Profile%201`: options are separated by spaces).
 
+import { mergeAnswer, savedAnswer } from "@/questions/questions.js";
 import { panels } from "@/layout/model.js";
 import { normalizeWebUrl } from "@/lib/webUrl.js";
 
@@ -164,25 +165,30 @@ function siteOf(url) {
 
 /**
  * JSON replacer for saved layouts. A clean session, one of an agent, or a copy that leaves for another machine
- * (`remote`), keeps only the site of a browser panel, not the page.
+ * (`remote`), keeps only the site of a browser panel, not the page. What the editor of a question has
+ * not given yet is of this window.
  */
 export const savedPanels = (remote) => (_key, value) => {
+  if (value?.type === "panel" && value.kind === "question" && value.state) return { ...value, state: savedAnswer(value.state) };
   if (value?.type !== "panel" || value.kind !== "browser" || !(remote || isTemporary(value.state?.profile))) return value;
   const { title: _t, held, ...state } = value.state ?? {};
   return { ...value, state: { ...state, url: siteOf(state.url), ...(held && !remote ? { held } : {}) } };
 };
 
 /**
- * Browser panels of a Space merged with its host's copy (`local` null: a Space new here). The ones
+ * Browser and question panels of a Space merged with its host's copy (`local` null: a Space new
+ * here, `base` the last copy both had). See `mergeAnswer` for the questions. The browser ones
  * already here keep what they show; one the host added is `held` until the user loads it, because
  * it would open an address chosen by the host with this machine's sessions and network.
  */
-export function holdRemotePanels(space, local) {
-  const known = new Map((local?.tabs ?? []).flatMap((tab) => panels(tab.tree)).map((p) => [p.id, p]));
+export function holdRemotePanels(space, local, base = null) {
+  const byId = (from) => new Map((from?.tabs ?? []).flatMap((tab) => panels(tab.tree)).map((p) => [p.id, p]));
+  const [known, before] = [byId(local), byId(base)];
   const walk = (node) => {
     if (node.type !== "panel") return { ...node, a: walk(node.a), b: walk(node.b) };
-    if (node.kind !== "browser") return node;
     const mine = known.get(node.id);
+    if (node.kind === "question" && mine?.kind === "question") return { ...node, state: mergeAnswer(mine.state, node.state, before.get(node.id)?.state) };
+    if (node.kind !== "browser") return node;
     if (mine?.kind === "browser") return { ...node, state: mine.state };
     return space.host ? { ...node, state: { ...node.state, held: true } } : node;
   };

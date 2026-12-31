@@ -176,6 +176,8 @@ describe("markdown", () => {
     expect(clampDiagramZoom(9)).toBe(4);
     expect(stepDiagramZoom(1, 1)).toBe(1.25);
     expect(stepDiagramZoom(1, -1)).toBe(0.8);
+    expect([stepDiagramZoom(0.15, -1, 0.1), stepDiagramZoom(0.15, 1, 0.1), stepDiagramZoom(0.1, 1, 0.1), stepDiagramZoom(0.1, -1, 0.1)]).toEqual([0.12, 0.19, 0.13, 0.1]);
+    expect([fitDiagramZoom(1000, 150), fitDiagramZoom(1000, 150, 0.1), fitDiagramZoom(1000, 20, 0.1)]).toEqual([0.25, 0.15, 0.1]);
     expect(fitDiagramZoom(2000, 800)).toBe(0.4);
     expect(fitDiagramZoom(400, 800)).toBe(1);
   });

@@ -66,7 +66,7 @@ export function reconcile({ local, stored, synced, keep, home, rescuedTitle }) {
   if (!remote || remote.id !== local.id || (remote.host ?? null) !== (local.host ?? null)) return { space: local, push: true };
   if (synced && stored.rev === synced.rev && stored.json === synced.json) return { space: local, push: layoutJson(local) !== layoutJson(remote) };
   const base = synced ? parseSpace(synced.json, home) : null;
-  const space = holdRemotePanels(mergeSpace(local, remote, base, keep, rescuedTitle), local);
+  const space = holdRemotePanels(mergeSpace(local, remote, base, keep, rescuedTitle), local, base);
   return { space, push: layoutJson(space) !== layoutJson(remote) };
 }
 

@@ -6,7 +6,8 @@ const MAX_DEPTH: usize = 64;
 
 /// The capy terminal that `pid` runs in: climbs its parents up to the program that `capyd` started
 /// and reads the id it was given. The caller's own `CAPY_SESSION_ID` is not proof: a background
-/// service keeps the one of whatever terminal started it.
+/// service keeps the one of whatever terminal started it. The program `capyd` started can change its
+/// own too (`exec env …`), so an id that two of them claim is nobody's.
 pub fn session_of(pid: i32, capyd: i32) -> Option<u64> {
     session_in(Path::new("/proc"), pid, capyd)
 }
@@ -15,7 +16,8 @@ fn session_in(proc: &Path, mut pid: i32, capyd: i32) -> Option<u64> {
     for _ in 0..MAX_DEPTH {
         let parent = parent_of(proc, pid)?;
         if parent == capyd {
-            return session_id(proc, pid);
+            let id = session_id(proc, pid)?;
+            return is_only_one(proc, pid, capyd, id).then_some(id);
         }
         if parent <= 1 {
             return None;
@@ -23,6 +25,11 @@ fn session_in(proc: &Path, mut pid: i32, capyd: i32) -> Option<u64> {
         pid = parent;
     }
     None
+}
+
+fn is_only_one(proc: &Path, pid: i32, capyd: i32, id: u64) -> bool {
+    let others = std::fs::read_dir(proc).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
+    !others.filter(|&other| other != pid && parent_of(proc, other) == Some(capyd)).any(|other| session_id(proc, other) == Some(id))
 }
 
 fn parent_of(proc: &Path, pid: i32) -> Option<i32> {
@@ -63,6 +70,10 @@ mod tests {
         assert_eq!(session_in(&dir, 60, 50), Some(7));
         assert_eq!(session_in(&dir, 71, 50), None, "a detached service only inherited the id");
         assert_eq!(session_in(&dir, 80, 50), None);
+        process(&dir, 63, "zsh", 50, Some("8"));
+        assert_eq!(session_in(&dir, 62, 50), Some(7));
+        process(&dir, 64, "agent", 50, Some("7"));
+        assert_eq!((session_in(&dir, 64, 50), session_in(&dir, 63, 50)), (None, Some(8)), "it took the id of another terminal");
         assert_eq!(session_in(&dir, 4040, 50), None);
         std::fs::remove_dir_all(dir).unwrap();
     }

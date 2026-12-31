@@ -13,6 +13,7 @@
     MAX_MERMAID,
     MAX_MERMAID_CHARS,
     mermaidConfig,
+    MIN_DIAGRAM_FIT,
     parseViewBox,
     renderMarkdown,
     resolveRelative,
@@ -21,6 +22,8 @@
     slugifyHeading,
     stepDiagramZoom,
   } from "@/viewers/markdown.js";
+  import { isOtherWidth, linkOf, showDrawing } from "@/viewers/drawing.js";
+  import { linkRemoteImages, loadsNothing, openDiagramFrame } from "@/viewers/offline.js";
   import {
     cloneTableForExpand,
     EXPAND_CLICK_DELAY_MS,
@@ -75,6 +78,8 @@
     relativePath,
     focused = false,
     zoom = 1,
+    /** Inside another panel, which has its own header. */
+    isBare = false,
     onZoom = () => {},
     themeTick = 0,
     tokenColors = null,
@@ -99,6 +104,7 @@
   let loading = $state(false);
   let expanded = $state(null);
   let lightboxHost = $state(null);
+  let expandedSvg = null;
   let tableHost = $state(null);
   let expandCloseBtn = $state(null);
   let downAt = null;
@@ -111,6 +117,8 @@
   let resizeObserver = null;
   let resizeFrame = 0;
   const observedWidths = new WeakMap();
+  const diagramRefits = new WeakMap();
+  const diagramObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => entries.forEach(({ target }) => diagramRefits.get(target)?.()));
   const diagramData = new WeakMap();
   let findOpen = $state(false);
   let findQuery = $state("");
@@ -152,6 +160,7 @@
   async function loadImages() {
     if (!article) return;
     releaseImages();
+    if (isBare) linkRemoteImages(article);
     const images = [...article.querySelectorAll("img[data-src]")].slice(0, MAX_IMAGES);
     for (const img of images) {
       const src = img.dataset.src;
@@ -220,7 +229,7 @@
   }
 
   function applySvgZoom(viewport, svgEl, natW, natH, nextScale, prevScale, pointer = null) {
-    const scale = clampDiagramZoom(nextScale);
+    const scale = clampDiagramZoom(nextScale, MIN_DIAGRAM_FIT);
     if (pointer && prevScale) {
       const rect = viewport.getBoundingClientRect();
       const ox = pointer.x - rect.left;
@@ -273,9 +282,8 @@
     const viewport = document.createElement("div");
     viewport.className = "mmd-viewport";
     viewport.setAttribute("data-zoom-self", "1");
-    viewport.innerHTML = svgMarkup;
 
-    const svgEl = viewport.querySelector("svg");
+    const svgEl = showDrawing(viewport, svgMarkup);
     if (!svgEl) { block.replaceChildren(viewport); return; }
 
     const parsed = parseViewBox(svgEl.getAttribute("viewBox"));
@@ -283,8 +291,6 @@
     const natH = parsed?.height ?? (parseFloat(svgEl.getAttribute("height")) || 400);
     svgEl.removeAttribute("width");
     svgEl.removeAttribute("height");
-    svgEl.style.maxWidth = "none";
-    svgEl.style.display = "block";
     svgEl.style.margin = "0 auto";
 
     const mkBtn = (text, title, onClick) => {
@@ -304,12 +310,20 @@
       scale = applySvgZoom(viewport, svgEl, natW, natH, next, scale, pointer);
       pctBtn.textContent = `${Math.round(scale * 100)}%`;
     };
-    const fit = () => setScale(fitDiagramZoom(natW, Math.max(200, block.clientWidth - 28)));
+    const minScale = isBare ? MIN_DIAGRAM_FIT : undefined;
+    const step = (delta) => stepDiagramZoom(scale, delta, minScale);
+    let fitted = null;
+    const fit = () => {
+      setScale(fitDiagramZoom(natW, Math.max(isBare ? 1 : 200, block.clientWidth - 28), minScale));
+      fitted = { scale, width: block.clientWidth };
+    };
+    // A zoom that the user chose stays.
+    const refit = () => scale === fitted.scale && isOtherWidth(fitted.width, block.clientWidth) && fit();
 
     bar.append(
-      mkBtn("−", t("Alejar"), () => setScale(stepDiagramZoom(scale, -1))),
+      mkBtn("−", t("Alejar"), () => setScale(step(-1))),
       pctBtn,
-      mkBtn("+", t("Acercar"), () => setScale(stepDiagramZoom(scale, 1))),
+      mkBtn("+", t("Acercar"), () => setScale(step(1))),
       mkBtn(t("Ajustar"), t("Ajustar"), fit),
       mkBtn("⛶", t("Expandir diagrama"), () => openDiagram(svgMarkup, natW, natH)),
     );
@@ -318,13 +332,15 @@
       if (!e.ctrlKey) return;
       e.preventDefault();
       e.stopPropagation();
-      setScale(stepDiagramZoom(scale, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
+      setScale(step(e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
     }, { passive: false });
 
     enableDragPan(viewport);
     diagramData.set(block, { svgMarkup, natW, natH });
     block.replaceChildren(bar, viewport);
     fit();
+    diagramRefits.set(block, refit);
+    diagramObserver?.observe(block);
   }
 
   /** Moves the expanded view to <body>: panes are size containers, which would clip position:fixed. */
@@ -730,14 +746,12 @@
     tick().then(() => {
       if (!lightboxHost || expanded?.kind !== "diagram") return;
       expandCloseBtn?.focus({ preventScroll: true });
-      lightboxHost.innerHTML = svgMarkup;
-      const svgEl = lightboxHost.querySelector("svg");
+      const svgEl = showDrawing(lightboxHost, svgMarkup);
       if (!svgEl) return;
       svgEl.removeAttribute("width");
       svgEl.removeAttribute("height");
-      svgEl.style.maxWidth = "none";
-      svgEl.style.display = "block";
       svgEl.style.margin = "auto";
+      expandedSvg = svgEl;
       const fit = fitDiagramZoom(natW, Math.max(300, lightboxHost.clientWidth - 48));
       expanded = { ...expanded, scale: applySvgZoom(lightboxHost, svgEl, natW, natH, fit, 1) };
       enableDragPan(lightboxHost);
@@ -746,9 +760,8 @@
 
   function setExpandedScale(next, pointer = null) {
     if (expanded?.kind !== "diagram" || !lightboxHost) return;
-    const svgEl = lightboxHost.querySelector("svg");
-    if (!svgEl) return;
-    const scale = applySvgZoom(lightboxHost, svgEl, expanded.natW, expanded.natH, next, expanded.scale, pointer);
+    if (!expandedSvg?.isConnected) return;
+    const scale = applySvgZoom(lightboxHost, expandedSvg, expanded.natW, expanded.natH, next, expanded.scale, pointer);
     expanded = { ...expanded, scale };
   }
 
@@ -765,6 +778,18 @@
     if (!article) return;
     const blocks = [...article.querySelectorAll(".mermaid-block")].slice(0, MAX_MERMAID);
     if (!blocks.length) return;
+    const isLight = document.documentElement.dataset.light === "1";
+    const config = mermaidConfig(readThemeTokens(), isLight);
+    if (isBare) {
+      const frame = await openDiagramFrame(config).catch(() => null);
+      if (!frame) {
+        if (gen === renderGen) for (const block of blocks) explain(block, t("No se pudo renderizar el diagrama Mermaid"));
+        return;
+      }
+      await drawBlocks(gen, blocks, frame.draw);
+      return frame.close();
+    }
+
     let mermaid;
     try {
       ({ default: mermaid } = await import("mermaid"));
@@ -773,13 +798,23 @@
     }
     if (gen !== renderGen) return;
 
-    const isLight = document.documentElement.dataset.light === "1";
     // Mermaid measures labels while rendering: with the web font still loading (always the case
     // in a browser's first paint) boxes come out sized for the fallback and clip the text.
     await document.fonts?.ready;
     if (gen !== renderGen) return;
-    mermaid.initialize(mermaidConfig(readThemeTokens(), isLight));
+    mermaid.initialize(config);
+    await drawBlocks(gen, blocks, async (id, source) => (await mermaid.render(id, source)).svg);
+  }
 
+  function explain(block, text) {
+    block.querySelector(".mermaid-err")?.remove();
+    const note = document.createElement("p");
+    note.className = "mermaid-err";
+    note.textContent = text;
+    block.appendChild(note);
+  }
+
+  async function drawBlocks(gen, blocks, draw) {
     for (const block of blocks) {
       if (gen !== renderGen) return;
       const raw = block.dataset.source ?? block.querySelector("code")?.textContent ?? "";
@@ -787,25 +822,20 @@
       block.querySelector(".mermaid-err")?.remove();
 
       if (raw.length > MAX_MERMAID_CHARS) {
-        const note = document.createElement("p");
-        note.className = "mermaid-err";
-        note.textContent = t("Diagrama demasiado grande para renderizar");
-        block.appendChild(note);
+        explain(block, t("Diagrama demasiado grande para renderizar"));
         continue;
       }
 
       const id = `capy-mmd-${++mermaidSeq}`;
       try {
-        const { svg } = await mermaid.render(id, raw);
+        const svg = await draw(id, raw);
         if (gen !== renderGen) return;
-        mountMermaidInteractive(block, svg);
+        if (isBare && !loadsNothing(svg)) explain(block, t("Este diagrama podría cargar algo de la red, así que se muestra como código"));
+        else mountMermaidInteractive(block, svg);
       } catch {
         document.getElementById(id)?.remove();
         document.getElementById(`d${id}`)?.remove();
-        const note = document.createElement("p");
-        note.className = "mermaid-err";
-        note.textContent = t("No se pudo renderizar el diagrama Mermaid");
-        block.appendChild(note);
+        explain(block, t("No se pudo renderizar el diagrama Mermaid"));
       }
     }
   }
@@ -948,7 +978,7 @@
     if (suppressTableClick) {
       suppressTableClick = false;
       e.preventDefault();
-      if (!e.target.closest("button, a[href]")) maybeExpand(e, true);
+      if (!linkOf(e) && !e.target.closest("button")) maybeExpand(e, true);
       return;
     }
     const copyBtn = e.target.closest("button.copy-btn");
@@ -973,7 +1003,7 @@
       if (table) openTable(table);
       return;
     }
-    const link = e.target.closest("a[href]");
+    const link = linkOf(e);
     if (!link) {
       maybeExpand(e);
       return;
@@ -1012,7 +1042,7 @@
       e.preventDefault();
       return;
     }
-    const link = e.target.closest("a[href]");
+    const link = linkOf(e);
     if (!link) return;
     closeExpanded();
     followLink(e, link);
@@ -1031,8 +1061,9 @@
   }
 
   function followLink(e, link) {
-    if (hasSelection(window.getSelection())) return;
+    // The page of capy itself never goes anywhere.
     e.preventDefault();
+    if (hasSelection(window.getSelection())) return;
     const href = link.getAttribute("href");
     if (href.startsWith("#")) {
       scrollToAnchor(href.slice(1));
@@ -1237,6 +1268,7 @@
   });
 
   onDestroy(() => {
+    diagramObserver?.disconnect();
     saveView();
     restorer?.stop();
     tracker?.stop();
@@ -1266,6 +1298,7 @@
   onLoad={(options) => load({ forceRead: true, keep: true, ...options })}
   reloadDelay={mode === "github" ? GITHUB_DEBOUNCE_MS : 0}
   {zoom}
+  {isBare}
   {onZoom}
   {onFocusRequest}
   {controls}
@@ -1308,7 +1341,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions, a11y_mouse_events_have_key_events -->
   <div class="scroll" class:gh-mode={mode === "github"} style="--md-zoom:{zoom}" tabindex="-1" bind:this={scrollEl} onmousedown={onMouseDown} onclick={onClick} ondblclick={onTableDoubleClick} onkeydown={onKeyDown} onmouseover={handleTableTooltipHover} onmouseout={handleTableTooltipHover} oncopy={clearTableTooltips}>
     {#if error}<p class="error">{error}</p>{/if}
-    <article class={mode === "github" ? "markdown-body" : "md"} bind:this={article}>{@html html}</article>
+    <article class={mode === "github" ? "markdown-body" : "md"} class:bare={isBare} bind:this={article}>{@html html}</article>
   </div>
   {#if findOpen}
     <div class="md-find" role="search" aria-label={t("Buscar en el documento")}>
@@ -1602,6 +1635,13 @@
     -webkit-user-select: none;
   }
   .md :global(.mermaid-block:hover .mmd-toolbar) { opacity: 1; }
+  /* Next to a terminal the diagram is narrow: its bar only covers it when it is wanted. */
+  .md.bare :global(.mmd-toolbar) { max-width: calc(100% - 16px); flex-wrap: wrap; justify-content: flex-end; opacity: 0; }
+  .md.bare :global(.mermaid-block:is(:hover, :focus-within) .mmd-toolbar) { opacity: 1; }
+  .md.bare :global(.mermaid-block) { container-type: inline-size; }
+  @container (max-width: 240px) {
+    .md.bare :global(.mmd-toolbar button:not(:last-child)) { display: none; }
+  }
   .md :global(.mmd-toolbar button), .md-expand-bar button {
     border: 0;
     border-radius: var(--radius-chip);

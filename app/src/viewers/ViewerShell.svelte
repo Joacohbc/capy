@@ -11,7 +11,7 @@
 
   const STEP_PIXELS = 50;
 
-  let { path, relativePath = path, info = "", zoom = null, onZoom = () => {}, actions = null, controls = null, children, onFocusRequest = () => {}, onLoad = null, remoteHost = null, focused = false, reloadDelay = 0 } = $props();
+  let { path, relativePath = path, info = "", zoom = null, isBare = false, onZoom = () => {}, actions = null, controls = null, children, onFocusRequest = () => {}, onLoad = null, remoteHost = null, focused = false, reloadDelay = 0 } = $props();
 
   let iconSrc = $state(null);
   let header;
@@ -92,8 +92,8 @@
 <svelte:window onfocus={recheck} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="viewer" bind:this={viewer} onmousedown={onFocusRequest}>
-  <header bind:this={header}>
+<div class="viewer" class:bare={isBare} bind:this={viewer} onmousedown={onFocusRequest}>
+  <header bind:this={header} hidden={isBare}>
     {#if iconSrc}<img src={iconSrc} alt="" width="16" height="16" />{/if}
     <span class="path" title={path}>{relativePath}</span>
     {#if info}<span class="info">{info}</span>{/if}
@@ -121,6 +121,7 @@
   .viewer { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); container: pane / inline-size; }
   /* One line: the name and the info shrink (info first, with an ellipsis); buttons never wrap. */
   header { display: flex; align-items: center; gap: 4px 8px; min-height: 30px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line); font-size: 12px; flex-shrink: 0; overflow: hidden; }
+  header[hidden] { display: none; }
   header > :global(*) { flex-shrink: 0; }
   .path { flex: 0 1 auto; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 48px; }
   .info { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-faint); font-size: 11px; white-space: nowrap; }
@@ -148,4 +149,8 @@
   .banner button { background: var(--bg-selected); border: 1px solid var(--border); border-radius: var(--radius-ctl); padding: 2px 10px; color: var(--fg); font: inherit; cursor: pointer; }
   .banner button:hover { background: var(--bg-hover); }
   .body { position: relative; flex: 1; min-height: 0; }
+  /* Inside another panel it takes the height of its content, up to the room it has. */
+  .viewer.bare { position: relative; inset: auto; min-height: 0; }
+  .viewer.bare .body { display: flex; flex-direction: column; flex: 0 1 auto; }
+  .viewer.bare .body > :global(.scroll) { position: relative; inset: auto; flex: 0 1 auto; min-height: 0; }
 </style>

@@ -18,7 +18,7 @@
     if (iconFile) loadIcons().then(() => (iconSrc = iconUrl(iconFile)));
     // Capture phase and non-passive, so Ctrl+wheel zooms before the terminal or editor scrolls.
     const onWheel = (e) => {
-      if (zoom === null || !e.ctrlKey) return;
+      if (zoom === null || !e.ctrlKey || e.target?.closest?.("[data-zoom-self]")) return;
       e.preventDefault();
       e.stopPropagation();
       wheelAccumulator += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;

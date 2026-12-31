@@ -8,6 +8,7 @@ import { dockPanel, findPanel, insertBeside, panel as makePanel, panels, replace
 import * as W from "@/layout/workspace.js";
 import { CONTROLLED_COMMANDS } from "@/commands/controlled.js";
 import { applyReport } from "@/agents/reports.js";
+import { isHalfAnswered, questionOf } from "@/questions/questions.js";
 import { addMarks, MAX_MARKS, parseProgress, removeMarks } from "@/control/marks.js";
 import { compareLabel, LOCAL_REF } from "@/git/model.js";
 
@@ -74,11 +75,12 @@ const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
  */
 function showBehind(context, caller, panel, title) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
-  const key = `${ownerOf(request)}@${caller.space.id}${{ diff: "/diff", browser: "/web" }[panel.kind] ?? ""}`;
+  const key = `${ownerOf(request)}@${caller.space.id}${{ diff: "/diff", browser: "/web", question: "/question" }[panel.kind] ?? ""}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
   const free = request.args.focus || !isShown(ws, previous ?? {});
-  if (only && !others.length && free && !isUnsaved(only)) {
+  // Nor one where the user opened a terminal: it would stay without a panel.
+  if (only && !others.length && free && only.kind !== "terminal" && !isUnsaved(only)) {
     const tab = { ...previous, title, tree: replacePanel(previous.tree, only.id, panel), focus: panel.id, zoom: false };
     return { ws: W.updateTabById(ws, tab.id, () => tab), tabId: tab.id, shown, replaced: only.id };
   }
@@ -101,12 +103,13 @@ const dockOf = ({ request, docks = {} }, caller) => (caller.panel ? (docks[reque
 function showBeside(context, caller, dock, panel) {
   const { ws, request, shown = {}, isUnsaved = () => false } = context;
   const { tab, panel: chat } = caller;
-  // Two places: a file must not close the web page the agent is working on.
-  const places = [`${request.session}/beside`, `${request.session}/beside/web`];
-  const [key, otherKey] = panel.kind === "browser" ? places.toReversed() : places;
+  // A file must not close the web page the agent is working on, nor the question it asked.
+  const places = { file: "/beside", browser: "/beside/web", question: "/beside/question" };
+  const keyOf = (kind) => `${request.session}${places[kind] ?? places.file}`;
+  const key = keyOf(panel.kind);
   const inTab = (id) => (id ? findPanel(tab.tree, id) : null);
   const previous = inTab(shown[key]);
-  const other = inTab(shown[otherKey]);
+  const other = Object.keys(places).map(keyOf).filter((k) => k !== key).map((k) => inTab(shown[k])).findLast(Boolean);
   const reused = previous && !isUnsaved(previous);
   const alone = panels(tab.tree).length === 1;
   const added = () => {
@@ -146,9 +149,11 @@ function addBehind(ws, caller, panel, title) {
   return { ws: W.addTabBehind(ws, caller.space.id, tab, caller.tab?.id), tabId: tab.id };
 }
 
+const ELSEWHERE = "that Space is on another machine; this only works in Spaces of this one";
+
 /** Why the caller's Space cannot take a tab from an agent, if it cannot. */
 function whyNoTab({ space }) {
-  if (!isLocal(space)) return "that Space is on another machine; this only works in Spaces of this one";
+  if (!isLocal(space)) return ELSEWHERE;
   return space.tabs.length >= MAX_TABS ? `that Space already has ${MAX_TABS} tabs; close some first` : null;
 }
 
@@ -359,6 +364,37 @@ function report(context, caller) {
   return ok("reported", { terminal, ...next }, { reports: { ...reports, [terminal]: next } });
 }
 
+/** Shows a question in a panel; a new one takes the place of the last one of that terminal. */
+function ask(context, caller) {
+  const { ws, request } = context;
+  if (!caller.panel) return fail("only an agent in a capy terminal can ask: run this from that terminal");
+  if (!isLocal(caller.space)) return fail(ELSEWHERE);
+  const { question, options = [] } = request.args;
+  const state = { ...request.question, terminal: request.session, question, options };
+  // The notice would only cover a question the user already sees.
+  const notice = (ws, tabId) => {
+    const tab = W.activeTab(ws);
+    // With one panel over the whole tab, the others are not in view.
+    const isInView = tab?.id === tabId && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === state.id);
+    return isInView && !request.args.focus ? null : { kind: "question", text: question, tabId };
+  };
+  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: notice(change.ws ?? ws, tabId) });
+
+  const last = questionOf(ws, request.session);
+  // One of another agent that was in this terminal can no longer be answered.
+  if (last?.panel.state.agent === state.agent && isHalfAnswered(last.panel)) return fail("the user is answering your previous question; end your turn and wait for that answer");
+  if (last) {
+    const { zoom } = last.panel.state;
+    const next = { ...last.panel, state: { ...state, ...(zoom ? { zoom } : {}) } };
+    const retitle = panels(last.tab.tree).length === 1 ? { title: question } : {};
+    return done(last.tab.id, { ws: W.updateTabById(ws, last.tab.id, (t) => ({ ...t, ...retitle, tree: replacePanel(t.tree, next.id, next) })) });
+  }
+  const refusal = dockOf(context, caller) ? null : whyNoTab(caller);
+  if (refusal) return fail(refusal);
+  const { tabId, ...change } = place(context, caller, makePanel("question", state), question);
+  return done(tabId, change);
+}
+
 /** The tab to switch to → `{ space, tab? }` or `{ error }`: by id anywhere, or by title in the caller's Space. */
 function focusTarget({ ws, request, labelFor }) {
   const { tab: wanted } = request.args;
@@ -384,7 +420,8 @@ function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
 /** Takes the user to the tab a request opened. */
 function goThere({ ws, now }, result, what, docked) {
   const { tab } = result.reply.data;
-  const waits = result.notice.kind === "web";
+  // These say what the agent has to do next.
+  const waits = ["web", "question"].includes(result.notice.kind);
   const reply = waits ? result.reply : { ...result.reply, message: `the user is looking at ${what}` };
   // Next to a docked terminal the user is already in, nothing moves: they can go on typing in it.
   if (docked && isShown(ws, { id: tab })) return { ...result, reply };
@@ -427,7 +464,7 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, ask, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, which work without knowing the caller's Space. */
 const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus"]);
@@ -443,8 +480,8 @@ const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focu
  *
  * Returns `reply` and what changes: new values of `ws`, `shown`, `marks`, `progress`, `reports`,
  * `notified`, `docks` and `focusedAt` (the window moved, and the keyboard waits for the user);
- * `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
- * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "message", text, from?, tabId }`).
+ * `asked` (`{ terminal, id }` of a new question), `replaced` (a panel that is gone), `reveal` (a position in a visible editor), `runCommand`,
+ * `load` (a web page to load if its panel is not in view) and `notice` (`{ kind: "file" | "web" | "terminal" | "focus" | "question" | "message", text, from?, tabId }`).
  */
 export function handleControl(context) {
   const name = context.request?.command;

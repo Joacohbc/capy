@@ -44,3 +44,7 @@ describe("a question", () => {
 
   it("goes away with the agent", () => expect(afterState(asking, { sameAgent: false, next: "idle" })).toBeNull());
 });
+
+it("a question open in a panel waits for the user once the turn is over", () => {
+  expect(["working", "waiting", "done", "idle"].map((state) => shownState(state, undefined, true))).toEqual(["working", "waiting", "waiting", "waiting"]);
+});
