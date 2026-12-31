@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use repo::{BUSY, LOCKED, NOT_PLAIN, NO_GIT, OLD_COMMIT, TOO_LARGE};
+pub use repo::{BUSY, FOREIGN, LOCKED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use work::{work_of, Work};
 
 pub const COMMANDS: [&str; 5] = ["memory", "remember", "decide", "tasks", "task"];
@@ -65,6 +65,8 @@ pub struct Texts {
     pub more: String,
     /// `{file}` cannot be used until the user corrects it.
     pub broken: String,
+    /// `{folder}` has all the files.
+    pub place: String,
 }
 
 /// Who runs a command.
@@ -170,7 +172,7 @@ pub fn root() -> PathBuf {
 
 impl Memory {
     pub fn new(root: &Path, space: Space, texts: Texts) -> Result<Self, String> {
-        Self::with_git(root, space, texts, crate::exec::resolve_program("git").ok_or(repo::NO_GIT)?)
+        Self::with_git(root, space, texts, crate::exec::resolve_program("git").unwrap_or_default())
     }
 
     fn with_git(root: &Path, space: Space, texts: Texts, git: PathBuf) -> Result<Self, String> {
@@ -184,6 +186,7 @@ impl Memory {
     /// Runs one of [`COMMANDS`], already checked against the catalogue.
     pub fn run(&self, request: &Request, author: &Author) -> Result<Reply, String> {
         let text = |name: &str| request.args.get(name).and_then(Value::as_str);
+        self.repo.check_git()?;
         // The files can be large, and many agents can ask at once. A write waits for its turn elsewhere.
         static READING: Mutex<()> = Mutex::new(());
         let is_reading = matches!(request.command.as_str(), "memory" | "tasks");
@@ -274,7 +277,7 @@ impl Memory {
         let (instructions, is_cut) = self.text("instructions.md", MAX_TOPIC_BYTES)?.unwrap_or_default();
         let instructions = instructions.trim_end().to_string();
         let topics = self.topics()?;
-        let numbers = self.numbers("decisions", "", ".md")?;
+        let numbers = self.numbered("decisions", "", ".md")?;
         let (tasks, broken) = self.task_list()?;
         let mut lines = vec![format!("Memory of the Space {} ({})", one_line(&self.space.name), one_line(&self.space.folder)), String::new()];
         lines.push("Instructions from the user, in instructions.md:".into());
@@ -292,7 +295,7 @@ impl Memory {
             heads.push(json!({ "topic": topic, "start": head }));
         }
         lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, add one with decide:", numbers.len()));
-        let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|n| Some(self.decision(*n).ok()??.title)).collect();
+        let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|(_, name)| Some(self.decision(name).ok()??.title)).collect();
         lines.extend(last.iter().map(|title| format!("| {title}")));
         lines.extend(and_more(numbers.len(), SHOWN_TITLES));
         let left: Vec<&Task> = tasks.iter().filter(|task| task.state != State::Done).collect();
@@ -307,9 +310,8 @@ impl Memory {
 
     fn topic(&self, topic: &str) -> Result<Reply, String> {
         check_topic(topic)?;
-        let Some((text, is_cut)) = self.text(&topic_file(topic), MAX_TOPIC_BYTES)? else {
-            let known = self.topics()?.join(", ");
-            return Err(format!("nothing is remembered about {topic}. Topics: {}", if known.is_empty() { "none yet" } else { &known }));
+        let Some((text, is_cut)) = self.text(&topic_file(topic), MAX_TOPIC_BYTES + 1)? else {
+            return Err(format!("nothing is remembered about {topic}: run memory to see the topics"));
         };
         let cut = if is_cut { format!("\n(cut: only the first {MAX_TOPIC_BYTES} bytes are shown)") } else { String::new() };
         let message = format!("{topic}. {NOTICE}\n\n{}{cut}", marked(&text));
@@ -317,9 +319,9 @@ impl Memory {
     }
 
     fn decisions(&self) -> Result<Reply, String> {
-        let numbers = self.numbers("decisions", "", ".md")?;
+        let numbers = self.numbered("decisions", "", ".md")?;
         let omitted = numbers.len().saturating_sub(SHOWN_DECISIONS);
-        let last = numbers[omitted..].iter().filter_map(|n| self.decision(*n).transpose()).collect::<Result<Vec<_>, _>>()?;
+        let last = numbers[omitted..].iter().filter_map(|(_, name)| self.decision(name).transpose()).collect::<Result<Vec<_>, _>>()?;
         let mut parts = vec![if numbers.is_empty() { "No decisions yet.".to_string() } else { format!("Decisions, the newest last. {NOTICE}") }];
         if omitted > 0 {
             parts.push(format!("({omitted} older ones are omitted: they are in {})", self.repo.path("decisions").display()));
@@ -352,12 +354,12 @@ impl Memory {
 
     fn decide(&self, title: &str, text: &str, author: &Author) -> Result<Reply, String> {
         self.write(|| {
-            let numbers = self.numbers("decisions", "", ".md")?;
+            let numbers = self.numbered("decisions", "", ".md")?;
             if numbers.len() >= MAX_DECISIONS {
                 return Err(format!("the memory already has {MAX_DECISIONS} decisions: the user can remove old ones from {}", self.repo.path("decisions").display()));
             }
             let page = decisions::page(title, text, author.name(), &now(), &local(SystemTime::now()));
-            let file = decision_file(numbers.last().map_or(1, |last| last.saturating_add(1)));
+            let file = decision_file(&format!("{:04}", numbers.last().map_or(1, |(last, _)| last.saturating_add(1))));
             Ok(Change { files: vec![(file, Some(page.into_bytes()))], message: signed(&format!("Decide: {title}"), author), result: () })
         })?;
         Ok(reply("the decision was saved".into(), json!({ "title": title })))
@@ -390,11 +392,13 @@ impl Memory {
             let mut saved = if is_id {
                 known()?
             } else {
-                let numbers = self.numbers("tasks", "T", ".json")?;
+                let numbers = self.numbered("tasks", "T", ".json")?;
                 if numbers.len() >= MAX_TASKS {
                     return Err(format!("the memory already has {MAX_TASKS} tasks: the user can remove old ones from {}", self.repo.path("tasks").display()));
                 }
-                let id = format!("T{}", numbers.last().map_or(1, |last| last.saturating_add(1)));
+                // Someone may still have the id of one that is gone.
+                let last = numbers.last().map_or(0, |(last, _)| *last).max(self.repo.last_given("tasks"));
+                let id = format!("T{}", last.saturating_add(1));
                 Task { id, text: task.into(), state: State::Open, by: None, updated: now(), other: Map::new() }
             };
             if let Some(state) = state {
@@ -403,6 +407,9 @@ impl Memory {
             let message = signed(&format!("Task {}, {}: {}", saved.id, saved.state.name(), one_line(&saved.text)), author);
             Ok(Change { files: vec![(task_file(&saved.id), Some(pretty(&saved)))], message, result: saved })
         })?;
+        if let (false, Ok(number)) = (is_id, saved.id[1..].parse()) {
+            self.repo.note_given("tasks", number);
+        }
         Ok(answer_of(&saved))
     }
 
@@ -448,20 +455,20 @@ impl Memory {
         Ok(topics)
     }
 
-    /// Those of the files `<prefix><number><extension>` of a folder, in order.
-    fn numbers(&self, folder: &str, prefix: &str, extension: &str) -> Result<Vec<u64>, String> {
-        let is_number = |text: &&str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-        let mut numbers: Vec<u64> = self.repo.list(folder, extension)?.iter().filter_map(|entry| entry.name.strip_prefix(prefix).filter(is_number)?.parse().ok()).collect();
-        numbers.sort_unstable();
-        Ok(numbers)
+    /// The files `<prefix><number><extension>` of a folder, in order, without the extension.
+    fn numbered(&self, folder: &str, prefix: &str, extension: &str) -> Result<Vec<(u64, String)>, String> {
+        let number = |name: &str| name.strip_prefix(prefix).filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))?.parse().ok();
+        let mut all: Vec<(u64, String)> = self.repo.list(folder, extension)?.into_iter().filter_map(|entry| Some((number(&entry.name)?, entry.name))).collect();
+        all.sort_unstable();
+        Ok(all)
     }
 
     /// None if the user removed it meanwhile.
-    fn decision(&self, number: u64) -> Result<Option<decisions::Decision>, String> {
-        let Some((page, _)) = self.text(&decision_file(number), MAX_TOPIC_BYTES)? else { return Ok(None) };
+    fn decision(&self, name: &str) -> Result<Option<decisions::Decision>, String> {
+        let Some((page, _)) = self.text(&decision_file(name), MAX_TOPIC_BYTES)? else { return Ok(None) };
         let mut decision = decisions::parse(&page);
         if decision.title.is_empty() {
-            decision.title = format!("{number:04}");
+            decision.title = name.into();
         }
         Ok(Some(decision))
     }
@@ -474,8 +481,8 @@ impl Memory {
     /// The tasks, and what is wrong with those that the user left broken: they do not hide the rest.
     fn task_list(&self) -> Result<(Vec<Task>, Vec<String>), String> {
         let (mut tasks, mut broken) = (vec![], vec![]);
-        for number in self.numbers("tasks", "T", ".json")? {
-            match self.task_of(&format!("T{number}")) {
+        for (_, id) in self.numbered("tasks", "T", ".json")? {
+            match self.task_of(&id) {
                 Ok(task) => tasks.extend(task),
                 Err(e) => broken.push(e),
             }
@@ -516,10 +523,10 @@ impl Memory {
         let count = |text: &str, n: usize| text.replace("{n}", &n.to_string());
         let more = |all: usize| if all > README_LINES { format!("- {}\n", count(&t.more, all - README_LINES)) } else { String::new() };
         let broken = |file: &str| format!("- {}\n", t.broken.replace("{file}", &format!("[{file}]({file})")));
-        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n- [{}](space.json)\n", escaped(&t.title), t.generated, t.instructions, t.edit, t.config);
+        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n- [{}](space.json)\n- {}\n", escaped(&t.title), t.generated, t.instructions, t.edit, t.config, t.place.replace("{folder}", &format!("`{}`", self.repo.path("").display())));
 
-        let numbers = self.numbers("tasks", "T", ".json")?;
-        let tasks: Vec<(String, Option<Task>)> = numbers.iter().map(|n| (format!("T{n}"), self.task_of(&format!("T{n}")).ok().flatten())).collect();
+        let numbers = self.numbered("tasks", "T", ".json")?;
+        let tasks: Vec<(String, Option<Task>)> = numbers.into_iter().map(|(_, id)| (id.clone(), self.task_of(&id).ok().flatten())).collect();
         let left: Vec<&Task> = tasks.iter().filter_map(|(_, task)| task.as_ref().filter(|task| task.state != State::Done)).collect();
         out += &format!("\n## {}\n\n", count(&t.tasks, left.len()));
         for task in left.iter().take(README_LINES) {
@@ -529,10 +536,10 @@ impl Memory {
         out += &more(left.len());
         out.extend(tasks.iter().filter(|(_, task)| task.is_none()).map(|(id, _)| broken(&task_file(id))));
 
-        let numbers = self.numbers("decisions", "", ".md")?;
+        let numbers = self.numbered("decisions", "", ".md")?;
         out += &format!("\n## {}\n\n", count(&t.decisions, numbers.len()));
-        for number in numbers.iter().rev().take(README_LINES) {
-            out.extend(self.decision(*number)?.map(|decision| format!("- [{}]({})\n", escaped(&decision.title), decision_file(*number))));
+        for (_, name) in numbers.iter().rev().take(README_LINES) {
+            out.extend(self.decision(name)?.map(|decision| format!("- [{}]({})\n", escaped(&decision.title), decision_file(name))));
         }
         out += &more(numbers.len());
 
@@ -629,8 +636,8 @@ fn topic_file(topic: &str) -> String {
     format!("memory/{topic}.md")
 }
 
-fn decision_file(number: u64) -> String {
-    format!("decisions/{number:04}.md")
+fn decision_file(name: &str) -> String {
+    format!("decisions/{name}.md")
 }
 
 fn task_file(id: &str) -> String {

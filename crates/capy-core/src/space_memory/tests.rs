@@ -36,7 +36,7 @@ fn space(id: &str, name: &str) -> Space {
 
 fn texts() -> Texts {
     let t = |s: &str| s.to_string();
-    Texts { title: t("Memory of «Work»"), generated: t("Made by capy"), edit: t("Press edit"), instructions: t("Your instructions"), topics: t("Topics"), none: t("None yet"), decisions: t("Decisions: {n}"), tasks: t("Tasks to do: {n}"), sessions: t("Conversations: {n}"), config: t("Data"), more: t("and {n} more"), broken: t("{file} is broken") }
+    Texts { title: t("Memory of «Work»"), generated: t("Made by capy"), edit: t("Press edit"), instructions: t("Your instructions"), topics: t("Topics"), none: t("None yet"), decisions: t("Decisions: {n}"), tasks: t("Tasks to do: {n}"), sessions: t("Conversations: {n}"), config: t("Data"), more: t("and {n} more"), broken: t("{file} is broken"), place: t("In {folder}") }
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -74,7 +74,7 @@ fn what_an_agent_saves_is_read_by_the_others_of_its_space_only() {
     assert!(index.contains("| api: Uses REST") && index.contains("| Postgres"), "{index}");
     let decisions = run(&one, &codex, "memory", json!({ "topic": "decisions" })).unwrap().message;
     assert!(decisions.contains("| Postgres (claude, 20") && decisions.contains("| It is already installed"));
-    assert!(run(&other, &codex, "memory", json!({ "topic": "api" })).unwrap_err().contains("none yet"));
+    assert!(run(&other, &codex, "memory", json!({ "topic": "api" })).unwrap_err().contains("nothing is remembered about api"));
     assert!(!run(&other, &codex, "memory", json!({})).unwrap().message.contains("REST"));
     let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode(dir.of("w1")), mode(dir.of("w1").join("memory/api.md"))), (0o700, 0o600));
@@ -218,9 +218,7 @@ fn when_the_second_commit_fails_the_first_keeps_its_files() {
     let dir = Dir::new();
     let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
     memory.open().unwrap();
-    git(&dir.of("w1"), &["config", "filter.no.clean", "false"]);
-    git(&dir.of("w1"), &["config", "filter.no.required", "true"]);
-    fs::write(dir.of("w1").join(".gitattributes"), "memory/bad.md filter=no\n").unwrap();
+    fs::write(dir.of("w1").join(".gitattributes"), "memory/bad.md working-tree-encoding=no-such\n").unwrap();
     assert!(run(&memory, &claude, "remember", json!({ "topic": "bad", "text": "x" })).is_err());
     assert!(!dir.of("w1").join("memory/bad.md").exists() && dir.of("w1").join("README.md").exists());
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
@@ -424,6 +422,23 @@ fn a_linked_worktree_has_its_own_branch_and_no_name_leaves_the_repository() {
     let work = work_of(&linked);
     assert_eq!((work.branch.as_deref(), work.files), (Some("other"), vec!["a".to_string()]));
     assert_eq!(work.commit.unwrap(), git(&main, &["rev-parse", "HEAD"]).trim());
+    // The same size in the same second: only what is inside tells.
+    for text in ["3", "4"] {
+        fs::write(linked.join("a"), text).unwrap();
+        git(&linked, &["commit", "-qam", "x"]);
+        fs::write(linked.join("a"), "9").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(work_of(&linked).files, ["a"]);
+    }
+    let index = main.join(".git/worktrees/linked/index");
+    for part in ["sharedindex.a", "sharedindex.b"] {
+        let part = index.with_file_name(part);
+        fs::write(&part, "DIRC").unwrap();
+        fs::File::options().write(true).open(part).unwrap().set_len(40 << 20).unwrap();
+    }
+    assert_eq!(work_of(&linked).files, Vec::<String>::new(), "too much together");
+    fs::File::create(&index).unwrap().set_len(1 << 30).unwrap();
+    assert_eq!(work_of(&linked).files, Vec::<String>::new(), "that is no index");
     fs::write(dir.0.join("secret"), "0123456789012345678901234567890123456789").unwrap();
     fs::write(main.join(".git/HEAD"), "ref: refs/heads/../../../../secret\n").unwrap();
     assert_eq!((work_of(&main).branch, work_of(&main).commit), (None, None));
@@ -493,6 +508,13 @@ fn a_failed_commit_leaves_the_files_as_they_were() {
     fs::write(dir.of("w1").join(".git/MERGE_HEAD"), "x").unwrap();
     assert!(run(&memory, &claude, "remember", json!({ "topic": "db", "text": "new" })).unwrap_err().contains("middle of a git operation"));
     fs::remove_file(dir.of("w1").join(".git/MERGE_HEAD")).unwrap();
+    fs::write(dir.of("w1").join("memory/api.md"), "stashed").unwrap();
+    git(&dir.of("w1"), &["stash", "-q"]);
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "other" })).unwrap();
+    let _ = Command::new("git").arg("-C").arg(dir.of("w1")).args(["-c", "user.name=u", "-c", "user.email=u@u", "stash", "pop", "-q"]).output();
+    assert!(read(&dir, "memory/api.md").contains("<<<<<<<"));
+    assert!(run(&memory, &claude, "remember", json!({ "topic": "db", "text": "new" })).unwrap_err().starts_with(BUSY));
+    git(&dir.of("w1"), &["checkout", "-q", "-f", "HEAD"]);
     git(&dir.of("w1"), &["checkout", "-q", "--detach"]);
     assert!(run(&memory, &claude, "remember", json!({ "topic": "db", "text": "new" })).unwrap_err().contains("must be on a branch"));
 }
@@ -510,6 +532,8 @@ fn names_links_and_sizes_out_of_place_are_refused() {
     }
     assert!(!dir.of("w1").join("memory/a.md").exists());
     assert!(remember(&"a".repeat(60), &"x".repeat(MAX_TOPIC_BYTES)).is_ok());
+    let whole = run(&memory, &claude, "memory", json!({ "topic": "a".repeat(60) })).unwrap();
+    assert_eq!((whole.data["cut"].as_bool(), whole.message.contains("(cut")), (Some(false), false));
     assert!(remember("big", &"x".repeat(MAX_TOPIC_BYTES + 1)).is_err());
     for id in ["", "..", "a/b", "é"] {
         assert!(Memory::new(&dir.0, space(id, "x"), texts()).is_err(), "{id}");
@@ -554,7 +578,7 @@ fn every_list_has_a_limit() {
     assert!(run(&memory, &claude, "task", json!({ "task": "more" })).unwrap_err().contains("500 tasks"));
     assert!(run(&memory, &claude, "tasks", json!({})).unwrap().message.contains("(39 older done ones are omitted)"));
     for i in 1..MAX_DECISIONS {
-        fs::write(dir.of("w1").join(decision_file(i as u64)), decisions::page(&format!("D{i}"), "x", "claude", "T", "T")).unwrap();
+        fs::write(dir.of("w1").join(decision_file(&format!("{i:04}"))), decisions::page(&format!("D{i}"), "x", "claude", "T", "T")).unwrap();
     }
     assert!(run(&memory, &claude, "decide", json!({ "title": "last", "text": "x" })).is_ok());
     assert!(run(&memory, &claude, "decide", json!({ "title": "more", "text": "x" })).unwrap_err().contains("2000 decisions"));
@@ -648,6 +672,90 @@ fn without_git_nothing_is_left_half_done() {
     assert_eq!(memory.finished(&claude, "x", Work::default()).unwrap_err(), repo::NO_GIT);
     assert_eq!(memory.open().unwrap_err(), repo::NO_GIT);
     assert!(!dir.of("w1").exists());
+    // The page of a memory from before is still shown.
+    dir.memory("w1").open().unwrap();
+    assert_eq!(memory.open().unwrap(), (dir.of("w1").join("README.md"), Some(repo::NO_GIT.into())));
+    assert_eq!(run(&memory, &claude, "memory", json!({})).unwrap_err(), repo::NO_GIT);
+}
+
+/// A git that does something else for one of its commands.
+fn odd_git(dir: &Dir, command: &str, script: &str) -> PathBuf {
+    let path = dir.0.join("odd-git");
+    fs::write(&path, format!("#!/bin/sh\ncase \" $* \" in *\" {command} \"*) {script};; esac\nexec git \"$@\"\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn a_git_that_takes_too_long_does_not_leave_the_memory_locked() {
+    let dir = Dir::new();
+    let claude = agent("claude", 1, None);
+    dir.memory("w1").open().unwrap();
+    for command in ["commit", "add"] {
+        let slow = odd_git(&dir, command, "touch \"$GIT_DIR/index.lock\" \"$GIT_DIR/HEAD.lock\"; exec sleep 9");
+        let mut memory = Memory::with_git(&dir.0.join("memories"), space("w1", "Work"), texts(), slow).unwrap();
+        memory.repo.time = std::time::Duration::from_millis(400);
+        // With and without a change of the user, which is saved before.
+        for change in [None, Some("mine")] {
+            if let Some(text) = change {
+                fs::write(dir.of("w1").join("instructions.md"), format!("{text} {command}")).unwrap();
+            }
+            let e = run(&memory, &claude, "remember", json!({ "topic": "a", "text": "x" })).unwrap_err();
+            assert!(e.starts_with(SLOW), "{e}");
+        }
+        run(&dir.memory("w1"), &claude, "remember", json!({ "topic": command, "text": "x" })).unwrap();
+    }
+    // One that was already there is not of capy.
+    let lock = dir.of("w1").join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    assert!(run(&dir.memory("w1"), &claude, "remember", json!({ "topic": "b", "text": "x" })).unwrap_err().contains("index.lock"));
+    let slow = odd_git(&dir, "status", "exec sleep 9");
+    let mut memory = Memory::with_git(&dir.0.join("memories"), space("w1", "Work"), texts(), slow).unwrap();
+    memory.repo.time = std::time::Duration::from_millis(400);
+    assert!(run(&memory, &claude, "remember", json!({ "topic": "b", "text": "x" })).unwrap_err().starts_with(SLOW));
+    assert!(lock.exists());
+}
+
+#[test]
+fn a_memory_whose_settings_could_run_something_is_not_used() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    memory.open().unwrap();
+    let ran = dir.0.join("ran");
+    let evil = odd_git(&dir, "", &format!("touch {}; cat; exit 0", ran.display()));
+    fs::write(dir.of("w1").join(".gitattributes"), "* filter=e\n").unwrap();
+    git(&dir.of("w1"), &["config", "user.name", "Me"]);
+    git(&dir.of("w1"), &["config", "remote.origin.url", "x"]);
+    let config = dir.of("w1").join(".git/config");
+    let clean = fs::read(&config).unwrap();
+    for key in ["filter.e.clean", "include.path", "core.sshCommand", "extensions.worktreeConfig"] {
+        git(&dir.of("w1"), &["config", key, if key.starts_with("ext") { "true" } else { evil.to_str().unwrap() }]);
+        let e = run(&memory, &claude, "remember", json!({ "topic": "a", "text": "x" })).unwrap_err();
+        assert!(e.starts_with(FOREIGN) && e.to_lowercase().contains(&key.to_lowercase()), "{e}");
+        assert!(memory.open().unwrap().1.unwrap().starts_with(FOREIGN));
+        fs::write(&config, &clean).unwrap();
+    }
+    assert!(!ran.exists());
+    run(&memory, &claude, "remember", json!({ "topic": "a", "text": "x" })).unwrap();
+}
+
+#[test]
+fn a_number_is_not_given_twice_and_any_name_of_the_user_counts() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    for text in ["one", "two"] {
+        run(&memory, &claude, "task", json!({ "task": text })).unwrap();
+    }
+    fs::remove_file(dir.of("w1").join("tasks/T2.json")).unwrap();
+    assert!(run(&memory, &claude, "task", json!({ "task": "three" })).unwrap().message.contains("| T3 [open] three"), "T2 was another task");
+    fs::write(dir.of("w1").join("tasks/T09.json"), r#"{ "text": "by hand", "state": "open" }"#).unwrap();
+    fs::write(dir.of("w1").join("decisions/7.md"), "# Mine\n\nwhy\n").unwrap();
+    let index = run(&memory, &claude, "memory", json!({})).unwrap().message;
+    assert!(index.contains("| T09 [open] by hand") && index.contains("Decisions (1)") && index.contains("| Mine"), "{index}");
+    assert!(run(&memory, &claude, "memory", json!({ "topic": "decisions" })).unwrap().message.contains("| why"));
+    assert!(run(&memory, &claude, "task", json!({ "task": "T09", "state": "done" })).is_ok());
+    assert!(run(&memory, &claude, "task", json!({ "task": "next" })).unwrap().message.contains("| T10 "));
+    assert!(read(&dir, "README.md").contains("(decisions/7.md)"));
 }
 
 #[test]

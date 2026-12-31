@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn the_reply_of_the_window_names_the_memory_only_for_us() {
-        let texts = serde_json::json!({ "title": "", "generated": "", "edit": "", "config": "", "more": "", "broken": "", "instructions": "", "topics": "", "none": "", "decisions": "", "tasks": "", "sessions": "" });
+        let texts = serde_json::json!({ "title": "", "generated": "", "edit": "", "config": "", "more": "", "broken": "", "place": "", "instructions": "", "topics": "", "none": "", "decisions": "", "tasks": "", "sessions": "" });
         let told = |id: &str| Reply { ok: true, message: "reported".into(), data: serde_json::json!({ "terminal": 7, "memory": { "space": { "id": id, "name": "Work", "folder": "/w" }, "texts": texts.clone() } }) };
         let mut reply = told("w1");
         assert!(take_memory(&mut reply).unwrap().is_some());

@@ -24,6 +24,7 @@ const IN_PROGRESS: [&str; 5] = ["MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD",
 pub struct Repo {
     dir: PathBuf,
     git: PathBuf,
+    pub time: Duration,
 }
 
 /// Every version of every file stays, and capy deletes none.
@@ -37,7 +38,13 @@ pub const BUSY: &str = "the user is in the middle of a git operation in the memo
 pub const OLD_COMMIT: &str = "the user has an old commit checked out in the memory of the Space, which must be on a branch";
 pub const LOCKED: &str = "the memory of the Space is in use";
 pub const TOO_LARGE: &str = "the history of the memory is too large, and the user has to shorten it";
+pub const SLOW: &str = "git took too long in the memory of the Space";
+pub const FOREIGN: &str = "the git configuration of the memory of the Space has settings that could run programs";
 pub const NOT_PLAIN: &str = "not a regular file or folder";
+
+/// What the user may set in that repository. Anything else could name a program, and an agent may have written it.
+const SETTINGS: [&str; 10] = ["user.", "remote.", "branch.", "color.", "alias.", "push.", "pull.", "fetch.", "init.", "advice."];
+const CORE_SETTINGS: [&str; 6] = ["core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates", "core.symlinks", "core.ignorecase"];
 
 /// A file that a write changed: what it said and what it says. None: it does not exist.
 struct Written {
@@ -79,7 +86,7 @@ pub struct Entry {
 
 impl Repo {
     pub fn new(dir: PathBuf, git: PathBuf) -> Self {
-        Self { dir, git }
+        Self { dir, git, time: GIT_TIME }
     }
 
     pub fn path(&self, file: &str) -> PathBuf {
@@ -88,7 +95,7 @@ impl Repo {
 
     /// One writer at a time, of any process, until the file is dropped.
     pub fn lock(&self) -> Result<File, String> {
-        let failed = |e: io::Error| format!("{LOCKED}: {e}");
+        let failed = |e: io::Error| format!("could not lock the memory of the Space: {e}");
         let (Some(parent), Some(name)) = (self.dir.parent(), self.dir.file_name().and_then(|n| n.to_str())) else {
             return Err("the memory of the Space has no folder".into());
         };
@@ -99,20 +106,25 @@ impl Repo {
         // SAFETY: `file` owns a valid descriptor; closing it releases the lock.
         while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             let e = io::Error::last_os_error();
-            if e.kind() != ErrorKind::WouldBlock || start.elapsed() > LOCK_WAIT {
+            if e.kind() != ErrorKind::WouldBlock {
                 return Err(failed(e));
+            }
+            if start.elapsed() > LOCK_WAIT {
+                return Err(LOCKED.into());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(file)
     }
 
+    pub fn check_git(&self) -> Result<(), String> {
+        if self.git.is_file() { Ok(()) } else { Err(NO_GIT.into()) }
+    }
+
     /// Creates the repository when it is missing. True when it is new.
     pub fn prepare(&self) -> Result<bool, String> {
         // Before creating anything: without git there would be a folder and no memory.
-        if !self.git.is_file() {
-            return Err(NO_GIT.into());
-        }
+        self.check_git()?;
         for folder in std::iter::once(self.dir.clone()).chain(FOLDERS.map(|name| self.path(name))) {
             match DirBuilder::new().mode(0o700).create(&folder) {
                 Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(format!("could not create {}: {e}", folder.display())),
@@ -123,17 +135,19 @@ impl Repo {
         if git_dir.symlink_metadata().is_ok() {
             check_folder(&git_dir)?;
         }
+        self.check_settings()?;
         if !git_dir.join("HEAD").exists() {
             self.git(&["init", "--quiet", "--template="])?;
         }
-        if IN_PROGRESS.iter().any(|name| git_dir.join(name).exists()) {
+        // A conflict of `git stash pop` leaves none of those files.
+        if IN_PROGRESS.iter().any(|name| git_dir.join(name).exists()) || !self.git(&["ls-files", "--unmerged"])?.is_empty() {
             return Err(format!("{BUSY}: {}", self.dir.display()));
         }
         let head = fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
         if !head.starts_with("ref: ") {
             return Err(format!("{OLD_COMMIT}: {}", self.dir.display()));
         }
-        self.finish_interrupted(head.trim_end().trim_start_matches("ref: "))?;
+        self.finish_interrupted()?;
         self.check_size()?;
         Ok(self.git(&["rev-parse", "--quiet", "--verify", "HEAD"]).is_err())
     }
@@ -159,11 +173,35 @@ impl Repo {
         fs::write(self.path(JOURNAL), journal).map_err(|e| format!("could not write in {}: {e}", self.dir.display()))
     }
 
-    fn finish_interrupted(&self, branch: &str) -> Result<(), String> {
+    fn check_settings(&self) -> Result<(), String> {
+        let config = self.path(".git/config");
+        if read_plain(&config, 0)?.is_none() {
+            return Ok(());
+        }
+        // From outside of the repository git only lists them: it neither obeys nor includes anything.
+        let mut cmd = self.command(&["config", "--file", &config.to_string_lossy(), "--list", "--name-only", "-z"]);
+        cmd.env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").current_dir("/");
+        let names = self.run(cmd)?;
+        let is_known = |name: &str| CORE_SETTINGS.contains(&name) || SETTINGS.iter().any(|section| name.starts_with(section));
+        match names.split('\0').find(|name| !name.is_empty() && !is_known(name)) {
+            Some(name) => Err(format!("{FOREIGN}: {} in {}", super::one_line(name), config.display())),
+            None => Ok(()),
+        }
+    }
+
+    /// The locks that a git which was stopped leaves.
+    fn locks(&self) -> Vec<PathBuf> {
+        let head = fs::read_to_string(self.path(".git/HEAD")).unwrap_or_default();
+        let branch = head.trim_end().strip_prefix("ref: ").filter(|name| name.starts_with("refs/heads/") && !name.contains("..")).unwrap_or("HEAD");
+        let locks = ["index.lock".into(), "HEAD.lock".into(), format!("{branch}.lock")].map(|name| self.path(".git").join(name));
+        locks.into_iter().filter(|lock| lock.symlink_metadata().is_ok()).collect()
+    }
+
+    fn finish_interrupted(&self) -> Result<(), String> {
         let Some((journal, _)) = self.read(JOURNAL, 1024 * 1024)? else { return Ok(()) };
         // Of the git that was stopped with its write.
-        for lock in ["index.lock".into(), "HEAD.lock".into(), format!("{branch}.lock")] {
-            let _ = fs::remove_file(self.path(".git").join(lock));
+        for lock in self.locks() {
+            let _ = fs::remove_file(lock);
         }
         let commits: Vec<Commit> = serde_json::from_slice(&journal).unwrap_or_default();
         for Commit { message, files } in commits {
@@ -310,6 +348,16 @@ impl Repo {
         self.git(&["commit", "--quiet", "--cleanup=whitespace", "-m", message]).map(drop)
     }
 
+    /// The highest number that was given in a folder, also to a file that is gone.
+    pub fn last_given(&self, folder: &str) -> u64 {
+        let noted = read_plain(&self.path(&format!(".git/capy-last-{folder}")), 32).ok().flatten();
+        noted.and_then(|(bytes, _)| String::from_utf8(bytes).ok()?.trim().parse().ok()).unwrap_or(0)
+    }
+
+    pub fn note_given(&self, folder: &str, number: u64) {
+        let _ = fs::write(self.path(&format!(".git/capy-last-{folder}")), number.to_string());
+    }
+
     fn check_size(&self) -> Result<(), String> {
         let counted = self.git(&["count-objects", "-v"])?;
         let kib = |name: &str| counted.lines().find_map(|line| line.strip_prefix(name)?.parse::<u64>().ok()).unwrap_or(0);
@@ -330,9 +378,19 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, String> {
-        let mut cmd = self.command(args);
+        self.run(self.command(args))
+    }
+
+    fn run(&self, mut cmd: Command) -> Result<String, String> {
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let out = exec::capture(cmd, "git", GIT_TIME)?;
+        let before = self.locks();
+        let out = exec::capture(cmd, "git", self.time).map_err(|_| {
+            // Whoever stops git has to tidy up. Those of before are of the user.
+            for lock in self.locks().iter().filter(|lock| !before.contains(lock)) {
+                let _ = fs::remove_file(lock);
+            }
+            format!("{SLOW}, or could not run: {}", self.dir.display())
+        })?;
         if out.code == Some(0) {
             return Ok(out.stdout);
         }
@@ -346,6 +404,7 @@ impl Repo {
             cmd.current_dir(&self.dir);
         }
         super::work::use_only(&mut cmd, &self.path(".git"), &self.dir);
+        super::work::stay_here(&mut cmd);
         for who in ["AUTHOR", "COMMITTER"] {
             cmd.env(format!("GIT_{who}_NAME"), "capy").env(format!("GIT_{who}_EMAIL"), "capy@localhost");
         }

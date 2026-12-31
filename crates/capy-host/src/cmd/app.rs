@@ -55,7 +55,7 @@ pub struct OpenedMemory {
 pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<OpenedMemory, String> {
     let folder = space_memory::root().join(&space.id);
     let said = |e: String| in_spanish(&e, &folder.to_string_lossy());
-    let (path, old) = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open()).map_err(said)?;
+    let (path, old) = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open()).map_err(|e| format!("No se pudo abrir la memoria del espacio: {}", said(e)))?;
     let notice = old.map(|e| format!("La página de la memoria puede estar desactualizada: {}", said(e)));
     Ok(OpenedMemory { path: path.to_string_lossy().into_owned(), notice })
 }
@@ -64,16 +64,21 @@ pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<
 fn in_spanish(e: &str, folder: &str) -> String {
     let known = [
         (space_memory::NO_GIT, "git no está instalado, y la memoria del espacio lo necesita"),
-        (space_memory::BUSY, "hay una operación de git a medias, y hay que terminarla"),
+        (space_memory::BUSY, "hay una operación de git a medias; termínala o cancélala (por ejemplo, con git revert --abort), y hasta entonces los agentes no pueden guardar nada"),
         (space_memory::OLD_COMMIT, "hay un commit antiguo abierto, y hay que volver a una rama"),
         (space_memory::LOCKED, "la memoria está en uso; prueba otra vez en unos segundos"),
+        (space_memory::SLOW, "git tardó demasiado"),
+        (space_memory::FOREIGN, "la configuración de git de la memoria tiene ajustes que podrían ejecutar programas; quítalos de .git/config"),
         (space_memory::TOO_LARGE, "el historial de la memoria es demasiado grande, y hay que reducirlo"),
         (space_memory::NOT_PLAIN, "hay un enlace u otra cosa donde debería haber un archivo o una carpeta normal"),
     ];
     match known.iter().find(|(english, _)| e.contains(english)) {
         Some((space_memory::NO_GIT, spanish)) => spanish.to_string(),
         Some((_, spanish)) => format!("{spanish} (carpeta {folder})"),
-        None => format!("no se pudo actualizar la memoria del espacio: {e}"),
+        None => {
+            let starts = [("git failed in ", "git falló en "), ("could not write ", "no se pudo escribir "), ("could not create ", "no se pudo crear "), ("could not read ", "no se pudo leer "), ("could not lock the memory of the Space", "no se pudo reservar la memoria")];
+            starts.iter().find_map(|(english, spanish)| Some(format!("{spanish}{}", e.strip_prefix(english)?))).unwrap_or_else(|| e.into())
+        }
     }
 }
 
@@ -84,7 +89,8 @@ mod tests {
     #[test]
     fn the_user_reads_in_spanish_why_and_where() {
         let busy = in_spanish(&format!("{}: /m/w1", space_memory::BUSY), "/m/w1");
-        assert_eq!(busy, "hay una operación de git a medias, y hay que terminarla (carpeta /m/w1)");
+        assert!(busy.starts_with("hay una operación de git a medias") && busy.ends_with("(carpeta /m/w1)"));
+        assert_eq!(in_spanish("git failed in /m/w1: x", "/m/w1"), "git falló en /m/w1: x");
         assert!(in_spanish(&format!("/m/w1/.git is {}", space_memory::NOT_PLAIN), "/m/w1").starts_with("hay un enlace"));
         assert_eq!(in_spanish(space_memory::NO_GIT, "/m/w1"), "git no está instalado, y la memoria del espacio lo necesita");
     }
