@@ -313,6 +313,7 @@ fn main() {
             webserve::web_serve_start,
             webserve::web_serve_stop,
             webserve::web_serve_open,
+            webserve::web_serve_code,
             webserve::web_serve_status,
             webtunnel::web_access_detect,
             webtunnel::web_tunnel_start,

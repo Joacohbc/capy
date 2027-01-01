@@ -79,6 +79,7 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 | Dibujar diagramas en Markdown | `mermaid` | 12.4.0 | MIT | `app/src/viewers/` | Se carga bajo demanda |
 | Leer PDF | `pdfjs-dist` | 4.10.38 | Apache-2.0 | `app/src/viewers/PdfViewer.svelte` | Se carga bajo demanda, con `isEvalSupported: false` |
 | Código QR de la URL de `capy-web` | [`qrcode-generator`](https://github.com/kazuhikoarase/qrcode-generator) (Kazuhiko Arase) | 2.0.4 | MIT | `app/src/lib/qr.js` | — |
+| Leer un QR con la cámara | [`qr`](https://github.com/paulmillr/qr) (Paul Miller) | 0.7.2 | MIT / Apache-2.0 | `app/src/lib/qrScan.js` | Solo `qr/decode.js`, que se carga al pulsar **Escanear QR** |
 
 **Actualizar o agregar una:** skill `capy-best-practices`.
 

@@ -26,7 +26,7 @@ pub type WsClientId = u64;
 
 const LOCK_FILE: &str = ".lock";
 const OTK_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-const MAX_OTKS: usize = 4;
+const MAX_OTKS: usize = 8;
 
 fn shared_lock(dir: &Path) -> Option<std::fs::File> {
     use std::os::fd::AsRawFd;
@@ -179,6 +179,8 @@ impl WebState {
         }
         *current = Some(origin);
         drop(current);
+        // A code of the address of before, which was in a command line, is not for this one.
+        lock(&self.otks).clear();
         self.origin_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for tx in lock(&self.clients).values() {
             let _ = tx.send(WsOut::Text(json!({ "type": "bye" }).to_string()));

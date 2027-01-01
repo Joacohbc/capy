@@ -6,15 +6,17 @@
   // system keyring, not settings.json. With a `target` ({ port, bind, addr, name }, from the Ports
   // section) the same dialog exposes that dev port instead: no token, no capy-web to start, and
   // the own domain goes through the separate `capy-ports` tunnel (one Access app for *.<zone>).
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { QUICK_TUNNEL_LIMITS, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+  import { QUICK_TUNNEL_LIMITS, isSavedTunnel, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, phoneStep, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
   import { qrPath } from "@/lib/qr.js";
 
-  let { settings = {}, target = null, onSetSetting = () => {}, onClose = () => {}, onChange = () => {} } = $props();
+  let { settings = {}, target = null, isPhone = false, onSetSetting = () => {}, onClose = () => {}, onChange = () => {} } = $props();
+
+  const PHONE_CODE_REFRESH_MS = 40_000;
 
   // A dev port instead of capy-web (fixed for the dialog's life).
   // svelte-ignore state_referenced_locally
@@ -32,7 +34,10 @@
   let tunnelBusy = $state(false);
   let tunnelError = $state("");
   let detecting = $state(true);
-  let showQr = $state(null); // null | "url" | "token"
+  let showQr = $state(false);
+  let qrCode = $state(null);
+  let codeError = $state("");
+  let phoneOpened = $state(false);
   let showGuide = $state(false);
   // Seeded from the keyring; the inputs then own the value until "Conectar" saves it back.
   let cfTunnel = $state(port ? PORTS_TUNNEL : "capy");
@@ -71,7 +76,8 @@
   const url = $derived(!info ? null : mode === "local" ? (ipLive ? null : info.url) : mode === "tailscale-ip" ? (port ? devIpUrl : ipLive ? info.url : null) : tunnelReady ? tunnel.url : null);
   // Cloudflare's sign-in drops the URL's #token, so the token is also given on its own.
   const token = $derived(!port && mode === "cloudflare" && tunnelReady && url ? (url.split("#token=")[1] ?? null) : null);
-  const qr = $derived(showQr === "token" && token ? qrPath(token) : showQr === "url" && url ? qrPath(url) : null);
+  const qrTarget = $derived(port ? url : qrCode && qrCode.mode === mode && qrCode.address === url ? qrCode.url : null);
+  const qr = $derived(showQr && qrTarget ? qrPath(qrTarget) : null);
   const zones = $derived(detect?.cloudflared?.zones ?? []);
   const cfHost = $derived(zones.length ? joinHostname(cfSub, cfZone) : validHostname(cfHostTyped.trim().toLowerCase()) ? cfHostTyped.trim().toLowerCase() : null);
   const problem = $derived(tunnel && tunnel.state !== "ready" ? tunnelMessage(tunnel, { tunnel: cfTunnel, hostname: cfHost, quick }) : null);
@@ -79,6 +85,44 @@
   const cfConfigured = $derived(quick ? !!quickRequest : cfFlavor === "named" && validTunnelName(cfTunnel) && !!cfHost);
   const guide = $derived(cloudflareSetup(detect?.cloudflared, cfHost));
   let settingUp = $state(false);
+
+  $effect(() => {
+    if (!showQr || port || !url) {
+      qrCode = null;
+      codeError = "";
+      return;
+    }
+    let cancelled = false;
+    const medium = mode;
+    const address = url;
+    qrCode = null;
+    codeError = "";
+    const ask = async () => {
+      try {
+        const next = await invoke("web_serve_code");
+        if (cancelled) return;
+        if (new URL(next.url).origin !== new URL(address).origin) throw new Error(t("La dirección cambió. Cierra este diálogo y ábrelo otra vez."));
+        qrCode = { mode: medium, address, url: next.url };
+        codeError = "";
+      } catch (e) {
+        if (cancelled) return;
+        qrCode = null;
+        codeError = String(e);
+      }
+    };
+    ask();
+    const timer = setInterval(ask, PHONE_CODE_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  });
+
+  $effect(() => {
+    if (!isPhone || phoneOpened || mode === "local" || !url) return;
+    phoneOpened = true;
+    showQr = true;
+  });
 
   async function start({ tailscaleIp = false, fresh = false } = {}) {
     if (port) return;
@@ -103,15 +147,20 @@
   }
 
   /** `allowOpen`: the user confirmed, in red, a Cloudflare hostname without Access. */
-  async function connectTunnel(allowOpen = false) {
-    if (tunnelBusy) return;
+  /** What is on the screen now: what the user changes while it connects is for the next time. */
+  const chosenTunnel = () => {
+    const q = quick ? quickRequest : null;
+    return { kind: tunnelKind, hostname: cfHost || null, allowedMail: q?.allowedMail ?? null, allowOpen: Boolean(q?.allowOpen), tunnelName: cfTunnel || null };
+  };
+
+  async function connectTunnel(allowOpen = false, chosen = chosenTunnel()) {
+    if (tunnelBusy || settingUp) return;
     tunnelBusy = true;
     tunnelError = "";
     tunnel = null;
     try {
-      const q = quick ? quickRequest : null;
-      const args = { kind: tunnelKind, hostname: cfHost || null, allowedMail: q?.allowedMail ?? null, allowOpen: q ? q.allowOpen : allowOpen };
-      tunnel = port ? await invoke("port_expose_start", { port, v6: !!loopbackTarget(target)?.v6, ...args }) : await invoke("web_tunnel_start", { ...args, tunnelName: cfTunnel || null });
+      const { tunnelName, ...args } = { ...chosen, allowOpen: chosen.allowOpen || allowOpen };
+      tunnel = port ? await invoke("port_expose_start", { port, v6: !!loopbackTarget(target)?.v6, ...args }) : await invoke("web_tunnel_start", { ...args, tunnelName });
     } catch (e) {
       tunnelError = String(e);
     } finally {
@@ -136,7 +185,7 @@
    * it first, so only one medium is ever reachable.
    */
   async function choose(next) {
-    if (next === mode || tunnelBusy || phase === "starting") return;
+    if (next === mode || tunnelBusy || settingUp || phase === "starting") return;
     if (!port) onSetSetting("web.access", next === "local" ? null : next);
     const wasLive = remoteLive;
     mode = next;
@@ -203,21 +252,23 @@
    */
   async function connectCloudflare() {
     if (!cfConfigured || tunnelBusy || settingUp) return;
-    await saveConfig();
-    if (!quick) {
-      settingUp = true;
-      tunnel = null;
-      tunnelError = "";
-      try {
-        await invoke("web_cloudflare_setup", { tunnelName: cfTunnel, hostname: cfHost });
-      } catch (e) {
-        tunnelError = String(e);
-        return;
-      } finally {
-        settingUp = false;
+    const [chosen, isNamed] = [chosenTunnel(), !quick];
+    settingUp = true;
+    try {
+      await saveConfig();
+      if (isNamed) {
+        tunnel = null;
+        tunnelError = "";
+        await invoke("web_cloudflare_setup", { tunnelName: chosen.tunnelName, hostname: chosen.hostname });
       }
+    } catch (e) {
+      tunnelError = String(e);
+      return;
+    } finally {
+      settingUp = false;
     }
-    connectTunnel();
+    // Closed or stopped while it was getting ready.
+    if (isOpen && (port || phase === "running")) await connectTunnel(false, chosen);
   }
 
   async function copy(text, what) {
@@ -246,6 +297,27 @@
     invoke("web_cloudflare_config_get").then((c) => (cfMail = c?.allowedMail || cfMail)).catch(() => {});
   }
 
+  let isOpen = true;
+  let savedCloudflare = null;
+  onDestroy(() => (isOpen = false));
+
+  async function startPhone(saved) {
+    // Closed or stopped while it was looking.
+    if (!isOpen || phase !== "running") return;
+    if (!remoteLive) mode = effectiveMode(saved, options);
+    const step = phoneStep({
+      mode,
+      isLive: remoteLive,
+      isAvailable: !!byId[mode]?.available,
+      // The fields also have values that nobody chose: a tunnel is only made again, never for the first time.
+      isConfigured: cfConfigured && isSavedTunnel(savedCloudflare, { isQuick: quick, isOnlyKind: cfFlavor === "quick", tunnel: cfTunnel, hostname: cfHost, mail: cfMail }),
+      isPublic: quick ? !!quickRequest?.allowOpen : false,
+    });
+    if (step !== "connect") return;
+    if (mode === "cloudflare") await connectCloudflare();
+    else await connect();
+  }
+
   onMount(async () => {
     await tick();
     setTimeout(() => cardEl?.focus());
@@ -253,15 +325,21 @@
     const saved = settings["web.access"] ?? "local";
     const [running, current] = await Promise.all([invoke("web_serve_status").catch(() => null), invoke("web_tunnel_status").catch(() => null)]);
     const detected = invoke("web_access_detect").catch(() => ({ tailscale: null, cloudflared: null }));
-    invoke("web_cloudflare_config_get")
+    const config = invoke("web_cloudflare_config_get")
       .then((c) => {
         cfTunnel = c?.tunnel || cfTunnel;
         cfMail = c?.allowedMail || cfMail;
         savedHost = c?.hostname ?? null;
-        if (c?.quick) cfChoice = "quick";
+        if (c?.quick && !current) cfChoice = "quick";
         seedHost();
+        return c;
       })
-      .catch((e) => (keyringError = String(e)));
+      .catch((e) => {
+        keyringError = String(e);
+        return null;
+      });
+    // Both before the tabs can be used: what comes later would change what the user chose.
+    const ready = async () => ([detect, savedCloudflare] = await Promise.all([detected, isPhone && saved === "cloudflare" ? config : null]));
     if (running) {
       info = running;
       phase = "running";
@@ -269,18 +347,20 @@
       mode = current?.kind === "cloudflare-quick" ? "cloudflare" : current?.kind ?? (running.host !== "127.0.0.1" ? "tailscale-ip" : "local");
       if (current?.kind === "cloudflare-quick") cfChoice = "quick";
       else if (current?.kind === "cloudflare") cfChoice = "named";
-      detect = await detected;
+      await ready();
       detecting = false;
       seedHost();
+      if (isPhone) await startPhone(saved);
       return;
     }
     // Loopback only; the saved tab is selected once detection says it is there, but nothing
     // remote starts until "Conectar".
     await start();
-    detect = await detected;
+    await ready();
     detecting = false;
     seedHost();
     mode = effectiveMode(saved, options);
+    if (isPhone) await startPhone(saved);
   });
 
   function onKeyDown(e) {
@@ -300,13 +380,13 @@
 
     <div class="modes" role="radiogroup" aria-label={t("Acceso desde otro equipo")}>
       {#each tabs as opt (opt.id)}
-        <button role="radio" aria-checked={tabOf(mode) === opt.id} class:on={tabOf(mode) === opt.id} disabled={!opt.available || tunnelBusy} title={opt.reason ?? ""} onclick={() => tabOf(mode) !== opt.id && choose(opt.id === "tailscale" ? (byId.tailscale.available ? "tailscale" : "tailscale-ip") : opt.id)}>{opt.label}</button>
+        <button role="radio" aria-checked={tabOf(mode) === opt.id} class:on={tabOf(mode) === opt.id} disabled={!opt.available || tunnelBusy || settingUp} title={opt.reason ?? ""} onclick={() => tabOf(mode) !== opt.id && choose(opt.id === "tailscale" ? (byId.tailscale.available ? "tailscale" : "tailscale-ip") : opt.id)}>{opt.label}</button>
       {/each}
     </div>
     {#if tabOf(mode) === "tailscale"}
       <div class="modes sub" role="radiogroup" aria-label="Tailscale">
         {#each [byId.tailscale, byId["tailscale-ip"]] as opt (opt.id)}
-          <button role="radio" aria-checked={mode === opt.id} class:on={mode === opt.id} disabled={!opt.available || tunnelBusy} title={opt.reason ?? ""} onclick={() => choose(opt.id)}>{opt.id === "tailscale" ? t("HTTPS (tailscale serve)") : t("IP de Tailscale (HTTP)")}</button>
+          <button role="radio" aria-checked={mode === opt.id} class:on={mode === opt.id} disabled={!opt.available || tunnelBusy || settingUp} title={opt.reason ?? ""} onclick={() => choose(opt.id)}>{opt.id === "tailscale" ? t("HTTPS (tailscale serve)") : t("IP de Tailscale (HTTP)")}</button>
         {/each}
       </div>
     {/if}
@@ -328,6 +408,9 @@
     {#if phase === "starting"}
       <p class="hint">{t("Iniciando capy-web…")}</p>
     {:else if phase === "running" && info}
+      {#if isPhone && mode === "local"}
+        <p class="hint">{t("Para conectar un teléfono, elige Tailscale o Cloudflare.")}</p>
+      {/if}
       {#if mode === "local" && port}
         <p class="hint">{t("Solo en esta máquina. Desde otra, con un túnel: ssh -L {port}:127.0.0.1:{port} <esta máquina>, o exponlo con Tailscale o Cloudflare.", { port })}</p>
       {:else if mode === "tailscale-ip" && port}
@@ -337,7 +420,7 @@
       {:else if mode === "tailscale-ip"}
         <p class="hint">{t("HTTP sobre la IP de Tailscale: cifrado por WireGuard y solo desde tu tailnet, pero el navegador no lo trata como seguro, así que no funcionan Alt+V ni las notificaciones. Prefiere Tailscale (HTTPS).")}</p>
       {:else if settingUp}
-        <p class="hint">{t("Creando el túnel {name} y apuntando {host}…", { name: cfTunnel, host: cfHost })}</p>
+        <p class="hint">{quick ? t("Creando el túnel rápido…") : t("Creando el túnel {name} y apuntando {host}…", { name: cfTunnel, host: cfHost })}</p>
       {:else if tunnelBusy}
         <p class="hint">{mode === "tailscale" ? t("Iniciando tailscale serve…") : quick ? (quickRequest?.allowOpen ? t("Creando el túnel rápido…") : t("Creando el túnel rápido y comprobando que pida el código por correo…")) : t("Conectando el túnel y comprobando Cloudflare Access…")}</p>
       {:else if mode === "tailscale" && !tunnelReady && !tunnel && !tunnelError}
@@ -362,9 +445,9 @@
         <p class="hint faint">{t("Si el servidor rechaza el dominio (en Vite, server.allowedHosts), agrégalo en su configuración.")}</p>
       {/if}
       {#if !port && mode === "cloudflare" && tunnelReady && !unprotected}
-        <p class="hint">{t("Al volver del inicio de sesión, Cloudflare descarta el #token de la URL: la página pide el token; pégalo o escanea su QR.")}</p>
+        <p class="hint">{t("Al volver del inicio de sesión, Cloudflare descarta lo que sigue a # en la dirección: pulsa «Escanear QR» en la página que se abre, o pega el token.")}</p>
       {/if}
-      {#if mode === "cloudflare" && !tunnelBusy && !tunnelReady && quick}
+      {#if mode === "cloudflare" && !tunnelBusy && !settingUp && !tunnelReady && quick}
         {#if !problem && !tunnelError}<p class="hint">{cfFlavor === "quick" ? t("cloudflared no tiene sesión iniciada: capy abre un túnel rápido en trycloudflare.com, sin cuenta. Cloudflare pide un código enviado por correo y solo deja entrar a estas direcciones.") : t("Túnel rápido en trycloudflare.com, sin tocar tu dominio ni Access. Cloudflare pide un código enviado por correo y solo deja entrar a estas direcciones.")}</p>{/if}
         <div class="form">
           <label>{t("Correos permitidos (opcional)")}<input type="text" spellcheck="false" placeholder="alice@example.com, *@example.com" bind:value={cfMail} class:invalid={cfMail.trim() && !validAllowedMail(cfMail)} /></label>
@@ -415,7 +498,7 @@
         <p class="hint faint">{port ? t("Una sola vez: en Zero Trust, crea una aplicación de Access para *.{zone} con una política que solo te deje entrar a ti; cubre todos los puertos.", { zone: cfZone || "example.com" }) : t("Falta un paso que capy no puede hacer por ti: en Zero Trust, una aplicación de Access para el dominio con una política que solo te deje entrar a ti.")} <button class="link inline" onclick={() => openLink(ACCESS_DASHBOARD)}>{t("Abrir Zero Trust")}</button></p>
       {/if}
 
-      {#if problem}
+      {#if problem && !settingUp}
         <div class="problem">
           <p class="error">{problem.text}</p>
           {#if problem.cmd}<div class="cmd"><code>{problem.cmd}</code><button class="ghost" onclick={() => copy(problem.cmd, "problem")}>{copied === "problem" ? t("Copiado") : t("Copiar")}</button></div>{/if}
@@ -426,7 +509,7 @@
           </div>
         </div>
       {/if}
-      {#if tunnelError}
+      {#if tunnelError && !settingUp}
         <div class="problem">
           <p class="error">{tunnelError}</p>
           {#if mode === "tailscale" || (cfConfigured && !(quick && quickRequest?.allowOpen))}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}
@@ -456,22 +539,23 @@
         <div class="cmd">
           <code title={url}>{url}</code>
           <button class="ghost" onclick={() => copy(url, "url")}>{copied === "url" ? t("Copiada") : t("Copiar URL")}</button>
-          <button class="ghost qr-btn" class:on={showQr === "url"} aria-pressed={showQr === "url"} title={showQr === "url" ? t("Ocultar QR") : t("Mostrar QR")} aria-label={showQr === "url" ? t("Ocultar QR") : t("Mostrar QR")} onclick={() => (showQr = showQr === "url" ? null : "url")}><Icon name="qr" size={14} /></button>
+          <button class="ghost qr-btn" class:on={showQr} aria-pressed={showQr} title={showQr ? t("Ocultar QR") : t("Mostrar QR")} aria-label={showQr ? t("Ocultar QR") : t("Mostrar QR")} onclick={() => (showQr = !showQr)}><Icon name="qr" size={14} /></button>
         </div>
         {#if token}
           <div class="cmd token">
             <span class="hint">{t("Token")}</span>
             <code>{token}</code>
             <button class="ghost" onclick={() => copy(token, "token")}>{copied === "token" ? t("Copiado") : t("Copiar token")}</button>
-            <button class="ghost qr-btn" class:on={showQr === "token"} aria-pressed={showQr === "token"} title={t("QR del token")} aria-label={t("QR del token")} onclick={() => (showQr = showQr === "token" ? null : "token")}><Icon name="qr" size={14} /></button>
           </div>
         {/if}
         {#if qr}
-          <svg class="qr" viewBox="-4 -4 {qr.size + 8} {qr.size + 8}" role="img" aria-label={showQr === "token" ? t("Código QR del token") : t("Código QR de la URL")}>
+          <svg class="qr" viewBox="-4 -4 {qr.size + 8} {qr.size + 8}" role="img" aria-label={t("Código QR de la URL")}>
             <rect class="qr-bg" x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} />
             <path class="qr-fg" d={qr.path} />
           </svg>
+          {#if !port}<p class="hint">{t("Sirve una vez y cambia cada 40 segundos.")}</p>{/if}
         {/if}
+        {#if showQr && codeError}<p class="error">{codeError}</p>{/if}
       {/if}
       {#if error}<p class="error">{error}</p>{/if}
       <div class="actions">

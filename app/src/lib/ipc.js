@@ -3,8 +3,9 @@ import { listen as tauriListen } from "@tauri-apps/api/event";
 import { createWebTransport, WebChannel, WEB_PROTOCOL_VERSION } from "@/lib/web-transport.js";
 import { featuresFromHello, pluginBase, setFeatures, setPluginBase, setUploadUrl } from "@/lib/platform.js";
 import { t } from "@/lib/i18n.js";
-import { createWebLogin } from "@/lib/web-login.js";
+import { createWebLogin, scannedCredential } from "@/lib/web-login.js";
 import { createConnection } from "@/lib/connection.js";
+import { openScanner } from "@/lib/qrScan.js";
 
 export function isTauriRuntime() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -15,6 +16,14 @@ export function isWebMode() {
 }
 
 let webTransport = null;
+let stopScanner = () => {};
+
+function closeGate() {
+  stopScanner();
+  stopScanner = () => {};
+  const gate = globalThis.document?.querySelector(".token-gate");
+  if (gate?.parentNode) gate.parentNode.removeChild(gate);
+}
 
 let helloSeen = null;
 const helloReady = new Promise((resolve) => (helloSeen = resolve));
@@ -22,7 +31,7 @@ const helloReady = new Promise((resolve) => (helloSeen = resolve));
 function onHello(hello) {
   // Before any reload: its token is given only once.
   login.welcome(hello);
-  globalThis.document?.querySelector(".token-gate")?.remove();
+  closeGate();
   tellNotLinked(hello.deviceError ?? null);
   const isOther = hello.webProtocolVersion !== WEB_PROTOCOL_VERSION;
   if (!isOther) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
@@ -90,7 +99,7 @@ export function deniedText(hadCredential, reason = "token") {
   if (reason === "unreadable") return t("capy no puede leer la lista de dispositivos vinculados. Revisa Ajustes → Dispositivos vinculados en esa máquina.");
   return hadCredential
     ? t("capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.")
-    : t("Falta el token: el inicio de sesión de Cloudflare lo quita de la URL. Pégalo abajo; la sesión de Cloudflare ya quedó iniciada.");
+    : t("Falta el token: el inicio de sesión de Cloudflare lo quita de la URL. Escanea el QR que muestra capy o pégalo abajo; la sesión de Cloudflare ya quedó iniciada.");
 }
 
 /**
@@ -116,22 +125,24 @@ export function tokenFromInput(text) {
  * reload would go through Cloudflare's sign-in again, while this page's requests already carry
  * its session.
  */
-function onDenied(reason) {
+export function onDenied(reason) {
   connection.back();
-  const text = deniedText(login.hadCredential(), reason);
+  const text = reason === "token" && login.hadCode() ? t("Ese código ya se usó o venció. Escanea el QR que capy muestra ahora.") : deniedText(login.hadCredential(), reason);
   login.refuse();
   const doc = globalThis.document;
   if (!doc?.body) return;
-  doc.querySelector(".token-gate")?.remove();
+  closeGate();
   const el = (tag, cls, text) => Object.assign(doc.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
   const form = el("form", "token-gate");
   const input = Object.assign(el("input"), { type: "password", autocomplete: "off", spellcheck: false, placeholder: t("URL con #token=… o el token") });
   const error = el("p", "token-gate-error");
   const row = el("div", "token-gate-row");
   row.append(input, Object.assign(el("button", "token-gate-go", t("Entrar")), { type: "submit" }));
-  form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error);
+  const scanHost = el("div", "token-gate-scan");
+  form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error, scanHost);
   // It stays until capy-web answers: what is behind cannot be used yet.
   const tryAgain = () => {
+    stopScanner();
     error.textContent = t("Conectando…");
     getWebTransport().retry();
   };
@@ -151,6 +162,36 @@ function onDenied(reason) {
     again.addEventListener("click", tryAgain);
     row.append(again);
   }
+  if (globalThis.navigator?.mediaDevices?.getUserMedia) {
+    const scan = Object.assign(el("button", "token-gate-scan-btn", t("Escanear QR")), { type: "button" });
+    scan.addEventListener("click", () => {
+      // Takes the focus from the field, whose keyboard would cover the camera. Safari does not by itself.
+      scan.focus();
+      stopScanner();
+      stopScanner = openScanner({
+        into: scanHost,
+        onText: (scanned) => {
+          const found = scannedCredential(scanned, globalThis.location?.origin);
+          if (!found) {
+            error.textContent = t("Ese QR no es de capy.");
+            return false;
+          }
+          if (found.other) {
+            error.textContent = t("Ese QR es de otra dirección: {host}. Abre esa dirección para entrar.", { host: found.other });
+            return false;
+          }
+          if (found.otk) login.setCode(found.otk);
+          else if (found.token) login.setToken(found.token);
+          tryAgain();
+          return true;
+        },
+        onClose: () => {
+          stopScanner = () => {};
+        },
+      }).stop;
+    });
+    row.append(scan);
+  }
   doc.body.append(form);
   input.focus();
 }
@@ -159,7 +200,7 @@ function onDenied(reason) {
 export function showNotice(text, button, onClick) {
   const doc = globalThis.document;
   if (!doc?.body) return;
-  doc.querySelector(".token-gate")?.remove();
+  closeGate();
   const box = Object.assign(doc.createElement("div"), { className: "token-gate" });
   const p = Object.assign(doc.createElement("p"), { textContent: text });
   const go = Object.assign(doc.createElement("button"), { className: "token-gate-go", type: "button", textContent: button });

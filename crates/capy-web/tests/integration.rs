@@ -355,7 +355,7 @@ fn concurrent_first_calls_share_one_daemon_connection() {
 }
 
 #[test]
-fn a_one_time_code_signs_in_once_and_hands_the_page_the_token() {
+fn a_one_time_code_signs_in_once_and_always_links_who_brings_it() {
     let tmp = TempDir::new("capy-web-otk");
     let token = "otk-secret-token-00000000";
     let dist = tmp.path().join("dist");
@@ -372,7 +372,9 @@ fn a_one_time_code_signs_in_once_and_hands_the_page_the_token() {
         next_json(&mut ws)
     };
     let hello = otk_ws();
-    assert_eq!((hello["type"].as_str(), hello["token"].as_str()), (Some("hello"), Some(token)));
+    assert_eq!(hello["type"], "hello");
+    assert!(hello["device"]["token"].is_string() && hello.get("token").is_none(), "it never gets the token that opens everything: {hello}");
+    assert_eq!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().len(), 1, "also if it does not say what it is");
     assert_eq!(otk_ws()["type"], "denied", "a code works only once");
     let mut plain = connect_ws(srv.addr, token);
     assert!(next_json(&mut plain).get("token").is_none(), "a page that already has the token is not sent it");
@@ -430,7 +432,9 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
 
     // A tunnel comes up: the loopback page and its open connection are gone, only the tunnel's
     // origin is served (as cloudflared forwards it: Host and Origin of the public hostname).
+    state.add_otk("0123456789abcdef0123456789abcdef");
     assert!(state.pin_origin("https://abc.trycloudflare.com/#token=x"));
+    assert!(!state.take_otk("0123456789abcdef0123456789abcdef"), "a code of the address of before");
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = local.get_mut() {
         tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     }
@@ -746,6 +750,16 @@ fn a_broken_list_lets_in_only_the_token_of_the_run() {
     let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
     assert!(hello["deviceError"].as_str().unwrap().contains("devices.json"));
     assert!(call(&mut ws, "web_devices_list", json!({}))["error"].as_str().unwrap().contains("devices.json"));
+    srv.stop();
+}
+
+#[test]
+fn a_revoked_browser_that_brings_an_old_code_is_told_about_the_code() {
+    let tmp = TempDir::new("capy-web-old-code");
+    let srv = start_at_home(tmp.path(), RUN);
+    let sent = json!({ "deviceToken": "r".repeat(64), "otk": "u".repeat(32), "device": { "name": "x" } });
+    assert_eq!(enter(&srv, sent).1["reason"], "token");
+    assert_eq!(enter(&srv, json!({ "deviceToken": "r".repeat(64) })).1["reason"], "revoked");
     srv.stop();
 }
 

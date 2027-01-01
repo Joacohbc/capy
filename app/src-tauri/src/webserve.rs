@@ -266,19 +266,39 @@ pub fn pin_origin(server: &WebServer, web_url: &str, url: &str) -> Result<(), St
     Ok(())
 }
 
-/// Opens the running capy-web in the browser with a one-time code instead of the token: the URL
-/// goes through xdg-open's command line, readable by every local user; the code works once,
-/// within a minute, and the page then receives the token over the WebSocket.
-#[tauri::command]
-pub fn web_serve_open(server: State<WebServer>) -> Result<(), String> {
+pub fn code_url(origin: &str, code: &str) -> String {
+    format!("{origin}/#otk={code}")
+}
+
+/// Registers a one-time code through capy-web's stdin and returns the URL on its pinned origin.
+fn register_code(server: &WebServer) -> Result<String, String> {
     use std::io::Write;
-    let mut slot = lock(&server);
+    let mut slot = lock(server);
     let running = slot.as_mut().filter(|r| !r.exited.load(Ordering::SeqCst)).ok_or("capy-web no está activo")?;
     let code = one_time_code()?;
     let stdin = running.stdin.as_mut().ok_or("capy-web no acepta códigos de un solo uso")?;
     writeln!(stdin, "otk {code}").and_then(|_| stdin.flush()).map_err(|e| format!("capy-web no respondió: {e}"))?;
-    // Through the chosen medium: it is the only origin capy-web serves.
-    crate::git::open_url(format!("{}/#otk={code}", running.info.origin))
+    Ok(code_url(&running.info.origin, &code))
+}
+
+/// Opens the running capy-web in the browser with a one-time code instead of the token: the URL
+/// goes through xdg-open's command line, readable by every local user; the code works once,
+/// within a minute, and the page then receives a token of its own over the WebSocket.
+#[tauri::command]
+pub fn web_serve_open(server: State<WebServer>) -> Result<(), String> {
+    crate::git::open_url(register_code(&server)?)
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct OneTimeCode {
+    pub url: String,
+    pub seconds: u64,
+}
+
+/// A one-time code for the QR of a phone: capy-web serves it once, within a minute.
+#[tauri::command]
+pub fn web_serve_code(server: State<WebServer>) -> Result<OneTimeCode, String> {
+    Ok(OneTimeCode { url: register_code(&server)?, seconds: 60 })
 }
 
 fn one_time_code() -> Result<String, String> {
@@ -296,6 +316,12 @@ mod tests {
         assert_eq!(ready_url("  http://127.0.0.1:7474/#token=abc").as_deref(), Some("http://127.0.0.1:7474/#token=abc"));
         assert_eq!(ready_url("capy-web escuchando en http://127.0.0.1:7474"), None);
         assert_eq!(ready_url("Abre esta URL (o reenvía el puerto por SSH: ssh -L 7474:127.0.0.1:7474 <host>):"), None);
+    }
+
+    #[test]
+    fn the_qr_url_carries_the_code_on_the_pinned_origin() {
+        assert_eq!(code_url("https://capy.example.com", "c0de"), "https://capy.example.com/#otk=c0de");
+        assert_eq!(code_url("http://127.0.0.1:7474", "c0de"), "http://127.0.0.1:7474/#otk=c0de");
     }
 
     #[test]
