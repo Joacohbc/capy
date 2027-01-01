@@ -79,6 +79,16 @@ describe("token gate camera", () => {
     expect(document.activeElement).toBe(button("Escanear QR"));
   });
 
+  it("takes a one-time link, the way back for a revoked browser without a camera", () => {
+    onDenied("revoked");
+    const [input, form, error] = ["input", "form", ".token-gate-error"].map((one) => document.querySelector(one));
+    expect(form.textContent).toContain("enlace de un solo uso");
+    input.value = `${location.origin}/#otk=abc123`;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(mocks.retry).toHaveBeenCalledOnce();
+    expect(error.textContent).toBe("Conectando…");
+  });
+
   it("hides the scan button without a camera API", () => {
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined });
     onDenied("token");

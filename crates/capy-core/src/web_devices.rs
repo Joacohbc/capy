@@ -16,6 +16,12 @@ use crate::push::{self, Subscription};
 pub use crate::private_file::Stamp;
 
 pub const MAX_DEVICES: usize = 20;
+/// Of the revoked ones, the last: each is 64 characters.
+const MAX_REVOKED: usize = 500;
+/// A token of a browser ends these days after it was given, used or not, if the user chose no other.
+pub const DEFAULT_DAYS: u32 = 90;
+pub const MAX_DAYS: u32 = 365;
+const DAY: u64 = 24 * 60 * 60;
 const MAX_NAME: usize = 60;
 const MAX_ORIGIN: usize = 300;
 const MAX_BYTES: u64 = 256 * 1024;
@@ -47,8 +53,61 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_key: Option<String>,
     devices: Vec<Entry>,
+    /// The hashes of the revoked ones, the newest last: they do not come back with the token of the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    revoked: Vec<String>,
+    /// Another one each time that the user revokes all: no token of the run from before is good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch: Option<String>,
+    /// How many a token lasts. Here and not in the settings: each `capy-web` already follows this
+    /// list, and a settings file that cannot be read would change who enters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    days: Option<u32>,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Entry {
+    fn ends(&self, days: u32) -> u64 {
+        self.created.saturating_add(u64::from(days) * DAY)
+    }
+
+    fn is_live(&self, days: u32) -> bool {
+        now() < self.ends(days)
+    }
+}
+
+impl Stored {
+    fn days(&self) -> u32 {
+        self.days.unwrap_or(DEFAULT_DAYS).clamp(1, MAX_DAYS)
+    }
+
+    fn forget_ended(&mut self) {
+        let days = self.days();
+        self.devices.retain(|device| device.is_live(days));
+    }
+
+    fn block(&mut self, hashes: impl IntoIterator<Item = String>) {
+        self.revoked.extend(hashes);
+        self.revoked.drain(..self.revoked.len().saturating_sub(MAX_REVOKED));
+    }
+}
+
+/// What a token of a browser is here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Found {
+    Device(String),
+    Expired,
+    Revoked,
+    /// Of another machine, or so old that it was forgotten.
+    Unknown,
+}
+
+/// What decides who can go on.
+pub struct Access {
+    /// Each with when its token ends, in seconds since 1970.
+    pub devices: Vec<(String, u64)>,
+    pub epoch: Option<String>,
 }
 
 /// A device as the user sees it, without its hash.
@@ -61,6 +120,8 @@ pub struct Device {
     /// Seconds since 1970.
     pub created: u64,
     pub seen: u64,
+    /// When its token ends.
+    pub ends: u64,
     /// The one that asks.
     pub is_this: bool,
     /// It gets notices, and also those of an agent that finished or waits.
@@ -90,11 +151,13 @@ impl Devices {
     }
 
     pub fn list(&self, this: Option<&str>) -> Result<Vec<Device>, String> {
-        let mut devices: Vec<Device> = self
-            .read()?
+        let stored = self.read()?;
+        let days = stored.days();
+        let mut devices: Vec<Device> = stored
             .devices
             .into_iter()
-            .map(|Entry { id, name, origin, created, seen, push, .. }| Device {
+            .map(|entry| (entry.ends(days), entry))
+            .map(|(ends, Entry { id, name, origin, created, seen, push, .. })| Device {
                 is_this: this == Some(id.as_str()),
                 notices: push.is_some(),
                 agent_notices: push.is_some_and(|push| push.agents),
@@ -103,6 +166,7 @@ impl Devices {
                 origin,
                 created,
                 seen,
+                ends,
             })
             .collect();
         devices.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.id.cmp(&b.id)));
@@ -114,7 +178,9 @@ impl Devices {
             return Err("la dirección del navegador no es válida".into());
         }
         let linked = Linked { id: random_hex(8)?, token: random_hex(32)? };
-        self.change(|Stored { devices, .. }| {
+        self.change(|stored| {
+            stored.forget_ended();
+            let devices = &mut stored.devices;
             if devices.len() >= MAX_DEVICES {
                 return Err(format!("ya hay {MAX_DEVICES} dispositivos vinculados: revoca alguno en Ajustes"));
             }
@@ -126,9 +192,16 @@ impl Devices {
     }
 
     /// The device of a token, if it is good for that origin.
-    pub fn find(&self, token: &str, origin: &str) -> Result<Option<String>, String> {
+    pub fn find(&self, token: &str, origin: &str) -> Result<Found, String> {
         let wanted = hash(token);
-        Ok(self.read()?.devices.into_iter().find(|device| device.hash == wanted && device.origin == origin).map(|device| device.id))
+        let stored = self.read()?;
+        let days = stored.days();
+        Ok(match stored.devices.into_iter().find(|device| device.hash == wanted && device.origin == origin) {
+            Some(device) if device.is_live(days) => Found::Device(device.id),
+            Some(_) => Found::Expired,
+            None if stored.revoked.contains(&wanted) => Found::Revoked,
+            None => Found::Unknown,
+        })
     }
 
     /// Another one after each change, to know without reading the list whether it is the same. None: there is none.
@@ -136,8 +209,10 @@ impl Devices {
         self.file.stamp()
     }
 
-    pub fn ids(&self) -> Result<Vec<String>, String> {
-        Ok(self.read()?.devices.into_iter().map(|device| device.id).collect())
+    pub fn access(&self) -> Result<Access, String> {
+        let stored = self.read()?;
+        let days = stored.days();
+        Ok(Access { devices: stored.devices.into_iter().map(|device| (device.ends(days), device.id)).map(|(ends, id)| (id, ends)).collect(), epoch: stored.epoch })
     }
 
     /// It was used now.
@@ -147,11 +222,51 @@ impl Devices {
 
     /// One that is not there is already revoked.
     pub fn revoke(&self, id: &str) -> Result<(), String> {
-        self.change(|Stored { devices, .. }| {
-            let before = devices.len();
-            devices.retain(|device| device.id != id);
-            Ok(devices.len() != before)
+        self.change(|stored| {
+            let Some(at) = stored.devices.iter().position(|device| device.id == id) else { return Ok(false) };
+            let device = stored.devices.remove(at);
+            stored.block([device.hash]);
+            Ok(true)
         })
+    }
+
+    pub fn days(&self) -> Result<u32, String> {
+        Ok(self.read()?.days())
+    }
+
+    /// Also for those already linked, from when they were. One that ended does not come back.
+    pub fn set_days(&self, days: u32) -> Result<(), String> {
+        if !(1..=MAX_DAYS).contains(&days) {
+            return Err(format!("el plazo debe ser de 1 a {MAX_DAYS} días"));
+        }
+        self.change(|stored| {
+            stored.forget_ended();
+            stored.days = Some(days);
+            Ok(true)
+        })
+    }
+
+    /// Every device, and with the epoch also the token and the codes of each `capy-web` that runs.
+    pub fn revoke_all(&self) -> Result<(), String> {
+        let epoch = random_hex(16)?;
+        self.change(|stored| {
+            let all = std::mem::take(&mut stored.devices);
+            stored.block(all.into_iter().map(|device| device.hash));
+            stored.epoch = Some(epoch);
+            Ok(true)
+        })
+    }
+
+    /// A token of a run that ended with its epoch: a fixed one would come back with the next start.
+    pub fn block(&self, token: &str) -> Result<(), String> {
+        self.change(|stored| {
+            stored.block([hash(token)]);
+            Ok(true)
+        })
+    }
+
+    pub fn is_revoked(&self, token: &str) -> Result<bool, String> {
+        Ok(self.read()?.revoked.contains(&hash(token)))
     }
 
     /// The public key a browser subscribes with. The private one is made the first time.
@@ -207,18 +322,21 @@ impl Devices {
     /// The private key and where the notices of a device go, as they are now.
     pub fn subscription(&self, id: &str) -> Result<Option<(String, Subscription)>, String> {
         let stored = self.read()?;
-        let push = stored.devices.into_iter().find(|device| device.id == id).and_then(|device| device.push);
+        let days = stored.days();
+        let push = stored.devices.into_iter().find(|device| device.id == id && device.is_live(days)).and_then(|device| device.push);
         Ok(stored.push_key.zip(push))
     }
 
     /// Those that want a notice of an agent that finished, or one of the others.
     pub fn subscribed(&self, to_agents: bool) -> Result<Vec<String>, String> {
-        let wants = |device: &Entry| device.push.as_ref().is_some_and(|push| push.agents || !to_agents);
-        Ok(self.read()?.devices.into_iter().filter(wants).map(|device| device.id).collect())
+        let stored = self.read()?;
+        let days = stored.days();
+        let wants = |device: &Entry| device.is_live(days) && device.push.as_ref().is_some_and(|push| push.agents || !to_agents);
+        Ok(stored.devices.into_iter().filter(wants).map(|device| device.id).collect())
     }
 
     fn read(&self) -> Result<Stored, String> {
-        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![], other: Default::default() }) };
+        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![], revoked: vec![], epoch: None, days: None, other: Default::default() }) };
         // Never replaced: it may be of a newer capy, or the user can correct it.
         serde_json::from_str(&text).ok().filter(|stored: &Stored| stored.version == VERSION).ok_or_else(|| format!("no se pudo leer la lista de dispositivos ({}): corrige o borra ese archivo", self.file.path().display()))
     }
@@ -297,13 +415,100 @@ mod tests {
         let dir = Dir::new("enter");
         let linked = dir.devices().link("Chrome", HOME).unwrap();
         let again = dir.devices();
-        assert_eq!(again.find(&linked.token, HOME).unwrap(), Some(linked.id.clone()));
+        assert_eq!(again.find(&linked.token, HOME).unwrap(), Found::Device(linked.id.clone()));
         for (token, origin) in [(linked.token.as_str(), "http://capy.example.com"), (linked.token.as_str(), "https://capy.example.com.evil.com"), (linked.id.as_str(), HOME), ("", HOME)] {
-            assert_eq!(again.find(token, origin).unwrap(), None, "{origin}");
+            assert_eq!(again.find(token, origin).unwrap(), Found::Unknown, "{origin}");
         }
         again.revoke(&linked.id).unwrap();
         again.revoke(&linked.id).unwrap();
-        assert_eq!(again.find(&linked.token, HOME).unwrap(), None);
+        assert_eq!(again.find(&linked.token, HOME).unwrap(), Found::Revoked);
+    }
+
+    #[test]
+    fn remembers_the_last_that_were_revoked() {
+        let dir = Dir::new("revoked");
+        let devices = dir.devices();
+        let (first, kept) = (devices.link("first", HOME).unwrap(), devices.link("kept", HOME).unwrap());
+        devices.revoke(&first.id).unwrap();
+        assert!(dir.devices().is_revoked(&first.token).unwrap());
+        assert!(!devices.is_revoked(&kept.token).unwrap() && !devices.is_revoked("unknown").unwrap());
+        devices
+            .change(|stored| {
+                stored.block((1..MAX_REVOKED).map(|n| format!("{n:064x}")));
+                Ok(true)
+            })
+            .unwrap();
+        assert!(devices.is_revoked(&first.token).unwrap());
+        devices.revoke(&kept.id).unwrap();
+        assert!(devices.is_revoked(&kept.token).unwrap() && !devices.is_revoked(&first.token).unwrap());
+        assert!(fs::metadata(dir.file()).unwrap().len() < MAX_BYTES / 2);
+    }
+
+    fn age(devices: &Devices, id: &str, seconds: u64) {
+        devices
+            .change(|stored| {
+                stored.devices.iter_mut().find(|device| device.id == id).unwrap().created = now() - seconds;
+                Ok(true)
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn the_user_chooses_how_long_a_token_lasts() {
+        let dir = Dir::new("days");
+        let devices = dir.devices();
+        assert_eq!(devices.days().unwrap(), DEFAULT_DAYS);
+        let linked = devices.link("Chrome", HOME).unwrap();
+        age(&devices, &linked.id, 10 * DAY);
+        devices.set_days(11).unwrap();
+        assert_eq!(dir.devices().days().unwrap(), 11);
+        assert_eq!(devices.find(&linked.token, HOME).unwrap(), Found::Device(linked.id.clone()));
+        devices.set_days(10).unwrap();
+        assert_eq!(devices.find(&linked.token, HOME).unwrap(), Found::Expired);
+        devices.set_days(MAX_DAYS).unwrap();
+        assert_eq!(devices.find(&linked.token, HOME).unwrap(), Found::Unknown, "it does not come back");
+        assert!(devices.set_days(0).is_err() && devices.set_days(MAX_DAYS + 1).is_err());
+        devices.revoke_all().unwrap();
+        assert_eq!(devices.days().unwrap(), MAX_DAYS);
+        // Written by hand.
+        for (written, used) in [(0, 1), (9999, MAX_DAYS)] {
+            fs::write(dir.file(), format!(r#"{{"version":1,"devices":[],"days":{written}}}"#)).unwrap();
+            assert_eq!(devices.days().unwrap(), used);
+        }
+    }
+
+    #[test]
+    fn a_token_ends_and_another_can_be_given() {
+        let dir = Dir::new("ends");
+        let devices = dir.devices();
+        let (old, recent) = (devices.link("old", HOME).unwrap(), devices.link("recent", HOME).unwrap());
+        devices.subscribe(&old.id, Some(push::tests::subscription("https://fcm.googleapis.com/fcm/send/old"))).unwrap();
+        devices.push_key().unwrap();
+        age(&devices, &old.id, u64::from(DEFAULT_DAYS) * DAY);
+        age(&devices, &recent.id, u64::from(DEFAULT_DAYS) * DAY - 60);
+        devices.touch(&old.id).unwrap();
+        assert_eq!(devices.find(&old.token, HOME).unwrap(), Found::Expired, "using it does not make it last");
+        assert_eq!(devices.find(&recent.token, HOME).unwrap(), Found::Device(recent.id));
+        assert!(devices.subscription(&old.id).unwrap().is_none() && devices.subscribed(false).unwrap().is_empty());
+        devices.link("new", HOME).unwrap();
+        assert_eq!(devices.list(None).unwrap().len(), 2, "it makes room");
+        assert!(!devices.is_revoked(&old.token).unwrap(), "the user did not put it out");
+    }
+
+    #[test]
+    fn revoking_all_leaves_none_and_changes_the_epoch() {
+        let dir = Dir::new("all");
+        let devices = dir.devices();
+        let linked = [devices.link("a", HOME).unwrap(), devices.link("b", HOME).unwrap()];
+        let key = devices.push_key().unwrap();
+        assert_eq!(devices.access().unwrap().epoch, None);
+        devices.revoke_all().unwrap();
+        let first = devices.access().unwrap();
+        assert!(first.devices.is_empty() && first.epoch.is_some());
+        assert!(linked.iter().all(|device| devices.find(&device.token, HOME).unwrap() == Found::Revoked));
+        devices.revoke_all().unwrap();
+        assert_ne!(devices.access().unwrap().epoch, first.epoch);
+        assert_eq!(devices.push_key().unwrap(), key);
     }
 
     #[test]
@@ -339,7 +544,7 @@ mod tests {
         fs::create_dir_all(&outside.0).unwrap();
         std::os::unix::fs::symlink(&outside.0, dir.0.join("web-devices")).unwrap();
         assert!(dir.devices().link("x", HOME).is_err());
-        assert!(dir.devices().ids().is_err());
+        assert!(dir.devices().access().is_err());
         assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
         fs::remove_file(dir.0.join("web-devices")).unwrap();
         fs::create_dir(dir.0.join("web-devices")).unwrap();
@@ -356,7 +561,7 @@ mod tests {
             dir.devices().link("more", HOME).unwrap();
         }
         assert!(dir.devices().link("last", HOME).is_err_and(|e| e.contains("20")));
-        assert!(dir.devices().find(&first.token, HOME).unwrap().is_some());
+        assert!(dir.devices().find(&first.token, HOME).unwrap() != Found::Unknown);
     }
 
     #[test]
@@ -379,7 +584,7 @@ mod tests {
         let linked = dir.devices().link("Chrome", HOME).unwrap();
         dir.devices().revoke(&linked.id).unwrap();
         dir.devices().touch(&linked.id).unwrap();
-        assert!(dir.devices().ids().unwrap().is_empty());
+        assert!(dir.devices().access().unwrap().devices.is_empty());
     }
 
     #[test]
@@ -400,7 +605,7 @@ mod tests {
         assert!(dir.devices().subscription(&linked.id).unwrap().is_none());
         assert!(!fs::read_to_string(dir.file()).unwrap().contains("fcm.googleapis.com"));
         assert!(dir.devices().subscribe(&linked.id, Some(subscription)).is_err());
-        assert!(dir.devices().ids().unwrap().is_empty());
+        assert!(dir.devices().access().unwrap().devices.is_empty());
     }
 
     #[test]
@@ -408,7 +613,7 @@ mod tests {
         let dir = Dir::new("before");
         let linked = dir.devices().link("Chrome", HOME).unwrap();
         assert!(!fs::read_to_string(dir.file()).unwrap().contains("push"));
-        assert_eq!(dir.devices().find(&linked.token, HOME).unwrap(), Some(linked.id));
+        assert_eq!(dir.devices().find(&linked.token, HOME).unwrap(), Found::Device(linked.id));
     }
 
     #[test]
@@ -453,7 +658,7 @@ mod tests {
         assert_eq!(dir.devices().push_key().unwrap(), key);
         let broken: Vec<u8> = text.replace("Chrome", "Chr*me").bytes().map(|byte| if byte == b'*' { 0xff } else { byte }).collect();
         fs::write(dir.file(), broken).unwrap();
-        assert!(dir.devices().ids().is_err());
+        assert!(dir.devices().access().is_err());
     }
 
     #[test]

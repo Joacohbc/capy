@@ -95,7 +95,8 @@ function webCredential() {
  * the page without the fragment, so opening the full URL again, now signed in, works.
  */
 export function deniedText(hadCredential, reason = "token") {
-  if (reason === "revoked") return t("Este navegador ya no está vinculado. Vincúlalo otra vez con la URL o el QR que muestra capy.");
+  if (reason === "revoked") return t("Este navegador ya no está vinculado. Para vincularlo otra vez, escanea un QR nuevo de capy.");
+  if (reason === "expired") return t("El acceso de este navegador venció. Vincúlalo otra vez con la URL o el QR que muestra capy.");
   if (reason === "unreadable") return t("capy no puede leer la lista de dispositivos vinculados. Revisa Ajustes → Dispositivos vinculados en esa máquina.");
   return hadCredential
     ? t("capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.")
@@ -118,6 +119,11 @@ export function tokenFromInput(text) {
   return token && token.length <= 512 && !/[\s#?&=/]/.test(token) ? token : null;
 }
 
+/** The one-time code in a pasted link (`…/#otk=…`). Null when there is none. */
+export function codeFromInput(text) {
+  return String(text ?? "").match(/[#?&]otk=([A-Za-z0-9]{1,128})(?![^&\s#])/)?.[1] ?? null;
+}
+
 /**
  * Turned away: says why and offers a field to paste the URL or the token, which is the way in
  * when a sign-in in front of capy-web (Cloudflare) dropped the `#token=…` from the URL. The
@@ -134,12 +140,14 @@ export function onDenied(reason) {
   closeGate();
   const el = (tag, cls, text) => Object.assign(doc.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
   const form = el("form", "token-gate");
-  const input = Object.assign(el("input"), { type: "password", autocomplete: "off", spellcheck: false, placeholder: t("URL con #token=… o el token") });
+  const input = Object.assign(el("input"), { type: "password", autocomplete: "off", spellcheck: false, placeholder: reason === "revoked" ? t("Enlace de un solo uso") : t("URL con #token=… o el token") });
+  // To a revoked one the token is no use.
+  const hint = reason === "revoked" ? t("O pega aquí el enlace de un solo uso que capy muestra con el QR.") : t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».");
   const error = el("p", "token-gate-error");
   const row = el("div", "token-gate-row");
   row.append(input, Object.assign(el("button", "token-gate-go", t("Entrar")), { type: "submit" }));
   const scanHost = el("div", "token-gate-scan");
-  form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error, scanHost);
+  form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", hint), row, error, scanHost);
   // It stays until capy-web answers: what is behind cannot be used yet.
   const tryAgain = () => {
     stopScanner();
@@ -148,16 +156,18 @@ export function onDenied(reason) {
   };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
+    const code = codeFromInput(input.value);
     const token = tokenFromInput(input.value);
-    if (!token) {
+    if (!code && !token) {
       error.textContent = t("No se encontró un token en lo pegado.");
       return;
     }
-    login.setToken(token);
+    if (code) login.setCode(code);
+    else login.setToken(token);
     tryAgain();
   });
   // Once the list is corrected, what it has is good again.
-  if (reason !== "revoked" && login.isLinked()) {
+  if (!["revoked", "expired"].includes(reason) && login.isLinked()) {
     const again = Object.assign(el("button", "token-gate-go", t("Reintentar")), { type: "button" });
     again.addEventListener("click", tryAgain);
     row.append(again);

@@ -95,12 +95,12 @@ struct InvokeJob {
     req: IncomingInvoke,
     tx: Sender<WsOut>,
     host: Arc<HostState>,
-    /// Of a linked browser: what it left in a queue is not run after it is revoked.
-    leaving: Option<Leaving>,
+    /// What a browser left in a queue is not run after it is revoked.
+    leaving: Leaving,
 }
 
-fn has_to_leave(leaving: &Option<Leaving>) -> Option<Denied> {
-    leaving.as_ref().and_then(|leaving| leaving.get().copied())
+fn has_to_leave(leaving: &Leaving) -> Option<Denied> {
+    leaving.get().copied()
 }
 
 /// A `stream` argument arrives as the id of a channel the browser opened (`channels` map); its
@@ -183,12 +183,25 @@ impl Drop for ConnGuard {
 }
 
 /// Starts the HTTP/WS server on `bind_addr` in a background thread and returns its bound address.
+/// Also with no browser connected: the user may revoke all, and the URL that capy shows has to change.
+fn watch_list(state: &Arc<WebState>, stop: &Arc<AtomicBool>) {
+    let (state, stop) = (Arc::downgrade(state), Arc::clone(stop));
+    std::thread::spawn(move || loop {
+        let Some(wait) = state.upgrade().map(|state| state.sessions().check_every()) else { return };
+        std::thread::sleep(wait);
+        let Some(state) = state.upgrade().filter(|_| !stop.load(Ordering::Relaxed)) else { return };
+        state.sessions().check();
+    });
+}
+
 pub fn start(bind_addr: &str, config: ServerConfig) -> io::Result<RunningServer> {
     let listener = TcpListener::bind(bind_addr)?;
     let addr = listener.local_addr()?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
+    config.state.sessions().begin(&config.token);
     let config = Arc::new(config);
+    watch_list(&config.state, &stop);
     let pool = WorkerPool::new(WORKER_THREADS, WORKER_QUEUE_CAP);
     let active_conns = Arc::new(AtomicUsize::new(0));
     let next_client = Arc::new(AtomicU64::new(1));
@@ -506,7 +519,7 @@ fn start_relay(raw_rx: Receiver<WsOut>, wake: Arc<Wakeup>, backlog: Arc<AtomicUs
 fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, cfg: &ServerConfig, origin: &str) -> Result<SignedIn, Denied> {
     let Ok(Message::Text(text)) = ws.read() else { return Err(Denied::Token) };
     let sent = serde_json::from_str::<Credentials>(&text).ok().filter(|sent| sent.kind == "auth").ok_or(Denied::Token)?;
-    sign_in(&cfg.state, &cfg.token, origin, sent)
+    sign_in(&cfg.state, origin, sent)
 }
 
 fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
@@ -614,7 +627,7 @@ fn handle_websocket(
     let turns = Turns { ordered: ordered_tx, panels: panels_tx, waiting: waiting_tx };
 
     let host = cfg.state.connect(client_id, tx.clone(), &signed);
-    let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
+    let leaving = cfg.state.sessions().add(client_id, &signed, tx.clone());
     let mut checked = Instant::now();
     let mut used = Instant::now();
     let mut heart = Heartbeat::new(Instant::now(), cfg.patience);
@@ -624,7 +637,7 @@ fn handle_websocket(
 
     while alive {
         // Before anything else, also if the browser does not read what it is sent.
-        if leaving.is_some() && checked.elapsed() >= cfg.state.sessions().check_every() {
+        if checked.elapsed() >= cfg.state.sessions().check_every() {
             checked = Instant::now();
             cfg.state.sessions().check();
         }
@@ -702,7 +715,7 @@ fn handle_websocket(
             if read.is_ok() {
                 heart.hear(Instant::now());
             }
-            if leaving.is_some() && read.is_ok() {
+            if read.is_ok() {
                 cfg.state.sessions().check();
                 if has_to_leave(&leaving).is_some() {
                     break;
@@ -747,7 +760,7 @@ fn handle_websocket(
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
         // One more, or it would wake just before the time and turn around for nothing.
-        let wait = if leaving.is_some() { quiet.min(cfg.state.sessions().check_every().saturating_sub(checked.elapsed())) } else { quiet };
+        let wait = quiet.min(cfg.state.sessions().check_every().saturating_sub(checked.elapsed()));
         let wait = wait.as_millis() as libc::c_int + 1;
         let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
@@ -792,7 +805,7 @@ fn is_would_block(err: &WsError) -> bool {
     matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
-fn route_invoke(text: String, tx: &Sender<WsOut>, turns: &Turns, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
+fn route_invoke(text: String, tx: &Sender<WsOut>, turns: &Turns, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Leaving) {
     let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
         return;
     };

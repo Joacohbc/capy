@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWebTransport, decodeBinaryReply, PROBE_TIMEOUT_MS, WebChannel } from "@/lib/web-transport.js";
-import { Channel, deniedText, tokenFromInput, unwrapInvokeArgs } from "@/lib/ipc.js";
+import { Channel, codeFromInput, deniedText, tokenFromInput, unwrapInvokeArgs } from "@/lib/ipc.js";
 
 function makeFakeSocket() {
   const sent = [];
@@ -419,6 +419,7 @@ describe("authentication and lifecycle", () => {
 
   it("tells a URL that lost its #token on a Cloudflare login apart from a wrong token", () => {
     expect(deniedText(false)).toContain("Cloudflare");
+    expect(deniedText(true, "expired")).toContain("venció");
     expect(deniedText(true)).not.toContain("Cloudflare");
   });
 
@@ -428,6 +429,8 @@ describe("authentication and lifecycle", () => {
     expect(tokenFromInput(`  http://127.0.0.1:7474/#token=${tok}\n`)).toBe(tok);
     expect(tokenFromInput(`https://x.example.com/?token=${tok}&a=1`)).toBe(tok);
     expect(tokenFromInput(tok)).toBe(tok);
+    expect(codeFromInput("https://x.example.com/#otk=abc123")).toBe("abc123");
+    for (const bad of ["abc123", "https://x.example.com/#otk=", "https://x.example.com/#otk=a/b", `https://x.example.com/#token=${tok}`, null]) expect(codeFromInput(bad), String(bad)).toBe(null);
     for (const bad of ["", "   ", "https://x.example.com/", "two words", "https://x.example.com/#token=%E0%A4%A", null]) expect(tokenFromInput(bad), String(bad)).toBe(null);
   });
 

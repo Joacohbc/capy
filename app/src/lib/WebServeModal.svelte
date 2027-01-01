@@ -124,6 +124,19 @@
     showQr = true;
   });
 
+  // Somebody can revoke all from a browser while this is open: the URL is another then.
+  const URL_CHECK_MS = 3_000;
+  $effect(() => {
+    if (port || phase !== "running") return;
+    const timer = setInterval(async () => {
+      const [now, current] = await Promise.all([invoke("web_serve_status"), invoke("web_tunnel_status")]).catch(() => []);
+      if (!isOpen || tunnelBusy || settingUp || phase !== "running" || now?.port !== info?.port) return;
+      if (now.url !== info.url) info = now;
+      if (tunnel?.state === "ready" && current?.state === "ready" && current.url !== tunnel.url) tunnel = current;
+    }, URL_CHECK_MS);
+    return () => clearInterval(timer);
+  });
+
   async function start({ tailscaleIp = false, fresh = false } = {}) {
     if (port) return;
     phase = "starting";
@@ -553,6 +566,7 @@
             <rect class="qr-bg" x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} />
             <path class="qr-fg" d={qr.path} />
           </svg>
+          {#if !port}<button class="ghost" title={t("Sirve una vez y dura un minuto. También para un navegador revocado.")} onclick={() => copy(qrTarget, "code")}>{copied === "code" ? t("Copiado") : t("Copiar enlace de un solo uso")}</button>{/if}
           {#if !port}<p class="hint">{t("Sirve una vez y cambia cada 40 segundos.")}</p>{/if}
         {/if}
         {#if showQr && codeError}<p class="error">{codeError}</p>{/if}
