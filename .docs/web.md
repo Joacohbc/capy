@@ -44,7 +44,7 @@ flowchart LR
 | `notes` | no | Crear notas; un `.carpi` no abre el visor de notas |
 | `updates` | no | Búsqueda e instalación de actualizaciones |
 | `window` | no | Controles y bordes de ventana, ícono de la app |
-| `agentPanels` | no | Leer y responder las preguntas de los agentes (D68) y ver sus tableros (D69); el panel dice «Ábrelo en capy de escritorio» |
+| `agentPanels` | sí | Preguntas (D68) y tableros (D69) de los agentes, también en un teléfono (D77). Una `capy-web` anterior no la tiene, y el panel dice «Ábrelo en capy de escritorio» |
 | `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, diálogo «Abrir una página», paneles de navegador (los enlaces se abren en otra pestaña del navegador; un panel abierto en el escritorio muestra un aviso), fuentes del sistema |
 | `desktopNotifications` | no | Notificaciones de agentes |
 | `plugins` | sí | Módulos laterales y mascotas. Los muestreos (`capy.watch`) son por pestaña: cada una recibe su `plugin-poll` y al cerrarse se cancelan los suyos |
@@ -189,6 +189,12 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 - **En `sw.js`:** `push` muestra siempre una notificación, también si no puede leer lo que llegó (los navegadores lo exigen). Al tocarla va a la ventana abierta, o abre `/?notice=<id>`; la página lleva a la pestaña de la que salió el aviso, o abre la campana si ya no está.
 - **Límites:** uno cada 10 s por terminal (`notify`), y 30 avisos cada 10 minutos que lleguen a algún dispositivo (`Limit`). Los que nadie pidió no cuentan, y los que sobran, o no caben en la cola de 32, quedan solo en la campana. **Probar**: uno cada 3 s.
 - **iPhone:** solo desde la app instalada en la pantalla de inicio (iOS 16.4 o posterior).
+
+### Preguntas, tableros y pantallas (D77)
+
+- **Responder una pregunta** es el mismo comando que en el escritorio (`question_answer`, en `capy-host`), con las mismas comprobaciones: [domain-model.md §3](domain-model.md).
+- **La parte viva de un tablero** corre en el navegador, aislada en un marco sin red ([security.md §3](security.md#3-contenido-no-confiable)). Siempre hace falta pulsar **Ver la parte interactiva**, también al recargar la página, y se descarga al dejar de ver el panel. Su primer error se muestra debajo: `board-log` solo conoce los tableros del escritorio.
+- **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
 
 ## 8. Archivos
 
