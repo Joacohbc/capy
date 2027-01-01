@@ -313,7 +313,7 @@ impl WebState {
         json!({
             "type": "hello",
             "webProtocolVersion": WEB_PROTOCOL_VERSION,
-            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false },
+            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false, "agentPanels": true },
             "pluginBase": format!("/capy-plugin/{key}"),
             "uploadUrl": format!("/capy-upload/{key}"),
         })

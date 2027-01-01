@@ -149,7 +149,7 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     assert!(r.starts_with("HTTP/1.1 200"), "expected 200, got: {r}");
     assert!(r.contains("<title>capy</title>"));
     assert!(!r.contains("Set-Cookie"), "no cookie: browsers share 127.0.0.1 cookies across ports: {r}");
-    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'; frame-src 'none'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
 
     // Path traversal blocked
     let r = http_raw(srv.addr, &format!("GET /../etc/passwd HTTP/1.1\r\nHost: {host}\r\n\r\n"));
@@ -175,6 +175,7 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     let hello = next_json(&mut ws);
     assert_eq!(hello["type"], "hello");
     assert_eq!(hello["features"]["plugins"], true);
+    assert_eq!(hello["features"]["agentPanels"], true);
     let base = hello["pluginBase"].as_str().unwrap().to_owned();
 
     // Plugin files only under this run's key, and never outside the plugin's folder.

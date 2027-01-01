@@ -1128,6 +1128,8 @@ export default {
   "{agent} muestra un aviso en su terminal: respóndelo primero": "{agent} shows a prompt in its terminal: answer it first",
   "No se pudo leer el tablero": "The board could not be read",
   "Este tablero no está cargado": "This board is not loaded",
+  "Ver la parte interactiva": "Show the interactive part",
+  "El tablero tiene un error: {error}": "The board has an error: {error}",
   "Ya hay tres tableros a la vista: oculta uno para cargar este": "Three boards are already in view: hide one to load this one",
   "El tablero envió demasiados datos y se detuvo": "The board sent too much data and stopped",
   "El tablero pidió un archivo que no se puede abrir": "The board asked for a file that cannot be opened",

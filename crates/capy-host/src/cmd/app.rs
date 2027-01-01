@@ -150,6 +150,13 @@ pub fn notices_clear(st: &HostState) -> Result<(), String> {
     st.notices.clear()
 }
 
+/// The file a board asks to open, with the same checks as `capy ui open`.
+pub fn board_file(_: &HostState, path: String, line: Option<u32>, end: Option<u32>, folder: String) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let open = capy_core::control::find("open").ok_or("no existe el comando open")?;
+    let args = serde_json::json!({ "path": path, "line": line, "end": end });
+    capy_core::control::validate(open, args.as_object().cloned().unwrap_or_default(), std::path::Path::new(&folder))
+}
+
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes
 /// with each new one: `file_watch` tells when.
 #[derive(serde::Serialize)]

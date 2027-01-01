@@ -2897,6 +2897,7 @@
       onNotice={(text) => (notice = text)}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={(path) => openFile(path)}
+      onOpenFile={(file) => openFromBoard(p.id, file)}
       onTitles={(titles) => (boardTitles = { ...boardTitles, [p.id]: { id: p.state.id, titles } })}
     />
     {/key}

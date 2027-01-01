@@ -56,10 +56,12 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKLOG: usize = 8192;
 const MAX_WRITE_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 /// On every HTTP response: the UI must not be framed by another page (another port of
-/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type.
+/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type. Its own frames
+/// only have what the page gives them (`srcdoc`): without `frame-src`, the board of an agent would
+/// reach the network by taking its frame to another address.
 const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'none'"),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
     // The desktop's tunnel check: a response with it reached capy-web with no login in front,

@@ -259,7 +259,6 @@ fn main() {
         .invoke_handler(host::invoke_handler(tauri::generate_handler![
             focus::pet_control_reply,
             board::board_close,
-            board::board_file,
             board::board_open,
             board::board_ping,
             board::board_place,

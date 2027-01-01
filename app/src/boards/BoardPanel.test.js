@@ -25,7 +25,7 @@ function show(state = {}, props = {}) {
 const calls = (name) => mocks.invoke.mock.calls.filter(([command]) => command === name).map(([, args]) => args);
 
 beforeEach(() => {
-  setFeatures(featuresFromHello({ features: { agentPanels: true } }));
+  setFeatures(featuresFromHello({ features: { agentPanels: true, window: true } }));
   mocks.invoke.mockReset().mockImplementation(async (command) => (command === "file_read" ? { text: "<p>live</p>" } : null));
 });
 afterEach(() => {
@@ -164,4 +164,15 @@ it("explains why a board is not in use, and only then", () => {
   expect(noticeOf("ended", "flood").text).toMatch(/demasiados datos/);
   expect(noticeOf("ended", "x").text).toBe("El tablero se detuvo: x");
   expect([noticeOf("asks").action, noticeOf("full").action]).toEqual(["Cargar", "Cargar"]);
+});
+
+it("has no native view in a browser: its text, and a button for the live part", async () => {
+  setFeatures(featuresFromHello({ features: { agentPanels: true } }));
+  const { target } = show({ text: "/s/b.md" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  flushSync();
+  expect(target.querySelector(".text")).toBeTruthy();
+  expect(target.querySelector(".live button")).toBeTruthy();
+  expect(calls("board_open")).toEqual([]);
+  expect(calls("board_place")).toEqual([]);
 });
