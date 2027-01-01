@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from "svelte";
+import { fromStore, writable } from "svelte/store";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), draw: vi.fn() }));
@@ -124,4 +125,25 @@ it("takes the keyboard to the conversation that is chosen, and keeps each draft"
   expect(show([roomOf("h", [])]).target.querySelector("textarea").value).toBe("");
   unmount(shown);
   expect(show([roomOf("g", [])]).target.querySelector("textarea").value).toBe("half a thought");
+});
+
+it("takes the focus when it gets the keyboard, not with each change of its tab", () => {
+  const layout = writable({ focus: "chat" });
+  const asks = writable(0);
+  const [tab, asked] = [fromStore(layout), fromStore(asks)];
+  const other = document.body.appendChild(document.createElement("input"));
+  const rooms = [roomOf("k", [said(1)])];
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(ChatPanel, { target, props: { rooms, selected: "k", get focused() { return tab.current.focus === "chat"; }, get focusTick() { return asked.current; } } });
+  flushSync();
+  const area = target.querySelector("textarea");
+  expect(document.activeElement).toBe(area);
+  other.focus();
+  layout.set({ focus: "chat", title: "renamed" });
+  flushSync();
+  expect(document.activeElement).toBe(other);
+  asks.set(1);
+  flushSync();
+  expect(document.activeElement).toBe(area);
+  other.remove();
 });

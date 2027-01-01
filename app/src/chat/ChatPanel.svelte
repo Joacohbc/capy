@@ -19,6 +19,7 @@
     agents = [],
     selected = null,
     focused = false,
+    focusTick = 0,
     zoom = 1,
     themeTick = 0,
     tokenColors = null,
@@ -29,6 +30,9 @@
     onFocusRequest = () => {},
     onOpenPath = () => {},
   } = $props();
+
+  // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
+  const isFocused = $derived(focused);
 
   const TICK_MS = 30_000;
   const NEAR_END_PX = 40;
@@ -93,8 +97,8 @@
   });
 
   $effect(() => {
-    void key;
-    const field = focused && !isListing ? input : null;
+    void [key, focusTick];
+    const field = isFocused && !isListing ? input : null;
     untrack(() => field?.focus({ preventScroll: true }));
   });
 

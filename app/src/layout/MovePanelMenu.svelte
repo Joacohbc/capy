@@ -6,6 +6,7 @@
   let { targets = [], at = { right: 8, top: 8 }, labelFor = () => "", iconOf = () => null, onPick = () => {}, onClose = () => {} } = $props();
 
   let menuEl;
+  const previous = document.activeElement;
 
   const right = $derived(Math.max(8, at?.right ?? 8));
   const top = $derived(Math.max(8, at?.top ?? 8));
@@ -49,6 +50,8 @@
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      // A note or a viewer does not ask for the focus again by itself.
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
       onClose();
     }
   }

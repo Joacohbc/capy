@@ -15,8 +15,10 @@
     state: board,
     /** The panel is in a Space of this machine; the layout of another may say anything. */
     isLocal = true,
-    focused = false, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {} } = $props();
+    focused = false, focusTick = 0, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {} } = $props();
 
+  // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
+  const isFocused = $derived(focused);
   const isHere = $derived(isLocal && hasFeature("agentPanels"));
   let gap = $state(null);
   let root = $state(null);
@@ -64,10 +66,11 @@
   // The keyboard goes from the native view to this panel, never to a terminal. After a click in the
   // view it stays there: taking it would undo the click.
   const takeKeyboard = () => {
-    if (focused && root && !isClicked(panelId) && !root.contains(document.activeElement)) untrack(() => root.focus({ preventScroll: true }));
+    if (isFocused && root && !isClicked(panelId) && !root.contains(document.activeElement)) untrack(() => root.focus({ preventScroll: true }));
   };
   $effect(() => {
-    if (!focused) forgetClick(panelId);
+    void focusTick;
+    if (!isFocused) forgetClick(panelId);
     else takeKeyboard();
   });
   // When the view gives it back, unless something of capy already has it.

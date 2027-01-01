@@ -141,6 +141,16 @@ it("closes with Escape without picking and keeps the event from reaching window"
   expect(onWindowKey).not.toHaveBeenCalled();
 });
 
+it("gives the focus back with Escape to what had it", () => {
+  const note = document.body.appendChild(document.createElement("input"));
+  note.focus();
+  const { items } = show();
+  expect(document.activeElement).toBe(items[0]);
+  press(items[0], "Escape");
+  expect(document.activeElement).toBe(note);
+  note.remove();
+});
+
 it("closes once on mousedown outside and not on mousedown inside", () => {
   const { items, onClose } = show();
 

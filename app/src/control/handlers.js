@@ -68,7 +68,7 @@ export function resolveCaller(ws, { session = null, space = null, cwd = null }) 
 /** Who marks, progress and tabs belong to: a terminal, or a folder when it is unknown. */
 const ownerOf = ({ session, cwd }) => session ?? `folder:${cwd ?? ""}`;
 
-const isShown = (ws, tab) => W.isTabShown(ws, tab.id);
+const isShown = ({ isCompact = false }, ws, tab) => W.isTabShown(ws, tab.id, isCompact);
 
 /**
  * Shows `panel` in a tab of the caller's Space without selecting it. The tab the same caller got
@@ -80,7 +80,7 @@ function showBehind(context, caller, panel, title) {
   const key = `${ownerOf(request)}@${caller.space.id}${{ diff: "/diff", browser: "/web", question: "/question", board: "/board" }[panel.kind] ?? ""}`;
   const previous = caller.space.tabs.find((t) => t.id === shown[key]);
   const [only, ...others] = previous ? panels(previous.tree) : [];
-  const free = request.args.focus || !isShown(ws, previous ?? {});
+  const free = request.args.focus || !isShown(context, ws, previous ?? {});
   // Nor one where the user opened a terminal: it would stay without a panel.
   if (only && !others.length && free && only.kind !== "terminal" && !isUnsaved(only)) {
     const tab = { ...previous, title, tree: replacePanel(previous.tree, only.id, panel), focus: panel.id, zoom: false };
@@ -201,7 +201,7 @@ function open(context, caller) {
     return done(tabId, `${where} opened in the background`, { ...change, notice: { kind: "file", text: where, tabId } });
   }
   const { tab, panel } = already;
-  if (isShown(ws, tab)) {
+  if (isShown(context, ws, tab)) {
     // The user pressed it in a board that covers the whole tab.
     if (request.from && tab.zoom && panel.id !== tab.focus) {
       const next = W.updateTabById(ws, tab.id, (t) => ({ ...t, zoom: false, tree: goto ? replacePanel(t.tree, panel.id, { ...panel, state: { ...panel.state, goto } }) : t.tree }));
@@ -393,8 +393,8 @@ function withAgents(context) {
 }
 
 /** What to tell the user about something of an agent: it would only cover a panel they already see. */
-function noticeUnlessSeen(ws, tabId, { id }, args, notice) {
-  const tab = W.activeSpace(ws).tabs.find((t) => t.id === tabId && isShown(ws, t));
+function noticeUnlessSeen(context, ws, tabId, { id }, args, notice) {
+  const tab = W.activeSpace(ws).tabs.find((t) => t.id === tabId && isShown(context, ws, t));
   // With one panel over the whole tab, the others are not in view.
   const isInView = tab && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === id);
   return isInView && !args.focus ? null : { ...notice, tabId };
@@ -415,7 +415,7 @@ function ask(context, caller) {
   if (!isLocal(caller.space)) return fail(ELSEWHERE);
   const { question, options = [] } = request.args;
   const state = { ...request.question, terminal: request.session, question, options };
-  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: noticeUnlessSeen(change.ws, tabId, state, request.args, { kind: "question", text: question }) });
+  const done = (tabId, change) => ok("asked. End your turn now: the answer arrives as the user's next message", { tab: tabId }, { ...change, asked: { terminal: request.session, id: state.id }, notice: noticeUnlessSeen(context, change.ws, tabId, state, request.args, { kind: "question", text: question }) });
 
   const last = questionOf(ws, request.session);
   // One of another agent that was in this terminal can no longer be answered.
@@ -441,7 +441,7 @@ function board(context, caller) {
   const { title } = request.args;
   const { id, text = null, html = null } = request.board;
   const state = { id, terminal: request.session, started: request.started, title, text, html };
-  const done = (tabId, change) => ok(`${title} is shown${html ? "; its live part runs when the user opens it, and then board-log tells if its code failed" : ""}`, { tab: tabId }, { ...change, board: id, notice: noticeUnlessSeen(change.ws, tabId, state, request.args, { kind: "file", text: title }) });
+  const done = (tabId, change) => ok(`${title} is shown${html ? "; its live part runs when the user opens it, and then board-log tells if its code failed" : ""}`, { tab: tabId }, { ...change, board: id, notice: noticeUnlessSeen(context, change.ws, tabId, state, request.args, { kind: "file", text: title }) });
   const last = ownBoard(ws, request);
   if (last) return done(last.tab.id, showInstead(ws, last, state, title));
   const refusal = dockOf(context, caller) ? null : whyNoTab(caller);
@@ -497,13 +497,14 @@ function whyNoMove({ now, busy = false, focusedAt = -Infinity }) {
 }
 
 /** Takes the user to the tab a request opened. */
-function goThere({ ws, now }, result, what, docked) {
+function goThere(context, result, what, docked) {
+  const { ws, now } = context;
   const { tab } = result.reply.data;
   // These say what the agent has to do next.
   const waits = ["web", "question"].includes(result.notice.kind);
   const reply = waits ? result.reply : { ...result.reply, message: `the user is looking at ${what}` };
   // Next to a docked terminal the user is already in, nothing moves: they can go on typing in it.
-  if (docked && isShown(ws, { id: tab })) return { ...result, reply };
+  if (docked && isShown(context, ws, { id: tab })) return { ...result, reply };
   return { ...result, reply, ws: W.selectTab(result.ws ?? ws, tab), focusedAt: now, notice: { kind: "focus", text: what, tabId: tab } };
 }
 
@@ -514,7 +515,7 @@ function focus(context) {
   const target = tab ?? space.tabs.find((t) => t.id === space.activeTab);
   const what = tab ? labelFor(tab) : space.name;
   const data = { space: space.id, tab: target.id };
-  if (isShown(ws, target)) return ok(`${what} is already in view`, data);
+  if (isShown(context, ws, target)) return ok(`${what} is already in view`, data);
   const refusal = whyNoMove(context);
   if (refusal) return fail(refusal);
   const notice = { kind: "focus", text: what, tabId: target.id };

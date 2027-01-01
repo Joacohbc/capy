@@ -35,7 +35,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 - **Spaces compartidos (D41, D45):** el layout de cada Space se guarda además en su máquina (`space_state_*`: el host SSH, o esta máquina para los locales), así otro equipo o navegador recupera las mismas pestañas y terminales. `workspace.json` conserva la lista de Spaces y una copia de cada uno para arrancar sin red. Se sincroniza al conectar el host, al recuperar el foco de la ventana y con cada guardado (`reconcile`, `mergeSpace` en `app/src/layout/{space-sync,workspace}.js`):
   - Cada guardado lleva la revisión en que se basó; si otro cliente guardó antes, la máquina lo rechaza y devuelve su copia. La base del merge es la última copia común (`space-sync.json`).
   - Gana la estructura de la máquina. Lo agregado en este cliente se conserva: una pestaña nueva tal cual, y un panel nuevo en una pestaña compartida, en la pestaña «Recuperados». Un panel con cambios sin guardar nunca se descarta.
-  - Si los dos tienen una barra fijada, queda una sola con los paneles de ambas.
+  - Si los dos tienen una barra fijada, queda la de la máquina, y a ella van los paneles que fijó este cliente. Si la máquina ya no la tiene, van a «Recuperados».
   - Son de cada cliente y no cuentan como cambio: pestaña activa, si el teclado está en la barra fijada, orden de uso, toggles de vista y paneles flotantes.
   - Cerrar un Space deja una marca de borrado con revisión mayor (las revisiones nunca se reutilizan) y lo cierra también en los otros equipos, salvo en uno que tenga cambios sin guardar en él, que lo vuelve a escribir. Si el host no responde, el borrado queda pendiente y se envía al reconectar.
 

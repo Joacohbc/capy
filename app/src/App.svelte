@@ -213,13 +213,17 @@
   const gitVisible = $derived(view.compact ? drawer === "git" : spUi.gitOpen);
   const sideVisible = $derived(!!sideTab && (view.compact ? drawer === "side" : spUi.sideOpen));
   const shownTab = $derived(tab ? `${tab.id}\n${tab.focus}` : null);
+  let wasSideFocused = false;
   $effect(() => {
     void shownTab;
-    drawer = isSideFocused ? "side" : null;
+    // The keyboard left the side bar because another drawer replaced it: that one stays.
+    const isReplaced = wasSideFocused && !isSideFocused && untrack(() => drawer) !== "side";
+    wasSideFocused = isSideFocused;
+    if (!isReplaced) drawer = isSideFocused ? "side" : null;
   });
   $effect(() => {
-    // The side bar was closed over the panel: the keyboard cannot stay in something out of view.
-    if (view.compact && drawer === null && isSideFocused) untrack(() => setWs(W.selectTab(latestWs, mainTab.id)));
+    // The side bar is out of view in the compact window: the keyboard cannot stay in it.
+    if (view.compact && drawer !== "side" && isSideFocused) untrack(() => setWs(W.selectTab(latestWs, mainTab.id)));
   });
   if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
 
@@ -1155,7 +1159,7 @@
     if (!force) return confirmAgents(p, () => closePanel(panelId, true));
     killPanels(p, space.host ?? null);
     forgetEditor(p, space.host ?? null, new Set([p.id]));
-    setWs(W.closePanel(ws, panelId).ws);
+    setWs(W.closePanel(latestWs, panelId).ws);
   }
 
   function closeTab(tabId, force = false) {
@@ -1447,12 +1451,12 @@
     if (request.command === "board-components") request.components = (await import("@/boards/document.js")).componentsText();
     const result = latestWs
       ? handleControl({
-          ws: latestWs, request, now: Date.now(),
+          ws: latestWs, isCompact: view.compact, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
-          busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
+          busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff || moves.length),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
@@ -1474,9 +1478,9 @@
     if (result.ws) setWs(result.ws);
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false, end: result.reveal.end });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
-    if (result.load && !W.isTabShown(latestWs, result.load.tabId)) loadBehind(result.load);
+    if (result.load && !W.isTabShown(latestWs, result.load.tabId, view.compact)) loadBehind(result.load);
     // Who pressed a file in a board sees it open.
-    if (result.notice && !(request.from && W.isTabShown(latestWs, result.notice.tabId))) showControlNotice(result.notice);
+    if (result.notice && !(request.from && W.isTabShown(latestWs, result.notice.tabId, view.compact))) showControlNotice(result.notice);
     if (id !== null) invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
     return result.reply.ok;
   }
@@ -1777,10 +1781,10 @@
     if (!sideVisible) {
       if (view.compact) setWs(W.selectTab(latestWs, sideTab.id));
       else setSpaceUi({ sideOpen: true });
-      return;
+    } else {
+      if (!view.compact) setSpaceUi({ sideOpen: false });
+      setWs(W.selectTab(latestWs, mainTab.id));
     }
-    if (!view.compact) setSpaceUi({ sideOpen: false });
-    setWs(W.selectTab(latestWs, mainTab.id));
     if (!keepFocus) focusTick++;
   }
 
@@ -2046,7 +2050,7 @@
     commands.register("pane.duplicate", t("Panel: duplicar"), async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", t("Panel: cerrar"), () => closePanel(tab.focus));
     commands.register("pane.move", t("Panel: mover a…"), () => {
-      const corner = layouts[tab.pinned ? "side" : "main"].panelCorner(tab.focus);
+      const corner = layouts[tab.pinned ? "side" : "main"]?.panelCorner(tab.focus);
       if (corner) moveMenu = { panelId: tab.focus, at: { right: window.innerWidth - corner.right + 8, top: corner.top + 32 } };
     });
     commands.register("pane.zoom", t("Panel: zoom"), () => {
@@ -2110,7 +2114,7 @@
   }
 
   function onKeyDown(e) {
-    if (e.isComposing || confirmDialog) return;
+    if (e.isComposing || confirmDialog || moves.length) return;
     const command = keymap.resolve(chordFromEvent(e), keyContext());
     if (palette && !command?.startsWith("palette.")) return;
     if (command && commands.run(command)) {
@@ -2600,6 +2604,7 @@
       agents={localAgents}
       selected={p.state.conversation ?? null}
       focused={hasKeyboard(p, tb)}
+      {focusTick}
       zoom={p.state.zoom ?? 1}
       {themeTick}
       {tokenColors}
@@ -2629,6 +2634,7 @@
       state={p.state}
       isLocal={!space.host}
       focused={hasKeyboard(p, tb)}
+      {focusTick}
       {themeTick}
       {tokenColors}
       zoom={p.state.zoom ?? 1}

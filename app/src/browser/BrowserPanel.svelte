@@ -18,6 +18,9 @@
 
   let { panelId, state: saved, focused = false, focusTick = 0, zoom = 1, onZoom, onFocusRequest = () => {}, onState = () => {}, onPopup = () => {}, onChangeBrowser = () => {}, onOpenWindow = () => {}, onNotice = () => {}, controls } = $props();
 
+  // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
+  const isFocused = $derived(focused);
+
   const RESIZE_DELAY_MS = 80;
   /** A page can change its address many times per second, and each change saves the layout. */
   const SAVE_EVERY_MS = 1500;
@@ -73,7 +76,7 @@
 
   $effect(() => {
     focusTick;
-    const field = focused && !editing ? (okButton ?? input) : null;
+    const field = isFocused && !editing ? (okButton ?? input) : null;
     untrack(() => field?.focus({ preventScroll: true }));
   });
 

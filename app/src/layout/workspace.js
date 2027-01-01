@@ -166,10 +166,14 @@ export const currentTab = (ws) => {
   return bar ?? activeTab(ws);
 };
 
-/** Whether a tab is on the screen: the active one, or the side bar while it is open. */
-export function isTabShown(ws, tabId) {
+/**
+ * Whether a tab is on the screen: the active one, or the side bar while it is open. In the compact
+ * view the bar is a drawer, open only while it has the keyboard.
+ */
+export function isTabShown(ws, tabId, isCompact = false) {
   const space = activeSpace(ws);
-  const bar = spaceUi(space).sideOpen ? pinnedTab(space) : null;
+  const isOpen = spaceUi(space).sideOpen && (!isCompact || space.isSideFocused);
+  const bar = isOpen ? pinnedTab(space) : null;
   return Boolean(tabId) && (activeTab(ws).id === tabId || bar?.id === tabId);
 }
 
@@ -594,7 +598,8 @@ export function unsavedPanels(ws, dirty) {
  * with unsaved buffers here.
  *
  * The host's structure wins. What this client added since `base` survives: a whole new tab as is,
- * a new panel inside an existing tab in an extra tab titled `rescuedTitle`. A panel the other device closed is
+ * a new panel inside an existing tab in an extra tab titled `rescuedTitle`, or in the side bar of the
+ * host if it was pinned. A panel the other device closed is
  * dropped unless it has unsaved changes here. Active tab and view toggles stay this client's.
  */
 export function mergeSpace(local, remote, base = null, keep = new Set(), rescuedTitle = null) {
@@ -609,8 +614,9 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
   const joined = [];
   const rescued = [];
   for (const tab of local.tabs) {
+    const inBar = tab.pinned && remoteBar ? joined : rescued;
     if (remoteTabIds.has(tab.id)) {
-      rescued.push(...panels(tab.tree).filter(isOurs));
+      inBar.push(...panels(tab.tree).filter(isOurs));
       continue;
     }
     if (!baseTabIds.has(tab.id)) {
@@ -623,7 +629,7 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
       addedTabs.push({ ...tab, tree, focus: findPanel(tree, tab.focus) ? tab.focus : panels(tree)[0].id });
       continue;
     }
-    rescued.push(...panels(tab.tree).filter((p) => keep.has(p.id) && !remotePanelIds.has(p.id)));
+    inBar.push(...panels(tab.tree).filter(isOurs));
   }
 
   // Two devices pinned panels at once: the bar of the host stays, and the panels of this one join it.

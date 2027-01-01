@@ -640,6 +640,32 @@ describe("merging pinned bars", () => {
     }
   });
 
+  it("keeps in the bar what was pinned here to a bar that both had", () => {
+    const original = newSpace("pi", "/home/pi", "pi");
+    const shared = panel("terminal", { cwd: "/shared" });
+    const mine = panel("terminal", { cwd: "/mine" });
+    const barWith = (id, list) => ({ ...original, tabs: [...original.tabs, tabOf(id, list, { pinned: true })] });
+    const base = barWith("bar", [shared]);
+    const local = barWith("bar", [shared, mine]);
+
+    expect(panelIds(pinnedTab(mergeSpace(local, structuredClone(base), base)))).toEqual([shared.id, mine.id]);
+
+    const theirs = panel("terminal", { cwd: "/theirs" });
+    const merged = mergeSpace(local, barWith("bar-new", [theirs]), base);
+    expect(panelIds(pinnedTab(merged))).toEqual([theirs.id, mine.id]);
+    expect(merged.tabs).toHaveLength(2);
+  });
+
+  it("rescues what was pinned here when the host took its bar away", () => {
+    const original = newSpace("pi", "/home/pi", "pi");
+    const shared = panel("terminal", { cwd: "/shared" });
+    const mine = panel("terminal", { cwd: "/mine" });
+    const barWith = (list) => ({ ...original, tabs: [...original.tabs, tabOf("bar", list, { pinned: true })] });
+    const merged = mergeSpace(barWith([shared, mine]), structuredClone(original), barWith([shared]), new Set(), "Recuperados");
+    expect(merged.tabs.find((t) => t.title === "Recuperados") && allPanelIds(merged)).toContain(mine.id);
+    expect(allPanelIds(merged)).not.toContain(shared.id);
+  });
+
   it("keeps a bar added here when the host has none", () => {
     const original = newSpace("pi", "/home/pi", "pi");
     const localPanel = panel("terminal", { cwd: "/mine" });
@@ -731,6 +757,16 @@ describe("the bar for an agent", () => {
     const hidden = updateSpaceUi(ws, ws.activeSpace, { sideOpen: false });
     expect([t2.id, bar.id].map((id) => isTabShown(ws, id))).toEqual([true, true]);
     expect([t2.id, bar.id].map((id) => isTabShown(hidden, id))).toEqual([true, false]);
+  });
+
+  it("is in view in the compact window only with the keyboard", () => {
+    const { ws, t2, bar } = threeWithBar();
+    const open = selectTab(ws, bar.id);
+    expect([ws, open].map((w) => isTabShown(selectTab(w, w === ws ? t2.id : bar.id), bar.id, true))).toEqual([false, true]);
+    const away = selectTab(ws, t2.id);
+    const go = (isCompact) => handleControl({ ws: away, isCompact, request: { command: "focus", args: { tab: bar.id }, session: null, cwd: "/home/u" }, now: 0, agentEntries: [], agentOf: () => null, labelFor: (t) => t.id });
+    expect(go(true).ws && currentTab(go(true).ws).id).toBe(bar.id);
+    expect(go(false).ws).toBeUndefined();
   });
 
   it("is opened by focus, and told as the side bar", () => {
