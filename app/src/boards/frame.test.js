@@ -115,6 +115,10 @@ describe("a board in a browser", () => {
     expect(props.onOpen, "nobody touched it").not.toHaveBeenCalled();
     Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
     say(frame.contentWindow, file);
+    expect(props.onOpen, "the user touched another part of capy").not.toHaveBeenCalled();
+    Object.defineProperty(document, "activeElement", { value: frame, configurable: true });
+    say(frame.contentWindow, file);
+    delete document.activeElement;
     delete navigator.userActivation;
     expect(props.onOpen).toHaveBeenCalledTimes(1);
   });
