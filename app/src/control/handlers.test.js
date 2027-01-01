@@ -353,6 +353,59 @@ describe("board", () => {
     expect(run("board-log", {}, { session: null, cwd: "/w/src" }).reply.ok).toBe(false);
   });
 
+  it("keeps both boards of a terminal in its Space, newest first, with the agent", () => {
+    const older = "1767225601000-00000000-1";
+    const newer = "1767225602000-00000000-2";
+    const first = show("One", older, { started: 5 });
+    const second = show("Two", newer, { started: 5 }, first.ws);
+    expect(second.ws.spaces[0].boards).toEqual([
+      { id: newer, title: "Two", agent: "claude", terminal: 7, started: 5, text: "/s/b.md", html: "/s/b.html" },
+      { id: older, title: "One", agent: "claude", terminal: 7, started: 5, text: "/s/b.md", html: "/s/b.html" },
+    ]);
+    const withoutAgent = show("Three", "1767225603000-00000000-3", { started: 5, agentOf: () => null }).ws;
+    expect(withoutAgent.spaces[0].boards[0].agent).toBeNull();
+  });
+
+  it("adds no board to the Space when it is refused", () => {
+    const older = "1767225601000-00000000-1";
+    const first = show("One", older, { started: 5 });
+    const full = {
+      ...first.ws,
+      spaces: first.ws.spaces.map((s, i) => (i ? s : {
+        ...s,
+        tabs: [
+          ...s.tabs.map((t) => (t.tree.kind === "board" ? { ...t, tree: { ...t.tree, state: { ...t.tree.state, started: 1 } } } : t)),
+          ...Array.from({ length: MAX_TABS }, (_, n) => tabOf(`x${n}`, terminal(`q${n}`, null))),
+        ],
+      })),
+    };
+    const refused = show("Two", "1767225602000-00000000-2", { started: 5 }, full);
+    expect(refused.reply.ok).toBe(false);
+    expect(refused.ws).toBeUndefined();
+    expect(full.spaces[0].boards.map((b) => b.id)).toEqual([older]);
+  });
+
+  it("says the user is looking at an earlier board and lists no errors", () => {
+    const older = "1767225601000-00000000-1";
+    const newer = "1767225602000-00000000-2";
+    const first = show("One", older, { started: 5 });
+    const second = show("Two", newer, { started: 5 }, first.ws);
+    const earlier = {
+      ...second.ws,
+      spaces: second.ws.spaces.map((s, i) => (i ? s : {
+        ...s,
+        tabs: s.tabs.map((t) => (t.tree.kind === "board"
+          ? { ...t, title: "One", tree: { ...t.tree, state: { ...t.tree.state, id: older, title: "One" } } }
+          : t)),
+      })),
+    };
+    const boardReportOf = () => ({ status: "live", errors: ["error of another board"] });
+    const result = run("board-log", {}, { boardReportOf, started: 5 }, earlier);
+    expect(result.reply.ok).toBe(true);
+    expect(result.reply.message).toContain("the user is looking at an earlier board");
+    expect(result.reply.message).not.toContain("error of another board");
+  });
+
   it("gives an agent the errors of its own board only, as data", () => {
     const { ws } = show("Flow", "b1");
     const panel = shown(ws)[0].id;

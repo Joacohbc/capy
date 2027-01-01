@@ -28,6 +28,7 @@ import svgPictureInPicture from "@tabler/icons/outline/picture-in-picture.svg?ra
 import svgPictureInPictureOff from "@tabler/icons/outline/picture-in-picture-off.svg?raw";
 import svgDots from "@tabler/icons/outline/dots.svg?raw";
 import svgMessages from "@tabler/icons/outline/messages.svg?raw";
+import svgActivity from "@tabler/icons/outline/activity.svg?raw";
 import svgPaperclip from "@tabler/icons/outline/paperclip.svg?raw";
 import svgShare2 from "@tabler/icons/outline/share-2.svg?raw";
 import svgDeviceFloppy from "@tabler/icons/outline/device-floppy.svg?raw";
@@ -119,6 +120,7 @@ export const ICONS = {
   dock: entry("picture-in-picture-off", svgPictureInPictureOff),
   more: entry("dots", svgDots),
   chat: entry("messages", svgMessages),
+  activity: entry("activity", svgActivity),
   paperclip: entry("paperclip", svgPaperclip),
   share: entry("share-2", svgShare2),
   save: entry("device-floppy", svgDeviceFloppy),

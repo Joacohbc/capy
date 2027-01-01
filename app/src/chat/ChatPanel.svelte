@@ -5,7 +5,7 @@
 
 <script>
   // The chat of the agents (D71): the conversations on the left, one of them on the right.
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { dateTimeAgo, relativeTime } from "@/git/model.js";
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
@@ -18,6 +18,9 @@
     rooms,
     agents = [],
     selected = null,
+    /** `{ number }` of a message to show, a new object each time. */
+    target = null,
+    onTarget = () => {},
     focused = false,
     focusTick = 0,
     zoom = 1,
@@ -36,6 +39,7 @@
 
   const TICK_MS = 30_000;
   const NEAR_END_PX = 40;
+  const TARGET_MARK_MS = 2000;
   const EMPTY = { text: "", files: [] };
   const GROUPS = () => [
     [t("General"), ["global", "space"]],
@@ -59,6 +63,18 @@
   let isAdding = $state(false);
   let isSending = $state(false);
   let error = $state("");
+  let marked = $state(null);
+  let markTimer = null;
+  /** The end does not take the place of the message it was taken to. */
+  let isHeld = false;
+  let aim = 0;
+  const letGo = () => {
+    clearTimeout(markTimer);
+    marked = null;
+    isHeld = false;
+    aim++;
+  };
+  onDestroy(letGo);
 
   $effect(() => {
     const timer = setInterval(() => (now = Date.now() / 1000), TICK_MS);
@@ -72,11 +88,39 @@
       isAdding = false;
       path = error = "";
       isAtEnd = true;
+      letGo();
     });
     tick().then(goToEnd);
   });
 
-  const goToEnd = () => scroller && isAtEnd && (scroller.scrollTop = scroller.scrollHeight);
+  // Once: the panel is made again each time its tab is shown.
+  $effect(() => {
+    if (!target) return;
+    const { number } = target;
+    untrack(() => {
+      letGo();
+      isListing = false;
+      isHeld = true;
+      onTarget();
+    });
+    const own = aim;
+    tick().then(async () => {
+      if (own !== aim) return;
+      if (!untrack(() => room?.messages.some((message) => message.number === number))) {
+        isHeld = false;
+        return onNotice(t("Ese mensaje ya no está"));
+      }
+      marked = number;
+      markTimer = setTimeout(letGo, TARGET_MARK_MS);
+      await tick();
+      if (own !== aim) return;
+      content?.querySelector(`[data-number="${number}"]`)?.scrollIntoView({ block: "center" });
+      // The first messages need no scroll, which would tell that it is not at the end.
+      if (scroller) onScroll();
+    });
+  });
+
+  const goToEnd = () => !isHeld && scroller && isAtEnd && (scroller.scrollTop = scroller.scrollHeight);
   // Diagrams and previews make it taller after the message is there.
   $effect(() => {
     if (!content) return;
@@ -125,13 +169,17 @@
     if (isSending || !room?.room || (!draft.text.trim() && !draft.files.length)) return;
     isSending = true;
     error = "";
-    const [target, sent] = [key, draft];
+    const [target, sent, own] = [key, draft, aim];
     try {
       const names = agents.map(({ agent, sessionId }) => ({ agent, terminal: sessionId }));
       await invoke("chat_say", { room: room.room, text: sent.text, files: sent.files, names });
       if (drafts.get(target) === sent) drafts.delete(target);
       if (key === target && draft === sent) draft = EMPTY;
-      isAtEnd = true;
+      // Unless meanwhile the user went to another conversation or message.
+      if (own === aim) {
+        letGo();
+        isAtEnd = true;
+      }
       onChanged();
     } catch (e) {
       error = String(e?.message ?? e);
@@ -195,7 +243,7 @@
       <div class="messages" bind:this={scroller} onscroll={onScroll}>
         <div bind:this={content} role="log">
           {#each room.messages as message, i (message.number)}
-            <article class:mine={message.isUser} class:follows={isFollowUp(message, room.messages[i - 1])}>
+            <article class:mine={message.isUser} class:follows={isFollowUp(message, room.messages[i - 1])} class:is-target={marked === message.number} data-number={message.number}>
               {#if !isFollowUp(message, room.messages[i - 1])}
                 <div class="head">
                   {#if message.agent}<img src={agentIcon(message.agent)} alt="" width="14" height="14" />{/if}
@@ -263,6 +311,7 @@
   article { display: flex; flex-direction: column; align-items: flex-start; max-width: min(92%, 760px); margin-top: 12px; }
   article.follows { margin-top: 4px; }
   article.mine { align-items: flex-end; align-self: flex-end; }
+  article.is-target .bubble { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent); }
   .head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; font-size: 0.9em; }
   .head span, time, .heard { color: var(--fg-muted); font-size: 0.9em; }
   .bubble { display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 7px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised); }

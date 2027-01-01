@@ -41,6 +41,7 @@
   import { memoryOf } from "@/control/memory.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
   import { boards, hearBoards } from "@/boards/boards.js";
+  import { boardTime, boardsOf, neighbours, showBoard } from "@/boards/history.js";
   import { hasOpenQuestion, questionOf, stillAsked, takesPatch } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
@@ -62,7 +63,7 @@
   import SearchView from "@/search/SearchView.svelte";
   import SkillsView from "@/skills/SkillsView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, createGitModel, fileDecorations, fileDiffState, dateTimeAgo, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import SpaceEvents from "@/control/SpaceEvents.svelte";
@@ -154,6 +155,7 @@
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
   let viewerRefs = {};
+  let boardRefs = {};
   let confirmDialog = $state(null);
   let confirmQueue = [];
   /** The dialog to open a page: `{ url, place, panel }`, with `panel` to change an open one. */
@@ -186,6 +188,8 @@
   const loadQuestion = () => (questionModule ??= import("@/questions/QuestionPanel.svelte"));
   let chatModule = null;
   const loadChatPanel = () => (chatModule ??= import("@/chat/ChatPanel.svelte"));
+  let activityModule = null;
+  const loadActivityPanel = () => (activityModule ??= import("@/control/ActivityPanel.svelte"));
   let boardModule = null;
   const loadBoard = () => (boardModule ??= import("@/boards/BoardPanel.svelte"));
   const loadBrowser = () => (browserModule ??= import("@/browser/BrowserPanel.svelte"));
@@ -548,21 +552,126 @@
   const rooms = $derived(chat && ws ? conversations(chat, { spaces: ws.spaces.filter((s) => !s.host), agents: localAgents, currentSpace: space?.host ? null : space?.id }) : []);
   const unreadChat = $derived(unreadForUser(rooms));
   let chatSeq = 0;
+  let chatShown = 0;
   let chatTimer;
   async function loadChat() {
     const seq = ++chatSeq;
     const loaded = await invoke("chat_read").catch((e) => void console.error("chat_read", e));
-    if (loaded && seq === chatSeq) chat = loaded;
+    if (!loaded || seq < chatShown) return;
+    chatShown = seq;
+    chat = loaded;
   }
 
+  /** A message to scroll to and mark when the chat panel opens or is already open. */
+  let chatTarget = $state(null);
+  let chatTargetTick = 0;
+
   /** Shows the chat of this Space, in the conversation of a message if there is one. */
-  function openChat(number = null) {
+  let chatOpening = 0;
+  async function openChat(number = null) {
+    const turn = ++chatOpening;
     closeDrawer();
+    if (number != null && !conversationOf(rooms, number)) {
+      const { id } = space;
+      await loadChat();
+      if (space?.id !== id || turn !== chatOpening) return;
+    }
     const conversation = conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
+    const target = number == null ? null : { number, tick: ++chatTargetTick };
     const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "chat");
-    if (!open) return openInNewTab(makePanel("chat", conversation ? { conversation } : {}));
+    if (!open) {
+      const panel = makePanel("chat", conversation ? { conversation } : {});
+      chatTarget = target ? { panelId: panel.id, ...target } : null;
+      return openInNewTab(panel);
+    }
     goToPanel(open.tb.id, open.panel.id);
     if (conversation) patchPanelState(open.panel.id, { conversation });
+    chatTarget = target ? { panelId: open.panel.id, ...target } : null;
+  }
+
+  function openActivity() {
+    closeDrawer();
+    const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "activity");
+    if (open) return goToPanel(open.tb.id, open.panel.id);
+    openInNewTab(makePanel("activity", {}));
+  }
+
+  function markEventsSeen() {
+    const first = spaceEvents.events[0];
+    if (first && spaceEvents.id) seenEvents = { ...seenEvents, [spaceEvents.id]: first.id };
+  }
+
+  async function openActivityEvent(event) {
+    if (event.kind === "message") return openChat(Number(event.id.slice(1)));
+    if (event.kind === "topic" || event.kind === "decision" || event.kind === "task") {
+      const { host, id } = space ?? {};
+      if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
+      const path = await invoke("space_memory_file", { ...memoryOf(space), kind: event.kind, what: event.what }).catch((e) => void (notice = String(e)));
+      if (!path || space?.id !== id) return;
+      openFile(path);
+      return;
+    }
+    return openMemory();
+  }
+
+  /** The titles of the board in each panel, `{ [panelId]: { id, titles } }`, `id` being its board. */
+  let boardTitles = $state({});
+
+  /** Shows an earlier board in the panel of its agent, or in a new tab, and takes the user there. */
+  function openBoard(board, spaceId = space.id) {
+    closeDrawer();
+    const { ws: next, tabId, panelId } = showBoard(W.selectSpace(latestWs, spaceId), spaceId, board);
+    if (tabId) {
+      setWs(next);
+      return goToPanel(tabId, panelId);
+    }
+    const { agent: _, ...state } = board;
+    const panel = makePanel("board", state);
+    setWs(W.addTab(next, { ...W.newTab(space.cwd, board.title), tree: panel, focus: panel.id }));
+    focusTick++;
+  }
+
+  /** `capyd` can repeat the number of a terminal: `started` tells, once the chat is read. */
+  function boardsOfAgent({ spaceId, sessionId }) {
+    const started = chat?.open.find(([terminal]) => terminal === sessionId)?.[1];
+    return boardsOf(ws.spaces.find((s) => s.id === spaceId)).filter((board) => board.terminal === sessionId && (started == null || board.started === started));
+  }
+
+  function pickBoard(list = boardsOf(space), spaceId = space.id) {
+    if (!list.length) return (notice = t("Ningún agente mostró un tablero en este espacio"));
+    const shown = new Set(panels(tab.tree).map((p) => p.state.id));
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Tableros de este espacio"),
+        items: list.map((board) => ({ key: board.id, label: board.title, detail: [board.agent, dateTimeAgo(boardTime(board.id))].filter(Boolean).join(" · "), icon: "board", active: shown.has(board.id) })),
+        onPick: ({ key }) => openBoard(list.find((board) => board.id === key), spaceId),
+      },
+    };
+  }
+
+  function pickBoardSection(panel, titles) {
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Secciones"),
+        items: titles.map(({ text, level }, i) => ({ key: String(i), label: "\u2003".repeat(level - 1) + text, icon: "lines" })),
+        onPick: ({ key }) => boardRefs[panel.id]?.goToTitle(Number(key)),
+      },
+    };
+  }
+
+  function boardControls(p) {
+    const { previous, next } = neighbours(space, p.state);
+    const titles = boardTitles[p.id]?.id === p.state.id ? boardTitles[p.id].titles : [];
+    return [
+      ...(previous || next ? [
+        { label: t("Tablero anterior"), icon: "chevronLeft", disabled: !previous, run: () => openBoard(previous) },
+        { label: t("Tablero siguiente"), icon: "chevronRight", disabled: !next, run: () => openBoard(next) },
+      ] : []),
+      ...(titles.length >= 3 ? [{ label: t("Secciones"), icon: "lines", run: () => pickBoardSection(p, titles) }] : []),
+      { label: t("Tableros de este espacio"), icon: "board", run: () => pickBoard() },
+    ];
   }
 
   /** The chat is of this machine, also while the user is in a Space of another. */
@@ -2039,6 +2148,8 @@
     commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
     commands.register("font.ui", t("Fuente: elegir fuente de la interfaz"), () => pickFont("ui.fontFamily", false));
     commands.register("chat.open", t("Agentes: abrir el chat"), () => openChat());
+    commands.register("activity.open", t("Actividad: ver todo"), openActivity);
+    commands.register("board.list", t("Tableros: ver los anteriores"), () => pickBoard());
     commands.register("space.memory", t("Espacio: abrir su memoria"), openMemory);
     commands.register("space.setRoot", t("Espacio: usar la carpeta de la terminal como raíz"), async () => {
       const cwd = await focusedCwd();
@@ -2071,7 +2182,7 @@
       // The compact view already shows one panel; the zoom is shared with the other clients (D45).
       if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
     });
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board", "chat"].includes(p.kind)) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board", "chat", "activity"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
     commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
@@ -2186,6 +2297,7 @@
     if (focused?.kind === "question") return focused.state.question;
     if (focused?.kind === "board") return focused.state.title;
     if (focused?.kind === "chat") return t("Chat de agentes");
+    if (focused?.kind === "activity") return t("Actividad");
     if (focused?.kind === "diff") {
       const s = focused.state;
       const tag = s.prNumber != null ? `PR #${s.prNumber}` : s.baseRef && s.headRef ? compareLabel(s.baseRef, s.headRef, s.threeDot ?? true) : s.short || "diff";
@@ -2617,17 +2729,45 @@
       {rooms}
       agents={localAgents}
       selected={p.state.conversation ?? null}
+      target={chatTarget?.panelId === p.id ? chatTarget : null}
       focused={hasKeyboard(p, tb)}
       {focusTick}
       zoom={p.state.zoom ?? 1}
       {themeTick}
       {tokenColors}
       {agentIcon}
+      onTarget={() => (chatTarget = null)}
       onSelect={(conversation) => patchPanelState(p.id, { conversation })}
       onChanged={loadChat}
       onNotice={(text) => (notice = text)}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={openFromChat}
+    />
+    {/await}
+    </PanelFrame>
+  {:else if p.kind === "activity"}
+    <PanelFrame
+      title={t("Actividad")}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadActivityPanel() then { default: ActivityPanel }}
+    <ActivityPanel
+      events={spaceEvents.id === space.id ? spaceEvents.events : []}
+      unseen={unseenEvents}
+      filter={spUi.activityFilter}
+      isLocal={!space.host}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      zoom={p.state.zoom ?? 1}
+      onFilter={(activityFilter) => setSpaceUi({ activityFilter })}
+      onSeen={markEventsSeen}
+      onOpen={openActivityEvent}
+      onFocusRequest={() => takeKeyboard(p, tb)}
     />
     {/await}
     </PanelFrame>
@@ -2644,6 +2784,7 @@
     {#await loadBoard() then { default: BoardPanel }}
     {#key p.state.id}
     <BoardPanel
+      bind:this={boardRefs[p.id]}
       panelId={p.id}
       state={p.state}
       isLocal={!space.host}
@@ -2655,6 +2796,7 @@
       onNotice={(text) => (notice = text)}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={(path) => openFile(path)}
+      onTitles={(titles) => (boardTitles = { ...boardTitles, [p.id]: { id: p.state.id, titles } })}
     />
     {/key}
     {/await}
@@ -2696,6 +2838,7 @@
 {#snippet paneControls(p, tb)}
   <PanelControls
     compact={view.compact}
+    before={p.kind === "board" ? boardControls(p) : []}
     preview={p.kind === "editor" && previewFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
@@ -2748,9 +2891,9 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
           {:else if section.key === "activity"}
-            {#if mode !== "rail"}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} onSeen={() => (seenEvents = { ...seenEvents, [spaceEvents.id]: spaceEvents.events[0].id })} onOpen={(event) => { drawer = null; if (event.kind === "message") openChat(Number(event.id.slice(1))); else openMemory(); }} />{/if}
+            {#if mode !== "rail"}{#key space?.id}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} filter={spUi.activityFilter} limit={5} onFilter={(activityFilter) => setSpaceUi({ activityFilter })} onSeen={markEventsSeen} onOpen={(event) => { drawer = null; openActivityEvent(event); }} onAll={() => { drawer = null; openActivity(); }} />{/key}{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />

@@ -60,18 +60,34 @@ pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<
     Ok(OpenedMemory { path: path.to_string_lossy().into_owned(), notice })
 }
 
+/// The file behind an event of the memory: its topic, its task or its decision.
+pub fn space_memory_file(_st: &HostState, space: Space, texts: Texts, kind: String, what: String) -> Result<String, String> {
+    let folder = space_memory::root().join(&space.id);
+    let path = Memory::new(&space_memory::root(), space, texts)
+        .and_then(|memory| memory.file_of(&kind, &what))
+        .map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes
 /// with each new one: `file_watch` tells when.
 #[derive(serde::Serialize)]
 pub struct SpaceEvents {
     signals: [String; 2],
-    events: Vec<Event>,
+    events: Vec<WindowEvent>,
+}
+
+#[derive(serde::Serialize)]
+struct WindowEvent {
+    #[serde(flatten)]
+    event: Event,
+    terminal: Option<u64>,
 }
 
 pub fn space_events(_st: &HostState, space: Space) -> Result<SpaceEvents, String> {
     let folder = space_memory::root().join(&space.id);
     let (events, signals) = Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| memory.events()).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
-    Ok(SpaceEvents { signals, events })
+    Ok(SpaceEvents { signals, events: events.into_iter().map(|event| WindowEvent { terminal: event.terminal(), event }).collect() })
 }
 
 /// The bus of the agents as a chat, for the user to read and to write in it (D71).
@@ -104,6 +120,9 @@ fn chat_error(e: &str) -> String {
 
 /// What an agent is told in English, for the user.
 fn in_spanish(e: &str, folder: &str) -> String {
+    if e.contains(space_memory::NOT_THERE) {
+        return "Ya no está en la memoria".into();
+    }
     let known = [
         (space_memory::NO_GIT, "git no está instalado, y la memoria del espacio lo necesita"),
         (space_memory::BUSY, "hay una operación de git a medias; termínala o cancélala (por ejemplo, con git revert --abort), y hasta entonces los agentes no pueden guardar nada"),

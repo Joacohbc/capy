@@ -4,11 +4,12 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { preview = null, raw = null, wrap = null, attach = null, compact = false, zoomed = false, floating = false, onFloat = null, onMove = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
+  let { preview = null, raw = null, wrap = null, attach = null, /** Of this kind of panel: `{ label, icon, run, disabled }`. */ before = [], compact = false, zoomed = false, floating = false, onFloat = null, onMove = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
 
   let menu = $state(null);
 
   const items = $derived([
+    ...before,
     preview && { label: t("Vista previa"), icon: "eye", run: preview },
     raw && { label: t("Ver texto (raw)"), icon: "code", run: raw },
     wrap && { label: wrap.on ? t("Sin ajuste de línea") : t("Ajuste de línea"), icon: "wrap", run: wrap.toggle },
@@ -42,6 +43,10 @@
 
 <div class="controls" class:compact>
   <div class="full">
+    {#each before as item (item.label)}
+      <button title={item.label} aria-label={item.label} disabled={item.disabled} onclick={item.run}><Icon name={item.icon} size={14} /></button>
+    {/each}
+    {#if before.length}<span class="sep"></span>{/if}
     {#if preview}<button class="text" title={t("Ver la vista previa en este panel")} onclick={preview}><Icon name="eye" size={13} /> {t("Vista previa")}</button>{/if}
     {#if raw}<button class="text" title={t("Ver el texto en este panel")} onclick={raw}><Icon name="code" size={13} /> Raw</button>{/if}
     {#if wrap}<button class:on={wrap.on} title={t("Ajuste de línea")} aria-pressed={wrap.on} onclick={wrap.toggle}><Icon name="wrap" size={14} /></button>{/if}
@@ -60,7 +65,7 @@
 {#if menu}
   <div class="pc-menu" style="right:{menu.right}px;top:{menu.top}px;max-width:calc(100vw - {menu.right + 8}px)">
     {#each items as item (item.label)}
-      <button aria-haspopup={item.menu ? "menu" : null} onclick={() => run(item)}><Icon name={item.icon} size={14} /> {item.label}</button>
+      <button aria-haspopup={item.menu ? "menu" : null} disabled={item.disabled} onclick={() => run(item)}><Icon name={item.icon} size={14} /> {item.label}</button>
     {/each}
   </div>
 {/if}
@@ -77,6 +82,8 @@
   }
   button { display: inline-flex; align-items: center; gap: 4px; height: 22px; min-width: 22px; justify-content: center; padding: 0 4px; background: none; border: 0; border-radius: var(--radius-chip); color: var(--fg-faint); font: inherit; font-size: 11px; cursor: pointer; transition: background var(--ease), color var(--ease); }
   button:hover { background: var(--bg-hover); color: var(--fg); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button:disabled:hover { background: none; color: inherit; }
   button.on { color: var(--accent); }
   .text { padding: 0 6px; }
   .sep { width: 1px; height: 14px; background: var(--line); margin: 0 3px; }

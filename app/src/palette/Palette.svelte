@@ -128,9 +128,12 @@
     if (e.key === "Tab" && parsed.mode === "switch") { e.preventDefault(); const order = ["all", "spaces", "tabs"]; setSwitchFilter(order[(order.indexOf(activeFilter) + (e.shiftKey ? 2 : 1)) % 3]); }
   }
 
-  onMount(() => {
+  onMount(async () => {
     input.focus();
     input.setSelectionRange(text.length, text.length);
+    // The command that opened this list gives the keyboard back to the panel in the same update.
+    await tick();
+    input?.focus();
   });
 </script>
 

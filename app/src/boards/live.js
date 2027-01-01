@@ -59,8 +59,7 @@ export class LiveBoards {
 
   /** The panel is on the screen. `read` gives `{ document, fonts, families }`. `click`: the user asked for it. */
   async show(panel, id, read, { click = false } = {}) {
-    const known = this.#boards.get(panel);
-    if (known && known.id !== id) this.close(panel);
+    this.take(panel, id);
     const board = this.#boards.get(panel) ?? { id, status: this.statusOf(panel, id), log: [], load: 0, leftAt: null };
     this.#boards.set(panel, board);
     board.leftAt = null;
@@ -112,6 +111,12 @@ export class LiveBoards {
       this.#invoke("board_theme", { panel, css, fonts: board.families === families ? [] : fonts }).catch(() => {});
       board.families = families;
     }
+  }
+
+  /** The panel has this board now: the one it had before would be over it. */
+  take(panel, id) {
+    const board = this.#boards.get(panel);
+    if (board && board.id !== id) this.close(panel);
   }
 
   /** Ends the board. It loads again when the panel is shown. */
