@@ -183,6 +183,17 @@ impl Drop for ConnGuard {
 }
 
 /// Starts the HTTP/WS server on `bind_addr` in a background thread and returns its bound address.
+/// Also with no browser connected: the user may revoke all, and the URL that capy shows has to change.
+fn watch_list(state: &Arc<WebState>, stop: &Arc<AtomicBool>) {
+    let (state, stop) = (Arc::downgrade(state), Arc::clone(stop));
+    std::thread::spawn(move || loop {
+        let Some(wait) = state.upgrade().map(|state| state.sessions().check_every()) else { return };
+        std::thread::sleep(wait);
+        let Some(state) = state.upgrade().filter(|_| !stop.load(Ordering::Relaxed)) else { return };
+        state.sessions().check();
+    });
+}
+
 pub fn start(bind_addr: &str, config: ServerConfig) -> io::Result<RunningServer> {
     let listener = TcpListener::bind(bind_addr)?;
     let addr = listener.local_addr()?;
@@ -190,6 +201,7 @@ pub fn start(bind_addr: &str, config: ServerConfig) -> io::Result<RunningServer>
     let stop_flag = Arc::clone(&stop);
     config.state.sessions().begin(&config.token);
     let config = Arc::new(config);
+    watch_list(&config.state, &stop);
     let pool = WorkerPool::new(WORKER_THREADS, WORKER_QUEUE_CAP);
     let active_conns = Arc::new(AtomicUsize::new(0));
     let next_client = Arc::new(AtomicU64::new(1));

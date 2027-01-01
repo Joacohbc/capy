@@ -748,7 +748,9 @@ pub fn web_tunnel_status(server: State<WebServer>, state: State<WebTunnel>) -> O
             r.child.stop();
         }
     }
-    slot.as_ref().map(|r| r.status.clone().with_current_token(&server))
+    let status = slot.as_ref().map(|r| r.status.clone());
+    drop(slot);
+    status.map(|status| status.with_current_token(&server))
 }
 
 #[cfg(test)]

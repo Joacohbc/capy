@@ -776,6 +776,7 @@ fn revoking_all_puts_out_every_browser_and_changes_the_token() {
     let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state: state.clone(), patience: Default::default() }).unwrap();
     let (told, renewed) = std::sync::mpsc::channel();
     state.sessions().on_renewed(move |token| told.send(token.to_owned()).unwrap());
+    assert_eq!(renewed.recv().unwrap(), RUN);
     let (mut linked, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "linked" } }));
     let (mut unlinked, unlinked_hello) = enter(&srv, json!({ "token": RUN }));
     let key = |hello: &Value| hello["pluginBase"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
@@ -803,6 +804,24 @@ fn revoking_all_puts_out_every_browser_and_changes_the_token() {
 }
 
 #[test]
+fn a_list_that_could_not_be_read_at_the_start_lets_no_fixed_token_in() {
+    let tmp = TempDir::new("capy-web-start-broken");
+    let devices = capy_core::web_devices::Devices::new(&tmp.path().join("state"));
+    devices.block(RUN).unwrap();
+    let file = tmp.path().join("state/web-devices/devices.json");
+    let good = fs::read_to_string(&file).unwrap();
+    fs::write(&file, "{ broken").unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    state.sessions().begin(RUN);
+    let first = state.sessions().run_token().unwrap();
+    assert_ne!(first, RUN);
+    fs::write(&file, good).unwrap();
+    assert_eq!(state.sessions().run_token().unwrap(), first, "nobody revoked all");
+    devices.revoke_all().unwrap();
+    assert_ne!(state.sessions().run_token().unwrap(), first);
+}
+
+#[test]
 fn a_browser_goes_out_when_its_token_ends_and_can_be_linked_again_with_the_address() {
     let tmp = TempDir::new("capy-web-ends");
     let srv = start_at_home(tmp.path(), RUN);
@@ -811,7 +830,10 @@ fn a_browser_goes_out_when_its_token_ends_and_can_be_linked_again_with_the_addre
     let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     let ends = 90 * 24 * 60 * 60 - 2;
     stored["devices"][0]["created"] = json!(stored["devices"][0]["created"].as_u64().unwrap() - ends);
-    fs::write(&file, stored.to_string()).unwrap();
+    // At once, as capy does: half a list is a broken one, and puts it out for that.
+    let whole = tmp.path().join("whole.json");
+    fs::write(&whole, stored.to_string()).unwrap();
+    fs::rename(&whole, &file).unwrap();
     // Nothing else changes the list: the time alone puts it out, when it does something.
     std::thread::sleep(Duration::from_millis(2500));
     ws.send(Message::Text(json!({ "type": "invoke", "id": 1, "cmd": "web_devices_list", "args": {} }).to_string())).unwrap();

@@ -1,7 +1,9 @@
 //! `capy-web`: lightweight local HTTP + WebSocket bridge exposing the capy UI in a browser
 //! against the running `capyd` daemon. Never embeds UI logic in `capyd`.
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use capy_core::config::config_dir;
 use capy_core::state::state_dir;
@@ -43,8 +45,9 @@ open it:
 stop it:
   Ctrl+C (or SIGTERM). On the way out it deletes the files uploaded in that session and the
   browser's own state (~/.local/state/capy/web), keeping backups of unsaved files. Spaces and
-  terminals belong to the machine and are not touched. The token dies with the process;
-  linked browsers stay in the list (Settings) until they are revoked.
+  terminals belong to the machine and are not touched. The token dies with the process,
+  or when you revoke all in Settings: then a new URL is printed. Linked browsers stay in the
+  list (Settings) for 90 days, or until they are revoked.
 
 examples:
   capy-web                          listen on 127.0.0.1:7474 with a random token
@@ -144,15 +147,17 @@ fn main() {
     let url = move |token: &str| format!("  http://{addr}/#token={token}");
     let sessions = cleanup_state.sessions();
     // The desktop reads this line too, the first time and after the user revokes all.
-    sessions.on_renewed(move |token| {
-        println!("Se revocaron todos los accesos: la URL de antes ya no sirve. La nueva es:");
-        println!("{}", url(token));
+    let is_first = AtomicBool::new(true);
+    sessions.on_renewed(move |current| {
+        // Nobody may be reading it any more: that must not stop the thread that revokes.
+        let mut out = std::io::stdout();
+        if !is_first.swap(false, Ordering::SeqCst) {
+            let _ = writeln!(out, "Se revocaron todos los accesos: la URL de antes ya no sirve. La nueva es:");
+        } else if current != token {
+            eprintln!("capy-web: aviso: ese token se revocó, o no se pudo leer la lista de dispositivos para saberlo; se usa uno nuevo");
+        }
+        let _ = writeln!(out, "{}", url(current));
     });
-    let current = sessions.run_token().unwrap_or_default();
-    if current != token {
-        eprintln!("capy-web: aviso: ese token se revocó; se usa uno nuevo. Cambia CAPY_WEB_TOKEN o --token");
-    }
-    println!("{}", url(&current));
 
     // The desktop that started this capy-web hands one-time codes for "Abrir" through stdin
     // (`otk <code>`), never on a command line other users can read.

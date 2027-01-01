@@ -106,7 +106,8 @@ type OnRenewed = Box<dyn Fn(&str) + Send + Sync>;
 pub struct Sessions {
     pub devices: Arc<Devices>,
     open: Arc<Mutex<Open>>,
-    on_renewed: Arc<OnceLock<OnRenewed>>,
+    /// Kept while it tells, so the last token told is the good one.
+    on_renewed: Arc<Mutex<Option<OnRenewed>>>,
     /// None: the system has no more watchers to give.
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// The folder of the list tells its changes. Without it, each connection looks often.
@@ -116,7 +117,7 @@ pub struct Sessions {
 impl Sessions {
     pub fn new(devices: Arc<Devices>) -> Self {
         let open: Arc<Mutex<Open>> = Arc::default();
-        let on_renewed: Arc<OnceLock<OnRenewed>> = Arc::default();
+        let on_renewed: Arc<Mutex<Option<OnRenewed>>> = Arc::default();
         let (seen, list, tell) = (open.clone(), devices.clone(), on_renewed.clone());
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             // Reading the list is an event too. An error may hide a change.
@@ -127,19 +128,24 @@ impl Sessions {
         Self { devices, open, on_renewed, watcher: Mutex::new(watcher.ok()), is_watched: AtomicBool::new(false) }
     }
 
-    /// What to do with the new token when the user revokes all.
+    /// Told the token now, and another one each time that the user revokes all.
     pub fn on_renewed(&self, tell: impl Fn(&str) + Send + Sync + 'static) {
-        let _ = self.on_renewed.set(Box::new(tell));
+        *lock(&self.on_renewed) = Some(Box::new(tell));
+        tell_token(&self.open, &self.on_renewed);
     }
 
-    /// The token of this run, or another if the user revoked that one in an earlier run.
+    /// The token of this run, or another if the user revoked that one in an earlier run. Also if the
+    /// list cannot be read: it may say so.
     pub fn begin(&self, token: &str) {
-        let _ = self.watch();
-        let epoch = self.devices.access().ok().map(|access| access.epoch);
-        let is_revoked = self.devices.is_revoked(token).unwrap_or(false);
         let mut open = lock(&self.open);
-        open.epoch = epoch;
+        open.epoch = self.devices.access().ok().map(|access| access.epoch);
+        let is_revoked = self.devices.is_revoked(token).unwrap_or(true);
         open.token = Some(if is_revoked { generate_token() } else { token.to_owned() });
+        open.stamp = None;
+        drop(open);
+        // After: what changes from now on is told, and what changed meanwhile is seen here.
+        let _ = self.watch();
+        self.check();
     }
 
     /// The token that is good now.
@@ -209,9 +215,9 @@ impl Sessions {
 
 /// Also when the list cannot be read: better closed than open to one that was revoked. Without `always`,
 /// only if its file is another or a token ended.
-fn end_revoked(open: &Mutex<Open>, devices: &Devices, on_renewed: &OnceLock<OnRenewed>, always: bool) {
+fn end_revoked(open_list: &Mutex<Open>, devices: &Devices, on_renewed: &Mutex<Option<OnRenewed>>, always: bool) {
     // Kept while it reads: one that is linked meanwhile would be missing in what was read.
-    let mut open = lock(open);
+    let mut open = lock(open_list);
     let stamp = devices.stamp();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     if !always && stamp.is_some() && stamp == open.stamp && now < open.next_end {
@@ -247,26 +253,32 @@ fn end_revoked(open: &Mutex<Open>, devices: &Devices, on_renewed: &OnceLock<OnRe
         }
     }
     drop(open);
-    if let Some((old, new)) = renewed {
+    if let Some(old) = renewed {
         if let Err(e) = devices.block(&old) {
             eprintln!("capy-web: {e}");
         }
-        if let Some(tell) = on_renewed.get() {
-            tell(&new);
-        }
+        tell_token(open_list, on_renewed);
     }
 }
 
-/// The user revoked all: another token for this run. Gives the one of before and the new one.
-fn renew(open: &mut Open, epoch: Option<String>) -> Option<(String, String)> {
-    let before = open.epoch.replace(epoch);
-    if before.is_none() || before == open.epoch {
+fn tell_token(open: &Mutex<Open>, on_renewed: &Mutex<Option<OnRenewed>>) {
+    let tell = lock(on_renewed);
+    let token = lock(open).token.clone();
+    if let Some((tell, token)) = tell.as_ref().zip(token) {
+        tell(&token);
+    }
+}
+
+/// The user revoked all: another token for this run. Gives the one of before.
+fn renew(open: &mut Open, epoch: Option<String>) -> Option<String> {
+    // If it could not be read until now, whether it changed is not known.
+    let before = open.epoch.replace(epoch).unwrap_or_default();
+    if Some(before) == open.epoch {
         return None;
     }
     open.run += 1;
     open.keys.clear();
-    let new = generate_token();
-    open.token.replace(new.clone()).map(|old| (old, new))
+    open.token.replace(generate_token())
 }
 
 /// A page enters with its own token, or with the one of the run or a one-time code. With these two it
