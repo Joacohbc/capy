@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 const MAX_MESSAGES: usize = 300;
 const MAX_READERS: usize = 200;
+const MAX_GUESTS: usize = 32;
 const MAX_FILE: usize = 8 * 1024 * 1024;
 /// The changes that are looked at, and those that are shown.
 const LOOKED: usize = 200;
@@ -41,6 +42,59 @@ pub struct Near {
 /// A terminal that is open now: its number and when it started.
 pub type Open = (u64, u64);
 
+/// One agent of the bus: a terminal and when it started, and the guest name when it is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Who {
+    terminal: u64,
+    /// Another terminal may get its number one day.
+    started: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guest: Option<String>,
+}
+
+impl Who {
+    fn new(terminal: u64, started: u64, guest: Option<String>) -> Self {
+        Self { terminal, started, guest }
+    }
+
+    fn key(&self) -> String {
+        self.guest.as_deref().map_or_else(|| format!("{}:{}", self.terminal, self.started), |guest| format!("{}:{}:{guest}", self.terminal, self.started))
+    }
+
+    fn parse(key: &str) -> Option<Self> {
+        let mut parts = key.splitn(3, ':');
+        let terminal = parts.next()?.parse().ok()?;
+        let started = parts.next()?.parse().ok()?;
+        Some(Self { terminal, started, guest: parts.next().map(String::from) })
+    }
+
+    fn from_guest(guest: &Guest) -> Self {
+        Self::new(guest.terminal, guest.started, Some(guest.name.clone()))
+    }
+
+    fn owner(&self) -> Self {
+        Self::new(self.terminal, self.started, None)
+    }
+
+    fn is_open(&self, open: &[Open]) -> bool {
+        open.contains(&(self.terminal, self.started))
+    }
+
+    fn is_guest(&self) -> bool {
+        self.guest.is_some()
+    }
+
+    fn same_terminal_guest(&self, other: &Self) -> bool {
+        self.terminal == other.terminal && self.guest == other.guest
+    }
+}
+
+impl From<&Author> for Who {
+    fn from(author: &Author) -> Self {
+        Self::new(author.terminal, author.started, author.guest.clone())
+    }
+}
+
 /// Who the sender chose.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target<'a> {
@@ -64,9 +118,24 @@ enum Channel {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Recipient {
     name: String,
+    #[serde(flatten)]
+    who: Who,
+}
+
+/// A guest of a terminal, by the code that lets it be one.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Guest {
+    name: String,
     terminal: u64,
-    /// Another terminal may get its number one day.
     started: u64,
+    /// When it was invited.
+    at: u64,
+}
+
+impl Guest {
+    fn who(&self) -> Who {
+        Who::from_guest(self)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -113,6 +182,9 @@ struct Bus {
     heard: BTreeMap<String, Heard>,
     /// The last message that the user saw of each conversation.
     seen: BTreeMap<String, u64>,
+    /// The guests still invited, by their code.
+    #[serde(default)]
+    guests: BTreeMap<String, Guest>,
 }
 
 /// What the chat of the window shows: the user sees every message, also those of other Spaces.
@@ -123,6 +195,8 @@ pub struct Chat {
     messages: Vec<ChatMessage>,
     connected: Vec<Peer>,
     open: Vec<Open>,
+    /// The keys of the guests that are still invited.
+    guests: Vec<String>,
     seen: BTreeMap<String, u64>,
 }
 
@@ -154,17 +228,38 @@ struct Peer {
     started: u64,
     space: Space,
     topics: Vec<String>,
+    guest: bool,
 }
 
 /// Where the user writes.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Room {
-    /// The numbers of their terminals.
-    Direct(Vec<Open>),
+    /// Each one's terminal and start, and the guest name when it is a guest.
+    Direct(#[serde(deserialize_with = "direct_members")] Vec<Who>),
     Space(String),
     Topic(String),
     Global,
+}
+
+fn direct_members<'de, D>(deserializer: D) -> Result<Vec<Who>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum One {
+        Guest((u64, u64, String)),
+        Main((u64, u64)),
+    }
+    let all = Vec::<One>::deserialize(deserializer)?;
+    Ok(all
+        .into_iter()
+        .map(|one| match one {
+            One::Guest((terminal, started, guest)) => Who::new(terminal, started, Some(guest)),
+            One::Main((terminal, started)) => Who::new(terminal, started, None),
+        })
+        .collect())
 }
 
 /// Something that happened in a Space, for the window and for the agents.
@@ -189,6 +284,8 @@ pub struct Event {
     terminal: Option<u64>,
     #[serde(skip)]
     conversation: Option<String>,
+    #[serde(skip)]
+    guest: Option<String>,
 }
 
 impl Event {
@@ -200,12 +297,21 @@ impl Event {
         }
         let signature = message.lines().rev().find_map(|line| line.strip_prefix("By ")).filter(|_| is_capy);
         let (by, place) = signature.and_then(|line| line.rsplit_once(" in terminal ")).unzip();
-        let (terminal, conversation) = place.map_or((None, None), |place| {
-            let (terminal, conversation) = place.split_once(", conversation ").map_or((place, None), |(t, c)| (t, Some(c.to_string())));
-            (terminal.parse().ok(), conversation)
+        let (terminal, conversation, guest) = place.map_or((None, None, None), |place| {
+            let mut parts = place.split(", ");
+            let terminal = parts.next().and_then(|it| it.parse().ok());
+            let (mut conversation, mut guest) = (None, None);
+            for part in parts {
+                if let Some(id) = part.strip_prefix("conversation ") {
+                    conversation = Some(id.to_string());
+                } else if let Some(name) = part.strip_prefix("guest ") {
+                    guest = Some(name.to_string());
+                }
+            }
+            (terminal, conversation, guest)
         });
         let (kind, what, state) = if by.is_some() { said_by_an_agent(subject) } else if is_capy { ("outside", String::new(), None) } else { ("other", subject.into(), None) };
-        Some(Self { id: id.into(), at, by: by.map(one_line), kind, what: one_line(&what), state, channel: None, to: vec![], terminal, conversation })
+        Some(Self { id: id.into(), at, by: by.map(one_line), kind, what: one_line(&what), state, channel: None, to: vec![], terminal, conversation, guest })
     }
 
     fn of_message(message: &Message) -> Self {
@@ -226,12 +332,13 @@ impl Event {
             to,
             terminal: Some(message.by.terminal),
             conversation: message.by.conversation.clone(),
+            guest: message.by.guest.clone(),
         }
     }
 
     fn is_of(&self, author: &Author) -> bool {
         let same_talk = author.conversation.is_some() && self.conversation == author.conversation;
-        self.by.as_deref() == Some(author.name()) && (same_talk || self.terminal == Some(author.terminal))
+        self.by.as_deref() == Some(author.name()) && self.guest == author.guest && (same_talk || self.terminal == Some(author.terminal))
     }
 
     /// A line for an agent.
@@ -267,23 +374,25 @@ fn said_by_an_agent(subject: &str) -> (&'static str, String, Option<String>) {
 
 /// One terminal, until it is closed: another one may get its number one day.
 fn reader(author: &Author) -> String {
-    format!("{}:{}", author.terminal, author.started)
+    Who::from(author).key()
 }
 
 impl Message {
     fn is_new_for(&self, author: &Author, space: &str, heard: Option<&Heard>) -> bool {
-        self.number > heard.map_or(0, |heard| heard.message) && self.is_for((author.terminal, author.started), space, heard)
+        self.number > heard.map_or(0, |heard| heard.message) && self.is_for(&Who::from(author), space, heard)
     }
 
-    fn is_for(&self, (terminal, started): Open, space: &str, heard: Option<&Heard>) -> bool {
+    fn is_for(&self, who: &Who, space: &str, heard: Option<&Heard>) -> bool {
+        if Who::from(&self.by) == *who {
+            return false;
+        }
         let connection = heard.and_then(|heard| heard.connection.as_ref());
-        self.by.terminal != terminal
-            && match &self.to {
-                Channel::Direct(to) => to.iter().any(|one| (one.terminal, one.started) == (terminal, started)),
-                Channel::Space(id) => self.at >= started && id == space,
-                Channel::Topic(topic) => connection.and_then(|it| it.topics.get(topic)).is_some_and(|&since| self.number > since),
-                Channel::Global => connection.is_some_and(|it| self.number > it.since),
-            }
+        match &self.to {
+            Channel::Direct(to) => to.iter().any(|one| one.who == *who),
+            Channel::Space(id) => id == space && if who.is_guest() { connection.is_some_and(|it| self.number > it.since) } else { self.at >= who.started },
+            Channel::Topic(topic) => connection.and_then(|it| it.topics.get(topic)).is_some_and(|&since| self.number > since),
+            Channel::Global => connection.is_some_and(|it| self.number > it.since),
+        }
     }
 
     fn is_user(&self) -> bool {
@@ -292,8 +401,10 @@ impl Message {
 
     /// Whether it may be shown to someone of that Space who asks for the old ones.
     fn is_open_to(&self, author: &Author, space: &str) -> bool {
+        let who = Who::from(author);
+        let from_author = Who::from(&self.by).same_terminal_guest(&who);
         match &self.to {
-            Channel::Direct(to) => self.by.terminal == author.terminal || to.iter().any(|one| one.terminal == author.terminal),
+            Channel::Direct(to) => from_author || to.iter().any(|one| one.who.same_terminal_guest(&who)),
             Channel::Space(id) => id == space,
             Channel::Topic(_) | Channel::Global => true,
         }
@@ -315,7 +426,23 @@ impl Message {
 
     fn data(&self) -> Value {
         let event = Event::of_message(self);
-        json!({ "from": event.by, "agent": self.by.agent, "terminal": self.by.terminal, "isUser": self.is_user(), "at": iso(self.at), "channel": event.channel, "to": event.to, "text": self.text, "files": self.files })
+        let mut data = json!({ "from": event.by, "agent": self.by.agent, "terminal": self.by.terminal, "isUser": self.is_user(), "at": iso(self.at), "channel": event.channel, "to": event.to, "text": self.text, "files": self.files });
+        if let Some(guest) = &self.by.guest {
+            data["guest"] = json!(guest);
+        }
+        data
+    }
+}
+
+struct Linked<'a> {
+    who: Who,
+    heard: &'a Heard,
+    connection: &'a Connection,
+}
+
+impl Linked<'_> {
+    fn is_author(&self, author: &Author) -> bool {
+        self.who == Who::from(author)
     }
 }
 
@@ -325,13 +452,18 @@ impl Bus {
         self.messages.iter().filter(|message| message.is_new_for(author, space, heard)).collect()
     }
 
+    fn is_guest_key(&self, key: &str) -> bool {
+        self.guests.values().any(|guest| guest.who().key() == key)
+    }
+
     fn hear(&mut self, author: &Author, space: &Space) -> &mut Heard {
-        if self.heard.len() >= MAX_READERS && !self.heard.contains_key(&reader(author)) {
-            let oldest = self.heard.iter().min_by_key(|(_, heard)| heard.at).map(|(name, _)| name.clone());
+        let key = reader(author);
+        if self.heard.len() >= MAX_READERS && !self.heard.contains_key(&key) {
+            let oldest = self.heard.iter().filter(|(key, _)| !self.is_guest_key(key)).min_by_key(|(_, heard)| heard.at).map(|(name, _)| name.clone());
             oldest.map(|name| self.heard.remove(&name));
         }
         let new = Heard { agent: None, space: space.clone(), message: 0, commit: None, at: 0, connection: None };
-        let heard = self.heard.entry(reader(author)).or_insert(new);
+        let heard = self.heard.entry(key).or_insert(new);
         // Its terminal may have moved to another Space.
         (heard.agent, heard.space, heard.at) = (author.agent.clone(), space.clone(), now_unix());
         heard
@@ -342,12 +474,37 @@ impl Bus {
         connection.map_or(author.name().into(), |it| it.name.clone())
     }
 
-    /// The connections of the terminals that are open.
-    fn connected<'a>(&'a self, open: &'a [Open]) -> impl Iterator<Item = (Open, &'a Heard, &'a Connection)> + 'a {
-        open.iter().filter_map(|&(terminal, started)| {
-            let heard = self.heard.get(&key_of(terminal, started))?;
-            Some(((terminal, started), heard, heard.connection.as_ref()?))
-        })
+    /// The connections of the terminals that are open, and of their guests.
+    fn connected<'a>(&'a self, open: &'a [Open]) -> impl Iterator<Item = Linked<'a>> + 'a {
+        let mains = open.iter().filter_map(move |&(terminal, started)| {
+            let who = Who::new(terminal, started, None);
+            let heard = self.heard.get(&who.key())?;
+            Some(Linked { who, heard, connection: heard.connection.as_ref()? })
+        });
+        let guests = self.guests.values().filter_map(move |guest| {
+            let who = guest.who();
+            if !who.is_open(open) {
+                return None;
+            }
+            let heard = self.heard.get(&who.key())?;
+            Some(Linked { who, heard, connection: heard.connection.as_ref()? })
+        });
+        mains.chain(guests)
+    }
+
+    fn prune_guests(&mut self, open: &[Open]) {
+        let mut gone = vec![];
+        self.guests.retain(|_, guest| {
+            let who = guest.who();
+            let is_open = who.is_open(open);
+            if !is_open {
+                gone.push(who.key());
+            }
+            is_open
+        });
+        for key in gone {
+            self.heard.remove(&key);
+        }
     }
 
     fn add(&mut self, message: Message) {
@@ -369,9 +526,24 @@ fn load(repo: &Repo) -> Result<Bus, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{} is not valid, and the user has to correct or remove it: {}", path.display(), one_line(&e.to_string())))
 }
 
-/// How the bus knows an agent: its terminal, and when it started.
-fn key_of(terminal: u64, started: u64) -> String {
-    format!("{terminal}:{started}")
+fn new_code() -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|e| format!("could not read /dev/urandom for the code: {e}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The guest behind a code, if its terminal is still open.
+pub fn guest_of(root: &Path, code: &str, open: &[Open]) -> Result<Author, String> {
+    let bus = load(&super::bus_of(root))?;
+    let guest = bus.guests.get(code).ok_or("there is no guest with that invitation code")?;
+    let who = guest.who();
+    if !who.is_open(open) {
+        return Err("the terminal that invited this guest is closed".into());
+    }
+    Ok(Author { agent: None, conversation: None, guest: who.guest, terminal: who.terminal, started: who.started })
 }
 
 /// Changes the bus, one at a time, of any process.
@@ -402,13 +574,91 @@ fn listed(names: impl Iterator<Item = String>) -> String {
 }
 
 impl Memory {
+    /// `invite`: registers a guest of this terminal, also one inside it, and gives it a code and topics.
+    pub fn invite(&self, name: &str, topics: &[&str], author: &Author, open: &[Open]) -> Result<Reply, String> {
+        if author.guest.is_some() {
+            return Err("a guest cannot invite another guest".into());
+        }
+        check_name(name)?;
+        topics.iter().try_for_each(|topic| check_topic(topic))?;
+        let code = change(&self.bus, |bus| {
+            bus.prune_guests(open);
+            if bus.connected(open).any(|link| link.connection.name == name) {
+                return Err(format!("{name} is already connected: choose another name"));
+            }
+            let owner = Who::new(author.terminal, author.started, None);
+            let count = bus.guests.values().filter(|guest| guest.who().owner() == owner).count();
+            if count >= MAX_GUESTS {
+                return Err(format!("this terminal already has {MAX_GUESTS} guests: end one before inviting another"));
+            }
+            let code = loop {
+                let code = new_code()?;
+                if !bus.guests.contains_key(&code) {
+                    break code;
+                }
+            };
+            let last = bus.last;
+            let at = now_unix();
+            let guest = Guest { name: name.into(), terminal: author.terminal, started: author.started, at };
+            let who = guest.who();
+            let guest_author = Author { agent: None, conversation: None, guest: who.guest.clone(), terminal: who.terminal, started: who.started };
+            let started = topics.iter().map(|topic| (topic.to_string(), last)).collect();
+            let heard = bus.hear(&guest_author, &self.space);
+            *heard = Heard {
+                agent: None,
+                space: self.space.clone(),
+                message: last,
+                commit: None,
+                at,
+                connection: Some(Connection { name: name.into(), since: last, topics: started }),
+            };
+            bus.guests.insert(code.clone(), guest);
+            Ok(code)
+        })?;
+        self.bus.announce();
+        let message = format!("guest {name} is connected; give this code to it:\n{code}\ncapy ui messages --as {code}");
+        Ok(reply(message, json!({ "name": name, "code": code, "topics": topics })))
+    }
+
+    /// `dismiss`: ends the code of a guest of this terminal, also one inside it.
+    pub fn dismiss(&self, name: &str, author: &Author) -> Result<Reply, String> {
+        if author.guest.is_some() {
+            return Err("a guest cannot dismiss another guest".into());
+        }
+        change(&self.bus, |bus| {
+            let who = Who::new(author.terminal, author.started, Some(name.into()));
+            let code = bus.guests.iter().find(|(_, guest)| guest.who() == who).map(|(code, _)| code.clone());
+            let Some(code) = code else {
+                return Err(format!("there is no guest called {name} in this terminal"));
+            };
+            if let Some(guest) = bus.guests.remove(&code) {
+                bus.heard.remove(&guest.who().key());
+            }
+            Ok(())
+        })?;
+        self.bus.announce();
+        Ok(reply(format!("{name} is no longer a guest of this terminal; its messages stay"), json!({ "name": name, "ended": true })))
+    }
+
     /// `connect`: a name that nobody else has while this terminal is open, and topics to hear.
     pub fn connect(&self, name: &str, topics: &[&str], author: &Author, open: &[Open]) -> Result<Reply, String> {
         check_name(name)?;
         topics.iter().try_for_each(|topic| check_topic(topic))?;
+        if let Some(guest) = &author.guest {
+            if guest != name {
+                return Err(format!("a guest cannot take another name: it is {guest}"));
+            }
+        }
         change(&self.bus, |bus| {
-            if let Some(((terminal, _), other, _)) = bus.connected(open).find(|((terminal, _), _, it)| it.name == name && *terminal != author.terminal) {
-                return Err(format!("{name} is already connected (terminal {terminal}, Space {}): choose another name", one_line(&other.space.name)));
+            bus.prune_guests(open);
+            if author.guest.is_some() {
+                let who = Who::from(author);
+                if !bus.guests.values().any(|one| one.who() == who) {
+                    return Err("this guest invitation is no longer valid".into());
+                }
+            }
+            if let Some(other) = bus.connected(open).find(|link| link.connection.name == name && !link.is_author(author)) {
+                return Err(format!("{name} is already connected (terminal {}, Space {}): choose another name", other.who.terminal, one_line(&other.heard.space.name)));
             }
             let last = bus.last;
             let heard = bus.hear(author, &self.space);
@@ -429,49 +679,70 @@ impl Memory {
     pub fn peers(&self, near: &[Near], author: &Author, open: &[Open]) -> Result<Reply, String> {
         let bus = load(&self.bus)?;
         let connected: Vec<_> = bus.connected(open).collect();
-        let you = |terminal: u64| if terminal == author.terminal { ", you" } else { "" };
+        let you = |link: &Linked| if link.is_author(author) { ", you" } else { "" };
+        let near_you = |terminal: u64| if author.guest.is_none() && terminal == author.terminal { ", you" } else { "" };
         let mut lines = vec![format!("Connected ({}), and the user, who reads the chat of capy (tell user):", connected.len())];
-        lines.extend(connected.iter().map(|((terminal, _), heard, it)| {
-            let topics = if it.topics.is_empty() { String::new() } else { format!("; topics: {}", listed(it.topics.keys().cloned())) };
-            format!("| {} ({}, terminal {terminal}, Space {}{}){topics}", it.name, heard.agent.as_deref().unwrap_or("no agent"), one_line(&heard.space.name), you(*terminal))
+        lines.extend(connected.iter().map(|link| {
+            let topics = if link.connection.topics.is_empty() { String::new() } else { format!("; topics: {}", listed(link.connection.topics.keys().cloned())) };
+            let place = if link.who.is_guest() {
+                format!("guest of terminal {}, Space {}{}", link.who.terminal, one_line(&link.heard.space.name), you(link))
+            } else {
+                format!("{}, terminal {}, Space {}{}", link.heard.agent.as_deref().unwrap_or("no agent"), link.who.terminal, one_line(&link.heard.space.name), you(link))
+            };
+            format!("| {} ({place}){topics}", link.connection.name)
         }));
-        let others: Vec<_> = near.iter().filter(|one| connected.iter().all(|((terminal, _), ..)| *terminal != one.terminal)).collect();
+        let others: Vec<_> = near.iter().filter(|one| connected.iter().all(|link| link.who.is_guest() || link.who.terminal != one.terminal)).collect();
         lines.push(format!("Other agents of this Space, not connected ({}):", others.len()));
-        lines.extend(others.iter().map(|one| format!("| {} (terminal {}{})", one_line(&one.agent), one.terminal, you(one.terminal))));
-        let data = connected.iter().map(|((terminal, _), heard, it)| json!({ "name": it.name, "agent": heard.agent, "terminal": terminal, "space": one_line(&heard.space.name), "topics": it.topics.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
+        lines.extend(others.iter().map(|one| format!("| {} (terminal {}{})", one_line(&one.agent), one.terminal, near_you(one.terminal))));
+        let data = connected.iter().map(|link| json!({ "name": link.connection.name, "agent": link.heard.agent, "terminal": link.who.terminal, "guest": link.who.is_guest(), "space": one_line(&link.heard.space.name), "topics": link.connection.topics.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
         Ok(reply(lines.join("\n"), json!({ "connected": data, "others": others })))
     }
 
     /// `tell`: stays until each one that it is for hears it, also if capy restarts.
     pub fn tell(&self, target: Target, text: &str, files: &[&str], near: &[Near], author: &Author, open: &[Open]) -> Result<Reply, String> {
         let message = change(&self.bus, |bus| {
-            let others: Vec<(Open, &str, &Connection)> = bus.connected(open).filter(|((terminal, _), ..)| *terminal != author.terminal).map(|(id, _, it)| (id, it.name.as_str(), it)).collect();
-            let near: Vec<_> = near.iter().filter(|one| one.terminal != author.terminal).collect();
-            let hears = |found: String| if found.is_empty() { "no agent hears it now, but it stays in messages --all and in the chat of the user".to_string() } else { format!("heard by {found}, with listen or messages") };
-            let names = |chosen: &dyn Fn(&Connection) -> bool| listed(others.iter().filter(|(.., it)| chosen(it)).map(|(_, name, _)| name.to_string()));
-            let (to, message) = match target {
-                Target::Space => {
-                    let here = near.iter().map(|one| others.iter().find(|((terminal, _), ..)| *terminal == one.terminal).map_or(format!("{} (terminal {})", one_line(&one.agent), one.terminal), |(_, name, _)| name.to_string()));
-                    (Channel::Space(self.space.id.clone()), format!("sent to the Space: {}", hears(listed(here))))
-                }
-                Target::Topic(topic) => {
-                    check_topic(topic)?;
-                    (Channel::Topic(topic.into()), format!("sent to the topic {topic}: {}", hears(names(&|it| it.topics.contains_key(topic)))))
-                }
-                Target::Global => (Channel::Global, format!("sent to everyone: {}", hears(names(&|_| true)))),
-                Target::One(USER) => (Channel::Direct(vec![Recipient { name: USER.into(), terminal: USER_TERMINAL, started: 0 }]), "sent to the user, who sees it in the chat of capy and may answer later".into()),
-                Target::One(name) => {
-                    let mut to: Vec<Recipient> = others.iter().filter(|(_, other, _)| *other == name).map(|((terminal, started), ..)| Recipient { name: name.into(), terminal: *terminal, started: *started }).collect();
-                    if to.is_empty() {
-                        let started = |terminal| open.iter().find(|(other, _)| *other == terminal).map(|(_, started)| *started);
-                        let found = near.iter().filter(|one| one.agent == name || one.terminal.to_string() == name);
-                        to = found.filter_map(|one| Some(Recipient { name: one.agent.clone(), terminal: one.terminal, started: started(one.terminal)? })).collect();
+            bus.prune_guests(open);
+            let (to, message) = {
+                let others: Vec<Linked> = bus.connected(open).filter(|link| !link.is_author(author)).collect();
+                let near: Vec<_> = near.iter().filter(|one| author.guest.is_some() || one.terminal != author.terminal).collect();
+                let hears = |found: String| if found.is_empty() { "no agent hears it now, but it stays in messages --all and in the chat of the user".to_string() } else { format!("heard by {found}, with listen or messages") };
+                let names = |chosen: &dyn Fn(&Connection) -> bool| listed(others.iter().filter(|link| chosen(link.connection)).map(|link| link.connection.name.clone()));
+                match target {
+                    Target::Space => {
+                        let mut here: Vec<String> = near
+                            .iter()
+                            .map(|one| {
+                                others
+                                    .iter()
+                                    .find(|link| !link.who.is_guest() && link.who.terminal == one.terminal)
+                                    .map_or(format!("{} (terminal {})", one_line(&one.agent), one.terminal), |link| link.connection.name.clone())
+                            })
+                            .collect();
+                        here.extend(others.iter().filter(|link| link.who.is_guest() && link.heard.space.id == self.space.id).map(|link| link.connection.name.clone()));
+                        (Channel::Space(self.space.id.clone()), format!("sent to the Space: {}", hears(listed(here.into_iter()))))
                     }
-                    if to.is_empty() {
-                        return Err(format!("there is no other agent called {name}: see who there is with peers"));
+                    Target::Topic(topic) => {
+                        check_topic(topic)?;
+                        (Channel::Topic(topic.into()), format!("sent to the topic {topic}: {}", hears(names(&|it| it.topics.contains_key(topic)))))
                     }
-                    let shown = listed(to.iter().map(|one| format!("{} (terminal {})", one_line(&one.name), one.terminal)));
-                    (Channel::Direct(to), format!("sent to {shown}, who hears it with listen or messages"))
+                    Target::Global => (Channel::Global, format!("sent to everyone: {}", hears(names(&|_| true)))),
+                    Target::One(USER) => (
+                        Channel::Direct(vec![Recipient { name: USER.into(), who: Who::new(USER_TERMINAL, 0, None) }]),
+                        "sent to the user, who sees it in the chat of capy and may answer later".into(),
+                    ),
+                    Target::One(name) => {
+                        let mut to: Vec<Recipient> = others.iter().filter(|link| link.connection.name == name).map(|link| Recipient { name: name.into(), who: link.who.clone() }).collect();
+                        if to.is_empty() {
+                            let started = |terminal| open.iter().find(|(other, _)| *other == terminal).map(|(_, started)| *started);
+                            let found = near.iter().filter(|one| one.agent == name || one.terminal.to_string() == name);
+                            to = found.filter_map(|one| Some(Recipient { name: one.agent.clone(), who: Who::new(one.terminal, started(one.terminal)?, None) })).collect();
+                        }
+                        if to.is_empty() {
+                            return Err(format!("there is no other agent called {name}: see who there is with peers"));
+                        }
+                        let shown = listed(to.iter().map(|one| format!("{} (terminal {})", one_line(&one.name), one.who.terminal)));
+                        (Channel::Direct(to), format!("sent to {shown}, who hears it with listen or messages"))
+                    }
                 }
             };
             let from = bus.name_of(author);
@@ -600,7 +871,7 @@ impl Memory {
         let is_shown = |message: &&Message| {
             message.space.as_ref().is_some_and(|space| space.id == self.space.id)
                 || match &message.to {
-                    Channel::Direct(to) => to.iter().any(|one| here.contains(&&key_of(one.terminal, one.started))),
+                    Channel::Direct(to) => to.iter().any(|one| here.contains(&&one.who.key())),
                     Channel::Space(id) => *id == self.space.id,
                     Channel::Topic(_) | Channel::Global => true,
                 }
@@ -627,8 +898,18 @@ impl Lounge {
     pub fn chat(&self, open: &[Open]) -> Result<Chat, String> {
         self.0.make_root()?;
         let bus = load(&self.0)?;
-        let connected = bus.connected(open).map(|((terminal, started), heard, it)| Peer { name: it.name.clone(), agent: heard.agent.clone(), terminal, started, space: heard.space.clone(), topics: it.topics.keys().cloned().collect() });
-        Ok(Chat { signal: self.0.beside("changed").to_string_lossy().into_owned(), connected: connected.collect(), open: open.to_vec(), messages: bus.messages.iter().map(|message| bus.shown(message)).collect(), seen: bus.seen.clone() })
+        let connected = bus.connected(open).map(|link| Peer {
+            name: link.connection.name.clone(),
+            agent: link.heard.agent.clone(),
+            terminal: link.who.terminal,
+            started: link.who.started,
+            space: link.heard.space.clone(),
+            topics: link.connection.topics.keys().cloned().collect(),
+            guest: link.who.is_guest(),
+        });
+        let mut guests: Vec<String> = bus.guests.values().map(Guest::who).filter(|who| who.is_open(open)).map(|who| who.key()).collect();
+        guests.sort();
+        Ok(Chat { signal: self.0.beside("changed").to_string_lossy().into_owned(), connected: connected.collect(), open: open.to_vec(), guests, messages: bus.messages.iter().map(|message| bus.shown(message)).collect(), seen: bus.seen.clone() })
     }
 
     /// The user writes. `names` has how each terminal is called in the window.
@@ -637,16 +918,35 @@ impl Lounge {
             return Err(format!("a message has from 1 to {MAX_TEXT} bytes"));
         }
         change(&self.0, |bus| {
+            bus.prune_guests(open);
             let to = match room {
                 Room::Direct(who) => {
-                    if who.is_empty() || who.iter().any(|one| !open.contains(one)) {
+                    if who.is_empty() {
                         return Err(GONE.into());
                     }
-                    let name = |(terminal, started): Open| {
-                        let author = Author { terminal, started, agent: names.iter().find(|one| one.terminal == terminal).map(|one| one.agent.clone()), conversation: None };
-                        bus.name_of(&author)
-                    };
-                    Channel::Direct(who.into_iter().map(|one| Recipient { name: name(one), terminal: one.0, started: one.1 }).collect())
+                    let mut to = Vec::with_capacity(who.len());
+                    for who in who {
+                        if !who.is_open(open) {
+                            return Err(GONE.into());
+                        }
+                        let author = if let Some(guest) = &who.guest {
+                            if !bus.guests.values().any(|one| one.who() == who) {
+                                return Err(GONE.into());
+                            }
+                            Author { terminal: who.terminal, started: who.started, agent: None, conversation: None, guest: Some(guest.clone()) }
+                        } else {
+                            Author {
+                                terminal: who.terminal,
+                                started: who.started,
+                                agent: names.iter().find(|one| one.terminal == who.terminal).map(|one| one.agent.clone()),
+                                conversation: None,
+                                guest: None,
+                            }
+                        };
+                        let name = bus.name_of(&author);
+                        to.push(Recipient { name, who });
+                    }
+                    Channel::Direct(to)
                 }
                 Room::Space(id) => Channel::Space(id),
                 Room::Topic(topic) => {
@@ -688,13 +988,14 @@ impl Bus {
         };
         let mut members = BTreeMap::new();
         if let Channel::Direct(to) = &message.to {
-            members.insert(key_of(message.by.terminal, message.by.started), message.from.clone());
-            members.extend(to.iter().map(|one| (key_of(one.terminal, one.started), one.name.clone())));
-            members.retain(|key, _| *key != key_of(USER_TERMINAL, 0));
+            members.insert(Who::from(&message.by).key(), message.from.clone());
+            members.extend(to.iter().map(|one| (one.who.key(), one.name.clone())));
+            let user_key = Who::new(USER_TERMINAL, 0, None).key();
+            members.retain(|key, _| *key != user_key);
         }
         let has_heard = |key: &str, heard: &Heard| {
-            let id = key.split_once(':').and_then(|(terminal, started)| Some((terminal.parse().ok()?, started.parse().ok()?)));
-            heard.message >= message.number && id.is_some_and(|id| message.is_for(id, &heard.space.id, Some(heard)))
+            let who = Who::parse(key);
+            heard.message >= message.number && who.is_some_and(|who| message.is_for(&who, &heard.space.id, Some(heard)))
         };
         let name = |heard: &Heard| heard.connection.as_ref().map(|it| it.name.clone()).or(heard.agent.clone()).unwrap_or("someone".into());
         ChatMessage {

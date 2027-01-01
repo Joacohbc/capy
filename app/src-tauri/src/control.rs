@@ -275,7 +275,7 @@ fn author_of(app: &tauri::AppHandle, terminal: u64) -> Result<(Author, Option<Pa
     let conversation = saved.filter(|saved| saved.agent.is_some() && saved.agent == info.agent).and_then(|saved| saved.conversation_id);
     let host = app.state::<Arc<HostState>>();
     let folder = cmd::term_cwd(&host, None, terminal).ok().flatten().map(PathBuf::from).or(info.cwd);
-    Ok((Author { agent: info.agent, conversation, terminal, started: info.started_unix }, folder))
+    Ok((Author { agent: info.agent, conversation, guest: None, terminal, started: info.started_unix }, folder))
 }
 
 /// `ask`: writes the context of the question, which the window shows in a panel.

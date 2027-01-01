@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use bus::{Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
+pub use bus::{guest_of, Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use work::{work_of, Work};
 
@@ -80,6 +80,8 @@ pub struct Author {
     /// None: the user, or a program, in a plain terminal.
     pub agent: Option<String>,
     pub conversation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<String>,
     pub terminal: u64,
     /// When its terminal started: another one may get its number one day.
     pub started: u64,
@@ -87,12 +89,12 @@ pub struct Author {
 
 impl Author {
     fn name(&self) -> &str {
-        self.agent.as_deref().unwrap_or("someone")
+        self.guest.as_deref().or(self.agent.as_deref()).unwrap_or("someone")
     }
 
     fn is_same(&self, other: &Self) -> bool {
         let same_talk = self.conversation.is_some() && self.conversation == other.conversation;
-        self.agent == other.agent && (same_talk || (self.terminal == other.terminal && self.started == other.started))
+        self.agent == other.agent && self.guest == other.guest && (same_talk || (self.terminal == other.terminal && self.started == other.started))
     }
 }
 
@@ -726,8 +728,9 @@ fn and_more(all: usize, shown: usize) -> Option<String> {
 }
 
 fn signed(title: &str, author: &Author) -> String {
+    let guest = author.guest.as_ref().map_or(String::new(), |name| format!(", guest {name}"));
     let conversation = author.conversation.as_ref().map_or(String::new(), |id| format!(", conversation {id}"));
-    format!("{title}\n\nBy {} in terminal {}{conversation}\n", author.name(), author.terminal)
+    format!("{title}\n\nBy {} in terminal {}{guest}{conversation}\n", author.name(), author.terminal)
 }
 
 /// A title inside Markdown. [`unescaped`] gives it back.

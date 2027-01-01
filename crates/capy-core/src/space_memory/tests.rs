@@ -47,7 +47,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn agent(name: &str, terminal: u64, conversation: Option<&str>) -> Author {
-    Author { agent: Some(name.into()), conversation: conversation.map(String::from), terminal, started: 5 }
+    Author { agent: Some(name.into()), conversation: conversation.map(String::from), guest: None, terminal, started: 5 }
 }
 
 fn run(memory: &Memory, who: &Author, command: &str, args: Value) -> Result<Reply, String> {
@@ -1174,4 +1174,270 @@ fn the_window_sees_who_did_what_and_hears_of_every_change() {
     seen.sort();
     let who = Some("claude");
     assert_eq!(seen, [("decision", who, "Task T9, done: x"), ("message", who, "hi there"), ("other", None, "Decide: all"), ("outside", None, ""), ("result", who, ""), ("topic", who, "api")]);
+}
+
+fn bus_root(dir: &Dir) -> PathBuf {
+    dir.0.join("memories")
+}
+
+fn invite_code(dir: &Dir, space: &str, name: &str, topics: &[&str], boss: &Author) -> String {
+    let reply = dir.memory(space).invite(name, topics, boss, &OPEN).unwrap();
+    reply.data["code"].as_str().unwrap().to_string()
+}
+
+fn guest_of_code(dir: &Dir, code: &str) -> Author {
+    guest_of(&bus_root(dir), code, &OPEN).unwrap()
+}
+
+#[test]
+fn a_guest_has_its_own_inbox_apart_from_its_terminal() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    memory.connect("boss", &[], &boss, &OPEN).unwrap();
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    tell(&dir, "w1", &boss, BusTarget::One("tester"), "go").unwrap();
+    tell(&dir, "w1", &tester, BusTarget::One("boss"), "done").unwrap();
+    let heard = hear(&dir, "w1", &tester);
+    assert!(heard.iter().any(|one| one == "go") && !heard.iter().any(|one| one == "done"), "{heard:?}");
+    let heard = hear(&dir, "w1", &boss);
+    assert!(heard.iter().any(|one| one == "done") && !heard.iter().any(|one| one == "go"), "{heard:?}");
+}
+
+#[test]
+fn two_guests_of_one_terminal_hear_one_another_and_keep_their_own_read_state() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    memory.connect("boss", &["api"], &boss, &OPEN).unwrap();
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &["api"], &boss));
+    let writer = guest_of_code(&dir, &invite_code(&dir, "w1", "writer", &["api"], &boss));
+    tell(&dir, "w1", &tester, BusTarget::Topic("api"), "new api").unwrap();
+    assert_eq!(hear(&dir, "w1", &writer), ["new api"]);
+    assert!(hear(&dir, "w1", &tester).is_empty(), "a guest does not hear itself");
+    assert_eq!(memory.unheard(&boss), 1, "what the writer read is still unread for the boss");
+}
+
+#[test]
+fn a_guest_hears_what_its_terminal_sends_to_the_space_and_to_everyone() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    tell(&dir, "w1", &boss, BusTarget::Space, "to the space").unwrap();
+    tell(&dir, "w1", &boss, BusTarget::Global, "to all").unwrap();
+    assert_eq!(hear(&dir, "w1", &tester), ["to the space", "to all"]);
+}
+
+#[test]
+fn telling_the_number_of_a_terminal_reaches_only_its_main_agent() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let codex = agent("codex", 2, None);
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    tell(&dir, "w1", &codex, BusTarget::One("1"), "for the main agent").unwrap();
+    assert_eq!(hear(&dir, "w1", &boss), ["for the main agent"]);
+    assert!(hear(&dir, "w1", &tester).is_empty(), "a guest is not the number of its terminal");
+}
+
+#[test]
+fn a_guest_name_cannot_be_taken_by_another_connection_or_guest() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let other = agent("codex", 2, None);
+    let memory = dir.memory("w1");
+    memory.connect("boss", &[], &boss, &OPEN).unwrap();
+    memory.invite("tester", &[], &boss, &OPEN).unwrap();
+    assert!(memory.invite("tester", &[], &boss, &OPEN).is_err(), "twice from the same terminal");
+    assert!(memory.invite("tester", &[], &other, &OPEN).is_err(), "from another terminal");
+    assert!(memory.connect("tester", &[], &other, &OPEN).is_err(), "a connection with the guest name");
+    assert!(memory.invite("boss", &[], &boss, &OPEN).is_err(), "the name of a connection");
+}
+
+#[test]
+fn a_terminal_has_32_guests_and_names_follow_the_rules_of_connect() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    for name in ["claude", "user", "123", "A b"] {
+        assert!(memory.invite(name, &[], &boss, &OPEN).is_err(), "{name}");
+    }
+    for i in 0..32 {
+        memory.invite(&format!("g{i}"), &[], &boss, &OPEN).unwrap();
+    }
+    assert!(memory.invite("g32", &[], &boss, &OPEN).is_err(), "the 33rd guest");
+}
+
+#[test]
+fn a_guest_cannot_invite_or_take_another_name_but_can_change_its_topics() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    assert!(memory.invite("other", &[], &tester, &OPEN).is_err(), "a guest cannot invite");
+    assert!(memory.connect("another", &[], &tester, &OPEN).is_err(), "a guest cannot take another name");
+    memory.connect("tester", &["new"], &tester, &OPEN).unwrap();
+    tell(&dir, "w1", &boss, BusTarget::Topic("new"), "fresh").unwrap();
+    assert_eq!(hear(&dir, "w1", &tester), ["fresh"]);
+}
+
+#[test]
+fn peers_lists_guests_as_guests_with_their_terminal() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    invite_code(&dir, "w1", "tester", &[], &boss);
+    let peers = memory.peers(&near(), &boss, &OPEN).unwrap();
+    assert!(peers.message.contains("tester") && peers.message.contains("1"), "{}", peers.message);
+    let connected = peers.data["connected"].as_array().unwrap();
+    let tester = connected.iter().find(|one| one["name"] == "tester").expect("tester in connected");
+    assert_eq!((&tester["guest"], &tester["terminal"]), (&json!(true), &json!(1)));
+}
+
+#[test]
+fn a_code_is_refused_when_its_terminal_is_not_open_or_started_again() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let code = invite_code(&dir, "w1", "tester", &[], &boss);
+    let root = bus_root(&dir);
+    let not_open = guest_of(&root, &code, &[(2, 5)]).unwrap_err();
+    assert!(not_open.contains("closed"), "{not_open}");
+    let started_again = guest_of(&root, &code, &[(1, 6)]).unwrap_err();
+    assert!(started_again.contains("closed"), "{started_again}");
+}
+
+#[test]
+fn dismissing_a_guest_from_its_terminal_ends_its_code_and_keeps_its_messages() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let other = agent("codex", 2, None);
+    let memory = dir.memory("w1");
+    memory.connect("boss", &[], &boss, &OPEN).unwrap();
+    let code = invite_code(&dir, "w1", "tester", &[], &boss);
+    let tester = guest_of_code(&dir, &code);
+    tell(&dir, "w1", &tester, BusTarget::One("boss"), "from the guest").unwrap();
+    assert!(memory.dismiss("tester", &other).is_err(), "another terminal cannot dismiss it");
+    assert!(guest_of(&bus_root(&dir), &code, &OPEN).is_ok(), "it stays");
+    memory.dismiss("tester", &boss).unwrap();
+    assert!(guest_of(&bus_root(&dir), &code, &OPEN).is_err(), "the code stopped working");
+    let all = run(&memory, &boss, "messages", json!({ "all": true })).unwrap().message;
+    assert!(all.contains("from the guest"), "{all}");
+}
+
+#[test]
+fn an_unknown_code_is_refused() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    invite_code(&dir, "w1", "tester", &[], &boss);
+    let err = guest_of(&bus_root(&dir), "nope", &OPEN).unwrap_err();
+    let err = err.to_lowercase();
+    assert!(err.contains("code") || err.contains("invit"), "{err}");
+}
+
+#[test]
+fn each_invitation_gets_a_different_long_code() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    let one = memory.invite("tester", &[], &boss, &OPEN).unwrap();
+    let two = memory.invite("writer", &[], &boss, &OPEN).unwrap();
+    let (one, two) = (one.data["code"].as_str().unwrap(), two.data["code"].as_str().unwrap());
+    assert_ne!(one, two);
+    assert!(one.len() >= 32 && two.len() >= 32, "{one} {two}");
+}
+
+#[test]
+fn what_a_guest_remembers_is_signed_with_its_name_and_heard_by_its_terminal() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    assert!(memory.listen(NOW, &boss, || false).unwrap().message.starts_with("Nothing new"));
+    assert!(memory.listen(NOW, &tester, || false).unwrap().message.starts_with("Nothing new"));
+    run(&memory, &tester, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    let news = memory.listen(NOW, &boss, || false).unwrap();
+    assert!(news.message.contains("tester: wrote the topic api"), "{}", news.message);
+    let index = run(&memory, &boss, "memory", json!({})).unwrap().message;
+    assert!(index.contains("tester: wrote the topic api"), "{index}");
+    assert!(memory.listen(NOW, &tester, || false).unwrap().message.starts_with("Nothing new"), "its own change is not news");
+}
+
+#[test]
+fn a_task_taken_by_a_guest_belongs_to_the_guest() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    let tester = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    run(&memory, &boss, "task", json!({ "task": "Write the tests" })).unwrap();
+    let taken = run(&memory, &tester, "task", json!({ "task": "T1", "state": "doing" })).unwrap();
+    assert!(taken.message.contains("tester"), "{}", taken.message);
+    let refused = run(&memory, &boss, "task", json!({ "task": "T1", "state": "done" })).unwrap_err();
+    assert!(refused.contains("is being done by") && refused.contains("tester"), "{refused}");
+}
+
+#[test]
+fn an_old_bus_file_without_guests_is_read_and_saved_without_nulls() {
+    let dir = Dir::new();
+    fs::create_dir_all(dir.0.join("agent-bus")).unwrap();
+    let old = json!({
+        "last": 1,
+        "messages": [{
+            "number": 1,
+            "at": 100,
+            "from": "codex",
+            "by": { "agent": "codex", "conversation": null, "terminal": 2, "started": 5 },
+            "space": { "id": "w1", "name": "Work", "folder": "/w" },
+            "to": { "direct": [{ "name": "claude", "terminal": 1, "started": 5 }] },
+            "text": "from before",
+            "files": []
+        }],
+        "heard": {},
+        "seen": {}
+    });
+    let file = dir.0.join("agent-bus/.bus.messages.json");
+    fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    let boss = agent("claude", 1, None);
+    let reply = run(&dir.memory("w1"), &boss, "messages", json!({})).unwrap();
+    assert!(reply.message.contains("from before"), "{}", reply.message);
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(!saved.contains("\"guest\":null") && !saved.contains("\"guest\": null"), "{saved}");
+}
+
+#[test]
+fn a_guest_invited_again_with_the_same_name_hears_nothing_of_the_first_one() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    let first = invite_code(&dir, "w1", "tester", &["api"], &boss);
+    tell(&dir, "w1", &boss, BusTarget::One("tester"), "for the first").unwrap();
+    tell(&dir, "w1", &boss, BusTarget::Topic("api"), "topic for the first").unwrap();
+    memory.dismiss("tester", &boss).unwrap();
+    let second = invite_code(&dir, "w1", "tester", &["api"], &boss);
+    assert!(guest_of(&bus_root(&dir), &first, &OPEN).is_err());
+    let tester = guest_of_code(&dir, &second);
+    assert!(hear(&dir, "w1", &tester).is_empty());
+    tell(&dir, "w1", &boss, BusTarget::One("tester"), "for the second").unwrap();
+    assert_eq!(hear(&dir, "w1", &tester), ["for the second"]);
+}
+
+#[test]
+fn an_agent_without_an_invitation_sees_what_it_saw_before_there_were_guests() {
+    let dir = Dir::new();
+    let (boss, codex) = (agent("claude", 1, None), agent("codex", 2, None));
+    let memory = dir.memory("w1");
+    memory.connect("boss", &["api"], &boss, &OPEN).unwrap();
+    let peers = memory.peers(&near(), &boss, &OPEN).unwrap();
+    assert!(peers.message.contains("| boss (claude, terminal 1, Space Work, you); topics: api"), "{}", peers.message);
+    tell(&dir, "w1", &codex, BusTarget::One("boss"), "before the restart").unwrap();
+    let data = run(&memory, &boss, "messages", json!({})).unwrap().data;
+    assert!(data["messages"][0].get("guest").is_none(), "{data}");
+    let restored = Author { started: 9, ..boss.clone() };
+    let all = run(&memory, &restored, "messages", json!({ "all": true })).unwrap().message;
+    assert!(all.contains("before the restart"), "its terminal came back with another start: {all}");
+}
+
+#[test]
+fn an_invitation_tells_the_topics_that_the_guest_hears() {
+    let dir = Dir::new();
+    let reply = dir.memory("w1").invite("tester", &["api"], &agent("claude", 1, None), &OPEN).unwrap();
+    assert_eq!(reply.data["topics"], json!(["api"]));
 }
