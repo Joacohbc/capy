@@ -556,8 +556,13 @@ describe("authentication and lifecycle", () => {
   it("leaves with the page, and comes back at once although the browser still closes the last one", () => {
     const { sockets, transport } = connected();
     sockets[0].close = vi.fn(() => (sockets[0].readyState = 2));
+    transport.invoke("screen_tell", { screen: { width: 390 } }).catch(() => {});
     transport.rest();
     expect(sockets[0].close).toHaveBeenCalled();
+    sockets[0].onclose();
+    transport.invoke("app_info").catch(() => {});
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(1);
     transport.wake();
     expect(sockets).toHaveLength(2);
     transport.dispose();

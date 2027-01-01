@@ -299,7 +299,7 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     let text = request.args.remove("text");
     let id = shelf.add(&[text.as_ref().and_then(|text| text.as_str()).unwrap_or_default()]).map_err(|e| e.to_string())?;
     let context = text.and_then(|_| shelf.path(&id, "md").ok());
-    let process = crate::askpass::peer(stream).and_then(|peer| u32::try_from(peer.pid).ok()).and_then(in_front_of);
+    let process = caller_and_capyd(stream).and_then(|(caller, capyd)| in_front_of(u32::try_from(caller).ok()?, u32::try_from(capyd).ok()?));
     let question = Question { id: id.clone(), context, agent, started: terminal.started_unix, process };
     show(app, replies, &shelf, &id, Asked { question: Some(question), ..Asked::new(request, session, None) })
 }
@@ -363,10 +363,13 @@ fn create_note(request: &mut Request) -> Result<Option<PathBuf>, String> {
 }
 
 fn caller_session(stream: &UnixStream) -> Option<u64> {
-    let caller = crate::askpass::peer(stream)?.pid;
-    let daemon = UnixStream::connect(capy_proto::default_socket_path()).ok()?;
-    let capyd = crate::askpass::peer(&daemon)?.pid;
+    let (caller, capyd) = caller_and_capyd(stream)?;
     control::session_of(caller, capyd)
+}
+
+fn caller_and_capyd(stream: &UnixStream) -> Option<(i32, i32)> {
+    let daemon = UnixStream::connect(capy_proto::default_socket_path()).ok()?;
+    Some((crate::askpass::peer(stream)?.pid, crate::askpass::peer(&daemon)?.pid))
 }
 
 /// How long the command line waits for an answer.

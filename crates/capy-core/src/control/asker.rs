@@ -8,8 +8,9 @@ const MAX_STEPS: usize = 64;
 /// The fields of a process that tell whether it still runs in front of its terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stat {
+    /// It ended, and nobody took note yet.
+    pub is_dead: bool,
     pub parent: u32,
-    pub terminal: i64,
     pub front: i64,
     pub started: u64,
 }
@@ -21,16 +22,23 @@ pub struct Process {
     pub started: u64,
 }
 
+impl Process {
+    /// The one that has that number now.
+    pub fn of(pid: u32) -> Option<Self> {
+        Some(Self { pid, started: stat_of(pid)?.started })
+    }
+}
+
 /// Reads the fields of a `/proc/<pid>/stat` line after the command name, which may hold spaces and parentheses.
 pub fn parse_stat(line: &str) -> Option<Stat> {
     let rest = line.rsplit_once(')')?.1;
     let fields: Vec<&str> = rest.split_whitespace().collect();
     let at = |index: usize| fields.get(index).copied()?.parse::<i64>().ok();
     let parent = u32::try_from(at(1)?).ok()?;
-    let terminal = at(4)?;
+    let is_dead = matches!(*fields.first()?, "Z" | "X");
     let front = at(5)?;
     let started = fields.get(19)?.parse().ok()?;
-    Some(Stat { parent, terminal, front, started })
+    Some(Stat { is_dead, parent, front, started })
 }
 
 fn stat_of(pid: u32) -> Option<Stat> {
@@ -41,20 +49,15 @@ fn stat_of(pid: u32) -> Option<Stat> {
     parse_stat(&text)
 }
 
-/// The foreground process of the terminal that `peer`, or one of its parents, runs in.
-pub fn in_front_of(peer: u32) -> Option<Process> {
-    let mut pid = peer;
+/// The foreground process of the terminal of capy that `peer` runs in: the one of the program that
+/// `capyd` started. An agent can run its commands in other terminals inside of it.
+pub fn in_front_of(peer: u32, capyd: u32) -> Option<Process> {
+    let mut stat = stat_of(peer)?;
     for _ in 0..MAX_STEPS {
-        let stat = stat_of(pid)?;
-        if stat.terminal != 0 {
-            let front = u32::try_from(stat.front).ok().filter(|&front| front > 0)?;
-            let foreground = stat_of(front)?;
-            return Some(Process { pid: front, started: foreground.started });
+        if stat.parent == capyd {
+            return Process::of(u32::try_from(stat.front).ok()?);
         }
-        if stat.parent == 0 || stat.parent == pid {
-            return None;
-        }
-        pid = stat.parent;
+        stat = stat_of(stat.parent)?;
     }
     None
 }
@@ -62,5 +65,5 @@ pub fn in_front_of(peer: u32) -> Option<Process> {
 /// Whether `process` still exists with the same start time and is the foreground group of its terminal.
 pub fn is_in_front(process: &Process) -> bool {
     let Some(stat) = stat_of(process.pid) else { return false };
-    stat.started == process.started && stat.front == i64::from(process.pid)
+    !stat.is_dead && stat.started == process.started && stat.front == i64::from(process.pid)
 }

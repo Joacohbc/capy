@@ -101,6 +101,7 @@ fn start_server(tmp: &Path, socket: PathBuf, token: &str) -> RunningServer {
     let dist = tmp.join("dist");
     fs::create_dir_all(&dist).unwrap();
     fs::write(dist.join("index.html"), "<!doctype html><title>capy</title>").unwrap();
+    fs::write(dist.join("diagram.html"), "diagram").unwrap();
     let state = WebState::new(socket, tmp.join("config"), tmp.join("state"));
     server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state }).unwrap()
 }
@@ -149,7 +150,11 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     assert!(r.starts_with("HTTP/1.1 200"), "expected 200, got: {r}");
     assert!(r.contains("<title>capy</title>"));
     assert!(!r.contains("Set-Cookie"), "no cookie: browsers share 127.0.0.1 cookies across ports: {r}");
-    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'; frame-src 'none'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'; frame-src 'self'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+
+    // Only capy puts the page that draws its diagrams in a frame.
+    let r = http_raw(srv.addr, &format!("GET /diagram.html HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    assert!(r.contains("X-Frame-Options: SAMEORIGIN") && r.contains("frame-ancestors 'self'; frame-src 'none'") && !r.contains("DENY"), "{r}");
 
     // Path traversal blocked
     let r = http_raw(srv.addr, &format!("GET /../etc/passwd HTTP/1.1\r\nHost: {host}\r\n\r\n"));

@@ -11,10 +11,12 @@ describe("what a board in a browser may say", () => {
   let at;
   let hear;
   let receive;
+  let isTouched;
   beforeEach(() => {
     at = 0;
+    isTouched = true;
     hear = { onOpen: vi.fn(), onError: vi.fn(), onFlood: vi.fn() };
-    receive = createInbox({ ...hear, now: () => at });
+    receive = createInbox({ ...hear, isTouched: () => isTouched, now: () => at });
   });
   const open = (file) => receive(JSON.stringify({ type: "open", ...file }));
 
@@ -29,6 +31,18 @@ describe("what a board in a browser may say", () => {
   it("takes nothing that is not one of its messages", () => {
     for (const data of [null, 7, { type: "open", path: "a" }, "{", "null", "[]", '{"type":"open"}', '{"type":"open","path":7}', '{"type":"open","path":"a","line":"1"}', '{"type":"open","path":"a","line":0}', '{"type":"error","text":{}}', '{"type":"run"}', JSON.stringify({ type: "open", path: "x".repeat(4097) })]) receive(data);
     for (const heard of Object.values(hear)) expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing by itself, nor a path with characters that are not seen", () => {
+    isTouched = false;
+    open({ path: "a.js" });
+    isTouched = true;
+    open({ path: "a\u202e.js" });
+    expect(hear.onOpen).not.toHaveBeenCalled();
+    open({ path: "a.js" });
+    expect(hear.onOpen).toHaveBeenCalledTimes(1);
+    receive(JSON.stringify({ type: "error", text: "a\u202e\nb" }));
+    expect(hear.onError).toHaveBeenCalledWith("a  b");
   });
 
   it("cuts a long error", () => {
@@ -96,6 +110,10 @@ describe("a board in a browser", () => {
     say(window, file);
     expect(props.onOpen).not.toHaveBeenCalled();
     say(frame.contentWindow, file);
+    expect(props.onOpen, "nobody touched it").not.toHaveBeenCalled();
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    say(frame.contentWindow, file);
+    delete navigator.userActivation;
     expect(props.onOpen).toHaveBeenCalledTimes(1);
   });
 

@@ -8,7 +8,7 @@ const STAT: &str = "12 (a b) c) S 1 12 12 34817 40 4194560 0 0 0 0 0 0 0 0 20 0 
 
 #[test]
 fn a_stat_line_gives_its_parent_terminal_foreground_and_start() {
-    assert_eq!(parse_stat(STAT), Some(Stat { parent: 1, terminal: 34817, front: 40, started: 9876 }));
+    assert_eq!(parse_stat(STAT), Some(Stat { is_dead: false, parent: 1, front: 40, started: 9876 }));
     let too_few = "12 (a b) c) S 1 12 12 34817 40 4194560 0 0 0 0 0 0 0 0 20 0 1 0";
     assert_eq!(parse_stat(too_few), None);
     assert_eq!(parse_stat(""), None);
@@ -142,8 +142,8 @@ fn wait_for(mut cond: impl FnMut() -> bool) {
 fn a_process_in_front_is_found_from_its_child_and_checked_by_start_time() {
     let pty = Pty::spawn();
     let child = pty.child as u32;
-    wait_for(|| in_front_of(child).is_some_and(|process| process.pid == pty.shell as u32));
-    let shell = in_front_of(child).expect("the terminal has a foreground process");
+    wait_for(|| in_front_of(child, std::process::id()).is_some_and(|process| process.pid == pty.shell as u32));
+    let shell = in_front_of(child, std::process::id()).expect("the terminal has a foreground process");
     assert_eq!(shell.pid, pty.shell as u32);
     assert!(shell.started > 0);
     assert!(is_in_front(&shell));
@@ -151,8 +151,8 @@ fn a_process_in_front_is_found_from_its_child_and_checked_by_start_time() {
 
     write_byte(pty.to_shell);
     assert_eq!(read_byte(pty.from_shell), 1);
-    wait_for(|| in_front_of(child).is_some_and(|process| process.pid == pty.child as u32));
-    let front = in_front_of(child).unwrap();
+    wait_for(|| in_front_of(child, std::process::id()).is_some_and(|process| process.pid == pty.child as u32));
+    let front = in_front_of(child, std::process::id()).unwrap();
     assert_eq!(front.pid, pty.child as u32);
     assert!(is_in_front(&front));
     assert!(!is_in_front(&shell), "the shell is no longer in front");
@@ -162,6 +162,8 @@ fn a_process_in_front_is_found_from_its_child_and_checked_by_start_time() {
     if dead == 0 {
         unsafe { libc::_exit(0) };
     }
+    wait_for(|| std::fs::read_to_string(format!("/proc/{dead}/stat")).is_ok_and(|line| parse_stat(&line).is_some_and(|stat| stat.is_dead)));
+    assert!(!is_in_front(&Process::of(dead as u32).unwrap()), "one that ended and is still listed is not in front");
     let mut status = 0;
     unsafe { libc::waitpid(dead, &mut status, 0) };
     assert!(!is_in_front(&Process { pid: dead as u32, started: 1 }), "a dead process is not in front");

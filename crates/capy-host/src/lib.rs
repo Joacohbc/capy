@@ -98,7 +98,7 @@ macro_rules! host_commands {
             json fn web_push_key() -> String, String;
             json fn web_push_subscribe(subscription: Option<$crate::re::Subscription>) -> (), String;
             json fn web_push_test(title: String) -> (), String;
-            json fn screen_tell(screen: $crate::re::Screen) -> (), String;
+            ordered fn screen_tell(screen: $crate::re::Screen) -> (), String;
             json fn question_answer(asker: $crate::re::Asker, text: String, enter: bool, again: bool) -> $crate::re::Delivery, String;
             json fn notices_list() -> $crate::re::NoticeList, String;
             json fn notices_clear() -> (), String;

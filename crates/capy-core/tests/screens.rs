@@ -23,6 +23,11 @@ impl Drop for Dir {
     }
 }
 
+fn own_file() -> String {
+    let own = capy_core::control::asker::Process::of(std::process::id()).unwrap();
+    format!("{}-{}.json", own.pid, own.started)
+}
+
 fn screen(device: &str) -> Screen {
     Screen { device: device.into(), width: 390, height: 800, scale: 3.0, touch: true, visible: true }
 }
@@ -54,7 +59,7 @@ fn clients_are_kept_without_the_others_and_close_removes_the_file() {
     assert!(both.contains(&phone) && both.contains(&laptop));
 
     assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
-    let file = dir.join(format!("{}.json", std::process::id()));
+    let file = dir.join(own_file());
     assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
 
     screens.forget("phone");
@@ -98,14 +103,19 @@ fn a_file_of_a_dead_process_is_ignored_and_removed() {
     let dir = temp.screens_dir();
     let screens = Screens::new(dir.clone());
     screens.set("a", screen("Chrome · Android")).unwrap();
-    let live = dir.join(format!("{}.json", std::process::id()));
+    let own = capy_core::control::asker::Process::of(std::process::id()).unwrap();
+    let live = dir.join(format!("{}-{}.json", own.pid, own.started));
     assert!(live.exists());
     let dead = dead_pid();
-    let dead_file = dir.join(format!("{dead}.json"));
-    fs::rename(&live, &dead_file).unwrap();
+    let dead_file = dir.join(format!("{dead}-{}.json", own.started));
+    fs::copy(&live, &dead_file).unwrap();
+    // Another process can have its number now.
+    let old = dir.join(format!("{}-{}.json", own.pid, own.started - 1));
+    fs::rename(&live, &old).unwrap();
+    fs::write(dir.join(format!("{dead}-1.3.tmp")), "").unwrap();
 
     assert!(all(&dir).is_empty());
-    assert!(!dead_file.exists(), "the file of a dead process is removed");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "the files of dead processes are removed");
     screens.close();
 }
 
@@ -114,10 +124,21 @@ fn a_broken_file_of_a_live_process_is_ignored() {
     let temp = Dir::new("broken");
     let dir = temp.screens_dir();
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
-    let file = dir.join(format!("{}.json", std::process::id()));
+    let file = dir.join(own_file());
     fs::write(&file, "{ broken").unwrap();
-
     assert!(all(&dir).is_empty());
+
+    // Neither is one that leads to another place, nor a folder that does.
+    fs::remove_file(&file).unwrap();
+    let good = temp.0.join("good.json");
+    fs::write(&good, serde_json::to_string(&[screen("x")]).unwrap()).unwrap();
+    std::os::unix::fs::symlink(&good, &file).unwrap();
+    assert!(all(&dir).is_empty());
+    fs::remove_file(&file).unwrap();
+    fs::copy(&good, &file).unwrap();
+    assert_eq!(all(&dir).len(), 1);
+    std::os::unix::fs::symlink(&dir, temp.0.join("link")).unwrap();
+    assert!(all(&temp.0.join("link")).is_empty());
 }
 
 #[test]

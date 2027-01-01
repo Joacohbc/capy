@@ -192,9 +192,9 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 
 ### Preguntas, tableros y pantallas (D77)
 
-- **Responder una pregunta** es el mismo comando que en el escritorio (`question_answer`, en `capy-host`), con las mismas comprobaciones: [domain-model.md §3](domain-model.md).
+- **Responder una pregunta** es el mismo comando que en el escritorio (`question_answer`, en `capy-host`), con las mismas comprobaciones: [domain-model.md §7](domain-model.md#7-control-desde-la-consola-y-por-mcp).
 - **La parte viva de un tablero** corre en el navegador, aislada en un marco sin red ([security.md §3](security.md#3-contenido-no-confiable)). Siempre hace falta pulsar **Ver la parte interactiva**, también al recargar la página, y se descarga al dejar de ver el panel. Su primer error se muestra debajo: `board-log` solo conoce los tableros del escritorio.
-- **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
+- **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>-<inicio>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
 
 ## 8. Archivos
 

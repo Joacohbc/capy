@@ -75,16 +75,16 @@ fn type_answer(st: &HostState, asker: &Asker, text: &str, enter: bool) -> Result
     check_asker(terminal_of(st, asker.terminal)?, asker)?;
     let send = |data: String| crate::cmd::term_input(st, None, asker.terminal, data);
     send(control::paste_of(text))?;
-    let may_enter = enter && asker.process.as_ref().is_none_or(is_in_front);
-    if !may_enter {
+    // A window knows by itself whether the agent is still there; a browser only by its process.
+    let is_there = || asker.process.as_ref().map_or(st.screens.is_none(), is_in_front);
+    if !enter || !is_there() {
         return Ok(Delivery::Typed);
     }
     std::thread::sleep(PASTE_TIME);
     // It may have started something in the meantime. The text is there, so this is not a failure:
     // trying again would type it twice.
     let is_ready = terminal_of(st, asker.terminal).and_then(|terminal| check_asker(terminal, asker)).is_ok();
-    let still_in_front = asker.process.as_ref().is_none_or(is_in_front);
-    Ok(if is_ready && still_in_front && send("\r".into()).is_ok() { Delivery::Sent } else { Delivery::Typed })
+    Ok(if is_ready && is_there() && send("\r".into()).is_ok() { Delivery::Sent } else { Delivery::Typed })
 }
 
 #[cfg(test)]

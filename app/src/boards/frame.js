@@ -9,10 +9,15 @@ const MAX_ERROR = 500;
 const MAX_PATH = 4096;
 const OPEN_EVERY_MS = 1000;
 
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
 const isLine = (value) => value === undefined || (Number.isInteger(value) && value > 0);
 
+/** Whether the user touched the page a moment ago: a touch in a frame counts for the page that has it. */
+const wasTouched = () => Boolean(navigator.userActivation?.isActive);
+
 /** What to do with each message of one board since it loaded. After `onFlood` it hears nothing else. */
-export function createInbox({ onOpen, onError, onFlood, now = () => performance.now() }) {
+export function createInbox({ onOpen, onError, onFlood, isTouched = wasTouched, now = () => performance.now() }) {
   let [since, count, openedAt, isOver] = [-Infinity, 0, -Infinity, false];
   return (data) => {
     if (isOver) return;
@@ -27,9 +32,9 @@ export function createInbox({ onOpen, onError, onFlood, now = () => performance.
     } catch {
       return;
     }
-    if (message?.type === "error" && typeof message.text === "string") onError(message.text.slice(0, MAX_ERROR));
+    if (message?.type === "error" && typeof message.text === "string") onError(message.text.slice(0, MAX_ERROR).replace(HIDDEN, " "));
     const { type, path, line, end } = message ?? {};
-    if (type !== "open" || typeof path !== "string" || path.length > MAX_PATH || !isLine(line) || !isLine(end) || at - openedAt < OPEN_EVERY_MS) return;
+    if (type !== "open" || typeof path !== "string" || path.length > MAX_PATH || path.search(HIDDEN) !== -1 || !isLine(line) || !isLine(end) || at - openedAt < OPEN_EVERY_MS || !isTouched()) return;
     openedAt = at;
     onOpen({ path, line, end });
   };

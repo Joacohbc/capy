@@ -242,15 +242,9 @@
   });
   /** Something opens in a panel. The drawer of the side bar stays while its panel has the keyboard. */
   const closeDrawer = () => (drawer = isSideFocused ? "side" : null);
-  /** The last screen this browser told capy-web, to tell it again when the connection comes back. */
-  let toldScreen = null;
-  const tellScreen = (screen) => {
-    toldScreen = screen;
-    invoke("screen_tell", { screen }).catch(() => {});
-  };
   if (!hasFeature("window")) {
     onDestroy(watchViewport((next) => (view = next)));
-    onDestroy(watchScreen(tellScreen));
+    onDestroy(watchScreen((screen) => invoke("screen_tell", { screen }).catch(() => {})));
   }
 
   /** What the files sidebar shows, "explorer", "search" or "skills". */
@@ -2428,12 +2422,7 @@
 
   onMount(async () => {
     onConnectionBack(saveWaiting);
-    let wasAway = false;
-    onConnection((state) => {
-      connection = state;
-      if (!hasFeature("window") && !state && wasAway && toldScreen) tellScreen(toldScreen);
-      wasAway = Boolean(state);
-    });
+    onConnection((state) => (connection = state));
     let told = null;
     onNotLinked((why) => {
       if (why) notice = told = t("Este navegador no quedó vinculado: {why}", { why });

@@ -56,18 +56,20 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKLOG: usize = 8192;
 const MAX_WRITE_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 /// On every HTTP response: the UI must not be framed by another page (another port of
-/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type. Its own frames
-/// only have what the page gives them (`srcdoc`): without `frame-src`, the board of an agent would
-/// reach the network by taking its frame to another address.
+/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type. Without
+/// `frame-src`, the board of an agent would reach the network by taking its frame to another
+/// address; capy itself only lets the page that draws the diagrams be in a frame.
 const SECURITY_HEADERS: &[(&str, &str)] = &[
-    ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'none'"),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
     // The desktop's tunnel check: a response with it reached capy-web with no login in front,
     // whatever its status (a 421 from a pinned origin included).
     ("X-Capy-Web", "1"),
 ];
+
+const NOT_FRAMED: [(&str, &str); 2] = [("X-Frame-Options", "DENY"), ("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'self'")];
+/// Of `diagram.html`, whose own policy blocks the network.
+const FRAMED_BY_CAPY: [(&str, &str); 2] = [("X-Frame-Options", "SAMEORIGIN"), ("Content-Security-Policy", "frame-ancestors 'self'; frame-src 'none'")];
 
 pub struct ServerConfig {
     pub token: String,
@@ -288,8 +290,12 @@ fn read_http_request(stream: &mut TcpStream) -> io::Result<Option<ParsedRequest>
 }
 
 fn write_http_response(stream: &mut TcpStream, status: &str, extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+    write_framed_response(stream, status, NOT_FRAMED, extra_headers, body)
+}
+
+fn write_framed_response(stream: &mut TcpStream, status: &str, framing: [(&str, &str); 2], extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
     let mut resp = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
-    for (k, v) in SECURITY_HEADERS.iter().chain(extra_headers) {
+    for (k, v) in SECURITY_HEADERS.iter().chain(&framing).chain(extra_headers) {
         resp.push_str(&format!("{k}: {v}\r\n"));
     }
     resp.push_str("\r\n");
@@ -418,7 +424,8 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
     // The names of the others change with what they have.
     let is_entry = ["index.html", "offline.html", "sw.js", "manifest.webmanifest"].iter().any(|name| file_path.ends_with(name));
     let cache = if is_entry { "no-cache" } else { "public, max-age=3600" };
-    write_http_response(&mut stream, "200 OK", &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
+    let framing = if file_path.ends_with("diagram.html") { FRAMED_BY_CAPY } else { NOT_FRAMED };
+    write_framed_response(&mut stream, "200 OK", framing, &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
 }
 
 #[derive(Deserialize)]

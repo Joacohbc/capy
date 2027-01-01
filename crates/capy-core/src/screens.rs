@@ -3,13 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use crate::control::asker::Process;
+
 const MAX_CLIENTS: usize = 32;
+const MAX_FILE: u64 = 64 * 1024;
 const MAX_DEVICE_CHARS: usize = 80;
 const MIN_SIDE: u32 = 1;
 const MAX_SIDE: u32 = 20_000;
@@ -27,7 +30,7 @@ pub struct Screen {
     pub visible: bool,
 }
 
-/// The screens reported by the browsers of one `capy-web`, kept in `<dir>/<pid>.json`.
+/// The screens reported by the browsers of one `capy-web`, kept in `<dir>/<pid>-<when it started>.json`.
 pub struct Screens {
     dir: PathBuf,
     path: PathBuf,
@@ -36,7 +39,8 @@ pub struct Screens {
 
 impl Screens {
     pub fn new(dir: PathBuf) -> Self {
-        let path = dir.join(format!("{}.json", std::process::id()));
+        let started = Process::of(std::process::id()).map_or(0, |own| own.started);
+        let path = dir.join(format!("{}-{started}.json", std::process::id()));
         Self { dir, path, clients: Mutex::new(HashMap::new()) }
     }
 
@@ -79,12 +83,15 @@ impl Screens {
 
     fn write(&self, clients: &HashMap<String, Screen>) -> Result<(), String> {
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir).map_err(|e| e.to_string())?;
+        if !is_own(&self.dir) {
+            return Err(format!("{} no es una carpeta de este usuario", self.dir.display()));
+        }
         let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700));
         let mut list: Vec<&Screen> = clients.values().collect();
         list.sort_by(|a, b| a.device.cmp(&b.device));
         let bytes = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
         static WRITES: AtomicU64 = AtomicU64::new(0);
-        let tmp = self.dir.join(format!(".{}.tmp-{}", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
+        let tmp = self.dir.join(format!("{}.{}.tmp", self.path.file_stem().unwrap_or_default().to_string_lossy(), WRITES.fetch_add(1, Ordering::Relaxed)));
         let written = (|| {
             let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
             file.write_all(&bytes)?;
@@ -124,23 +131,40 @@ fn clean_device(device: &str) -> String {
     shown.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_DEVICE_CHARS).collect()
 }
 
+/// Without `XDG_RUNTIME_DIR` it is in `/tmp`, where another user can make it first.
+fn is_own(dir: &Path) -> bool {
+    let is_own = |dir: &Path| fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.uid() == current_uid());
+    is_own(dir) && dir.parent().is_some_and(is_own)
+}
+
+fn read(path: &Path) -> Option<Vec<Screen>> {
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    let mut text = String::new();
+    file.take(MAX_FILE).read_to_string(&mut text).ok()?;
+    let screens: Vec<Screen> = serde_json::from_str(&text).ok()?;
+    Some(screens.into_iter().filter_map(|screen| clean(screen).ok()).take(MAX_CLIENTS).collect())
+}
+
+/// Whether the process that wrote it, and not another one with its number, still runs.
+fn is_of_a_living(name: &str) -> bool {
+    let writer = name.split('.').next().and_then(|name| name.split_once('-'));
+    writer.and_then(|(pid, started)| Some(Process { pid: pid.parse().ok()?, started: started.parse().ok()? })).is_some_and(|writer| Process::of(writer.pid) == Some(writer))
+}
+
 /// Every screen of the living `capy-web` processes, sorted by device. Dead processes' files are removed.
 pub fn all(dir: &Path) -> Vec<Screen> {
     let mut screens = Vec::new();
+    if !is_own(dir) {
+        return screens;
+    }
     let Ok(entries) = fs::read_dir(dir) else { return screens };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        let Some(pid) = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok()) else { continue };
-        if !Path::new("/proc").join(pid.to_string()).exists() {
+        if !is_of_a_living(&entry.file_name().to_string_lossy()) {
             let _ = fs::remove_file(&path);
-            continue;
+        } else if path.extension().is_some_and(|end| end == "json") {
+            screens.extend(read(&path).unwrap_or_default());
         }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
-        let Ok(mut list) = serde_json::from_str::<Vec<Screen>>(&text) else { continue };
-        screens.append(&mut list);
     }
     screens.sort_by(|a, b| a.device.cmp(&b.device));
     screens
@@ -155,5 +179,5 @@ pub fn default_dir() -> PathBuf {
 }
 
 fn current_uid() -> u32 {
-    fs::metadata("/proc/self").map(|m| std::os::unix::fs::MetadataExt::uid(&m)).unwrap_or(0)
+    fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0)
 }
