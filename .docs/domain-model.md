@@ -29,7 +29,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 - Cerrar una pestaña la guarda en `closedTabs` (máximo 10) para `Ctrl+Shift+T`, conservando su `title` personalizado si tenía.
 - **Reordenar pestañas:** el orden de `space.tabs` es el orden visual de la barra. `moveTab` mueve una pestaña a su posición final sin tocar su `id`, su árbol de paneles, `activeTab` ni `mru`: las terminales conservan su sesión y `Ctrl+1..9` sigue el nuevo orden.
 - `tab.title` (`renameTab`, máximo `MAX_TAB_TITLE = 80`) es el título personalizado de una pestaña; si está definido tiene prioridad sobre el título automático del panel enfocado (conservando ` ●` en editores/notas modificados). Dejarlo vacío lo restablece a `null` (automático).
-- **Estado de UI por espacio (`space.ui`):** los toggles de Archivos (`filesOpen`, `leftView`), Modo Editor (`mode`), la barra fijada (`sideOpen` y su ancho, `sideWidth`), panel de Git (`gitOpen`) y qué repositorio muestra Cambios (`gitFollow`: `"space"` o `"terminal"`, ver [§4](#4-git)) pertenecen a cada `Space` (`spaceUi`, `updateSpaceUi`, con fallback a `ui.json` para espacios antiguos); los anchos de los demás paneles siguen siendo globales en `ui.json`.
+- **Estado de UI por espacio (`space.ui`):** los toggles de Archivos (`filesOpen`, y `leftView`: `explorer`, `search` o `skills`), Modo Editor (`mode`), la barra fijada (`sideOpen` y su ancho, `sideWidth`), panel de Git (`gitOpen`) y qué repositorio muestra Cambios (`gitFollow`: `"space"` o `"terminal"`, ver [§4](#4-git)) pertenecen a cada `Space` (`spaceUi`, `updateSpaceUi`, con fallback a `ui.json` para espacios antiguos); los anchos de los demás paneles siguen siendo globales en `ui.json`.
 - `sanitize()` valida el JSON restaurado: un nodo inválido se descarta en vez de romper el arranque.
 - El workspace se guarda como `workspace.json` en el estado ([architecture.md §3](architecture.md#3-persistencia-y-configuración)), con debounce de 400 ms.
 - **Spaces compartidos (D41, D45):** el layout de cada Space se guarda además en su máquina (`space_state_*`: el host SSH, o esta máquina para los locales), así otro equipo o navegador recupera las mismas pestañas y terminales. `workspace.json` conserva la lista de Spaces y una copia de cada uno para arrancar sin red. Se sincroniza al conectar el host, al recuperar el foco de la ventana y con cada guardado (`reconcile`, `mergeSpace` en `app/src/layout/{space-sync,workspace}.js`):
@@ -157,6 +157,13 @@ Lógica en `crates/capy-core/src/git.rs`, siempre con el CLI de `git` (D11) y `-
 - **Carpetas compactas** (`explorer.compactFolders`, activado por defecto): una carpeta abierta cuyo único contenido visible es otra carpeta se une a ella en una fila (`java/com/acme`). Abrir la fila abre toda la cadena; cerrarla cierra solo la carpeta más profunda, así la fila sigue compacta. Las acciones (renombrar, nuevo archivo, terminal) actúan sobre la carpeta más profunda. Lógica pura en `flatten` (`app/src/explorer/tree.js`).
 - Índice difuso: hasta 200 000 rutas, 200 resultados, respeta `.gitignore`, se invalida a los 20 s o por cambios.
 - Búsqueda: hasta 5000 coincidencias (200 por archivo); omite binarios y archivos de más de 20 MB; cancelable.
+
+**Skills y agentes** (`app/src/skills/`, `capy_core::agent_files`): lista de solo lectura de los archivos que leen los agentes de código, para abrirlos como cualquier otro.
+
+- Busca en `.agents`, `.claude` y `.codex`, primero del espacio y después de la carpeta personal de esa máquina (también por SSH): cada `skills/<nombre>/SKILL.md` y cada `agents/<nombre>.md`.
+- Un archivo enlazado desde varias carpetas sale una vez, con la primera ruta. Dos archivos distintos con el mismo nombre salen los dos.
+- Solo interpreta `name` y `description`, lee como máximo 16 KiB por archivo y 500 archivos por carpeta. Uno ilegible no impide ver el resto.
+- Se vuelve a leer al mostrar la vista, al cambiar de espacio y al recuperar el foco de la ventana; no vigila las carpetas.
 
 ## 6. Mascotas
 

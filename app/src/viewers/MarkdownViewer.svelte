@@ -873,7 +873,7 @@
         }
       } else {
         loading = false;
-        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver") });
+        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver"), hasProperties: !isBare });
         error = "";
       }
       await enhance();
@@ -1560,6 +1560,7 @@
     overflow-wrap: break-word;
   }
   .md :global(.code-block) { position: relative; margin: 0.9em 0; }
+  .md :global(.front-matter code) { white-space: pre-wrap; }
   .md :global(.code-toolbar) {
     position: absolute;
     top: 6px;

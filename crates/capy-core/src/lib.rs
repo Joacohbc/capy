@@ -1,5 +1,6 @@
 //! UI-side services that do not depend on Tauri.
 
+pub mod agent_files;
 pub mod appicons;
 pub mod backups;
 pub mod browser;

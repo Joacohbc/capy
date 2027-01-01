@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use capy_core::agent_files::AgentFile;
 use capy_core::exec::ExecResult;
 use capy_core::files::{TextFile, Version};
 use capy_core::fs::Listing;
@@ -180,4 +181,7 @@ workspace_ops! {
     // New-tab menu: which agent programs exist on this machine
     /// The bare program names found on PATH or in user-level install folders (`capy_core::exec::installed`).
     ProgramsInstalled => fn programs_installed(names: Vec<String>) -> Vec<String>;
+
+    // Skills and subagents visible from a Space and from the user's home
+    AgentFiles => fn agent_files(root: String) -> Vec<AgentFile>;
 }

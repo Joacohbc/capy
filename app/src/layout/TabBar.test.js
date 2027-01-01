@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/ipc.js", () => ({ invoke: vi.fn(), isWebMode: () => false, isTauriRuntime: () => false, listen: async () => () => {} }));
 vi.mock("@/lib/window.js", () => ({
@@ -13,16 +13,20 @@ vi.mock("@/lib/window.js", () => ({
   }),
 }));
 
+import { setLang } from "@/lib/i18n.js";
 import TabBar from "@/layout/TabBar.svelte";
 
 let shown = null;
 let target = null;
+
+beforeEach(() => setLang("es"));
 
 afterEach(() => {
   if (shown) unmount(shown);
   shown = null;
   target = null;
   document.body.replaceChildren();
+  setLang("es");
 });
 
 function tokenSvg(root, token) {
@@ -76,4 +80,31 @@ it("has the button of the side bar only when something is pinned", () => {
   expect("dropPinned" in button.dataset).toBe(true);
   button.click();
   expect(onToggleSide).toHaveBeenCalledOnce();
+});
+
+it("has the skills and agents button with its state except without a handler or when compact", () => {
+  const onToggleSkills = vi.fn();
+  showBar({ onToggleSkills, skillsOpen: true });
+  let button = target.querySelector('button[aria-label="Skills y agentes"]');
+  expect(button).not.toBeNull();
+  expect(button.classList.contains("on")).toBe(true);
+  button.click();
+  expect(onToggleSkills).toHaveBeenCalledOnce();
+  unmount(shown);
+  target.remove();
+
+  showBar({ onToggleSkills, skillsOpen: false });
+  button = target.querySelector('button[aria-label="Skills y agentes"]');
+  expect(button).not.toBeNull();
+  expect(button.classList.contains("on")).toBe(false);
+  unmount(shown);
+  target.remove();
+
+  showBar({ skillsOpen: true });
+  expect(target.querySelector('button[aria-label="Skills y agentes"]')).toBeNull();
+  unmount(shown);
+  target.remove();
+
+  showBar({ onToggleSkills, skillsOpen: true, compact: true });
+  expect(target.querySelector('button[aria-label="Skills y agentes"]')).toBeNull();
 });

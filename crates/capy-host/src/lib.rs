@@ -21,6 +21,7 @@ pub use state::{HostState, HostWorkspaces, RemoteHosts, RepoWatcher, SharedWatch
 
 /// Types named in [`host_commands!`], reachable from any crate that expands it.
 pub mod re {
+    pub use capy_core::agent_files::AgentFile;
     pub use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
     pub use capy_core::fs::Listing;
     pub use capy_core::index::Results as IndexResults;
@@ -151,6 +152,7 @@ macro_rules! host_commands {
             ordered fn plugin_unwatch(id: String, key: String, host: Option<String>) -> (), String;
             json fn handoff_summary(host: Option<String>, cwd: String) -> $crate::re::HandoffSummary, String;
             json fn programs_installed(host: Option<String>, names: Vec<String>) -> Vec<String>, String;
+            json fn agent_files(root: String, host: Option<String>) -> Vec<$crate::re::AgentFile>, String;
         }
     };
 }

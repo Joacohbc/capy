@@ -437,6 +437,21 @@ describe("per-space UI state", () => {
     expect(sanitized.spaces[0].ui).toEqual({ gitOpen: true });
   });
 
+  it("keeps leftView skills through spaceUi and a save, and falls back to explorer for unknown values", () => {
+    let ws = addSpace(base(), "other", "/other");
+    const [first, second] = ws.spaces;
+    ws = updateSpaceUi(ws, first.id, { leftView: "skills" });
+    expect(spaceUi(ws.spaces[0]).leftView).toBe("skills");
+    expect(spaceUi(ws.spaces[1]).leftView).toBe("explorer");
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(spaceUi(restored.spaces[0]).leftView).toBe("skills");
+    expect(spaceUi(restored.spaces[1]).leftView).toBe("explorer");
+
+    const raw = JSON.parse(serialize(base()));
+    raw.spaces[0].ui = { leftView: "unknown" };
+    expect(spaceUi(deserialize(JSON.stringify(raw), "/home/u").spaces[0]).leftView).toBe("explorer");
+  });
+
   it("keeps whether Changes follows the focused terminal per space, through a save", () => {
     let ws = addSpace(base(), "other", "/other");
     const [first] = ws.spaces;
