@@ -12,14 +12,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
-use crate::auth::{content_type, ct_eq, host_pinned, origin_pinned, resolve_static_path};
+use crate::sessions::{sign_in, Credentials, Denied, SignedIn};
+use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
 
 use crate::state::{WebState, WsClientId, WsOut};
@@ -46,6 +47,8 @@ impl Drop for UploadSlot {
 
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
+/// How often a browser that is in use is written down as seen.
+const SEEN_EVERY: Duration = Duration::from_secs(600);
 /// Time a new WebSocket has to send its token.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages waiting for a browser that stopped reading (a suspended tab, a frozen tunnel); past
@@ -369,7 +372,8 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         if !origin_pinned(origin, host, cfg.state.origin().as_deref()) {
             return write_http_response(&mut stream, "403 Forbidden", &[("Content-Type", "text/plain")], b"forbidden origin");
         }
-        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation);
+        let origin = origin.unwrap_or_default().to_owned();
+        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation, &origin);
     }
 
     if let Some(rest) = path_only.strip_prefix("/capy-plugin/") {
@@ -476,31 +480,11 @@ fn start_relay(raw_rx: Receiver<WsOut>, wake: Arc<Wakeup>, backlog: Arc<AtomicUs
     out_rx
 }
 
-/// How a WebSocket signed in.
-enum Auth {
-    Token,
-    /// With a one-time code from the desktop: the page is then given the token.
-    OneTime,
-}
-
-/// The first message must be `{ type: "auth", token }` with the server's token, or
-/// `{ type: "auth", otk }` with an unspent one-time code.
-fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, token: &str, state: &WebState) -> Option<Auth> {
-    #[derive(Deserialize)]
-    struct Msg {
-        #[serde(rename = "type")]
-        kind: String,
-        #[serde(default)]
-        token: Option<String>,
-        #[serde(default)]
-        otk: Option<String>,
-    }
-    let Ok(Message::Text(text)) = ws.read() else { return None };
-    let msg = serde_json::from_str::<Msg>(&text).ok().filter(|m| m.kind == "auth")?;
-    if msg.token.is_some_and(|t| ct_eq(&t, token)) {
-        return Some(Auth::Token);
-    }
-    msg.otk.filter(|code| state.take_otk(code)).map(|_| Auth::OneTime)
+/// The first message says who it is (see [`Credentials`]).
+fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, cfg: &ServerConfig, origin: &str) -> Result<SignedIn, Denied> {
+    let Ok(Message::Text(text)) = ws.read() else { return Err(Denied::Token) };
+    let sent = serde_json::from_str::<Credentials>(&text).ok().filter(|sent| sent.kind == "auth").ok_or(Denied::Token)?;
+    sign_in(&cfg.state, &cfg.token, origin, sent)
 }
 
 fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
@@ -534,6 +518,7 @@ fn handle_websocket(
     pool: Arc<WorkerPool>,
     client_id: WsClientId,
     generation: u64,
+    origin: &str,
 ) -> io::Result<()> {
     let ws_fd = stream.as_raw_fd();
     let prefixed = PrefixedStream { prefix: Cursor::new(raw_header), inner: stream };
@@ -549,11 +534,14 @@ fn handle_websocket(
         Err(_) => return Ok(()),
     };
     let _ = ws.get_mut().inner.set_read_timeout(Some(AUTH_TIMEOUT));
-    let Some(auth) = authenticate(&mut ws, &cfg.token, &cfg.state) else {
-        let _ = ws.send(Message::Text(json!({ "type": "denied" }).to_string()));
-        let _ = ws.close(None);
-        let _ = ws.flush();
-        return Ok(());
+    let signed = match authenticate(&mut ws, &cfg, origin) {
+        Ok(signed) => signed,
+        Err(denied) => {
+            let _ = ws.send(Message::Text(denied.message()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            return Ok(());
+        }
     };
     if cfg.state.origin_generation() != generation {
         let _ = ws.close(None);
@@ -570,12 +558,22 @@ fn handle_websocket(
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
 
-    let host = cfg.state.connect(client_id, tx.clone(), matches!(auth, Auth::OneTime).then_some(cfg.token.as_str()));
+    let host = cfg.state.connect(client_id, tx.clone(), &signed);
+    let is_over = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
+    let mut used = Instant::now();
 
     let mut alive = true;
     let mut need_flush = false;
 
     while alive {
+        // Before anything else, also if the browser does not read what it is sent.
+        if is_over.as_ref().is_some_and(|is_over| is_over.load(Ordering::SeqCst)) {
+            let why = if cfg.state.sessions().devices.ids().is_err() { Denied::Unreadable } else { Denied::Revoked };
+            let _ = ws.write(Message::Text(why.message()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            break;
+        }
         if backlog.load(Ordering::Relaxed) > MAX_BACKLOG || cfg.state.origin_generation() != generation {
             break;
         }
@@ -629,6 +627,13 @@ fn handle_websocket(
         loop {
             match ws.read() {
                 Ok(Message::Text(text)) => {
+                    if is_over.as_ref().is_some_and(|is_over| is_over.load(Ordering::SeqCst)) {
+                        break;
+                    }
+                    if let Some(device) = signed.device.as_deref().filter(|_| used.elapsed() > SEEN_EVERY) {
+                        used = Instant::now();
+                        let _ = cfg.state.sessions().devices.touch(device);
+                    }
                     route_invoke(text, &tx, &ordered_tx, &pool, &host);
                 }
                 Ok(Message::Ping(_)) => {
@@ -671,6 +676,7 @@ fn handle_websocket(
 
     drop(ordered_tx);
     let _ = ordered_worker.join();
+    cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
 }

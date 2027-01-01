@@ -459,3 +459,176 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
     assert!(upgrade("https://abc.trycloudflare.com", "abc.trycloudflare.com").starts_with("HTTP/1.1 101"));
     srv.stop();
 }
+
+const HOME: &str = "https://capy.example.com";
+
+/// A `capy-web` behind the user's own domain, over the same state each time.
+fn start_at_home(tmp: &Path, run_token: &str) -> RunningServer {
+    let dist = tmp.join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.join("unused.sock"), tmp.join("config"), tmp.join("state"));
+    assert!(state.pin_origin(HOME));
+    server::start("127.0.0.1:0", ServerConfig { token: run_token.into(), dist_dir: dist, state }).unwrap()
+}
+
+type Ws = tungstenite::WebSocket<TcpStream>;
+
+/// Enters with what the page would send, and gives the first answer.
+fn enter(srv: &RunningServer, auth: Value) -> (Ws, Value) {
+    let stream = TcpStream::connect(srv.addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = Request::builder()
+        .uri("ws://capy.example.com/ws")
+        .header("Host", "capy.example.com")
+        .header("Origin", HOME)
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(())
+        .unwrap();
+    let (mut ws, _) = tungstenite::client(req, stream).unwrap();
+    let mut first = auth;
+    first["type"] = json!("auth");
+    ws.send(Message::Text(first.to_string())).unwrap();
+    let answer = read_json(&mut ws).unwrap();
+    (ws, answer)
+}
+
+fn read_json(ws: &mut Ws) -> Option<Value> {
+    loop {
+        match ws.read() {
+            Ok(Message::Text(text)) => return serde_json::from_str(&text).ok(),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+fn call(ws: &mut Ws, cmd: &str, args: Value) -> Value {
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 7, "cmd": cmd, "args": args }).to_string())).unwrap();
+    loop {
+        let answer = read_json(ws).unwrap();
+        if answer["id"] == 7 {
+            return answer;
+        }
+    }
+}
+
+/// What a page is told when it is put out, past any event.
+fn put_out(ws: &mut Ws) -> Value {
+    loop {
+        let said = read_json(ws).expect("it says why before closing");
+        if said["type"] == "denied" {
+            return said["reason"].clone();
+        }
+    }
+}
+
+fn http_status(srv: &RunningServer, path: &str) -> String {
+    let mut stream = TcpStream::connect(srv.addr).unwrap();
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: capy.example.com\r\nConnection: close\r\n\r\n").unwrap();
+    let mut text = Vec::new();
+    stream.read_to_end(&mut text).unwrap();
+    String::from_utf8_lossy(&text).lines().next().unwrap_or_default().to_owned()
+}
+
+const RUN: &str = "first-run-token-00000000";
+
+#[test]
+fn a_linked_browser_enters_after_a_restart_without_the_new_token() {
+    let tmp = TempDir::new("capy-web-linked");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (_ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    let token = hello["device"]["token"].as_str().unwrap().to_owned();
+    assert!(hello.get("token").is_none());
+    srv.stop();
+
+    let srv = start_at_home(tmp.path(), "second-run-token-0000000");
+    assert_eq!(enter(&srv, json!({ "token": RUN })).1, json!({ "type": "denied", "reason": "token" }));
+    let (mut ws, hello) = enter(&srv, json!({ "deviceToken": token, "device": { "name": "x" } }));
+    assert_eq!(hello["type"], "hello");
+    assert!(hello.get("device").is_none(), "it is not linked twice");
+    let listed = call(&mut ws, "web_devices_list", json!({}));
+    let devices = listed["value"].as_array().or(listed["result"].as_array()).unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(devices.len(), 1);
+    assert_eq!((devices[0]["name"].as_str(), devices[0]["isThis"].as_bool()), (Some("Chrome · Android"), Some(true)));
+    assert!(devices[0].get("hash").is_none());
+    srv.stop();
+}
+
+#[test]
+fn revoking_puts_out_that_browser_alone_from_any_process() {
+    let tmp = TempDir::new("capy-web-revoke");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut lost, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "lost" } }));
+    let (mut kept, kept_hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "kept" } }));
+    let key = |hello: &Value| hello["pluginBase"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    assert_ne!(key(&hello), key(&kept_hello));
+    let (_again, same) = enter(&srv, json!({ "deviceToken": kept_hello["device"]["token"] }));
+    assert_eq!(key(&same), key(&kept_hello), "a page that comes back does not have to load again");
+
+    let start = std::time::Instant::now();
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(put_out(&mut lost), "revoked");
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"] })).1["reason"], "revoked");
+    assert!(!srv_has_key(&srv, &key(&hello)) && srv_has_key(&srv, &key(&kept_hello)));
+    assert!(call(&mut kept, "web_devices_list", json!({})).get("error").is_none());
+    srv.stop();
+}
+
+/// Uploads say 403 to a key that is not of this run, before they read anything.
+fn srv_has_key(srv: &RunningServer, key: &str) -> bool {
+    let mut stream = TcpStream::connect(srv.addr).unwrap();
+    write!(stream, "POST /capy-upload/{key}?name=a.txt HTTP/1.1\r\nHost: capy.example.com\r\nOrigin: {HOME}\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx").unwrap();
+    let mut text = Vec::new();
+    let _ = stream.read_to_end(&mut text);
+    String::from_utf8_lossy(&text).starts_with("HTTP/1.1 200")
+}
+
+#[test]
+fn a_browser_that_does_not_read_is_put_out_too() {
+    let tmp = TempDir::new("capy-web-deaf");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut deaf, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "deaf" } }));
+    let big = tmp.path().join("big.txt");
+    fs::write(&big, "x".repeat(4 * 1024 * 1024)).unwrap();
+    for id in 0..8 {
+        deaf.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "file_read", "args": { "path": big, "host": null } }).to_string())).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let late = tmp.path().join("late");
+    let _ = deaf.send(Message::Text(json!({ "type": "invoke", "id": 99, "cmd": "fs_create", "args": { "parent": tmp.path(), "relative": "late", "dir": true, "host": null } }).to_string()));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!late.exists(), "what it sends after is not run");
+    srv.stop();
+}
+
+#[test]
+fn a_broken_list_lets_in_only_the_token_of_the_run() {
+    let tmp = TempDir::new("capy-web-broken");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    fs::write(tmp.path().join("state/web-devices/devices.json"), "{ broken").unwrap();
+    assert_eq!(put_out(&mut ws), "unreadable", "its page must not forget its token");
+    assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"] })).1["reason"], "unreadable");
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    assert!(hello["deviceError"].as_str().unwrap().contains("devices.json"));
+    assert!(call(&mut ws, "web_devices_list", json!({}))["error"].as_str().unwrap().contains("devices.json"));
+    srv.stop();
+}
+
+#[test]
+fn a_page_of_before_enters_without_being_linked() {
+    let tmp = TempDir::new("capy-web-before");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (_ws, hello) = enter(&srv, json!({ "token": RUN }));
+    assert!(hello["type"] == "hello" && hello.get("device").is_none());
+    assert!(http_status(&srv, "/").contains("200"));
+    assert!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().is_empty());
+    srv.stop();
+}

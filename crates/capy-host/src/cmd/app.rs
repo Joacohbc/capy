@@ -1,6 +1,7 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
+use capy_core::web_devices::Device;
 use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Room, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
@@ -67,6 +68,16 @@ pub fn space_memory_file(_st: &HostState, space: Space, texts: Texts, kind: Stri
         .and_then(|memory| memory.file_of(&kind, &what))
         .map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// The browsers that may open this machine with `capy-web` (D75), the last used first.
+pub fn web_devices_list(st: &HostState) -> Result<Vec<Device>, String> {
+    st.web_devices.list(st.web_device.as_deref())
+}
+
+/// Every `capy-web` watches the list, and closes what that browser has open.
+pub fn web_device_revoke(st: &HostState, id: String) -> Result<(), String> {
+    st.web_devices.revoke(&id)
 }
 
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes

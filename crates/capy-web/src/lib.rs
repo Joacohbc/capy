@@ -3,4 +3,5 @@
 
 pub mod auth;
 pub mod server;
+pub mod sessions;
 pub mod state;

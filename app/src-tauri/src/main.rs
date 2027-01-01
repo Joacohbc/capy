@@ -236,6 +236,8 @@ fn main() {
                 backups: std::sync::Arc::new(capy_core::backups::Backups::new(state_dir().join("backups"))),
                 config: std::sync::Arc::new(ConfigStore::new(config_dir())),
                 home: std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into()),
+                web_devices: std::sync::Arc::new(capy_core::web_devices::Devices::new(&state_dir())),
+                web_device: None,
             }));
             app.manage(workspaces);
             app.manage(remotes);

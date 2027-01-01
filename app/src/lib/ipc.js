@@ -3,6 +3,7 @@ import { listen as tauriListen } from "@tauri-apps/api/event";
 import { createWebTransport, WebChannel, WEB_PROTOCOL_VERSION } from "@/lib/web-transport.js";
 import { featuresFromHello, pluginBase, setFeatures, setPluginBase, setUploadUrl } from "@/lib/platform.js";
 import { t } from "@/lib/i18n.js";
+import { createWebLogin } from "@/lib/web-login.js";
 
 export function isTauriRuntime() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -18,6 +19,8 @@ let helloSeen = null;
 const helloReady = new Promise((resolve) => (helloSeen = resolve));
 
 function onHello(hello) {
+  // Before any reload: its token is given only once.
+  login.welcome(hello);
   // A server of another version would answer with other shapes: load its own UI instead.
   if (hello.webProtocolVersion !== WEB_PROTOCOL_VERSION && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) {
     globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
@@ -27,42 +30,28 @@ function onHello(hello) {
   // A restarted server serves plugin files under a new key: modules, pets and icons already
   // loaded point at the old one, so start over (layout and unsaved buffers are kept by the server).
   if (pluginBase() && hello.pluginBase !== pluginBase()) return globalThis.location?.reload();
-  if (typeof hello.token === "string") globalThis.localStorage?.setItem(TOKEN_KEY, hello.token);
-  pendingOtk = null;
   setFeatures(featuresFromHello(hello));
   setPluginBase(hello.pluginBase);
   setUploadUrl(hello.uploadUrl);
   helloSeen(hello);
 }
 
-const TOKEN_KEY = "capy-web-token";
+const login = createWebLogin({ storage: globalThis.localStorage, userAgent: globalThis.navigator?.userAgent });
 
-/**
- * The token `capy-web` printed (`…/#token=…`). The fragment never reaches the server or its logs;
- * it is kept in this origin's localStorage (which, unlike a cookie, other 127.0.0.1 ports cannot
- * read) and removed from the address bar.
- */
-function webToken() {
-  const params = new URLSearchParams((globalThis.location?.hash ?? "").replace(/^#/, ""));
-  const fromUrl = params.get("token");
-  const otk = params.get("otk");
-  if (fromUrl) globalThis.localStorage?.setItem(TOKEN_KEY, fromUrl);
-  if (otk) pendingOtk = otk;
-  if (fromUrl || otk) globalThis.history?.replaceState(null, "", globalThis.location.pathname + globalThis.location.search);
-  // A one-time code (the desktop's "Abrir") signs in once; the hello then brings the token.
-  if (pendingOtk) return (sentCredential = { otk: pendingOtk });
-  return (sentCredential = globalThis.localStorage?.getItem(TOKEN_KEY) ?? null);
+/** The fragment never reaches the server or its logs, and leaves the address bar. */
+function webCredential() {
+  if (login.readHash(globalThis.location?.hash)) globalThis.history?.replaceState(null, "", globalThis.location.pathname + globalThis.location.search);
+  return login.credential();
 }
-
-let pendingOtk = null;
-let sentCredential = null;
 
 /**
  * What the page says when capy-web turns it away. Without any token the URL lost its
  * `#token=…` on the way: a Cloudflare login (Access or a quick tunnel's emailed code) returns to
  * the page without the fragment, so opening the full URL again, now signed in, works.
  */
-export function deniedText(hadCredential) {
+export function deniedText(hadCredential, reason = "token") {
+  if (reason === "revoked") return t("Este navegador ya no está vinculado. Vincúlalo otra vez con la URL o el QR que muestra capy.");
+  if (reason === "unreadable") return t("capy no puede leer la lista de dispositivos vinculados. Revisa Ajustes → Dispositivos vinculados en esa máquina.");
   return hadCredential
     ? t("capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.")
     : t("Falta el token: el inicio de sesión de Cloudflare lo quita de la URL. Pégalo abajo; la sesión de Cloudflare ya quedó iniciada.");
@@ -91,8 +80,9 @@ export function tokenFromInput(text) {
  * reload would go through Cloudflare's sign-in again, while this page's requests already carry
  * its session.
  */
-function onDenied() {
-  globalThis.localStorage?.removeItem(TOKEN_KEY);
+function onDenied(reason) {
+  const text = deniedText(login.hadCredential(), reason);
+  login.refuse(reason);
   const doc = globalThis.document;
   if (!doc?.body) return;
   doc.querySelector(".token-gate")?.remove();
@@ -102,7 +92,7 @@ function onDenied() {
   const error = el("p", "token-gate-error");
   const row = el("div", "token-gate-row");
   row.append(input, Object.assign(el("button", "token-gate-go", t("Entrar")), { type: "submit" }));
-  form.append(el("h1", "", t("Abrir capy")), el("p", "", deniedText(!!sentCredential)), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error);
+  form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const token = tokenFromInput(input.value);
@@ -110,7 +100,7 @@ function onDenied() {
       error.textContent = t("No se encontró un token en lo pegado.");
       return;
     }
-    globalThis.localStorage?.setItem(TOKEN_KEY, token);
+    login.setToken(token);
     form.remove();
     getWebTransport().retry();
   });
@@ -137,7 +127,7 @@ function onUnreachable() {
 }
 
 function getWebTransport() {
-  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, token: webToken });
+  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, token: webCredential });
   return webTransport;
 }
 

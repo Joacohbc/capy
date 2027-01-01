@@ -2828,6 +2828,7 @@
       {settings}
       onSet={setSetting}
       onOpenJson={(name) => openConfigJson(name, p.id)}
+      onConfirm={askConfirm}
       onFocusRequest={() => takeKeyboard(p, tb)}
     />
     {/await}

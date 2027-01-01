@@ -152,7 +152,7 @@ export function createWebTransport({
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "denied") {
         denied = true;
-        onDenied();
+        onDenied(msg.reason);
         return;
       }
       if (msg.type === "hello") {
