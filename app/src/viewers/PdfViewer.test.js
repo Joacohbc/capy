@@ -32,6 +32,6 @@ it("labels the page and zoom buttons as icons", () => {
     const button = target.querySelector(`button[aria-label="${label}"]`);
     expect(button, label).not.toBeNull();
     expect(button.title, label).toBe(label);
-    expect(button.querySelector("svg"), label).not.toBeNull();
+    expect(button.querySelector("svg path")?.getAttribute("d"), label).toMatch(/^M/);
   }
 });

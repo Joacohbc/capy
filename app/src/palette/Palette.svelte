@@ -69,7 +69,7 @@
     }
     if (mode === "switch") {
       return rank(switchEntries(ws, titleOf, activeFilter), query, (e) => `${e.label} ${e.detail}`, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "panel" : "terminal", ...switchIcon(item), active: item.active, run: () => onSwitch(item),
+        key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "panel" : null, ...switchIcon(item), active: item.active, run: () => onSwitch(item),
       }));
     }
     if (mode === "run") {
@@ -153,7 +153,7 @@
     <div class="list" bind:this={list} role="listbox">
       {#each results as item, i (item.key)}
         <div class="item" class:selected={i === selected} role="option" aria-selected={i === selected} onmousemove={() => (selected = i)} onclick={() => accept(item)}>
-          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.icon && typeof item.icon === "object"}<span class="icon"><PanelIcon icon={item.icon} size={16} /></span>{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon">{#if iconName(item.icon)}<Icon name={item.icon} size={16} />{:else}{iconText(item.icon)}{/if}</span>{/if}
+          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.icon && typeof item.icon === "object"}<span class="icon"><PanelIcon icon={item.icon} size={16} /></span>{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon">{#if iconName(item.icon)}<Icon name={item.icon} size={14} />{:else}{iconText(item.icon)}{/if}</span>{/if}
           <span class="label">{#each highlight(item.label, item.positions) as part}<span class:hit={part.hit}>{part.text}</span>{/each}</span>
           {#if item.active}<span class="badge">{t("actual")}</span>{/if}
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}

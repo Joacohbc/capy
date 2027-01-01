@@ -52,7 +52,7 @@ function literals(expression) {
   const rest = expression
     .replace(/\[\s*(["'])[^"']*\1\s*\]/g, "")
     .replace(/[!=]==?\s*(["'])[^"']*\1/g, "")
-    .replace(/\w+\(.*/s, "");
+    .replace(/\w+\([^()]*(\)|$)/g, "");
   return [...rest.matchAll(/(["'])([^"']*)\1/g)].map((match) => match[2]);
 }
 
@@ -67,10 +67,11 @@ function namesIn(text, { keys = false } = {}) {
   };
   add(/<Icon\b[^<]*?\bname=(?:"([^"]*)"|\{((?:\{[^}]*\}|[^{}])*)\})/g);
   add(/\biconName=(?:"([^"]*)"|\{([^}]*)\})/g);
-  add(/\bglyph\("([^"]*)"/g, true);
+  add(/\bsvgIcon\("([^"]*)"/g);
+  add(/\bglyph\((?:"([^"]*)"|([^,)]*))/g, true);
   if (keys) {
     add(/\bicon:(?:\s*"([^"]*)"|([^,}\n]*))/g);
-    add(/\bglyph:\s*"([^"]*)"/g, true);
+    add(/\bglyph:(?:\s*"([^"]*)"|([^,}\n]*))/g, true);
   }
   return found;
 }
@@ -141,6 +142,9 @@ describe("icon catalog", () => {
     expect(names('<PanelFrame iconName="nope" />')).toEqual(["nope"]);
     expect(names('{ label: t("x"), icon: on ? "x1" : "x2", run }', { keys: true })).toEqual(["x1", "x2"]);
     expect(names('{ icon: icon("docker", 16) }', { keys: true })).toEqual([]);
+    expect(names('<Icon name={f(a) ? "x1" : "x2"} />')).toEqual(["x1", "x2"]);
+    expect(names('glyph(open ? "x1" : "x2", 12); svgIcon("x3", 14)')).toEqual(["x3", "x1", "x2"]);
+    expect(names('{ glyph: on ? "x1" : "x2" }', { keys: true })).toEqual(["x1", "x2"]);
     expect(namesIn('\n\nglyph("nope", 12)')).toEqual([{ name: "nope", kit: true, line: 3 }]);
     expect(names('<Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} />')).toEqual(["eye", "eyeOff"]);
     expect(names('<Icon name={kind === "file" ? "eye" : "eyeOff"} />')).toEqual(["eye", "eyeOff"]);
@@ -149,6 +153,7 @@ describe("icon catalog", () => {
   it("knows every name that the sources write", () => {
     const unknown = SOURCES.flatMap(({ file, text }) =>
       namesIn(text, { keys: WITH_ICON_KEYS.test(file) })
+        .filter(({ name }) => !/^[A-Z]$/.test(name)) // The letter of a Space.
         .filter(({ name, kit }) => !Object.hasOwn(kit ? KIT_GLYPHS : ICONS, name))
         .map(({ name, line }) => `${file}:${line} ${name}`),
     );

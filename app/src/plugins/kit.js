@@ -148,7 +148,7 @@ export const strong = (text) => h("span", { class: "ck-strong" }, text);
 
 /** Small stroke icon drawn in the theme's text color, from the fixed plugin glyph list. */
 export function glyph(name, size = 16) {
-  const svg = svgIcon(KIT_GLYPHS[name], size);
+  const svg = svgIcon(Object.hasOwn(KIT_GLYPHS, name) ? KIT_GLYPHS[name] : name, size);
   svg.classList.add("ck-glyph");
   return svg;
 }

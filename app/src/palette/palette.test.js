@@ -100,7 +100,7 @@ describe("Palette icons", () => {
     expect(command.querySelector(".icon svg")).not.toBeNull();
     expect(command.textContent).not.toContain("›");
 
-    const switching = show({ initial: "@" });
+    const switching = show({ initial: "@", switchIcon: (item) => (item.kind === "tab" ? { icon: { name: "terminal", tone: null } } : {}) });
     expect(switching.items()).toHaveLength(2);
     for (const item of switching.items()) expect(item.querySelector(".icon svg"), item.textContent).not.toBeNull();
 

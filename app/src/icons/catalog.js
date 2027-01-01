@@ -69,8 +69,6 @@ import svgPinned from "@tabler/icons/outline/pinned.svg?raw";
 import svgPlayerPlay from "@tabler/icons/outline/player-play.svg?raw";
 import svgSend from "@tabler/icons/outline/send.svg?raw";
 import svgRotateClockwise from "@tabler/icons/outline/rotate-clockwise.svg?raw";
-import svgZoomOut from "@tabler/icons/outline/zoom-out.svg?raw";
-import svgZoomIn from "@tabler/icons/outline/zoom-in.svg?raw";
 import svgChevronUp from "@tabler/icons/outline/chevron-up.svg?raw";
 import svgCheck from "@tabler/icons/outline/check.svg?raw";
 import svgCircleDot from "@tabler/icons/outline/circle-dot.svg?raw";
@@ -161,8 +159,8 @@ export const ICONS = {
   play: entry("player-play", svgPlayerPlay),
   send: entry("send", svgSend),
   reset: entry("rotate-clockwise", svgRotateClockwise),
-  zoomOut: entry("zoom-out", svgZoomOut),
-  zoomIn: entry("zoom-in", svgZoomIn),
+  zoomOut: entry("minus", svgMinus),
+  zoomIn: entry("plus", svgPlus),
   chevronUp: entry("chevron-up", svgChevronUp),
   check: entry("check", svgCheck),
   pending: entry("circle-dot", svgCircleDot),
@@ -185,8 +183,8 @@ export const KIT_GLYPHS = {
 };
 
 export const SAME_DRAWING = [
-  { names: ["plus", "stage"], why: "Staging a change adds it, so it shares the plus stroke with creating." },
-  { names: ["unstage", "winMinimize"], why: "A line is how every desktop draws the button that minimizes a window." },
+  { names: ["plus", "stage", "zoomIn"], why: "All add: a new item, a change to the stage, more zoom. Two magnifying glasses look the same at 14 px." },
+  { names: ["unstage", "winMinimize", "zoomOut"], why: "The opposite of plus, and the line that every desktop uses to minimize a window." },
 ];
 
 const SVG_NS = "http://www.w3.org/2000/svg";

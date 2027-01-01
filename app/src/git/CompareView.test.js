@@ -36,7 +36,7 @@ it("draws every PR check and count with a catalog icon, not a character", async 
   flushSync();
   await vi.waitFor(() => expect(target.querySelectorAll(".line.check .ck")).toHaveLength(CHECKS.length));
   for (const icon of target.querySelectorAll(".line.check .ck, .counts .ck")) {
-    expect(icon.querySelector("svg"), icon.textContent).not.toBeNull();
+    expect(icon.querySelector("svg path")?.getAttribute("d"), icon.className).toMatch(/^M/);
     expect(icon.textContent).not.toMatch(/[✓✕●–○]/);
   }
 });

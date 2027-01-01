@@ -6,7 +6,7 @@ const ROOT = join(import.meta.dirname, "..", "..", "..");
 const DRAWN = /[✎◫▭λ↻▶◀▾▸⛶✕✓▣↗›]/;
 // Also plain text in most files: only alone, in quotes or between tags, and only where it was an icon.
 const ALONE = /(["'`>}]\s*)[+–−•●○↓](\s*["'`<{]|\s\{)/;
-const WITH_ALONE = /\/(palette\/.*|PdfViewer\.svelte|CompareView\.svelte|MarkdownViewer\.svelte|markdownExpand\.js)$/;
+const WITH_ALONE = /\/(palette\/.*|PdfViewer\.svelte|CompareView\.svelte|MarkdownViewer\.svelte|markdownExpand\.js|TerminalPanel\.svelte)$/;
 const SEPARATOR = "› as a separator between names";
 const ALLOWED = [
   { file: "app/src/App.svelte", text: "${where.space.name} › ${labelFor(where.tab)}", why: SEPARATOR },

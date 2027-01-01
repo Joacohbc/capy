@@ -690,35 +690,29 @@
     return allPanels().find(({ space: s, panel: p }) => (s.host ?? null) === (host ?? null) && p.kind === "terminal" && p.state.sessionId === sessionId) ?? null;
   }
 
-  /** Host of the Space that owns a tab, which may not be the active Space. */
-  function hostOfTab(t) {
-    return (latestWs?.spaces.find((s) => s.tabs.some((tb) => tb.id === t.id)) ?? space)?.host ?? null;
+  const agentView = (a) => (a ? { ...a, name: a.agent, icon: agentIcon(a.agent) } : null);
+
+  /** Whether icons of files can be drawn; read again with the theme, which has light variants. */
+  function areFileIconsReady() {
+    void themeTick;
+    return iconsReady;
   }
 
-  function agentView(a) {
-    return a ? { ...a, name: a.agent, icon: agentIcon(a.agent) } : null;
-  }
-
+  /** The most urgent agent of a tab of the active Space. */
   function tabAgent(t) {
-    const host = hostOfTab(t);
-    const found = panels(t.tree).map((p) => agentView(agentOfPanel(p, host))).filter(Boolean);
+    const found = panels(t.tree).map((p) => agentView(agentOfPanel(p))).filter(Boolean);
     const state = mostUrgent(found.map((a) => a.state));
-    const top = found.find((a) => a.state === state);
-    return top ? { state, name: top.agent, icon: top.icon } : null;
+    return found.find((a) => a.state === state) ?? null;
   }
 
-  /** Icon of a tab: chat, question or board when focused, the most urgent agent, else focused panel. */
-  function iconOfTab(t) {
-    return tabIcon(t, { agentOf: (p) => agentView(agentOfPanel(p, hostOfTab(t))), iconsReady });
-  }
+  /** The icon of a tab, looking for its agents on the machine of its Space. */
+  const iconOfTab = (t, host = space.host ?? null) => tabIcon(t, { agentOf: (p) => agentView(agentOfPanel(p, host)), iconsReady: areFileIconsReady() });
 
   function switchIcon(item) {
     const s = latestWs?.spaces.find((sp) => sp.id === item.spaceId);
     if (item.kind === "space") return s ? { badge: s } : {};
     const tb = s?.tabs.find((tb) => tb.id === item.id);
-    if (!tb) return {};
-    const icon = tabIcon(tb, { agentOf: (p) => agentView(agentOfPanel(p, s.host ?? null)), iconsReady });
-    return icon ? { icon } : {};
+    return tb ? { icon: iconOfTab(tb, s.host ?? null) } : {};
   }
 
   async function pickSpaceIcon(spaceId) {
@@ -2365,7 +2359,7 @@
       activeTab={tab.id}
       testing={testingBuild}
       {labelFor}
-      iconOf={iconOfTab}
+      iconOf={(t) => iconOfTab(t)}
       agentOf={tabAgent}
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
@@ -2447,7 +2441,7 @@
               <PanelFrame
                 title={a ? a.agent : (titles[p.id] ?? "").replace(/^[^@\s]+@[^:\s]+:\s*/, "") || "terminal"}
                 subtitle={homeShort(p.state.cwd ?? space.cwd)}
-                icon={panelIcon(p, { agent: agentView(a), iconsReady })}
+                icon={panelIcon(p, { agent: agentView(a), iconsReady: areFileIconsReady() })}
                 focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
@@ -2485,7 +2479,7 @@
               <PanelFrame
                 title="{fileName(p.state.path)}{dirtyPanels[p.id] ? ' ●' : ''}"
                 subtitle={dirOf(p.state.path)}
-                icon={panelIcon(p, { agent: null, iconsReady })}
+                icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
                 focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
@@ -2625,7 +2619,7 @@
             {:else if p.kind === "question"}
               <PanelFrame
                 title={t("Pregunta de {agent}", { agent: p.state.agent })}
-                icon={panelIcon(p, { agent: null, iconsReady })}
+                icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
                 secondaryIcon={configuredAgentIcon(p.state.agent)}
                 focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
@@ -2656,7 +2650,7 @@
             {:else if p.kind === "chat"}
               <PanelFrame
                 title={t("Chat de agentes")}
-                icon={panelIcon(p, { agent: null, iconsReady })}
+                icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
                 focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
@@ -2684,7 +2678,7 @@
             {:else if p.kind === "board"}
               <PanelFrame
                 title={p.state.title}
-                icon={panelIcon(p, { agent: null, iconsReady })}
+                icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
                 focused={p.id === tab.focus && !keyboardHeld}
                 zoom={p.state.zoom ?? 1}
                 onZoom={(steps) => zoomPanel(p, steps)}
@@ -2728,7 +2722,7 @@
               </BrowserPanel>
               {/await}
             {:else if p.kind === "settings"}
-              <PanelFrame title={t("Ajustes")} icon={panelIcon(p, { agent: null, iconsReady })} focused={p.id === tab.focus && !keyboardHeld} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
+              <PanelFrame title={t("Ajustes")} icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })} focused={p.id === tab.focus && !keyboardHeld} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
               {#await loadSettingsPanel() then { default: SettingsPanel }}
               <SettingsPanel

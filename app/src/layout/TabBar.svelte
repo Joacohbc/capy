@@ -320,7 +320,6 @@
   :global(body.dragging-tab), :global(body.dragging-tab *) { cursor: grabbing !important; user-select: none; }
   .index { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); }
   .agent { position: relative; display: grid; place-items: center; flex-shrink: 0; }
-  .agent img { display: block; }
   .agent .state { position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg-app); }
   .agent.waiting .state { background: var(--warning); }
   .agent.done .state { background: var(--success); }

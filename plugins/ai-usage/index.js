@@ -16,7 +16,7 @@ export function mount(_section, el, capy) {
     capy.section.setActions([{ icon: "refresh", title: loading ? L("Actualizando…", "Refreshing…") : L("Actualizar ahora", "Refresh now"), active: loading, run: () => refresh(true) }]);
   }
 
-  const reset = (at) => (at ? ` · ${L("se reinicia en", "resets in")} ${fmtUntil(at)}` : "");
+  const reset = (at) => (at ? ` · ${L("en", "in")} ${fmtUntil(at)}` : "");
   const quotaMeter = (label, q, mark = null) => q && meter({ label, icon: mark, value: q.pct / 100, text: `${fmtPct(q.pct)}${reset(q.resetsAt)}`, title: q.resetsAt ? `${L("Se reinicia", "Resets")} ${new Date(q.resetsAt).toLocaleString()}` : null });
   const note = (text) => h("p", { class: "ck-empty" }, text);
 

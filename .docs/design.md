@@ -80,7 +80,7 @@ Tokens de código que el tema de VS Code puede reemplazar (valores por defecto d
 
 - **Interfaz:** [Tabler](third-party.md#7-tabler-icons) (contorno, trazo 1.8), desde un solo catálogo: `app/src/icons/catalog.js`. Se dibujan con `Icon.svelte`, con `svgIcon()` en el DOM hecho sin Svelte y con `glyph()` en los plugins. No se escriben trazos a mano ni se usan caracteres como íconos: lo impiden `catalog.test.js` y `characters.test.js`.
 - **Para agregar uno:** se elige en Tabler, se importa su SVG en el catálogo y se le da un nombre según su significado. Dos nombres con el mismo dibujo van en `SAME_DRAWING`, con el motivo. Se mira a 12 y 14 px antes de usarlo.
-- **Ícono de un panel:** lo decide `panelIcon` (`app/src/layout/panelIcon.js`), igual en la pestaña, el encabezado, la paleta y al arrastrar.
+- **Ícono de un panel:** lo decide `panelIcon` (`app/src/layout/panelIcon.js`), igual en la pestaña, también al arrastrarla, en el encabezado y en la paleta.
 - **Logos:** los agentes y los programas usan el de su marca (Material o propio), no Tabler.
 - Archivos y carpetas: **Material Icon Theme** con el mismo mapeo que VS Code ([third-party.md §1](third-party.md#1-material-icon-theme)). Resolución en `app/src/icons/`.
 - Íconos propios (marcas que el tema no tiene): `app/public/icons/antigravity.svg` y `capynote.svg`.

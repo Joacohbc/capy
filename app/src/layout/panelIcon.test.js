@@ -8,6 +8,7 @@ vi.mock("@/icons/icons.js", () => ({
   setLightIcons: () => {},
 }));
 
+import { ICONS } from "@/icons/catalog.js";
 import { mostUrgent } from "@/agents/agents.js";
 import { panelIcon, tabIcon } from "@/layout/panelIcon.js";
 
@@ -123,6 +124,7 @@ describe("icon pairs and tokens", () => {
       .map((icon) => `${icon.name}\u0000${icon.tone}`);
     expect(pairs).toHaveLength(kinds.length);
     expect(new Set(pairs).size).toBe(pairs.length);
+    for (const p of kinds) expect(ICONS).toHaveProperty(panelIcon(p).name);
   });
 
   it("defines the three color tokens in dark and light with different values", () => {

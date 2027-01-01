@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 import { ICONS, KIT_GLYPHS } from "@/icons/catalog.js";
-import { glyph, icon } from "@/plugins/kit.js";
+import { appIcon, glyph, icon } from "@/plugins/kit.js";
 
 const GLYPHS = ["cpu", "gauge", "clock", "calendar", "share", "globe", "panel", "chevronDown", "chevronRight", "play", "refresh"];
 
@@ -31,6 +31,7 @@ describe("plugin kit icons", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       expect(() => glyph("nope")).not.toThrow();
+      expect(warn.mock.calls.flat().join(" ")).toContain("nope");
     } finally {
       warn.mockRestore();
     }
@@ -39,5 +40,6 @@ describe("plugin kit icons", () => {
   it("keeps returning /icons/<name>.svg for Material icons", () => {
     const img = icon("docker");
     expect(img.getAttribute("src")).toBe("/icons/docker.svg");
+    expect(appIcon(null, "console").getAttribute("src")).toBe("/icons/console.svg");
   });
 });
