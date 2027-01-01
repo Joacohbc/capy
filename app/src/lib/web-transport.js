@@ -96,6 +96,8 @@ export function createWebTransport({
   // Connections that closed before any hello: past UNREACHABLE_AFTER the page says so instead
   // of staying blank (a proxy in front refusing the WebSocket, capy-web gone).
   let closedBeforeHello = 0;
+  // The user waits for an answer: also told when the page had been connected before.
+  let isRetrying = false;
   const replay = new Map();
 
   /** Done with it now: the browser may take long to tell that it closed. */
@@ -162,6 +164,7 @@ export function createWebTransport({
       if (msg.type === "hello") {
         helloSeen();
         closedBeforeHello = 0;
+        isRetrying = false;
         onHello(msg);
         if (connectedOnce) resubscribe();
         connectedOnce = true;
@@ -196,7 +199,7 @@ export function createWebTransport({
       helloSeen();
       if (ws !== socket) return;
       ws = null;
-      if (!connectedOnce && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
+      if ((!connectedOnce || isRetrying) && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
       queue.length = 0;
       channels.clear();
       for (const [channel, [cmd]] of subscriptions) if (announces(cmd)) channel.onmessage?.({ kind: "disconnected" });
@@ -318,6 +321,10 @@ export function createWebTransport({
   /** After a `denied`, tries again with what `token()` gives now (a token the user pasted). */
   function retry() {
     denied = false;
+    isRetrying = true;
+    closedBeforeHello = 0;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     ensureConnected();
   }
 

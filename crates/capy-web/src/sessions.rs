@@ -198,9 +198,8 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
         }
     }
     if !has_code && !sent.token.as_deref().is_some_and(|token| ct_eq(token, run_token)) {
-        // What the user pasted now matters more than the old token of a revoked browser.
-        let is_wrong = sent.token.is_some() && matches!(denied, Denied::Revoked);
-        return Err(if is_wrong { Denied::Token } else { denied });
+        // What the user pasted now matters more than the token that the browser kept.
+        return Err(if sent.token.is_some() { Denied::Token } else { denied });
     }
     // A page that entered with a code has nothing to come back with.
     let as_before = || if has_code { json!({ "token": run_token }) } else { json!({}) };
