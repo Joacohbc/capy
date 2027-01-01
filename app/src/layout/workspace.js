@@ -1,6 +1,6 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
 import { savedPanels } from "@/browser/webPanels.js";
-import { findPanel, insertBeside, newId, panel, panels, remove, sanitize, split, swap } from "@/layout/model.js";
+import { findPanel, insertBeside, newId, panel, panels, remove, replacePanel, sanitize, split, swap } from "@/layout/model.js";
 import { cleanSshHost } from "@/remote/remote.js";
 
 export const WORKSPACE_VERSION = 1;
@@ -14,9 +14,15 @@ export const DEFAULT_SPACE_UI = Object.freeze({
   leftView: "explorer",
   gitOpen: false,
   gitFollow: "space",
+  sideOpen: true,
+  sideWidth: 0.35,
 });
+export const MIN_SIDE_WIDTH = 0.15;
+export const MAX_SIDE_WIDTH = 0.6;
 /** Which repository Changes shows: the Space's (chosen in its repo menu) or the one of the focused terminal's folder. */
 export const GIT_FOLLOW = ["space", "terminal"];
+
+const clampSideWidth = (width) => Math.min(MAX_SIDE_WIDTH, Math.max(MIN_SIDE_WIDTH, width));
 
 function cleanSpaceUi(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -26,10 +32,12 @@ function cleanSpaceUi(raw) {
   if (raw.leftView === "explorer" || raw.leftView === "search") out.leftView = raw.leftView;
   if (typeof raw.gitOpen === "boolean") out.gitOpen = raw.gitOpen;
   if (GIT_FOLLOW.includes(raw.gitFollow)) out.gitFollow = raw.gitFollow;
+  if (typeof raw.sideOpen === "boolean") out.sideOpen = raw.sideOpen;
+  if (typeof raw.sideWidth === "number" && Number.isFinite(raw.sideWidth)) out.sideWidth = clampSideWidth(raw.sideWidth);
   return Object.keys(out).length ? out : null;
 }
 
-/** Resolves a space's UI toggles (Files, Editor mode, Changes), falling back to global ui then defaults. */
+/** Resolves a space's UI toggles (Files, Editor mode, Changes, side bar), falling back to global ui then defaults. */
 export function spaceUi(space, fallback = null) {
   const fb = fallback ?? {};
   const mode = space?.ui?.mode;
@@ -47,6 +55,8 @@ export function spaceUi(space, fallback = null) {
       ? space.ui.gitOpen
       : (typeof fb.right?.open === "boolean" ? fb.right.open : DEFAULT_SPACE_UI.gitOpen),
     gitFollow: GIT_FOLLOW.includes(space?.ui?.gitFollow) ? space.ui.gitFollow : DEFAULT_SPACE_UI.gitFollow,
+    sideOpen: typeof space?.ui?.sideOpen === "boolean" ? space.ui.sideOpen : DEFAULT_SPACE_UI.sideOpen,
+    sideWidth: cleanSpaceUi(space?.ui)?.sideWidth ?? DEFAULT_SPACE_UI.sideWidth,
   };
 }
 
@@ -139,18 +149,56 @@ export function emptyWorkspace(home) {
 }
 
 export const activeSpace = (ws) => ws.spaces.find((s) => s.id === ws.activeSpace) ?? ws.spaces[0];
+/** The side bar of a Space: one tab of its `tabs`, so what walks the tabs also finds its panels (D74). */
+export const pinnedTab = (space) => space?.tabs.find((t) => t.pinned) ?? null;
+/** The tabs of a Space that the tab bar shows. */
+export const barTabs = (space) => (space?.tabs ?? []).filter((t) => !t.pinned);
 export const activeTab = (ws) => {
   const space = activeSpace(ws);
-  return space.tabs.find((t) => t.id === space.activeTab) ?? space.tabs[0];
+  const tabs = barTabs(space);
+  return tabs.find((t) => t.id === space.activeTab) ?? tabs[0];
 };
+
+/** The tab with the keyboard: the side bar while it is open and focused, otherwise the active one. */
+export const currentTab = (ws) => {
+  const space = activeSpace(ws);
+  const bar = space.isSideFocused && spaceUi(space).sideOpen ? pinnedTab(space) : null;
+  return bar ?? activeTab(ws);
+};
+
+const panelTab = (space, panelId) => space.tabs.find((t) => findPanel(t.tree, panelId)) ?? null;
+
+function withoutPin({ pinned: _, ...tab }) {
+  return tab;
+}
+
+function withSideFocus({ isSideFocused: _, ...space }, isFocused) {
+  return isFocused ? { ...space, isSideFocused: true } : space;
+}
+
+/**
+ * What every Space keeps after its tabs change: one side bar at most, one normal tab at least, and an
+ * active tab and `mru` that exist. With only a bar left, `isBarKept` adds a terminal beside it;
+ * otherwise the bar becomes a normal tab.
+ */
+function settleSpace(space, { isBarKept = true } = {}) {
+  const bar = pinnedTab(space);
+  let tabs = space.tabs.map((t) => (t.pinned && t !== bar ? withoutPin(t) : t));
+  if (tabs.every((t) => t.pinned)) tabs = bar && !isBarKept ? [withoutPin(bar)] : [...tabs, newTab(space.cwd)];
+  const normal = new Set(barTabs({ tabs }).map((t) => t.id));
+  const mru = space.mru.filter((id) => normal.has(id));
+  const activeTab = normal.has(space.activeTab) ? space.activeTab : (mru[0] ?? [...normal][0]);
+  return withSideFocus({ ...space, tabs, activeTab, mru }, space.isSideFocused && tabs.some((t) => t.pinned));
+}
 
 function mapSpace(ws, spaceId, fn) {
   return { ...ws, spaces: ws.spaces.map((s) => (s.id === spaceId ? fn(s) : s)) };
 }
 
-function mapActiveTab(ws, fn) {
+function mapCurrentTab(ws, fn) {
   const space = activeSpace(ws);
-  return mapSpace(ws, space.id, (s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === s.activeTab ? fn(t) : t)) }));
+  const tabId = currentTab(ws).id;
+  return mapSpace(ws, space.id, (s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === tabId ? fn(t) : t)) }));
 }
 
 function touchMru(mru, tabId) {
@@ -158,7 +206,7 @@ function touchMru(mru, tabId) {
 }
 
 export function updateTab(ws, fn) {
-  return mapActiveTab(ws, fn);
+  return mapCurrentTab(ws, fn);
 }
 
 /** Sets a custom title on a tab (trimmed and capped), or resets to automatic when blank/null. */
@@ -177,33 +225,40 @@ export function renameTab(ws, tabId, title) {
 export function selectTab(ws, tabId) {
   const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
   if (!space) return ws;
-  return selectSpace(mapSpace(ws, space.id, (s) => ({ ...s, activeTab: tabId, mru: touchMru(s.mru, tabId) })), space.id);
+  const isBar = pinnedTab(space)?.id === tabId;
+  const selected = mapSpace(ws, space.id, (s) =>
+    withSideFocus(isBar ? { ...s, ui: { ...s.ui, sideOpen: true } } : { ...s, activeTab: tabId, mru: touchMru(s.mru, tabId) }, isBar));
+  return selectSpace(selected, space.id);
+}
+
+/** Goes to a panel wherever it is, in any Space: its tab is selected, or the side bar opens. */
+export function focusPanel(ws, tabId, panelId = null) {
+  return updateTabById(selectTab(ws, tabId), tabId, (t) => ({ ...t, focus: findPanel(t.tree, panelId) ? panelId : t.focus, zoom: false }));
 }
 
 export function addTab(ws, tab) {
   const space = activeSpace(ws);
+  const normal = withoutPin(tab);
   const index = space.tabs.findIndex((t) => t.id === space.activeTab);
   const withTab = mapSpace(ws, space.id, (s) => {
     const tabs = [...s.tabs];
-    tabs.splice(index + 1, 0, tab);
+    tabs.splice(index + 1, 0, normal);
     return { ...s, tabs };
   });
-  return selectTab(withTab, tab.id);
+  return selectTab(withTab, normal.id);
 }
 
-/** Moves a tab to its final position within its space; active tab, mru and panel state stay. */
+/** Moves a normal tab to its final position within its space; active tab, mru and panel state stay. */
 export function moveTab(ws, tabId, toIndex) {
-  const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
+  const space = ws.spaces.find((s) => barTabs(s).some((t) => t.id === tabId));
   if (!space) return ws;
-  const from = space.tabs.findIndex((t) => t.id === tabId);
-  const to = Math.max(0, Math.min(toIndex, space.tabs.length - 1));
+  const tabs = barTabs(space);
+  const from = tabs.findIndex((t) => t.id === tabId);
+  const to = Math.max(0, Math.min(toIndex, tabs.length - 1));
   if (from === to) return ws;
-  return mapSpace(ws, space.id, (s) => {
-    const tabs = [...s.tabs];
-    const [tab] = tabs.splice(from, 1);
-    tabs.splice(to, 0, tab);
-    return { ...s, tabs };
-  });
+  const [tab] = tabs.splice(from, 1);
+  tabs.splice(to, 0, tab);
+  return mapSpace(ws, space.id, (s) => ({ ...s, tabs: [...tabs, ...s.tabs.filter((t) => t.pinned)] }));
 }
 
 /** Closes a tab, remembering its layout (without live sessions) for `reopenTab`. */
@@ -211,16 +266,15 @@ export function closeTab(ws, tabId) {
   const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === tabId));
   if (!space) return ws;
   const tab = space.tabs.find((t) => t.id === tabId);
-  const closed = [{ spaceId: space.id, host: space.host ?? null, tab: forgetSessions(tab) }, ...ws.closedTabs].slice(0, MAX_CLOSED_TABS);
-  const remaining = space.tabs.filter((t) => t.id !== tabId);
-  if (remaining.length === 0) {
-    const fresh = newTab(space.cwd);
-    return { ...mapSpace(ws, space.id, (s) => ({ ...s, tabs: [fresh], activeTab: fresh.id, mru: [fresh.id] })), closedTabs: closed };
-  }
-  const mru = space.mru.filter((id) => id !== tabId);
-  const index = space.tabs.findIndex((t) => t.id === tabId);
-  const next = space.activeTab === tabId ? (mru.find((id) => remaining.some((t) => t.id === id)) ?? remaining[Math.max(0, index - 1)].id) : space.activeTab;
-  return { ...mapSpace(ws, space.id, (s) => ({ ...s, tabs: remaining, activeTab: next, mru })), closedTabs: closed };
+  const closed = [{ spaceId: space.id, host: space.host ?? null, tab: withoutPin(forgetSessions(tab)) }, ...ws.closedTabs].slice(0, MAX_CLOSED_TABS);
+  const index = barTabs(space).findIndex((t) => t.id === tabId);
+  const next = mapSpace(ws, space.id, (s) => {
+    const tabs = s.tabs.filter((t) => t.id !== tabId);
+    const mru = s.mru.filter((id) => id !== tabId);
+    const neighbor = barTabs({ tabs })[Math.max(0, index - 1)]?.id;
+    return settleSpace({ ...s, tabs, mru, activeTab: s.activeTab === tabId ? (mru[0] ?? neighbor) : s.activeTab });
+  });
+  return { ...next, closedTabs: closed };
 }
 
 export function reopenTab(ws) {
@@ -243,16 +297,17 @@ function forgetSessions(tab) {
 
 export function cycleMru(ws, step) {
   const space = activeSpace(ws);
-  const order = space.mru.filter((id) => space.tabs.some((t) => t.id === id));
-  for (const t of space.tabs) if (!order.includes(t.id)) order.push(t.id);
+  const tabs = barTabs(space);
+  const order = space.mru.filter((id) => tabs.some((t) => t.id === id));
+  for (const t of tabs) if (!order.includes(t.id)) order.push(t.id);
   if (order.length < 2) return ws;
   const pos = order.indexOf(space.activeTab);
   const next = order[(pos + step + order.length) % order.length];
-  return mapSpace(ws, space.id, (s) => ({ ...s, activeTab: next }));
+  return mapSpace(ws, space.id, (s) => withSideFocus({ ...s, activeTab: next }, false));
 }
 
 export function gotoTab(ws, n) {
-  const tabs = activeSpace(ws).tabs;
+  const tabs = barTabs(activeSpace(ws));
   const tab = n >= 9 ? tabs[tabs.length - 1] : tabs[n - 1];
   return tab ? selectTab(ws, tab.id) : ws;
 }
@@ -334,84 +389,83 @@ export function stepSpace(ws, spaceId, step) {
   return { ...ws, spaces };
 }
 
-/** Inserts `newPanel` next to the focused panel and focuses it. */
+/** Inserts `newPanel` next to the focused panel of the current tab and focuses it. */
 export function splitFocused(ws, newPanel, dir) {
-  return mapActiveTab(ws, (t) => ({ ...t, tree: split(t.tree, t.focus, newPanel, dir), focus: newPanel.id, zoom: false }));
+  return mapCurrentTab(ws, (t) => ({ ...t, tree: split(t.tree, t.focus, newPanel, dir), focus: newPanel.id, zoom: false }));
 }
 
-/** Removes a panel from the active tab. Returns `{ ws, tabClosed }`; closing the last panel closes the tab. */
-export function closePanel(ws, panelId) {
-  const tab = activeTab(ws);
-  const tree = remove(tab.tree, panelId);
-  if (!tree) return { ws: closeTab(ws, tab.id), tabClosed: true };
-  const focus = tab.focus === panelId || !findPanel(tree, tab.focus) ? panels(tree)[0].id : tab.focus;
-  const { [panelId]: _, ...rest } = tab.floats ?? {};
+/** A tab with another tree, without the boxes of the panels that left. */
+function withTree(tab, tree) {
+  const floats = Object.fromEntries(Object.entries(tab.floats ?? {}).filter(([id]) => findPanel(tree, id)));
   // A tab with only floating panels left has nothing to float over: dock them all back.
-  const floats = panels(tree).every((p) => rest[p.id]) ? {} : rest;
-  return { ws: mapActiveTab(ws, (t) => ({ ...t, tree, focus, zoom: false, floats })), tabClosed: false };
-}
-
-/** Moves a panel into another tab of the same space (split along `dir` next to that tab's focus). */
-export function movePanelToTab(ws, panelId, targetTabId, dir = "row") {
-  const source = activeTab(ws);
-  const moving = findPanel(source.tree, panelId);
-  if (!moving || source.id === targetTabId) return ws;
-  const space = activeSpace(ws);
-  if (!space.tabs.some((t) => t.id === targetTabId)) return ws;
-  const rest = remove(source.tree, panelId);
-  const tabs = space.tabs
-    .map((t) => {
-      if (t.id === targetTabId) return { ...t, tree: split(t.tree, t.focus, moving, dir), focus: moving.id, zoom: false };
-      if (t.id === source.id) return rest ? { ...t, tree: rest, focus: panels(rest)[0].id, zoom: false } : null;
-      return t;
-    })
-    .filter(Boolean);
-  const moved = mapSpace(ws, space.id, (s) => ({ ...s, tabs, mru: s.mru.filter((id) => tabs.some((t) => t.id === id)) }));
-  return selectTab(moved, targetTabId);
+  const isAllFloating = panels(tree).every((p) => floats[p.id]);
+  return { ...tab, tree, focus: findPanel(tree, tab.focus) ? tab.focus : panels(tree)[0].id, zoom: false, floats: isAllFloating ? {} : floats };
 }
 
 /**
- * Moves a panel of the active tab by drag and drop. `target` is one of:
+ * Removes a panel from its tab in the active Space. Returns `{ ws, tabClosed }`; closing the last
+ * panel closes the tab, or takes the side bar away.
+ */
+export function closePanel(ws, panelId) {
+  const tab = panelTab(activeSpace(ws), panelId);
+  if (!tab) return { ws, tabClosed: false };
+  const tree = remove(tab.tree, panelId);
+  if (!tree) return { ws: closeTab(ws, tab.id), tabClosed: !tab.pinned };
+  return { ws: updateTabById(ws, tab.id, (t) => withTree(t, tree)), tabClosed: false };
+}
+
+/** Where `movePanel` takes a panel: its Space and its tab, with no tab when a new one is needed. */
+function destinationOf(ws, target) {
+  const own = activeSpace(ws);
+  if (target.kind === "pinned") return { space: own, tab: pinnedTab(own) };
+  if (target.kind === "panel") {
+    const tab = panelTab(own, target.panelId);
+    return tab && { space: own, tab };
+  }
+  if (target.kind === "tab") {
+    const space = ws.spaces.find((s) => s.tabs.some((t) => t.id === target.tabId));
+    return space && { space, tab: space.tabs.find((t) => t.id === target.tabId) };
+  }
+  const space = ws.spaces.find((s) => s.id === target.spaceId);
+  return space && { space, tab: target.kind === "space" ? space.tabs.find((t) => t.id === space.activeTab) : null };
+}
+
+/**
+ * Moves a panel of the active Space. `target` is one of:
  * { kind: "panel", panelId, side } (side: left/right/top/bottom, or "center" to swap),
- * { kind: "tab", tabId } (any space), { kind: "newTab", spaceId } or { kind: "space", spaceId }
- * (that space's active tab). A tab left empty disappears; a space left without tabs gets a new
- * terminal tab. Panels keep their id and state, so a terminal keeps its session.
+ * { kind: "pinned" } (the side bar), { kind: "tab", tabId } (any space), { kind: "newTab", spaceId }
+ * or { kind: "space", spaceId } (that space's active tab). A tab left empty disappears; a space left
+ * without tabs gets a new terminal tab. Panels keep their id and state, so a terminal keeps its session.
  */
 export function movePanel(ws, panelId, target) {
-  const source = activeTab(ws);
+  const own = activeSpace(ws);
+  const source = panelTab(own, panelId);
+  const dest = source && destinationOf(ws, target);
+  if (!dest || (own.host ?? null) !== (dest.space.host ?? null)) return ws;
+  const isSameTab = dest.tab?.id === source.id;
+  if (target.kind === "panel" ? target.panelId === panelId : isSameTab) return ws;
   const moving = findPanel(source.tree, panelId);
-  if (!moving) return ws;
-  const { [panelId]: _, ...floats } = source.floats ?? {};
 
-  if (target.kind === "panel") {
-    if (target.panelId === panelId || !findPanel(source.tree, target.panelId)) return ws;
-    if (target.side === "center") return mapActiveTab(ws, (t) => ({ ...t, tree: swap(t.tree, panelId, target.panelId), focus: panelId, zoom: false }));
-    const rest = remove(source.tree, panelId);
-    return mapActiveTab(ws, (t) => ({ ...t, tree: insertBeside(rest, target.panelId, moving, target.side), focus: panelId, zoom: false, floats }));
+  if (target.side === "center") {
+    const other = findPanel(dest.tab.tree, target.panelId);
+    const swapped = isSameTab
+      ? updateTabById(ws, source.id, (t) => ({ ...t, tree: swap(t.tree, panelId, other.id) }))
+      : updateTabById(updateTabById(ws, source.id, (t) => withTree(t, replacePanel(t.tree, panelId, other))), dest.tab.id, (t) => withTree(t, replacePanel(t.tree, other.id, moving)));
+    return focusPanel(swapped, dest.tab.id, panelId);
   }
 
-  const destSpace = target.kind === "tab" ? ws.spaces.find((s) => s.tabs.some((t) => t.id === target.tabId)) : ws.spaces.find((s) => s.id === target.spaceId);
-  if (!destSpace) return ws;
-  const destTabId = target.kind === "tab" ? target.tabId : target.kind === "space" ? destSpace.activeTab : null;
-  if (destTabId === source.id) return ws;
-  const sourceSpace = activeSpace(ws);
-  if ((sourceSpace.host ?? null) !== (destSpace.host ?? null)) return ws;
+  const insert = (tree, beside) => (target.kind === "panel" ? insertBeside(tree, target.panelId, moving, target.side) : split(tree, beside, moving, "row"));
   const rest = remove(source.tree, panelId);
-
-  let next = mapSpace(ws, sourceSpace.id, (s) => {
-    let tabs = s.tabs.map((t) => (t.id !== source.id ? t : rest ? { ...t, tree: rest, focus: findPanel(rest, t.focus) ? t.focus : panels(rest)[0].id, zoom: false, floats } : null)).filter(Boolean);
-    if (!tabs.length) tabs = [newTab(s.cwd)];
-    const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
-    return { ...s, tabs, activeTab, mru: s.mru.filter((id) => tabs.some((t) => t.id === id)) };
+  const created = dest.tab ? null : { ...newTab(dest.space.cwd), tree: moving, focus: panelId, ...(target.kind === "pinned" ? { pinned: true } : {}) };
+  const moved = ws.spaces.map((s) => {
+    if (s.id !== own.id && s.id !== dest.space.id) return s;
+    const tabs = s.tabs
+      .map((t) => (t.id !== source.id ? t : rest && withTree(t, rest)))
+      .filter(Boolean)
+      .map((t) => (t.id === dest.tab?.id ? { ...t, tree: insert(t.tree, t.focus) } : t));
+    return settleSpace({ ...s, tabs: created && s.id === dest.space.id ? [...tabs, created] : tabs });
   });
-
-  if (destTabId) {
-    next = mapSpace(next, destSpace.id, (s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === destTabId ? { ...t, tree: split(t.tree, t.focus, moving, "row"), focus: moving.id, zoom: false } : t)) }));
-    return selectTab(next, destTabId);
-  }
-  const tab = { ...newTab(destSpace.cwd), tree: moving, focus: moving.id };
-  next = mapSpace(next, destSpace.id, (s) => ({ ...s, tabs: [...s.tabs, tab] }));
-  return selectTab(next, tab.id);
+  return focusPanel({ ...ws, spaces: moved }, (dest.tab ?? created).id, panelId);
 }
 
 export function addSpaceGitRepos(ws, spaceId, repos) {
@@ -466,18 +520,23 @@ export function cleanSpace(s, home) {
       const tree = sanitize(t.tree);
       if (!tree) return null;
       const focus = findPanel(tree, t.focus) ? t.focus : panels(tree)[0].id;
-      return { id: String(t.id ?? newId("t")), title: cleanTabTitle(t.title), tree, focus, zoom: Boolean(t.zoom) };
+      return {
+        id: String(t.id ?? newId("t")),
+        title: cleanTabTitle(t.title),
+        tree,
+        focus,
+        zoom: Boolean(t.zoom),
+        ...(t.pinned === true ? { pinned: true } : {}),
+      };
     })
     .filter(Boolean);
   if (!tabs.length) return null;
-  const activeTab = tabs.some((t) => t.id === s.activeTab) ? s.activeTab : tabs[0].id;
-  const mru = (Array.isArray(s.mru) ? s.mru : []).filter((id) => tabs.some((t) => t.id === id));
   const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
   const host = cleanSshHost(s.host);
   const gitRepos = cleanGitRepos(s.gitRepos);
   const activeGitRepo = cleanRepoPath(s.activeGitRepo);
   const ui = cleanSpaceUi(s.ui);
-  return {
+  return settleSpace({
     id: String(s.id ?? newId("w")),
     name: String(s.name ?? "space"),
     cwd: typeof s.cwd === "string" && s.cwd ? s.cwd : home,
@@ -488,10 +547,10 @@ export function cleanSpace(s, home) {
     ...(activeGitRepo ? { activeGitRepo } : {}),
     ...(ui ? { ui } : {}),
     tabs,
-    activeTab,
-    mru,
+    activeTab: s.activeTab,
+    mru: Array.isArray(s.mru) ? s.mru : [],
     explorer,
-  };
+  }, { isBarKept: false });
 }
 
 /** Parses a saved workspace; anything malformed falls back to an empty one rooted at `home`. */
@@ -538,7 +597,9 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
   const basePanelIds = new Set((base?.tabs ?? []).flatMap((t) => panels(t.tree).map((p) => p.id)));
   const isOurs = (p) => !remotePanelIds.has(p.id) && (!basePanelIds.has(p.id) || keep.has(p.id));
 
+  const remoteBar = pinnedTab(remote);
   const addedTabs = [];
+  const joined = [];
   const rescued = [];
   for (const tab of local.tabs) {
     if (remoteTabIds.has(tab.id)) {
@@ -547,11 +608,19 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
     }
     if (!baseTabIds.has(tab.id)) {
       const tree = panels(tab.tree).filter((p) => remotePanelIds.has(p.id)).reduce((t, p) => (t ? remove(t, p.id) : t), tab.tree);
-      if (tree) addedTabs.push({ ...tab, tree, focus: findPanel(tree, tab.focus) ? tab.focus : panels(tree)[0].id });
+      if (!tree) continue;
+      if (tab.pinned && remoteBar) {
+        joined.push(...panels(tree));
+        continue;
+      }
+      addedTabs.push({ ...tab, tree, focus: findPanel(tree, tab.focus) ? tab.focus : panels(tree)[0].id });
       continue;
     }
     rescued.push(...panels(tab.tree).filter((p) => keep.has(p.id) && !remotePanelIds.has(p.id)));
   }
+
+  // Two devices pinned panels at once: the bar of the host stays, and the panels of this one join it.
+  const joinBar = (tab) => joined.reduce((t, p) => ({ ...t, tree: split(t.tree, panels(t.tree).at(-1).id, p, "row") }), tab);
 
   // Floating panels are this client's view: kept for tabs both sides have, if the panel still is.
   const localFloats = new Map(local.tabs.map((t) => [t.id, t.floats]));
@@ -559,18 +628,19 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
     const floats = Object.fromEntries(Object.entries(localFloats.get(tab.id) ?? {}).filter(([id]) => findPanel(tab.tree, id)));
     return Object.keys(floats).length && panels(tab.tree).some((p) => !floats[p.id]) ? { ...tab, floats } : tab;
   };
-  const tabs = [...remote.tabs.map(withFloats), ...addedTabs];
+  const tabs = [...remote.tabs.map((t) => withFloats(t === remoteBar ? joinBar(t) : t)), ...addedTabs];
   if (rescued.length) {
     const [first, ...rest] = rescued;
     const tree = rest.reduce((t, p, i) => split(t, rescued[i].id, p, "row"), first);
     tabs.push({ id: newId("t"), title: rescuedTitle, tree, focus: first.id, zoom: false });
   }
-  const hasTab = (id) => tabs.some((t) => t.id === id);
-  const activeTab = hasTab(local.activeTab) ? local.activeTab : hasTab(remote.activeTab) ? remote.activeTab : tabs[0].id;
+  const hasTab = (id) => barTabs({ tabs }).some((t) => t.id === id);
+  const activeTab = hasTab(local.activeTab) ? local.activeTab : remote.activeTab;
   const mru = [...new Set([...(local.mru ?? []), ...(remote.mru ?? [])])].filter(hasTab).slice(0, MAX_MRU);
   // Where the Space runs is this client's: the host's copy never moves it to another machine.
   const { host: _h, ...shared } = remote;
-  return { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), tabs, activeTab, mru };
+  const merged = { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), tabs, activeTab, mru };
+  return settleSpace(withSideFocus(merged, local.isSideFocused), { isBarKept: false });
 }
 
 /**
