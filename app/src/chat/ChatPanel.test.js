@@ -259,6 +259,9 @@ it("stays in the conversation that it opened when the orchestrator changes", () 
   flushSync();
   expect(target.querySelector("header b").textContent).toBe("lead");
   expect(target.querySelector(".chat").classList.contains("is-listing"), "the user went back to the list").toBe(true);
+  state.set([{ ...agentRoom("all", { terminal: 3 }) }, { ...other, leads: "s1" }]);
+  flushSync();
+  expect(target.querySelector("header b").textContent, "the one it opened is gone").toBe("other");
 });
 
 it("shows the button to choose or remove the orchestrator, with its pressed state", () => {

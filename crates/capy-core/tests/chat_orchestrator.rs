@@ -345,7 +345,7 @@ fn an_orchestrator_whose_terminal_moved_leads_the_old_space_no_more() {
     let dir = Dir::new();
     let lounge = dir.lounge();
     let (claude, codex) = (agent("claude", 1), agent("codex", 2));
-    dir.memory("w1").connect("backend", &[], &claude, &OPEN).unwrap();
+    // Chosen before it ever used the bus.
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
     lounge.lead("w2", Some((1, 5)), &OPEN).unwrap();
     hear(&dir.memory("w2"), &claude);
