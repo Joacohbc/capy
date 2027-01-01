@@ -7,6 +7,8 @@ import { HIBERNATE_AFTER_MS, StateCache } from "@/editor/states.js";
  * from the compartment instances it was built with, so they must outlive each EditorPanel.
  */
 export const compartments = {
+  /** What calls the component on screen: a parked state still has the one of the destroyed component. */
+  panel: new Compartment(),
   language: new Compartment(),
   theme: new Compartment(),
   options: new Compartment(),
