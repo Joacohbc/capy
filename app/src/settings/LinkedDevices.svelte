@@ -21,7 +21,7 @@
   }
 
   function revoke(device) {
-    const caveat = t("Si guardó la URL o el QR de la sesión actual, podría volver a vincularse hasta que reinicies capy-web.");
+    const caveat = t("Si guardó la URL de la sesión actual, podría volver a vincularse hasta que reinicies capy-web.");
     onConfirm({
       message: t("¿Revocar «{name}»?", { name: device.name }),
       detail: `${device.isThis ? t("Es este navegador: se cerrará ahora y tendrás que vincularlo otra vez.") : t("Se desconecta enseguida.")} ${caveat}`,

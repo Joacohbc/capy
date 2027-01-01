@@ -10,8 +10,6 @@
     "prebuild": "node scripts/icons.mjs"
   },
   "dependencies": {
-    "carpinote-core-wasm": "link:../../capynote/packages/core-wasm",
-    "carpinote-editor": "link:../../capynote/packages/editor",
     "@codemirror/commands": "6.11.2",
     "@codemirror/language": "6.13.1",
     "@codemirror/language-data": "6.5.2",
@@ -25,11 +23,14 @@
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "2.5.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "carpinote-core-wasm": "link:../../capynote/packages/core-wasm",
+    "carpinote-editor": "link:../../capynote/packages/editor",
     "codemirror": "6.0.2",
     "github-markdown-css": "^5.9.0",
     "marked": "15.0.12",
     "mermaid": "^12.4.0",
     "pdfjs-dist": "4.10.38",
+    "qr": "0.7.2",
     "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {

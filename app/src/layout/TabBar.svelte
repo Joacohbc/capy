@@ -10,7 +10,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, skillsOpen = false, onToggleSkills = null, sideOpen = null, onToggleSide = () => {}, onWebServe = null, webServing = false, compact = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, skillsOpen = false, onToggleSkills = null, sideOpen = null, onToggleSide = () => {}, onWebServe = null, webServing = false, onWebPhone = null, compact = false } = $props();
 
   // The tabs scroll sideways on a phone: keep the active one in sight.
   $effect(() => {
@@ -225,6 +225,11 @@
       <Icon name="globe" size={14} />{#if webServing}<span class="live"></span>{/if}
     </button>
   {/if}
+  {#if onWebPhone}
+    <button class="tool" title={t("Conectar un teléfono con QR")} aria-label={t("Conectar un teléfono con QR")} onclick={onWebPhone}>
+      <Icon name="qr" size={14} />
+    </button>
+  {/if}
   {#if !editorMode}
     <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} aria-label={t("Archivos")} onclick={onToggleFiles}>
       <Icon name="files" size={compact ? 18 : 14} />{#if !compact}{t("Archivos")}{/if}
@@ -350,4 +355,7 @@
   .menu button.muted { color: var(--fg-muted); }
   .menu .sep { height: 1px; margin: 4px 6px; background: var(--line); }
   .menu button.danger:hover { color: var(--danger); }
+  @media (pointer: coarse) {
+    .tool { min-width: 40px; height: 40px; justify-content: center; }
+  }
 </style>

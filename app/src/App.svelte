@@ -107,6 +107,7 @@
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
+  let webServePhone = $state(false);
   // A dev port from the Ports section, exposed through the same dialog ({ port, bind, addr, name }).
   let exposeTarget = $state(null);
   // Whether this desktop's capy-web is running (lights the globe in the tab bar).
@@ -2097,7 +2098,8 @@
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("browser.open", t("Panel web: abrir una página…"), () => (browserDialog = { url: "" }));
     commands.register("browser.edit", t("Panel web: editar o borrar…"), () => (browserDialog = { url: "" }));
-    commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => (webServeOpen = true));
+    commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => { webServePhone = false; webServeOpen = true; });
+    if (hasFeature("desktopApps")) commands.register("web.phone", t("capy-web: conectar un teléfono…"), () => { webServePhone = true; webServeOpen = true; });
     commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; showGit(); });
     commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; showGit(); });
     commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; showGit(); });
@@ -2930,7 +2932,8 @@
     <TabBar
       bind:this={tabBar}
       onOpenSessions={detachedCount ? pickSession : null}
-      onWebServe={hasFeature("desktopApps") ? () => (webServeOpen = true) : null}
+      onWebServe={hasFeature("desktopApps") ? () => { webServePhone = false; webServeOpen = true; } : null}
+      onWebPhone={hasFeature("desktopApps") && settings["web.access"] ? () => { webServePhone = true; webServeOpen = true; } : null}
       {webServing}
       detachedCount={detachedCount}
       tabs={W.barTabs(space)}
@@ -3105,7 +3108,7 @@
         {/key}
       {/if}
       {#if webServeOpen}
-        <WebServeModal {settings} onSetSetting={setSetting} onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
+        <WebServeModal {settings} isPhone={webServePhone} onSetSetting={setSetting} onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; webServePhone = false; focusTick++; }} />
       {/if}
       {#if handoff}
         <HandoffModal

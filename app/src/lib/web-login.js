@@ -85,6 +85,29 @@ export function createWebLogin({ storage: find, userAgent }) {
     welcome,
     refuse,
     setToken: (token) => storage.set(RUN_KEY, token),
+    setCode: (next) => {
+      code = typeof next === "string" && next ? next : null;
+    },
     hadCredential: () => Object.keys(sent).length > 0,
   };
+}
+
+/** What a scanned QR carries for this origin: a one-time code or token, another host, or nothing. */
+export function scannedCredential(text, origin) {
+  let url;
+  let own;
+  try {
+    url = new URL(String(text ?? "").trim());
+    own = new URL(origin);
+  } catch {
+    return null;
+  }
+  if (!["http:", "https:"].includes(url.protocol) || !["http:", "https:"].includes(own.protocol)) return null;
+  if (url.origin !== own.origin) return { other: url.host };
+  const params = new URLSearchParams(url.hash.replace(/^#/, ""));
+  const otk = params.get("otk");
+  if (otk) return { otk };
+  const token = params.get("token");
+  if (token) return { token };
+  return null;
 }

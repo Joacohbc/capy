@@ -80,6 +80,15 @@ export function effectiveMode(saved, options) {
   return options.find((o) => o.id === saved && o.available)?.id ?? "local";
 }
 
+/** What the one-click phone dialog does: `show` the QR, `connect` first, or `ask` the user. */
+export function phoneStep({ mode, isLive = false, isAvailable = false, isConfigured = false, isPublic = false } = {}) {
+  if (isLive) return "show";
+  if (!mode || mode === "local" || !isAvailable) return "ask";
+  if (mode === "tailscale" || mode === "tailscale-ip") return "connect";
+  if (mode === "cloudflare") return isConfigured && !isPublic ? "connect" : "ask";
+  return "ask";
+}
+
 const DEFAULT_TUNNEL = "capy";
 const EXAMPLE_HOST = "capy.example.com";
 const ACCESS_DASHBOARD = "https://one.dash.cloudflare.com/";
