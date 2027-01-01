@@ -9,6 +9,7 @@ mod focus;
 mod host;
 mod git;
 mod notes;
+mod notices;
 mod plugins;
 mod platform;
 mod remote;
@@ -221,6 +222,9 @@ fn main() {
             let workspaces = workspace::Workspaces::new(remotes.clone());
             let daemons = capy_host::daemon::DaemonPool::new();
             let polls = std::sync::Arc::new(capy_host::plugins::Polls::new(workspaces.0.local.clone(), plugins::sink(app.handle().clone())));
+            let notices = std::sync::Arc::new(capy_core::notices::Notices::new(&state_dir()));
+            let web_devices = std::sync::Arc::new(capy_core::web_devices::Devices::new(&state_dir()));
+            app.manage(notices::Bell::start(notices.clone(), web_devices.clone()));
             app.manage(std::sync::Arc::new(capy_host::HostState {
                 workspaces: workspaces.0.clone(),
                 daemons: daemons.clone(),
@@ -236,7 +240,8 @@ fn main() {
                 backups: std::sync::Arc::new(capy_core::backups::Backups::new(state_dir().join("backups"))),
                 config: std::sync::Arc::new(ConfigStore::new(config_dir())),
                 home: std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into()),
-                web_devices: std::sync::Arc::new(capy_core::web_devices::Devices::new(&state_dir())),
+                notices: notices.clone(),
+                web_devices: web_devices.clone(),
                 web_device: None,
             }));
             app.manage(workspaces);
@@ -326,6 +331,7 @@ fn main() {
             webtunnel::web_cloudflare_config_get,
             webtunnel::web_cloudflare_config_set,
             terminal::term_paste_image,
+            notices::notice_add,
             terminal::notify_desktop,
             remote::ssh_config_hosts,
             remote::ssh_connect,

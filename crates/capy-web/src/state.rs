@@ -10,6 +10,7 @@ use capy_core::backups::Backups;
 use capy_core::config::ConfigStore;
 use capy_core::fs::DirWatcher;
 use capy_core::state::StateStore;
+use capy_core::notices::Notices;
 use capy_core::web_devices::Devices;
 use capy_host::daemon::DaemonPool;
 use capy_host::plugins::{Asset, Plugins, PollSink, Polls};
@@ -78,7 +79,8 @@ impl WebState {
     /// it, so a desktop window and a browser open at once never overwrite each other's (D43).
     pub fn new(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf) -> Arc<Self> {
         let sessions = Sessions::new(Arc::new(Devices::new(&state_dir)));
-        let state_dir = state_dir.join("web");
+        let capy_dir = state_dir;
+        let state_dir = capy_dir.join("web");
         let clients: Clients = Arc::default();
         let plugins = Arc::new(Plugins::new(state_dir.join("plugins"), config_dir.join("plugins")));
         let config = ConfigStore::new(config_dir);
@@ -120,6 +122,7 @@ impl WebState {
             backups: Arc::new(Backups::new(state_dir.join("backups"))),
             config: Arc::new(config),
             home,
+            notices: Arc::new(Notices::new(&capy_dir)),
             web_devices: sessions.devices.clone(),
             web_device: None,
         };

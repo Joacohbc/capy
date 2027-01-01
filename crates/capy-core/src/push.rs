@@ -346,7 +346,7 @@ pub mod tests {
     }
 
     fn notice(kind: Kind) -> Notice {
-        Notice { id: "n1".into(), at: 0, kind, title: "Claude".into(), text: "ñ\"\\".repeat(300), space: "s".into(), tab: "t".into() }
+        Notice { id: "n1".into(), at: 0, kind, title: "Claude".into(), text: "ñ\"\\".repeat(300), tab: "t".into() }
     }
 
     #[test]

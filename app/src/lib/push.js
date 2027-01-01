@@ -1,0 +1,78 @@
+/**
+ * Notices of the agents on this phone (D76): the subscription of the browser to its push service,
+ * which capy uses from then on, also with the page closed.
+ */
+import { invoke } from "@/lib/ipc.js";
+import { t } from "@/lib/i18n.js";
+
+/** Why this browser cannot get notices, or null. */
+export function pushObstacle(where = globalThis) {
+  if (!where.isSecureContext) return t("Hace falta entrar por HTTPS.");
+  const { navigator } = where;
+  if (!navigator?.serviceWorker || !where.PushManager || !where.Notification) {
+    const isApple = /iPhone|iPad|Macintosh/.test(navigator?.userAgent ?? "") && navigator.maxTouchPoints > 1;
+    return isApple ? t("En un iPhone o iPad, primero añade capy a la pantalla de inicio y ábrelo desde allí.") : t("Este navegador no permite notificaciones");
+  }
+  return where.Notification.permission === "denied" ? t("Las notificaciones están bloqueadas: permítelas para esta dirección en los ajustes del navegador.") : null;
+}
+
+let hasAgentNotices = false;
+
+const bytesOf = (key) => Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
+
+const isSameKey = (subscription, key) => {
+  const used = new Uint8Array(subscription.options?.applicationServerKey ?? []);
+  return used.length === key.length && used.every((byte, at) => byte === key[at]);
+};
+
+/** `ready` alone would wait for ever for a worker that could not be installed. */
+async function managerOf(where) {
+  if (!(await where.navigator.serviceWorker.getRegistration())) throw new Error(t("La app no terminó de instalarse en este navegador: recarga la página."));
+  return (await where.navigator.serviceWorker.ready).pushManager;
+}
+
+async function subscription(where) {
+  const pushManager = await managerOf(where);
+  const key = bytesOf(await invoke("web_push_key"));
+  const old = await pushManager.getSubscription();
+  if (old && isSameKey(old, key)) return old;
+  // Of another capy that was at this address.
+  await old?.unsubscribe();
+  return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+}
+
+async function tell(where, agents) {
+  const { endpoint, keys } = (await subscription(where)).toJSON();
+  await invoke("web_push_subscribe", { subscription: { endpoint, p256dh: keys.p256dh, auth: keys.auth, agents } });
+  hasAgentNotices = agents;
+}
+
+/** From a click: the browser asks the user for permission. */
+export async function enablePush({ agents = false } = {}, where = globalThis) {
+  if ((await where.Notification.requestPermission()) !== "granted") throw new Error(t("El navegador no dio permiso para notificaciones"));
+  await tell(where, agents);
+}
+
+export async function disablePush(where = globalThis) {
+  await invoke("web_push_subscribe", { subscription: null });
+  hasAgentNotices = false;
+  await (await (await managerOf(where)).getSubscription())?.unsubscribe();
+}
+
+/** Whether capy already tells this device that an agent waits, so that the page does not repeat it. */
+export const isToldByPush = () => hasAgentNotices;
+
+/** The browser can change its subscription on its own: told again each time the app starts. */
+export async function renewPush(where = globalThis) {
+  if (pushObstacle(where) || where.Notification.permission !== "granted") return;
+  const device = (await invoke("web_devices_list")).find((one) => one.isThis);
+  if (device?.notices) await tell(where, device.agentNotices);
+}
+
+/** `heard` gets the id of the notice that the user pressed, with capy already open. */
+export function onNoticePressed(heard, where = globalThis) {
+  const worker = where.navigator?.serviceWorker;
+  const listen = (event) => event.data?.type === "notice" && heard(event.data.id);
+  worker?.addEventListener("message", listen);
+  return () => worker?.removeEventListener("message", listen);
+}

@@ -1,7 +1,7 @@
 //! What capy told the user last: the notices of the agents, for the bell (D76). The window of capy
 //! writes them, and every `capy-web` reads them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -27,15 +27,13 @@ pub enum Kind {
     Agent,
 }
 
-/// What the window tells: where it comes from are ids of the layout.
+/// What the window tells. `tab` is its id in the layout.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Draft {
     pub kind: Kind,
     pub title: String,
     #[serde(default)]
     pub text: String,
-    #[serde(default)]
-    pub space: String,
     #[serde(default)]
     pub tab: String,
 }
@@ -48,7 +46,6 @@ pub struct Notice {
     pub kind: Kind,
     pub title: String,
     pub text: String,
-    pub space: String,
     pub tab: String,
 }
 
@@ -67,9 +64,9 @@ impl Notices {
         Self { file: PrivateFile::new(state_dir.join("notices"), "notices.json", "la lista de avisos", MAX_BYTES) }
     }
 
-    /// What changes when there is a notice. It exists after this call.
-    pub fn folder(&self) -> Result<&Path, String> {
-        self.file.folder()
+    /// The file that changes when there is a notice. Its folder exists after this call.
+    pub fn signal(&self) -> Result<PathBuf, String> {
+        self.file.folder().map(|_| self.file.path())
     }
 
     /// The newest first.
@@ -87,7 +84,6 @@ impl Notices {
             kind: draft.kind,
             title: clean(&draft.title, MAX_TITLE, false),
             text: clean(&draft.text, MAX_TEXT, true),
-            space: clean(&draft.space, MAX_PLACE, false),
             tab: clean(&draft.tab, MAX_PLACE, false),
         };
         let _turn = self.file.lock()?;
@@ -119,7 +115,6 @@ pub fn clean(text: &str, max: usize, lines: bool) -> String {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
 
     struct Dir(PathBuf);
     impl Dir {
@@ -139,7 +134,7 @@ mod tests {
     }
 
     fn draft(text: &str) -> Draft {
-        Draft { kind: Kind::Message, title: "Claude".into(), text: text.into(), space: "s1".into(), tab: "t1".into() }
+        Draft { kind: Kind::Message, title: "Claude".into(), text: text.into(), tab: "t1".into() }
     }
 
     #[test]

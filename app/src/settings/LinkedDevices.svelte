@@ -2,6 +2,7 @@
   // The browsers that may open this machine without its token (D75), to see them and put one out.
   import { onMount } from "svelte";
   import Icon from "@/lib/Icon.svelte";
+  import DeviceNotices from "@/settings/DeviceNotices.svelte";
   import { dateTimeAgo } from "@/git/model.js";
   import { invoke } from "@/lib/ipc.js";
   import { t } from "@/lib/i18n.js";
@@ -53,6 +54,7 @@
     </div>
     <button onclick={() => revoke(device)} aria-label={t("Revocar «{name}»", { name: device.name })}><Icon name="close" size={13} /> {t("Revocar")}</button>
   </div>
+  {#if device.isThis}<DeviceNotices {device} onChange={read} />{/if}
 {/each}
 {#if isRead && !error && !devices.length}<p class="empty">{t("Ninguno. Un navegador se vincula la primera vez que entra con la URL o el QR de «Abrir esta máquina en un navegador».")}</p>{/if}
 

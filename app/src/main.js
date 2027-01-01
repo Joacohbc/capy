@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import { invoke, isWebMode, showNotice, transportReady } from "@/lib/ipc.js";
+import { renewPush } from "@/lib/push.js";
 import { registerWorker } from "@/lib/pwa.js";
 import { parseSettings } from "@/lib/settings.js";
 import { resolveLang, setLang, t } from "@/lib/i18n.js";
@@ -31,7 +32,9 @@ async function start() {
   setLang(resolveLang(setting));
   const { default: App } = await import("@/App.svelte");
   mount(App, { target: document.getElementById("app") });
-  if (isWebMode() && import.meta.env.PROD) registerWorker();
+  if (!isWebMode() || !import.meta.env.PROD) return;
+  await registerWorker();
+  renewPush().catch((e) => report("push", e));
 }
 
 // A page that cannot load the app (a chunk refused by a proxy in front, a server that went

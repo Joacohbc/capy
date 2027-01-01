@@ -602,6 +602,32 @@ fn the_backups_of_a_connection_that_was_cut_never_go_over_newer_ones() {
     srv.stop();
 }
 
+#[test]
+fn a_linked_browser_asks_for_notices_and_loses_them_when_revoked() {
+    let tmp = TempDir::new("capy-web-notices");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "phone" } }));
+    let id = hello["device"]["id"].as_str().unwrap();
+    assert!(call(&mut ws, "web_push_key", json!({})).to_string().len() > 87);
+    let to = |endpoint: &str| json!({ "subscription": { "endpoint": endpoint, "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg", "agents": false } });
+    assert!(call(&mut ws, "web_push_subscribe", to("https://127.0.0.1/inside")).get("error").is_some());
+    assert!(call(&mut ws, "web_push_subscribe", to("https://fcm.googleapis.com/fcm/send/a")).get("error").is_none());
+    assert!(call(&mut ws, "web_devices_list", json!({})).to_string().contains("\"notices\":true"));
+
+    let state = tmp.path().join("state");
+    let notices = capy_core::notices::Notices::new(&state);
+    notices.add(serde_json::from_value(json!({ "kind": "message", "title": "claude", "text": "Listo", "tab": "t1" })).unwrap()).unwrap();
+    let listed = call(&mut ws, "notices_list", json!({})).to_string();
+    assert!(listed.contains("Listo") && listed.contains("notices.json"), "{listed}");
+    assert!(call(&mut ws, "notice_add", json!({ "notice": {} })).get("error").is_some(), "only the window tells");
+
+    let devices = capy_core::web_devices::Devices::new(&state);
+    assert!(devices.subscription(id).unwrap().is_some());
+    devices.revoke(id).unwrap();
+    assert!(devices.subscription(id).unwrap().is_none());
+    srv.stop();
+}
+
 /// Uploads say 403 to a key that is not of this run, before they read anything.
 fn srv_has_key(srv: &RunningServer, key: &str) -> bool {
     let mut stream = TcpStream::connect(srv.addr).unwrap();
