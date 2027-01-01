@@ -179,6 +179,8 @@ pub struct HostState {
     pub web_devices: Arc<Devices>,
     /// The one that is calling. None: the desktop, or a browser that entered with the token of the run.
     pub web_device: Option<Arc<str>>,
+    /// The screens of the browsers of this process. None on the desktop.
+    pub screens: Option<Arc<capy_core::screens::Screens>>,
 }
 
 #[cfg(test)]

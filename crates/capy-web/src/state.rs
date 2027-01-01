@@ -11,6 +11,7 @@ use capy_core::config::ConfigStore;
 use capy_core::fs::DirWatcher;
 use capy_core::state::StateStore;
 use capy_core::notices::Notices;
+use capy_core::screens::Screens;
 use capy_core::web_devices::Devices;
 use capy_host::daemon::DaemonPool;
 use capy_host::plugins::{Asset, Plugins, PollSink, Polls};
@@ -59,6 +60,8 @@ pub struct WebState {
     sessions: Sessions,
     /// This browser state's own folder (`state_dir/web`), wiped on shutdown.
     web_dir: PathBuf,
+    /// The screens of the browsers connected here (D77).
+    screens: Arc<Screens>,
     /// Folders this run uploaded for agents, deleted on shutdown.
     uploads: Mutex<Vec<PathBuf>>,
     /// One-time codes the desktop hands out to open a browser without the token on a command
@@ -78,6 +81,13 @@ impl WebState {
     /// `state_dir` is capy's; the browser keeps its layout and hot-exit backups in `web/` inside
     /// it, so a desktop window and a browser open at once never overwrite each other's (D43).
     pub fn new(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf) -> Arc<Self> {
+        let screens = state_dir.join("screens");
+        Self::with_screens(socket, config_dir, state_dir, screens)
+    }
+
+    /// Like [`Self::new`], with the screens of its browsers other processes must see.
+    pub fn with_screens(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf, screens_dir: PathBuf) -> Arc<Self> {
+        let screens = Arc::new(Screens::new(screens_dir));
         let sessions = Sessions::new(Arc::new(Devices::new(&state_dir)));
         let capy_dir = state_dir;
         let state_dir = capy_dir.join("web");
@@ -125,8 +135,9 @@ impl WebState {
             notices: Arc::new(Notices::new(&capy_dir)),
             web_devices: sessions.devices.clone(),
             web_device: None,
+            screens: Some(screens.clone()),
         };
-        Arc::new(Self { host, socket, clients, sessions, web_dir: state_dir.clone(), uploads: Mutex::default(), otks: Mutex::default(), origin: Mutex::default(), origin_generation: Default::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
+        Arc::new(Self { host, socket, clients, sessions, web_dir: state_dir.clone(), screens, uploads: Mutex::default(), otks: Mutex::default(), origin: Mutex::default(), origin_generation: Default::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
     }
 
     /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
@@ -157,10 +168,15 @@ impl WebState {
         host.open_files.forget(&host.client);
         host.repo_watcher.forget(&host.client);
         host.polls.forget(&host.workspaces, &host.client);
+        self.screens.forget(&host.client);
     }
 
     pub fn sessions(&self) -> &Sessions {
         &self.sessions
+    }
+
+    pub fn screens_dir(&self) -> &Path {
+        self.screens.dir()
     }
 
     /// The pinned origin, if any.
@@ -252,6 +268,7 @@ impl WebState {
     /// The state is shared with any other capy-web running for this user: while one is, only the
     /// uploads go. The Spaces and terminals are the machine's and stay. Returns the backups kept.
     pub fn cleanup(&self) -> usize {
+        self.screens.close();
         for dir in lock(&self.uploads).drain(..) {
             let _ = std::fs::remove_dir_all(dir);
         }

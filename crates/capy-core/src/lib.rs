@@ -20,6 +20,7 @@ pub mod petctl;
 pub mod private_file;
 pub mod push;
 pub mod recovery;
+pub mod screens;
 pub mod search;
 pub mod space_memory;
 pub mod space_state;

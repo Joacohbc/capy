@@ -118,7 +118,7 @@ fn main() {
     // SIGINT/SIGTERM (Ctrl+C, the desktop's "Detener", capy exiting) are taken by one thread
     // that cleans up first; blocked here, before any thread starts, so every thread inherits it.
     let signals = block_stop_signals();
-    let state = WebState::new(socket, config_dir(), state_dir());
+    let state = WebState::with_screens(socket, config_dir(), state_dir(), capy_core::screens::default_dir());
     if let Some(origin) = origin.as_deref() {
         if !state.pin_origin(origin) {
             die(&format!("origen inválido: {origin}"));

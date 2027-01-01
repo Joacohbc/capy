@@ -799,3 +799,45 @@ fn a_page_of_before_enters_without_being_linked() {
     assert!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().is_empty());
     srv.stop();
 }
+
+#[test]
+fn a_browser_tells_its_screen_and_leaves_when_it_disconnects() {
+    let tmp = TempDir::new("capy-web-screens");
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let screens_dir = state.screens_dir().to_path_buf();
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state }).unwrap();
+
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    let reply = call(&mut ws, "screen_tell", json!({ "screen": { "width": 390, "height": 800, "scale": 3, "touch": true, "visible": true } }));
+    assert!(reply.get("error").is_none(), "{reply}");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let found = loop {
+        let found = capy_core::screens::all(&screens_dir);
+        if !found.is_empty() || Instant::now() >= deadline {
+            break found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].device, "Chrome · Android");
+    assert_eq!((found[0].width, found[0].height, found[0].scale, found[0].touch, found[0].visible), (390, 800, 3.0, true, true));
+
+    let _ = ws.close(None);
+    drop(ws);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let found = capy_core::screens::all(&screens_dir);
+        if found.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the screen stayed after the browser left: {found:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    srv.stop();
+}

@@ -27,6 +27,7 @@
   import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
   import PanelSwitcher from "@/layout/PanelSwitcher.svelte";
   import { DESKTOP_VIEW, watchViewport } from "@/lib/viewport.js";
+  import { watchScreen } from "@/lib/screen.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -241,7 +242,16 @@
   });
   /** Something opens in a panel. The drawer of the side bar stays while its panel has the keyboard. */
   const closeDrawer = () => (drawer = isSideFocused ? "side" : null);
-  if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
+  /** The last screen this browser told capy-web, to tell it again when the connection comes back. */
+  let toldScreen = null;
+  const tellScreen = (screen) => {
+    toldScreen = screen;
+    invoke("screen_tell", { screen }).catch(() => {});
+  };
+  if (!hasFeature("window")) {
+    onDestroy(watchViewport((next) => (view = next)));
+    onDestroy(watchScreen(tellScreen));
+  }
 
   /** What the files sidebar shows, "explorer", "search" or "skills". */
   const leftView = $derived(view.compact ? (drawer === "search" || drawer === "skills" ? drawer : "explorer") : spUi.leftView);
@@ -1645,6 +1655,7 @@
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
+          screen: { width: innerWidth, height: innerHeight, scale: devicePixelRatio, visible: document.visibilityState === "visible" },
           busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff || moves.length),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
@@ -2417,7 +2428,12 @@
 
   onMount(async () => {
     onConnectionBack(saveWaiting);
-    onConnection((state) => (connection = state));
+    let wasAway = false;
+    onConnection((state) => {
+      connection = state;
+      if (!hasFeature("window") && !state && wasAway && toldScreen) tellScreen(toldScreen);
+      wasAway = Boolean(state);
+    });
     let told = null;
     onNotLinked((why) => {
       if (why) notice = told = t("Este navegador no quedó vinculado: {why}", { why });

@@ -9,6 +9,12 @@
       "args": []
     },
     {
+      "name": "screens",
+      "description": "Which screens show capy now: this window and each connected browser or phone, with their size and whether they are visible.",
+      "readOnly": true,
+      "args": []
+    },
+    {
       "name": "open",
       "description": "Show a file to the user in a tab of this Space. With line and end it scrolls to that part and highlights it; with focus it also takes the user there.",
       "readOnly": false,
@@ -270,7 +276,7 @@
     },
     {
       "name": "board",
-      "description": "Show a board in a panel: Markdown with diagrams and a live HTML part (JavaScript, WebAssembly) without network. Call board-components first. It replaces your last board; for a real page use web-open.",
+      "description": "Show a board: Markdown, diagrams and live HTML, no network. Call board-components first. It replaces your last board; a page: web-open. If the user may be on a phone, see screens for its width.",
       "readOnly": false,
       "args": [
         { "name": "title", "type": "text", "positional": true, "required": true, "max": 80, "description": "Title of the board." },

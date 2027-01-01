@@ -20,6 +20,7 @@ mod app;
 mod git;
 mod handoff;
 mod plugins;
+mod question;
 mod search;
 mod terminal;
 
@@ -27,6 +28,7 @@ pub use app::*;
 pub use git::*;
 pub use handoff::*;
 pub use plugins::*;
+pub use question::*;
 pub use search::*;
 pub use terminal::*;
 

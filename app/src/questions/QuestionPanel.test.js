@@ -304,3 +304,15 @@ it("offers nothing where the agent's terminal is not on this machine", () => {
   expect(target.querySelector("button, input")).toBeNull();
   expect(mocks.invoke).not.toHaveBeenCalled();
 });
+
+it("sends Enter with the process that asked, even when this window did not see the agent", async () => {
+  const process = { pid: 4321, started: 9876 };
+  const { target, button, onState } = show({ option: 0, process }, { isKnown: false });
+  expect(target.textContent).not.toContain("Se escribirá en su terminal sin pulsar Enter");
+  button("Enviar respuesta").click();
+  await vi.waitFor(() => expect(onState).toHaveBeenCalledWith(expect.objectContaining({ answered: "sent" }), "q1"));
+  expect(mocks.invoke).toHaveBeenCalledWith("question_answer", expect.objectContaining({
+    asker: expect.objectContaining({ id: "q1", terminal: 7, started: 5, agent: "claude", process }),
+    enter: true,
+  }));
+});
