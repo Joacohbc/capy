@@ -757,6 +757,10 @@ fn handle_websocket(
         if (fds[0].revents & libc::POLLIN) != 0 {
             heart.hear(Instant::now());
         }
+        // The buffer was full, and there is room again only because the other side took something.
+        if (fds[0].revents & libc::POLLOUT) != 0 {
+            heart.took(Instant::now());
+        }
         if (fds[1].revents & libc::POLLIN) != 0 {
             wake.drain();
         }
