@@ -29,7 +29,7 @@ export function createTouchWatch(now = () => performance.now()) {
     /** The user did something in the page; what they do in the frame does not reach it. */
     elsewhere: () => (elsewhere = now()),
     enter: () => (entered = now()),
-    isTouched: (frame) => Boolean(frame) && document.activeElement === frame && Boolean(navigator.userActivation?.isActive) && (entered > elsewhere || now() - elsewhere > TOUCH_LASTS_MS),
+    isTouched: (frame) => Boolean(frame) && document.activeElement === frame && Boolean(navigator.userActivation?.isActive) && (entered >= elsewhere || now() - elsewhere > TOUCH_LASTS_MS),
   };
 }
 
