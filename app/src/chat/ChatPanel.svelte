@@ -10,7 +10,7 @@
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { isFollowUp, nameOf, orchestratorRoom } from "@/chat/chat.js";
+  import { answersElsewhere, isFollowUp, nameOf, orchestratorRoom } from "@/chat/chat.js";
   import ChatFile from "@/chat/ChatFile.svelte";
   import ChatText from "@/chat/ChatText.svelte";
 
@@ -59,6 +59,7 @@
     ...(leadKey ? [{ title: t("Orquestador"), icon: "crown", rooms: rooms.filter((one) => one.key === leadKey) }] : []),
     ...GROUPS().map(([title, kinds]) => ({ title, rooms: rooms.filter((one) => kinds.includes(one.kind) && one.key !== leadKey) })),
   ].filter((group) => group.rooms.length));
+  const elsewhere = $derived(answersElsewhere(rooms, room));
   const agentRoom = $derived(room?.kind === "direct" && room.members.length === 1 && room.members[0].isOpen ? room.members[0] : null);
   const agentSpaceName = $derived(agentRoom ? (spaces.find((one) => one.id === agentRoom.spaceId)?.name ?? agentRoom.space ?? "") : "");
   const leadsHere = $derived(Boolean(agentRoom?.spaceId && room?.leads === agentRoom.spaceId));
@@ -313,6 +314,11 @@
         </div>
       </div>
       <footer>
+        <div class="elsewheres" role="status" aria-atomic="false">
+          {#each elsewhere as one (one.key)}
+            <button class="elsewhere" onclick={() => choose(one.key)}><Icon name="chat" size={14} /><span>{t("{name} te escribió en su conversación directa", { name: one.title })}</span> <b>{t("Ver")}</b></button>
+          {/each}
+        </div>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         {#if !room.room}
           <p class="empty">{t("Este agente ya no está abierto")}</p>
@@ -376,6 +382,12 @@
   .heard { margin: 2px 4px 0; font-size: 0.82em; }
   .empty { margin: 0; color: var(--fg-muted); }
   footer { padding: 8px 14px 12px; }
+  .elsewheres { max-height: 110px; overflow-y: auto; }
+  .elsewhere { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; margin-bottom: var(--gap); padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-raised); text-align: left; transition: background var(--ease); }
+  .elsewhere:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+  .elsewhere:hover { background: var(--bg-hover); }
+  .elsewhere span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .elsewhere b { flex-shrink: 0; color: var(--accent); font-weight: 600; }
   .error { margin: 0 0 6px; color: var(--danger); }
   .files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
   .file { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 6px; }
@@ -402,5 +414,6 @@
   }
   @media (pointer: coarse) {
     .action, .back { min-width: 40px; min-height: 40px; justify-content: center; }
+    .elsewhere { min-height: 40px; }
   }
 </style>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conversationOf, conversations, isFollowUp, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
+import { answersElsewhere, conversationOf, conversations, isFollowUp, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
 
 let number = 0;
 const message = (from, extra) => ({ number: ++number, at: 100, from, agent: from === "user" ? null : from, isUser: from === "user", channel: "global", target: null, members: {}, space: null, text: "hi", files: [], heard: [], ...extra });
@@ -48,6 +48,44 @@ describe("the chat of the agents", () => {
     expect(unreadForUser(rooms)).toEqual({ count: 1, first: direct.number });
     expect(conversationOf(rooms, direct.number)).toBe("direct:1:5");
     expect(conversationOf(rooms, null)).toBeNull();
+  });
+
+  it("finds the answers that went to a direct conversation, until they are seen", () => {
+    const to = { channel: "direct", members: { "1:5": "claude" } };
+    const topic = { channel: "topic", target: "api" };
+    const messages = [message("claude", to), message("user", topic), message("claude", to), message("user", topic)];
+    const keys = (title, seen) => {
+      const rooms = conversations(chat(messages, { seen }), world);
+      return answersElsewhere(rooms, find(rooms, title)).map((room) => room.key);
+    };
+    expect(keys("#api", {}), "also after the user wrote again").toEqual(["direct:1:5"]);
+    expect(keys("#api", { "direct:1:5": messages[2].number })).toEqual([]);
+    expect(keys("Todos", {}), "the user wrote nothing there").toEqual([]);
+    expect(keys("codex", {})).toEqual([]);
+    messages.splice(2, 1);
+    expect(keys("#api", {}), "it was from before the user asked").toEqual([]);
+    const rooms = conversations(chat(messages), world);
+    expect(answersElsewhere(rooms, null)).toEqual([]);
+  });
+
+  it("tells only of who could read what the user wrote, and never from or to another kind of conversation", () => {
+    const only = (key, name) => ({ channel: "direct", members: { [key]: name } });
+    const both = { channel: "direct", members: { "1:5": "claude", "2:5": "codex" } };
+    const place = (id) => ({ space: { id, name: id } });
+    const keys = (messages, key) => {
+      const rooms = conversations(chat(messages, { open: [[1, 5], [2, 5], [3, 5]] }), world);
+      return answersElsewhere(rooms, rooms.find((room) => room.key === key)).map((room) => room.key);
+    };
+    const space = { channel: "space", target: "s1" };
+    const far = message("claude", { ...only("1:5", "claude"), ...place("s2") });
+    const near = message("codex", { ...only("2:5", "codex"), ...place("s1") });
+    const third = message("agy", { ...only("3:5", "agy"), ...place("s1") });
+    const asked = (extra) => message("user", { ...extra, number: 0.5 });
+    expect(keys([asked(space), far, near], "space:s1")).toEqual(["direct:2:5"]);
+    expect(keys([asked(both), near, third], "direct:1:5,2:5")).toEqual(["direct:2:5"]);
+    expect(keys([asked(only("2:5", "codex")), far], "direct:2:5"), "it is read where it was asked").toEqual([]);
+    expect(keys([asked({}), message("claude", both)], "global"), "the others see that one").toEqual([]);
+    expect(keys([asked({}), message("user", only("1:5", "claude"))], "global"), "the user wrote it").toEqual([]);
   });
 
   it("names a Space that this window does not have", () => {

@@ -1208,6 +1208,8 @@ export default {
   "Otro espacio": "Another Space",
   "General": "General",
   "Directos": "Direct",
+  "{name} te escribió en su conversación directa": "{name} wrote to you in your direct conversation",
+  "Ver": "View",
   "Conversaciones": "Conversations",
   "Sin leer: {n}": "Unread: {n}",
   "Los agentes conectados de todos los espacios": "The connected agents of every Space",
