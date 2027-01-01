@@ -965,7 +965,7 @@ fn a_browser_chooses_and_reads_the_orchestrator_of_a_space() {
     fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
     let state = WebState::new(daemon.socket.clone(), tmp.path().join("config"), tmp.path().join("state"));
     assert!(state.pin_origin(HOME));
-    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state }).unwrap();
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state, patience: Default::default() }).unwrap();
     let (mut ws, hello) = enter(&srv, json!({ "token": RUN }));
     assert_eq!(hello["type"], "hello");
 
