@@ -111,6 +111,7 @@ export function fmtUntil(epochMs, now = Date.now()) {
 }
 
 import capyLogo from "@assets/capy.svg?url";
+import { KIT_GLYPHS, svgIcon } from "@/icons/catalog.js";
 import { appIconUrl } from "@/plugins/url.js";
 
 const level = (pct) => (pct >= 0.9 ? "danger" : pct >= 0.75 ? "warn" : "ok");
@@ -145,24 +146,10 @@ export const line = (...parts) => h("div", { class: "ck-line" }, ...parts);
 export const muted = (text) => h("span", { class: "ck-muted" }, text);
 export const strong = (text) => h("span", { class: "ck-strong" }, text);
 
-const GLYPHS = {
-  panel: "M3 4h18v16H3zM12 4v16",
-  cpu: "M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z",
-  gauge: "M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0",
-  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
-  calendar: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
-  share: "M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5",
-  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z",
-};
-
-/** Small stroke icon drawn in the theme's text color (cpu, gauge, clock, calendar, globe). */
+/** Small stroke icon drawn in the theme's text color, from the fixed plugin glyph list. */
 export function glyph(name, size = 16) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", class: "ck-glyph" })) svg.setAttribute(k, v);
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", GLYPHS[name] ?? "");
-  svg.append(path);
+  const svg = svgIcon(KIT_GLYPHS[name], size);
+  svg.classList.add("ck-glyph");
   return svg;
 }
 

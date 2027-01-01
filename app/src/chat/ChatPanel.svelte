@@ -228,7 +228,7 @@
             <div class="write">
               <button title={t("Adjuntar la ruta de un archivo")} aria-label={t("Adjuntar la ruta de un archivo")} onclick={startPath}><Icon name="paperclip" size={15} /></button>
               <textarea bind:this={input} rows={Math.min(8, draft.text.split("\n").length)} value={draft.text} oninput={(e) => edit({ text: e.currentTarget.value })} onkeydown={onInputKey} placeholder={t("Escribe a {name}", { name: room.title })} aria-label={t("Mensaje")}></textarea>
-              <button class="send" title={t("Enviar (Enter); otra línea: Mayús+Enter")} aria-label={t("Enviar mensaje")} disabled={isSending || (!draft.text.trim() && !draft.files.length)} onclick={send}><Icon name="push" size={15} /></button>
+              <button class="send" title={t("Enviar (Enter); otra línea: Mayús+Enter")} aria-label={t("Enviar mensaje")} disabled={isSending || (!draft.text.trim() && !draft.files.length)} onclick={send}><Icon name="send" size={15} /></button>
             </div>
           </div>
         {/if}

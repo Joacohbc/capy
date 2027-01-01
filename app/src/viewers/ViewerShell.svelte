@@ -100,9 +100,9 @@
     <span class="spacer"></span>
     {#if zoom !== null}
       <span class="zoom minor" class:changed={zoom !== 1} title={t("Zoom del panel (Ctrl+rueda del mouse)")}>
-        <button aria-label={t("Alejar")} onclick={() => onZoom(-1)}><Icon name="unstage" size={12} /></button>
+        <button aria-label={t("Alejar")} onclick={() => onZoom(-1)}><Icon name="zoomOut" size={12} /></button>
         <button class="value" title={t("Restablecer al 100%")} onclick={() => onZoom(0)}>{Math.round(zoom * 100)}%</button>
-        <button aria-label={t("Acercar")} onclick={() => onZoom(1)}><Icon name="plus" size={12} /></button>
+        <button aria-label={t("Acercar")} onclick={() => onZoom(1)}><Icon name="zoomIn" size={12} /></button>
       </span>
     {/if}
     {#if actions}{@render actions()}{/if}
