@@ -14,6 +14,7 @@ use crate::control::asker::Process;
 const MAX_CLIENTS: usize = 32;
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_DEVICE_CHARS: usize = 80;
+const MAX_PAGE: usize = 64;
 const MIN_SIDE: u32 = 1;
 const MAX_SIDE: u32 = 20_000;
 const MIN_SCALE: f64 = 0.1;
@@ -28,6 +29,9 @@ pub struct Screen {
     pub scale: f64,
     pub touch: bool,
     pub visible: bool,
+    /// Which page it is, so that one that connects again is not two while its old connection ends.
+    #[serde(default, skip_serializing)]
+    pub page: String,
 }
 
 /// The screens reported by the browsers of one `capy-web`, kept in `<dir>/<pid>-<when it started>.json`.
@@ -54,10 +58,15 @@ impl Screens {
         if clients.get(client) == Some(&screen) {
             return Ok(());
         }
-        if !clients.contains_key(client) && clients.len() >= MAX_CLIENTS {
-            return Err(format!("este capy-web ya tiene {MAX_CLIENTS} pantallas conectadas"));
+        // The old connection of this page, which had something left to say.
+        if !screen.page.is_empty() && clients.iter().any(|(other, old)| old.page == screen.page && is_newer(other, client)) {
+            return Ok(());
         }
         let mut next = clients.clone();
+        next.retain(|other, old| other == client || screen.page.is_empty() || old.page != screen.page);
+        if !next.contains_key(client) && next.len() >= MAX_CLIENTS {
+            return Err(format!("este capy-web ya tiene {MAX_CLIENTS} pantallas conectadas"));
+        }
         next.insert(client.to_owned(), screen);
         self.write(&next)?;
         *clients = next;
@@ -111,6 +120,11 @@ impl Drop for Screens {
     }
 }
 
+/// Clients are numbered as they connect.
+fn is_newer(client: &str, than: &str) -> bool {
+    (client.len(), client) > (than.len(), than)
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -121,6 +135,9 @@ fn clean(mut screen: Screen) -> Result<Screen, String> {
     }
     if !(MIN_SCALE..=MAX_SCALE).contains(&screen.scale) {
         return Err(format!("la escala de la pantalla debe estar entre {MIN_SCALE} y {MAX_SCALE}"));
+    }
+    if screen.page.len() > MAX_PAGE {
+        return Err("el identificador de la página es demasiado largo".into());
     }
     screen.device = clean_device(&screen.device);
     Ok(screen)

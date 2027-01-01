@@ -29,7 +29,7 @@ pub enum Delivery {
     Sent,
     /// Typed in the terminal; the user presses Enter.
     Typed,
-    /// Another window already sent it.
+    /// Another window already sent it, or is sending it.
     Taken,
 }
 
@@ -46,6 +46,10 @@ pub fn question_answer(st: &HostState, asker: Asker, text: String, enter: bool, 
     if !is_mine && !again {
         return Ok(Delivery::Taken);
     }
+    // Two that send it again at once would type it twice.
+    let Some(_held) = shelf.hold(&asker.id).map_err(|e| format!("no se pudo reservar el envío: {e}"))? else {
+        return Ok(Delivery::Taken);
+    };
     type_answer(st, &asker, &text, enter).inspect_err(|_| {
         if is_mine {
             shelf.release(&asker.id);

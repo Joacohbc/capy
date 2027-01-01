@@ -29,7 +29,7 @@ fn own_file() -> String {
 }
 
 fn screen(device: &str) -> Screen {
-    Screen { device: device.into(), width: 390, height: 800, scale: 3.0, touch: true, visible: true }
+    Screen { device: device.into(), width: 390, height: 800, scale: 3.0, touch: true, visible: true, page: String::new() }
 }
 
 fn dead_pid() -> u32 {
@@ -51,7 +51,7 @@ fn clients_are_kept_without_the_others_and_close_removes_the_file() {
     let dir = temp.screens_dir();
     let screens = Screens::new(dir.clone());
     let phone = screen("Chrome · Android");
-    let laptop = Screen { device: "Chrome".into(), width: 1400, height: 900, scale: 1.0, touch: false, visible: false };
+    let laptop = Screen { device: "Chrome".into(), width: 1400, height: 900, scale: 1.0, touch: false, visible: false, page: String::new() };
     screens.set("phone", phone.clone()).unwrap();
     screens.set("laptop", laptop.clone()).unwrap();
     let both = all(&dir);
@@ -151,4 +151,32 @@ fn a_process_keeps_at_most_32_clients() {
     }
     assert!(screens.set("c32", screen("browser 32")).is_err());
     assert_eq!(all(&dir).len(), 32);
+}
+
+#[test]
+fn a_page_that_connects_again_is_one_screen_and_its_old_connection_does_not_take_it_away() {
+    let temp = Dir::new("again");
+    let root = temp.screens_dir();
+    let screens = Screens::new(root.clone());
+    let page = |page: &str, width| Screen { width, page: page.into(), ..screen("Phone") };
+    for client in 0..100 {
+        screens.set(&client.to_string(), page("p", 300 + client)).unwrap();
+    }
+    screens.set("other", page("q", 500)).unwrap();
+    screens.forget("0");
+    let widths: Vec<u32> = all(&root).iter().map(|one| one.width).collect();
+    assert!(widths.len() == 2 && widths.contains(&399) && widths.contains(&500), "the last connection counts: {widths:?}");
+    assert!(screens.set("long", page(&"x".repeat(65), 300)).is_err());
+}
+
+#[test]
+fn what_the_old_connection_of_a_page_still_had_to_say_does_not_replace_the_new_one() {
+    let temp = Dir::new("late");
+    let screens = Screens::new(temp.screens_dir());
+    let of_page = |width| Screen { page: "p".into(), width, ..screen("Phone") };
+    screens.set("10", of_page(500)).unwrap();
+    screens.set("9", of_page(390)).unwrap();
+    screens.forget("9");
+    let widths: Vec<u32> = all(&temp.screens_dir()).iter().map(|one| one.width).collect();
+    assert_eq!(widths, [500]);
 }

@@ -37,7 +37,7 @@ describe("what a board in a browser may say", () => {
     isTouched = false;
     open({ path: "a.js" });
     isTouched = true;
-    open({ path: "a\u202e.js" });
+    for (const hidden of ["\u202e", "\u034f", "\u2800", "\u3164", "\ufe00", "\u{e0041}"]) open({ path: `a${hidden}.js` });
     expect(hear.onOpen).not.toHaveBeenCalled();
     open({ path: "a.js" });
     expect(hear.onOpen).toHaveBeenCalledTimes(1);
@@ -60,6 +60,8 @@ describe("what a board in a browser may say", () => {
     expect(hear.onOpen).not.toHaveBeenCalled();
     createInbox({ ...hear, now: () => 0 })("x".repeat(8 * 1024 + 1));
     expect(hear.onFlood).toHaveBeenCalledTimes(2);
+    createInbox({ ...hear, now: () => 0 })("€".repeat(3000));
+    expect(hear.onFlood).toHaveBeenCalledTimes(3);
   });
 });
 

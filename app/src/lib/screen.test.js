@@ -48,11 +48,11 @@ describe("watchScreen", () => {
     const fake = fakeWhere({ width: 390.4, height: 0, scale: 3.14159, touch: true, visible: true });
     watchScreen(tell, fake.where);
     expect(tell).toHaveBeenCalledTimes(1);
-    expect(tell).toHaveBeenLastCalledWith({ width: 390, height: 1, scale: 3.14, touch: true, visible: true });
+    expect(tell).toHaveBeenLastCalledWith({ width: 390, height: 1, scale: 3.14, touch: true, visible: true, page: expect.any(String) });
 
     const big = fakeWhere({ width: 99_999, scale: 99, touch: false });
     watchScreen(tell, big.where);
-    expect(tell).toHaveBeenLastCalledWith({ width: 20_000, height: 800, scale: 10, touch: false, visible: true });
+    expect(tell).toHaveBeenLastCalledWith({ width: 20_000, height: 800, scale: 10, touch: false, visible: true, page: expect.any(String) });
   });
 
   it("sends at most one change each second, with the last value, never the same twice", () => {
@@ -98,5 +98,19 @@ describe("watchScreen", () => {
     expect(fake.listenerCount()).toBe(0);
     fake.resize({ width: 600 });
     expect(tell).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits with the changes of a hidden page, and says which page it is", () => {
+    const tell = vi.fn();
+    const fake = fakeWhere({ visible: false });
+    watchScreen(tell, fake.where);
+    for (const width of [500, 600, 700]) fake.resize({ width });
+    expect(tell).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1000);
+    expect(tell).toHaveBeenCalledTimes(2);
+    expect(tell.mock.calls[1][0].width).toBe(700);
+    expect(tell.mock.calls[1][0].page).toBe(tell.mock.calls[0][0].page);
+    watchScreen(tell, fakeWhere().where);
+    expect(tell.mock.calls[2][0].page).not.toBe(tell.mock.calls[0][0].page);
   });
 });

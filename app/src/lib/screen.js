@@ -35,6 +35,7 @@ const same = (a, b) =>
 
 /** Calls `tell` with this screen now and when its size or visibility changes; returns how to stop. */
 export function watchScreen(tell, where = globalThis) {
+  const page = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join("");
   const document = where.document;
   let last = null;
   let sentAt = -Infinity;
@@ -43,8 +44,8 @@ export function watchScreen(tell, where = globalThis) {
   const send = (screen) => {
     if (same(screen, last)) return;
     last = screen;
-    sentAt = Date.now();
-    tell(screen);
+    sentAt = performance.now();
+    tell({ ...screen, page });
   };
 
   const stop = () => {
@@ -55,9 +56,9 @@ export function watchScreen(tell, where = globalThis) {
   const update = () => {
     stop();
     const screen = measure(where);
-    const left = INTERVAL_MS - (Date.now() - sentAt);
+    const left = INTERVAL_MS - (performance.now() - sentAt);
     // Hidden at once: the phone may stop the page before the timer.
-    if (!screen.visible || left <= 0) send(screen);
+    if ((!screen.visible && last?.visible) || left <= 0) send(screen);
     else timer = setTimeout(update, left);
   };
 

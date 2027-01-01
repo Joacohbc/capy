@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
+use crate::heartbeat::{Beat, Heartbeat};
 use crate::sessions::{sign_in, Credentials, Denied, Leaving, SignedIn};
 use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
@@ -586,6 +587,7 @@ fn handle_websocket(
     let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
     let mut checked = Instant::now();
     let mut used = Instant::now();
+    let mut heart = Heartbeat::new(Instant::now());
 
     let mut alive = true;
     let mut need_flush = false;
@@ -643,6 +645,17 @@ fn handle_websocket(
         if !alive {
             break;
         }
+        let quiet = match heart.beat(Instant::now(), need_flush) {
+            Beat::Gone => break,
+            Beat::Ask => {
+                need_flush = true;
+                match ws.write(Message::Ping(vec![].into())) {
+                    Err(e) if !is_would_block(&e) => break,
+                    _ => continue,
+                }
+            }
+            Beat::Wait(left) => left,
+        };
         if need_flush {
             match ws.flush() {
                 Ok(()) => need_flush = false,
@@ -654,6 +667,10 @@ fn handle_websocket(
         // 2. Drain all incoming WebSocket messages without blocking.
         loop {
             let read = ws.read();
+            // It may arrive after the last `poll`, which then does not tell it.
+            if read.is_ok() {
+                heart.hear(Instant::now());
+            }
             if leaving.is_some() && read.is_ok() {
                 cfg.state.sessions().check();
                 if has_to_leave(&leaving).is_some() {
@@ -699,13 +716,17 @@ fn handle_websocket(
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
         // One more, or it would wake just before the time and turn around for nothing.
-        let wait = if leaving.is_some() { cfg.state.sessions().check_every().saturating_sub(checked.elapsed()).as_millis() as libc::c_int + 1 } else { -1 };
+        let wait = if leaving.is_some() { quiet.min(cfg.state.sessions().check_every().saturating_sub(checked.elapsed())) } else { quiet };
+        let wait = wait.as_millis() as libc::c_int + 1;
         let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() != io::ErrorKind::Interrupted {
                 break;
             }
+        }
+        if (fds[0].revents & libc::POLLIN) != 0 {
+            heart.hear(Instant::now());
         }
         if (fds[1].revents & libc::POLLIN) != 0 {
             wake.drain();

@@ -25,10 +25,11 @@ flowchart LR
 
 - Al abrir `/ws` (y entrar, §4) el servidor manda `{ type: "hello", webProtocolVersion, features, pluginBase, device?, deviceError?, token? }`; `pluginBase` es `/capy-plugin/<clave>`, la ruta de los archivos de plugins. `WEB_PROTOCOL_VERSION` (hoy 1) cambia cuando cambian estos mensajes; si no coincide con el de la UI, la página se recarga una vez para traer la UI del servidor.
 - La UI no se monta hasta recibir el `hello` (`transportReady()` en `app/src/main.js`).
+- Si un navegador no manda nada en 45 s, el servidor le pregunta (`Ping`) y cierra la conexión si no responde en 120 s (`capy-web/src/heartbeat.rs`): un teléfono que perdió la red no la cierra, y su pantalla seguiría figurando a la vista.
 - Si se corta el WebSocket, cada canal abierto recibe `{ kind: "disconnected" }` (la terminal muestra «Reconectando…») y el transporte reintenta con espera exponencial (250 ms → 5 s). Con el nuevo `hello`:
   - las terminales se vuelven a adjuntar (`term_attach` con el mismo canal) y reciben `reconnected` (o `gone` si la sesión ya no existe); el panel vuelve a anunciar su tamaño;
   - la lista de agentes se vuelve a suscribir;
-  - se reenvía la última llamada de `fs_watch`, `file_watch`, `git_watch` y `agents_set` de cada host, y cada `plugin_watch` vivo (sin su `plugin_unwatch`), porque el servidor los pierde al cerrar la conexión o reiniciarse;
+  - se reenvía la última llamada de `fs_watch`, `file_watch`, `git_watch`, `agents_set` y `screen_tell` de cada host, y cada `plugin_watch` vivo (sin su `plugin_unwatch`), porque el servidor los pierde al cerrar la conexión o reiniciarse;
   - si el servidor se reinició, la clave de `pluginBase` cambió y la página se recarga (el layout y los buffers sin guardar quedan en el servidor).
 - **Conexión sin `hello`:** una conexión que no recibe el `hello` en `HELLO_TIMEOUT_MS` (10 s) se cierra y cuenta como fallida, porque un proxy delante (un túnel rápido de Cloudflare) puede dejar el WebSocket pendiente sin rechazarlo. Si las primeras `UNREACHABLE_AFTER` (3) conexiones se cierran sin `hello` y sin `denied`, el transporte llama a `onUnreachable`: la página muestra **Abrir capy** con un aviso (la sesión de Cloudflare no llegó al WebSocket o venció, o `capy-web` ya no corre) y un botón **Recargar** (`showNotice` en `app/src/lib/ipc.js`, estilos `.token-gate`). El transporte sigue reintentando por detrás.
 - **Fallo al cargar:** si `start()` de `app/src/main.js` falla (un chunk que un proxy rechazó, un servidor que se fue), en `capy-web` la página muestra «No se pudo cargar capy:» con el error y **Recargar**, en vez de quedar en negro.
@@ -194,7 +195,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 
 - **Responder una pregunta** es el mismo comando que en el escritorio (`question_answer`, en `capy-host`), con las mismas comprobaciones: [domain-model.md §7](domain-model.md#7-control-desde-la-consola-y-por-mcp).
 - **La parte viva de un tablero** corre en el navegador, aislada en un marco sin red ([security.md §3](security.md#3-contenido-no-confiable)). Siempre hace falta pulsar **Ver la parte interactiva**, también al recargar la página, y se descarga al dejar de ver el panel. Su primer error se muestra debajo: `board-log` solo conoce los tableros del escritorio.
-- **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>-<inicio>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
+- **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo, salvo al ocultarse, que lo dice en el acto. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>-<inicio>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
 
 ## 8. Archivos
 
