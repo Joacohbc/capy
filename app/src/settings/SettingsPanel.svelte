@@ -23,7 +23,7 @@
   let allFonts = $state([]);
 
   const visible = $derived(SCHEMA.filter((item) => matchesQuery(item, query)));
-  const hasDevices = $derived(matchesQuery({ key: "web.devices", label: t("Dispositivos vinculados"), description: t("Navegadores y teléfonos"), section: "" }, query));
+  const hasDevices = $derived(matchesQuery({ key: "web.devices", label: t("Dispositivos vinculados"), description: t("Navegadores y teléfonos"), section: "capy-web" }, query));
   const sections = $derived([...new Set(visible.map((i) => i.section))]);
   const isDefault = (key) => JSON.stringify(settings[key]) === JSON.stringify(DEFAULT_SETTINGS[key]);
 

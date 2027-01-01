@@ -21,6 +21,7 @@ const helloReady = new Promise((resolve) => (helloSeen = resolve));
 function onHello(hello) {
   // Before any reload: its token is given only once.
   login.welcome(hello);
+  linkProblem = hello.deviceError ?? null;
   // A server of another version would answer with other shapes: load its own UI instead.
   if (hello.webProtocolVersion !== WEB_PROTOCOL_VERSION && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) {
     globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
@@ -36,7 +37,11 @@ function onHello(hello) {
   helloSeen(hello);
 }
 
-const login = createWebLogin({ storage: globalThis.localStorage, userAgent: globalThis.navigator?.userAgent });
+let linkProblem = null;
+/** Why this browser could not be linked: it will need the URL again. */
+export const whyNotLinked = () => linkProblem;
+
+const login = createWebLogin({ storage: () => globalThis.localStorage, userAgent: globalThis.navigator?.userAgent });
 
 /** The fragment never reaches the server or its logs, and leaves the address bar. */
 function webCredential() {

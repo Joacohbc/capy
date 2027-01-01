@@ -98,6 +98,14 @@ export function createWebTransport({
   let closedBeforeHello = 0;
   const replay = new Map();
 
+  /** Done with it now: the browser may take long to tell that it closed. */
+  function drop(socket) {
+    try {
+      socket.close();
+    } catch {}
+    socket.onclose?.();
+  }
+
   function ensureConnected() {
     // While a reconnect is scheduled, calls only queue: the backoff must hold.
     if (disposed || denied || ws || reconnectTimer) return;
@@ -107,12 +115,7 @@ export function createWebTransport({
     let helloTimer = setTimeout(() => {
       helloTimer = null;
       if (ws !== socket) return;
-      try {
-        socket.close();
-      } catch {}
-      // Browsers report the close later (or never, for a socket still connecting through a
-      // stuck proxy): handle it now.
-      socket.onclose?.();
+      drop(socket);
     }, HELLO_TIMEOUT_MS);
     const helloSeen = () => {
       clearTimeout(helloTimer);
@@ -152,6 +155,7 @@ export function createWebTransport({
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "denied") {
         denied = true;
+        drop(socket);
         onDenied(msg.reason);
         return;
       }

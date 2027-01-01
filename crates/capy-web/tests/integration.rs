@@ -509,7 +509,8 @@ fn read_json(ws: &mut Ws) -> Option<Value> {
 fn call(ws: &mut Ws, cmd: &str, args: Value) -> Value {
     ws.send(Message::Text(json!({ "type": "invoke", "id": 7, "cmd": cmd, "args": args }).to_string())).unwrap();
     loop {
-        let answer = read_json(ws).unwrap();
+        let answer = read_json(ws).expect("it is still connected");
+        assert_ne!(answer["type"], "denied", "{answer}");
         if answer["id"] == 7 {
             return answer;
         }
@@ -549,7 +550,7 @@ fn a_linked_browser_enters_after_a_restart_without_the_new_token() {
     assert_eq!(enter(&srv, json!({ "token": RUN })).1, json!({ "type": "denied", "reason": "token" }));
     let (mut ws, hello) = enter(&srv, json!({ "deviceToken": token, "device": { "name": "x" } }));
     assert_eq!(hello["type"], "hello");
-    assert!(hello.get("device").is_none(), "it is not linked twice");
+    assert!(hello["device"]["id"].is_string() && hello["device"].get("token").is_none(), "it is not linked twice");
     let listed = call(&mut ws, "web_devices_list", json!({}));
     let devices = listed["value"].as_array().or(listed["result"].as_array()).unwrap_or_else(|| panic!("{listed}"));
     assert_eq!(devices.len(), 1);
@@ -589,22 +590,80 @@ fn srv_has_key(srv: &RunningServer, key: &str) -> bool {
 }
 
 #[test]
+fn what_a_browser_left_in_the_queue_is_not_run_after_it_is_revoked() {
+    let tmp = TempDir::new("capy-web-queue");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    // It is the browser that asks for it, so what follows is already sent when it is revoked.
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 1, "cmd": "web_device_revoke", "args": { "id": hello["device"]["id"] } }).to_string())).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for id in 2..40 {
+        let args = json!({ "parent": tmp.path(), "relative": format!("late-{id}"), "dir": true, "host": null });
+        let _ = ws.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "fs_create", "args": args }).to_string()));
+    }
+    assert_eq!(put_out(&mut ws), "revoked");
+    assert!(read_json(&mut ws).is_none(), "and it is closed");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!fs::read_dir(tmp.path()).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("late")));
+    srv.stop();
+}
+
+/// With the folder in another place, what watches it tells nothing.
+#[test]
+fn a_change_that_was_not_noticed_counts_at_the_next_thing_it_does() {
+    let tmp = TempDir::new("capy-web-moved");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let folder = tmp.path().join("state/web-devices");
+    let aside = tmp.path().join("aside");
+    fs::create_dir(&aside).unwrap();
+    for entry in fs::read_dir(&folder).unwrap().flatten() {
+        fs::copy(entry.path(), aside.join(entry.file_name())).unwrap();
+    }
+    // At once, so the list is never missing.
+    let (from, to) = (std::ffi::CString::new(aside.to_str().unwrap()).unwrap(), std::ffi::CString::new(folder.to_str().unwrap()).unwrap());
+    // SAFETY: two valid paths.
+    assert_eq!(unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_EXCHANGE) }, 0);
+    assert!(call(&mut ws, "web_devices_list", json!({})).get("error").is_none(), "nothing changed for it");
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    let _ = ws.send(Message::Text(json!({ "type": "invoke", "id": 9, "cmd": "fs_create", "args": { "parent": tmp.path(), "relative": "late", "dir": true, "host": null } }).to_string()));
+    assert_eq!(put_out(&mut ws), "revoked");
+    assert!(!tmp.path().join("late").exists());
+    srv.stop();
+}
+
+#[test]
+fn a_quick_tunnel_links_nobody_however_it_is_written() {
+    let tmp = TempDir::new("capy-web-quick");
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    for origin in ["https://abc-def.trycloudflare.com", "https://ABC-def.trycloudflare.com/", "https://abc-def.trycloudflare.com:443", "https://abc-def.trycloudflare.com."] {
+        let sent = serde_json::from_value(json!({ "type": "auth", "token": RUN, "device": { "name": "x" } })).unwrap();
+        let signed = capy_web::sessions::sign_in(&state, RUN, origin, sent).ok().unwrap();
+        assert!(signed.device.is_none(), "{origin}");
+    }
+}
+
+/// Two answers that fill the socket and stay under the limit that would close it anyway.
+#[test]
 fn a_browser_that_does_not_read_is_put_out_too() {
     let tmp = TempDir::new("capy-web-deaf");
     let srv = start_at_home(tmp.path(), RUN);
     let (mut deaf, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "deaf" } }));
     let big = tmp.path().join("big.txt");
     fs::write(&big, "x".repeat(4 * 1024 * 1024)).unwrap();
-    for id in 0..8 {
+    for id in 0..2 {
         deaf.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "file_read", "args": { "path": big, "host": null } }).to_string())).unwrap();
     }
     std::thread::sleep(Duration::from_millis(500));
+    let mut create = |name: &str| {
+        let args = json!({ "parent": tmp.path(), "relative": name, "dir": true, "host": null });
+        let _ = deaf.send(Message::Text(json!({ "type": "invoke", "id": 99, "cmd": "fs_create", "args": args }).to_string()));
+        std::thread::sleep(Duration::from_millis(500));
+        tmp.path().join(name).exists()
+    };
+    assert!(create("early"), "it is still connected");
     capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    let late = tmp.path().join("late");
-    let _ = deaf.send(Message::Text(json!({ "type": "invoke", "id": 99, "cmd": "fs_create", "args": { "parent": tmp.path(), "relative": "late", "dir": true, "host": null } }).to_string()));
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(!late.exists(), "what it sends after is not run");
+    assert!(!create("late"), "what it sends after is not run");
     srv.stop();
 }
 

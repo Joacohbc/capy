@@ -5,7 +5,7 @@
   import { onLink, openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { Channel, invoke } from "@/lib/ipc.js";
+  import { Channel, invoke, whyNotLinked } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
@@ -2345,6 +2345,7 @@
   });
 
   onMount(async () => {
+    if (whyNotLinked()) notice = t("Este navegador no quedó vinculado: {why}", { why: whyNotLinked() });
     registerCommands();
     const [info, saved, bench, savedPalette] = await Promise.all([
       invoke("app_info"),

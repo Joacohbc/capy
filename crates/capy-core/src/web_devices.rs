@@ -5,12 +5,14 @@
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::control::is_hidden;
 
 pub const MAX_DEVICES: usize = 20;
 const MAX_NAME: usize = 60;
@@ -71,6 +73,13 @@ impl Devices {
     /// What changes when one is linked or revoked. It exists after this call.
     pub fn folder(&self) -> Result<&Path, String> {
         DirBuilder::new().recursive(true).mode(0o700).create(&self.dir).map_err(|e| failed(&e))?;
+        let meta = fs::symlink_metadata(&self.dir).map_err(|e| failed(&e))?;
+        if !meta.is_dir() {
+            return Err(format!("{} no es una carpeta: capy no sigue enlaces ahí", self.dir.display()));
+        }
+        if meta.permissions().mode() & 0o777 != 0o700 {
+            fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700)).map_err(|e| failed(&e))?;
+        }
         Ok(&self.dir)
     }
 
@@ -104,6 +113,12 @@ impl Devices {
     pub fn find(&self, token: &str, origin: &str) -> Result<Option<String>, String> {
         let wanted = hash(token);
         Ok(self.read()?.into_iter().find(|device| device.hash == wanted && device.origin == origin).map(|device| device.id))
+    }
+
+    /// Another one after each change, to know without reading the list whether it is the same. None: there is none.
+    pub fn stamp(&self) -> Option<[i64; 4]> {
+        let meta = fs::symlink_metadata(self.dir.join(FILE)).ok()?;
+        Some([meta.ino() as i64, meta.mtime(), meta.mtime_nsec(), meta.size() as i64])
     }
 
     pub fn ids(&self) -> Result<Vec<String>, String> {
@@ -149,31 +164,42 @@ impl Devices {
     }
 
     fn write(&self, text: &[u8]) -> io::Result<()> {
-        let draft = self.dir.join(".devices.tmp");
-        match fs::remove_file(&draft) {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
+        let draft = self.dir.join(format!(".devices.{}.tmp", random(4).map_err(io::Error::other)?));
+        let saved = (|| {
+            let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
+            file.write_all(text)?;
+            file.sync_all()?;
+            fs::rename(&draft, self.dir.join(FILE))
+        })();
+        if saved.is_err() {
+            let _ = fs::remove_file(&draft);
         }
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
-        file.write_all(text)?;
-        file.sync_all()?;
-        fs::rename(&draft, self.dir.join(FILE))
+        saved
     }
 
     /// One writer at a time, of any process, until the file is dropped.
     fn lock(&self) -> Result<File, String> {
-        let path = self.folder()?.join(".lock");
-        let file = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path).map_err(|e| failed(&e))?;
         let start = Instant::now();
-        // SAFETY: `file` owns a valid descriptor; closing it releases the lock.
-        while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            let e = io::Error::last_os_error();
-            if e.kind() != ErrorKind::WouldBlock || start.elapsed() > LOCK_WAIT {
-                return Err(failed(&e));
+        loop {
+            let path = self.folder()?.join(".lock");
+            let file = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&path).map_err(|e| failed(&e))?;
+            // SAFETY: `file` owns a valid descriptor; closing it releases the lock.
+            while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() != ErrorKind::WouldBlock || start.elapsed() > LOCK_WAIT {
+                    return Err(failed(&e));
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
-            std::thread::sleep(Duration::from_millis(10));
+            // The user may have deleted the folder meanwhile: then others wait for another file.
+            let own = file.metadata().map_err(|e| failed(&e))?.ino();
+            if fs::symlink_metadata(&path).is_ok_and(|now| now.ino() == own) {
+                return Ok(file);
+            }
+            if start.elapsed() > LOCK_WAIT {
+                return Err("no se pudo usar la lista de dispositivos: su carpeta cambia todo el tiempo".into());
+            }
         }
-        Ok(file)
     }
 }
 
@@ -201,8 +227,7 @@ fn random(bytes: usize) -> Result<String, String> {
 
 /// The browser says it: one short line, without characters that are not seen or turn the text.
 fn clean_name(name: &str) -> String {
-    let is_hidden = |c: char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
-    let shown: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|&c| !is_hidden(c)).collect();
+    let shown: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|&c| !is_hidden(c) && !matches!(c, '\u{200c}' | '\u{200d}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
     let line: String = shown.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_NAME).collect();
     if line.is_empty() { "Dispositivo".into() } else { line.trim_end().into() }
 }
@@ -210,7 +235,6 @@ fn clean_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const HOME: &str = "https://capy.example.com";
 
@@ -275,6 +299,21 @@ mod tests {
     }
 
     #[test]
+    fn its_folder_is_never_a_link_and_is_closed_to_others() {
+        let (dir, outside) = (Dir::new("link"), Dir::new("outside"));
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::create_dir_all(&outside.0).unwrap();
+        std::os::unix::fs::symlink(&outside.0, dir.0.join("web-devices")).unwrap();
+        assert!(dir.devices().link("x", HOME).is_err());
+        assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
+        fs::remove_file(dir.0.join("web-devices")).unwrap();
+        fs::create_dir(dir.0.join("web-devices")).unwrap();
+        fs::set_permissions(dir.0.join("web-devices"), fs::Permissions::from_mode(0o755)).unwrap();
+        dir.devices().link("x", HOME).unwrap();
+        assert_eq!(fs::metadata(dir.0.join("web-devices")).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
     fn refuses_one_too_many_and_drops_none() {
         let dir = Dir::new("many");
         let first = dir.devices().link("first", HOME).unwrap();
@@ -311,7 +350,7 @@ mod tests {
     #[test]
     fn a_name_is_one_short_line_that_is_seen() {
         assert_eq!(clean_name("Chrome\n\t en  \u{202e}Android\u{200b}"), "Chrome en Android");
-        assert_eq!(clean_name(" \u{200b}\u{7}"), "Dispositivo");
+        assert_eq!(clean_name(" \u{200b}\u{7}\u{2800}"), "Dispositivo");
         assert_eq!(clean_name(&"ñ".repeat(500)).chars().count(), MAX_NAME);
     }
 }

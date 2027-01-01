@@ -2,9 +2,8 @@
 //! plugin files and uploads, and all of it ends when it is revoked, from any process.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use capy_core::web_devices::Devices;
 use notify::{RecursiveMode, Watcher};
@@ -34,7 +33,13 @@ struct Introduced {
     name: String,
 }
 
-/// Why a page is turned away. It only forgets its token with `revoked`.
+/// The stamp of the file, and who was in it.
+type LastList = (Option<[i64; 4]>, Result<Vec<String>, Denied>);
+
+/// Set once, when that browser has to leave.
+pub type Leaving = Arc<OnceLock<Denied>>;
+
+/// Why a page is turned away. It only forgets its own token with `revoked`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Denied {
     Token,
@@ -56,6 +61,8 @@ impl Denied {
 
 pub struct SignedIn {
     pub device: Option<String>,
+    /// It was linked now.
+    pub is_new: bool,
     /// What its `hello` has besides the usual.
     pub extra: Value,
 }
@@ -63,7 +70,7 @@ pub struct SignedIn {
 struct Session {
     device: String,
     tx: Sender<WsOut>,
-    is_over: Arc<AtomicBool>,
+    leaving: Leaving,
 }
 
 /// The connections of linked browsers, and the keys of this run.
@@ -79,6 +86,8 @@ pub struct Sessions {
     open: Arc<Mutex<Open>>,
     /// None: a revoked browser would not be noticed, so none enters with its own token.
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// The last list, while its file is the same.
+    last: Mutex<Option<LastList>>,
 }
 
 impl Sessions {
@@ -86,12 +95,12 @@ impl Sessions {
         let open: Arc<Mutex<Open>> = Arc::default();
         let (seen, list) = (open.clone(), devices.clone());
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            // Reading the list is an event too.
-            if event.is_ok_and(|event| !event.kind.is_access()) {
+            // Reading the list is an event too. An error may hide a change.
+            if event.map_or(true, |event| !event.kind.is_access()) {
                 end_revoked(&seen, &list);
             }
         });
-        Self { devices, open, watcher: Mutex::new(watcher.ok()) }
+        Self { devices, open, watcher: Mutex::new(watcher.ok()), last: Mutex::default() }
     }
 
     /// Each time: the user may have deleted the folder, and with it what was watched.
@@ -102,13 +111,25 @@ impl Sessions {
         watcher.watch(folder, RecursiveMode::NonRecursive).map_err(|e| format!("no se puede vigilar la lista de dispositivos: {e}"))
     }
 
-    /// The device that connects now. `is_over` turns true when it has to leave.
-    pub fn add(&self, id: WsClientId, device: &str, tx: Sender<WsOut>) -> Arc<AtomicBool> {
-        let is_over = Arc::new(AtomicBool::new(false));
-        lock(&self.open).sessions.insert(id, Session { device: device.into(), tx, is_over: is_over.clone() });
+    /// Whether it may go on. Asked before each thing it does: what watches the folder makes revoking
+    /// quick, but it can miss a change, for example if the user moves the folder.
+    pub fn check(&self, device: &str) -> Result<(), Denied> {
+        let stamp = self.devices.stamp();
+        let mut last = lock(&self.last);
+        if last.as_ref().is_none_or(|(known, _)| *known != stamp) {
+            *last = Some((stamp, self.devices.ids().map_err(|_| Denied::Unreadable)));
+        }
+        let (_, linked) = last.as_ref().expect("just set");
+        if linked.as_ref().map_err(|denied| *denied)?.iter().any(|one| one == device) { Ok(()) } else { Err(Denied::Revoked) }
+    }
+
+    /// The device that connects now.
+    pub fn add(&self, id: WsClientId, device: &str, tx: Sender<WsOut>) -> Leaving {
+        let leaving = Leaving::default();
+        lock(&self.open).sessions.insert(id, Session { device: device.into(), tx, leaving: leaving.clone() });
         // It may have been revoked since its token was read.
         end_revoked(&self.open, &self.devices);
-        is_over
+        leaving
     }
 
     pub fn remove(&self, id: WsClientId) {
@@ -130,12 +151,15 @@ impl Sessions {
 
 /// Also when the list cannot be read: better closed than open to one that was revoked.
 fn end_revoked(open: &Mutex<Open>, devices: &Devices) {
-    let linked = devices.ids().unwrap_or_default();
+    let (linked, why) = match devices.ids() {
+        Ok(linked) => (linked, Denied::Revoked),
+        Err(_) => (vec![], Denied::Unreadable),
+    };
     let mut open = lock(open);
     open.keys.retain(|device, _| device.as_ref().is_none_or(|device| linked.contains(device)));
     for session in open.sessions.values().filter(|session| !linked.contains(&session.device)) {
-        session.is_over.store(true, Ordering::SeqCst);
-        // Only to wake its connection, which then sees `is_over`.
+        let _ = session.leaving.set(why);
+        // Only to wake its connection, which then sees it.
         let _ = session.tx.send(WsOut::Text(json!({ "type": "bye" }).to_string()));
     }
 }
@@ -143,15 +167,17 @@ fn end_revoked(open: &Mutex<Open>, devices: &Devices) {
 /// A page enters with its own token, or with the one of the run or a one-time code. With these two it
 /// is given a token of its own if it asks for it.
 pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credentials) -> Result<SignedIn, Denied> {
+    // A browser writes it always the same way; another program may not.
+    let origin = capy_core::tunnel::origin_of(origin).unwrap_or_default();
     let sessions = state.sessions();
     let mut denied = Denied::Token;
     // Spent in any case: a page that is already linked brings it too.
     let has_code = sent.otk.is_some_and(|code| state.take_otk(&code));
     if let Some(token) = &sent.device_token {
-        match sessions.watch().and_then(|()| sessions.devices.find(token, origin)) {
+        match sessions.watch().and_then(|()| sessions.devices.find(token, &origin)) {
             Ok(Some(device)) => {
                 let _ = sessions.devices.touch(&device);
-                return Ok(SignedIn { device: Some(device), extra: json!({}) });
+                return Ok(SignedIn { extra: json!({ "device": { "id": device } }), device: Some(device), is_new: false });
             }
             Ok(None) => denied = Denied::Revoked,
             Err(e) => {
@@ -165,18 +191,19 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
     }
     // A page that entered with a code has nothing to come back with.
     let as_before = || if has_code { json!({ "token": run_token }) } else { json!({}) };
-    let Some(device) = sent.device.filter(|_| is_lasting(origin)) else { return Ok(SignedIn { device: None, extra: as_before() }) };
-    match sessions.watch().and_then(|()| sessions.devices.link(&device.name, origin)) {
-        Ok(linked) => Ok(SignedIn { extra: json!({ "device": { "id": linked.id, "token": linked.token } }), device: Some(linked.id) }),
+    let Some(device) = sent.device.filter(|_| is_lasting(&origin)) else { return Ok(SignedIn { device: None, is_new: false, extra: as_before() }) };
+    match sessions.watch().and_then(|()| sessions.devices.link(&device.name, &origin)) {
+        Ok(linked) => Ok(SignedIn { extra: json!({ "device": { "id": linked.id, "token": linked.token } }), device: Some(linked.id), is_new: true }),
         Err(e) => {
             let mut extra = as_before();
             extra["deviceError"] = json!(e);
-            Ok(SignedIn { device: None, extra })
+            Ok(SignedIn { device: None, is_new: false, extra })
         }
     }
 }
 
 /// The address of a quick tunnel never comes back, so neither would the device.
 fn is_lasting(origin: &str) -> bool {
-    !origin.strip_prefix("https://").is_some_and(capy_core::tunnel::is_quick_host)
+    let host = capy_core::tunnel::host_of_origin(origin).unwrap_or_default();
+    !capy_core::tunnel::is_quick_host(host.split(':').next().unwrap_or_default().trim_end_matches('.'))
 }

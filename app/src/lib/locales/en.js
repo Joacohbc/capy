@@ -1132,6 +1132,7 @@ export default {
   "Es este navegador: se cerrará ahora y tendrás que vincularlo otra vez.": "It is this browser: it closes now, and you will have to link it again.",
   "Se desconecta enseguida. Si guardó la URL o el QR de la sesión actual, podría volver a vincularse hasta que reinicies capy-web.": "It is disconnected at once. If it kept the URL or the QR of this session, it could link again until you restart capy-web.",
   "Ninguno. Un navegador se vincula la primera vez que entra con la URL o el QR de «Abrir esta máquina en un navegador».": "None. A browser is linked the first time it enters with the URL or the QR of “Open this machine in a browser”.",
+  "Este navegador no quedó vinculado: {why}": "This browser was not linked: {why}",
   "Este navegador ya no está vinculado. Vincúlalo otra vez con la URL o el QR que muestra capy.": "This browser is no longer linked. Link it again with the URL or the QR that capy shows.",
   "capy no puede leer la lista de dispositivos vinculados. Revisa Ajustes → Dispositivos vinculados en esa máquina.": "capy cannot read the list of linked devices. Check Settings → Linked devices on that machine.",
   "El tablero no responde": "The board does not respond",

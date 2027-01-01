@@ -23,7 +23,7 @@ flowchart LR
 
 ## 2. Protocolo y reconexión
 
-- Al abrir `/ws` (y recibir el token) el servidor manda `{ type: "hello", webProtocolVersion, features, pluginBase }`; `pluginBase` es `/capy-plugin/<clave>`, la ruta de los archivos de plugins. `WEB_PROTOCOL_VERSION` (hoy 1) cambia cuando cambian estos mensajes; si no coincide con el de la UI, la página se recarga una vez para traer la UI del servidor.
+- Al abrir `/ws` (y entrar, §4) el servidor manda `{ type: "hello", webProtocolVersion, features, pluginBase, device?, deviceError?, token? }`; `pluginBase` es `/capy-plugin/<clave>`, la ruta de los archivos de plugins. `WEB_PROTOCOL_VERSION` (hoy 1) cambia cuando cambian estos mensajes; si no coincide con el de la UI, la página se recarga una vez para traer la UI del servidor.
 - La UI no se monta hasta recibir el `hello` (`transportReady()` en `app/src/main.js`).
 - Si se corta el WebSocket, cada canal abierto recibe `{ kind: "disconnected" }` (la terminal muestra «Reconectando…») y el transporte reintenta con espera exponencial (250 ms → 5 s). Con el nuevo `hello`:
   - las terminales se vuelven a adjuntar (`term_attach` con el mismo canal) y reciben `reconnected` (o `gone` si la sesión ya no existe); el panel vuelve a anunciar su tamaño;

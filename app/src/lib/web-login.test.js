@@ -8,7 +8,7 @@ const device = { name: "Chrome · Android" };
 
 beforeEach(() => {
   kept = new Map();
-  login = createWebLogin({ storage, userAgent: ANDROID });
+  login = createWebLogin({ storage: () => storage, userAgent: ANDROID });
 });
 
 describe("what a browser enters with", () => {
@@ -24,7 +24,7 @@ describe("what a browser enters with", () => {
     kept.set("capy-web-device", "own");
     login.readHash("#otk=code");
     expect(login.credential()).toEqual({ deviceToken: "own", otk: "code", device });
-    login.welcome({});
+    login.welcome({ device: { id: "1" } });
     expect(login.credential()).toEqual({ deviceToken: "own", device });
   });
 
@@ -37,8 +37,11 @@ describe("what a browser enters with", () => {
 
   it("forgets what was revoked, not what cannot be checked now", () => {
     kept.set("capy-web-device", "own");
-    login.refuse("unreadable");
-    expect(login.credential().deviceToken).toBe("own");
+    for (const reason of ["unreadable", "token", undefined]) {
+      login.credential();
+      login.refuse(reason);
+      expect(login.credential().deviceToken).toBe("own");
+    }
     login.refuse("revoked");
     expect(kept.size).toBe(0);
     login.credential();
@@ -46,11 +49,35 @@ describe("what a browser enters with", () => {
   });
 
   it("works without storage and without an address", () => {
-    const bare = createWebLogin({ storage: undefined, userAgent: "" });
+    const bare = createWebLogin({ storage: () => undefined, userAgent: "" });
     expect(bare.readHash("")).toBe(false);
     expect(bare.credential()).toEqual({ device: { name: "" } });
     bare.welcome({ device: { token: "x" } });
+    expect(bare.credential().deviceToken).toBe("x");
     bare.refuse("revoked");
+    expect(bare.credential().deviceToken).toBeUndefined();
+  });
+
+  it("enters while the page lasts when the storage fails", () => {
+    const blocked = createWebLogin({ storage: () => { throw new Error("blocked"); }, userAgent: "" });
+    expect(blocked.readHash("#token=run")).toBe(true);
+    expect(blocked.credential().token).toBe("run");
+  });
+
+  it("keeps the token of the run with a server of before, which links nobody", () => {
+    kept.set("capy-web-device", "own");
+    login.readHash("#token=run");
+    login.credential();
+    login.welcome({});
+    expect(login.credential()).toEqual({ deviceToken: "own", token: "run", device });
+  });
+
+  it("does not forget what another tab got meanwhile", () => {
+    kept.set("capy-web-device", "old");
+    login.credential();
+    kept.set("capy-web-device", "new");
+    login.refuse("revoked");
+    expect(kept.get("capy-web-device")).toBe("new");
   });
 
   it("names the browser and the system", () => {

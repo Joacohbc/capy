@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
-use crate::sessions::{sign_in, Credentials, Denied, SignedIn};
+use crate::sessions::{sign_in, Credentials, Denied, Leaving, SignedIn};
 use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
 
@@ -47,6 +47,8 @@ impl Drop for UploadSlot {
 
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
+/// How often a linked browser that only looks is checked, in case what watches the list missed a change.
+const CHECK_EVERY_MS: libc::c_int = 30_000;
 /// How often a browser that is in use is written down as seen.
 const SEEN_EVERY: Duration = Duration::from_secs(600);
 /// Time a new WebSocket has to send its token.
@@ -89,6 +91,12 @@ struct InvokeJob {
     req: IncomingInvoke,
     tx: Sender<WsOut>,
     host: Arc<HostState>,
+    /// Of a linked browser: what it left in a queue is not run after it is revoked.
+    leaving: Option<Leaving>,
+}
+
+fn has_to_leave(leaving: &Option<Leaving>) -> Option<Denied> {
+    leaving.as_ref().and_then(|leaving| leaving.get().copied())
 }
 
 /// A `stream` argument arrives as the id of a channel the browser opened (`channels` map); its
@@ -102,6 +110,9 @@ fn open_channel(tx: &Sender<WsOut>, id: &Value) -> Result<capy_host::Channel, St
 }
 
 fn run_invoke(job: InvokeJob) {
+    if has_to_leave(&job.leaving).is_some() {
+        return;
+    }
     let mut args = if job.req.args.is_null() { json!({}) } else { job.req.args };
     if let Value::Object(map) = &mut args {
         for (name, id) in job.req.channels {
@@ -544,6 +555,10 @@ fn handle_websocket(
         }
     };
     if cfg.state.origin_generation() != generation {
+        // Its page never learns the token.
+        if let Some(device) = signed.device.as_deref().filter(|_| signed.is_new) {
+            let _ = cfg.state.sessions().devices.revoke(device);
+        }
         let _ = ws.close(None);
         let _ = ws.flush();
         return Ok(());
@@ -559,7 +574,14 @@ fn handle_websocket(
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
 
     let host = cfg.state.connect(client_id, tx.clone(), &signed);
-    let is_over = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
+    let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
+    let check = || {
+        if let (Some(device), Some(leaving)) = (&signed.device, &leaving) {
+            if let Err(why) = cfg.state.sessions().check(device) {
+                let _ = leaving.set(why);
+            }
+        }
+    };
     let mut used = Instant::now();
 
     let mut alive = true;
@@ -567,8 +589,7 @@ fn handle_websocket(
 
     while alive {
         // Before anything else, also if the browser does not read what it is sent.
-        if is_over.as_ref().is_some_and(|is_over| is_over.load(Ordering::SeqCst)) {
-            let why = if cfg.state.sessions().devices.ids().is_err() { Denied::Unreadable } else { Denied::Revoked };
+        if let Some(why) = has_to_leave(&leaving) {
             let _ = ws.write(Message::Text(why.message()));
             let _ = ws.close(None);
             let _ = ws.flush();
@@ -627,14 +648,15 @@ fn handle_websocket(
         loop {
             match ws.read() {
                 Ok(Message::Text(text)) => {
-                    if is_over.as_ref().is_some_and(|is_over| is_over.load(Ordering::SeqCst)) {
+                    check();
+                    if has_to_leave(&leaving).is_some() {
                         break;
                     }
                     if let Some(device) = signed.device.as_deref().filter(|_| used.elapsed() > SEEN_EVERY) {
                         used = Instant::now();
                         let _ = cfg.state.sessions().devices.touch(device);
                     }
-                    route_invoke(text, &tx, &ordered_tx, &pool, &host);
+                    route_invoke(text, &tx, &ordered_tx, &pool, &host, &leaving);
                 }
                 Ok(Message::Ping(_)) => {
                     // tungstenite automatically queues the Pong frame; flush it on next iteration.
@@ -655,6 +677,10 @@ fn handle_websocket(
         if !alive {
             break;
         }
+        // Nothing else would wake the loop to say it and close.
+        if has_to_leave(&leaving).is_some() {
+            continue;
+        }
 
         // 3. Sleep until socket readable (or writable if flush is pending) or an outgoing message arrives.
         let ws_events = if need_flush { libc::POLLIN | libc::POLLOUT } else { libc::POLLIN };
@@ -662,7 +688,10 @@ fn handle_websocket(
             libc::pollfd { fd: ws_fd, events: ws_events, revents: 0 },
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
-        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, if leaving.is_some() { CHECK_EVERY_MS } else { -1 }) };
+        if rc == 0 {
+            check();
+        }
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() != io::ErrorKind::Interrupted {
@@ -685,7 +714,7 @@ fn is_would_block(err: &WsError) -> bool {
     matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
-fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>) {
+fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
     let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
         return;
     };
@@ -693,7 +722,7 @@ fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<Invoke
         return;
     }
     let ordered = is_ordered_cmd(&req.cmd);
-    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host) };
+    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host), leaving: leaving.clone() };
     if ordered {
         if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = ordered_tx.try_send(job) {
             let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();

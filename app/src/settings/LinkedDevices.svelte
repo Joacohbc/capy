@@ -12,14 +12,12 @@
   let error = $state("");
   let isRead = $state(false);
 
+  let reading = 0;
   async function read() {
-    try {
-      devices = await invoke("web_devices_list");
-      error = "";
-    } catch (e) {
-      error = String(e?.message ?? e);
-    }
-    isRead = true;
+    const turn = ++reading;
+    const [found, failed] = await invoke("web_devices_list").then((list) => [list, ""], (e) => [[], String(e?.message ?? e)]);
+    if (turn !== reading) return;
+    [devices, error, isRead] = [found, failed, true];
   }
 
   function revoke(device) {
