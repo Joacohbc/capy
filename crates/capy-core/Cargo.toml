@@ -19,3 +19,5 @@ grep-matcher = "0.1"
 png = "0.18"
 # Pictures of the browser panels arrive as base64 inside the DevTools JSON (D61).
 base64 = "0.22"
+# Only the hash of the token of a linked browser is kept (D75).
+sha2 = { version = "0.11", default-features = false }

@@ -49,6 +49,8 @@ fn host_with_samples(name: &str) -> (HostState, Dir, Samples) {
         backups: Arc::new(Backups::new(dir.join("backups"))),
         config: Arc::new(ConfigStore::new(dir.join("config"))),
         home: dir.clone(),
+        web_devices: Arc::new(capy_core::web_devices::Devices::new(&dir.join("state"))),
+        web_device: None,
     };
     (st, Dir(dir), samples)
 }

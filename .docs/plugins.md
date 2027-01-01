@@ -9,7 +9,7 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 - **Del usuario:** `~/.config/capy/plugins/<id>/`. Reemplazan a un incluido con el mismo id.
 - **Desactivar:** `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
 - El id solo admite `[a-z0-9-]`, hasta 64 caracteres, y **debe coincidir con el nombre de la carpeta**; si no, el plugin se ignora.
-- Los archivos se sirven por `capy-plugin://<id>/<ruta>` en el escritorio y por `/capy-plugin/<clave>/<id>/<ruta>` en `capy-web` (la clave es aleatoria por arranque y llega solo en el `hello`, después del token). Ambos usan `Plugins::asset`: `..` (también codificado como `%2e%2e`), rutas absolutas y cualquier escape de la carpeta se rechazan (`inside()`). `_appicon/<programa>` sirve el ícono de escritorio de un programa. La UI arma las URLs con `pluginUrl()` (`app/src/plugins/url.js`); un plugin usa rutas relativas y funciona igual en los dos.
+- Los archivos se sirven por `capy-plugin://<id>/<ruta>` en el escritorio y por `/capy-plugin/<clave>/<id>/<ruta>` en `capy-web` (la clave es aleatoria, una por dispositivo y por arranque, y llega solo en el `hello`, después de entrar). Ambos usan `Plugins::asset`: `..` (también codificado como `%2e%2e`), rutas absolutas y cualquier escape de la carpeta se rechazan (`inside()`). `_appicon/<programa>` sirve el ícono de escritorio de un programa. La UI arma las URLs con `pluginUrl()` (`app/src/plugins/url.js`); un plugin usa rutas relativas y funciona igual en los dos.
 - En `capy-web` los incluidos se escriben en `$XDG_STATE_HOME/capy/web/plugins/`, aparte de los del escritorio, para que dos versiones distintas no se pisen; los del usuario son los mismos.
 
 ## 2. Manifiesto (`plugin.json`)

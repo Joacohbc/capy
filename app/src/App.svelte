@@ -5,7 +5,7 @@
   import { onLink, openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { Channel, invoke } from "@/lib/ipc.js";
+  import { Channel, invoke, onNotLinked } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
@@ -2345,6 +2345,11 @@
   });
 
   onMount(async () => {
+    let told = null;
+    onNotLinked((why) => {
+      if (why) notice = told = t("Este navegador no quedó vinculado: {why}", { why });
+      else if (notice === told) notice = "";
+    });
     registerCommands();
     const [info, saved, bench, savedPalette] = await Promise.all([
       invoke("app_info"),
@@ -2828,6 +2833,7 @@
       {settings}
       onSet={setSetting}
       onOpenJson={(name) => openConfigJson(name, p.id)}
+      onConfirm={askConfirm}
       onFocusRequest={() => takeKeyboard(p, tb)}
     />
     {/await}

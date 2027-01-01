@@ -43,7 +43,8 @@ open it:
 stop it:
   Ctrl+C (or SIGTERM). On the way out it deletes the files uploaded in that session and the
   browser's own state (~/.local/state/capy/web), keeping backups of unsaved files. Spaces and
-  terminals belong to the machine and are not touched. The token dies with the process.
+  terminals belong to the machine and are not touched. The token dies with the process;
+  linked browsers stay in the list (Settings) until they are revoked.
 
 examples:
   capy-web                          listen on 127.0.0.1:7474 with a random token

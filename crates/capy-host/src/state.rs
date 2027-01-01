@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use capy_core::web_devices::Devices;
 use capy_core::backups::Backups;
 use capy_core::config::ConfigStore;
 use capy_core::fs::DirWatcher;
@@ -171,6 +172,10 @@ pub struct HostState {
     pub backups: Arc<Backups>,
     pub config: Arc<ConfigStore>,
     pub home: PathBuf,
+    /// The browsers that may open this machine (D75), the same list for every process.
+    pub web_devices: Arc<Devices>,
+    /// The one that is calling. None: the desktop, or a browser that entered with the token of the run.
+    pub web_device: Option<Arc<str>>,
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import WebPanelsSetting from "@/browser/WebPanelsSetting.svelte";
+  import LinkedDevices from "@/settings/LinkedDevices.svelte";
   import Combo from "@/lib/Combo.svelte";
   import { DEFAULT_SETTINGS, matchesQuery, settingsSchema, withBundledFonts } from "@/lib/settings.js";
   import { t } from "@/lib/i18n.js";
@@ -13,7 +14,7 @@
     { name: "aliases", label: t("Alias de comandos"), description: t("Comandos de la paleta «>» (aliases.json).") },
   ];
 
-  let { settings, onSet, onOpenJson, onFocusRequest = () => {} } = $props();
+  let { settings, onSet, onOpenJson, onConfirm, onFocusRequest = () => {} } = $props();
 
   const SCHEMA = settingsSchema();
   let query = $state("");
@@ -22,6 +23,7 @@
   let allFonts = $state([]);
 
   const visible = $derived(SCHEMA.filter((item) => matchesQuery(item, query)));
+  const hasDevices = $derived(matchesQuery({ key: "web.devices", label: t("Dispositivos vinculados"), description: t("Navegadores y teléfonos"), section: "capy-web" }, query));
   const sections = $derived([...new Set(visible.map((i) => i.section))]);
   const isDefault = (key) => JSON.stringify(settings[key]) === JSON.stringify(DEFAULT_SETTINGS[key]);
 
@@ -76,6 +78,7 @@
   <div class="body">
     <nav>
       {#each sections as section}<button onclick={() => jump(section)}>{section}</button>{/each}
+      {#if hasDevices}<button onclick={() => jump("Dispositivos")}>{t("Dispositivos vinculados")}</button>{/if}
       {#if !query}<button onclick={() => jump("Archivos")}>{t("Otros archivos")}</button>{/if}
     </nav>
     <div class="content">
@@ -131,8 +134,14 @@
           {/each}
         </section>
       {:else}
-        <p class="empty">{t("Ningún ajuste coincide con «{query}».", { query })}</p>
+        {#if !hasDevices}<p class="empty">{t("Ningún ajuste coincide con «{query}».", { query })}</p>{/if}
       {/each}
+      {#if hasDevices}
+        <section id="settings-Dispositivos">
+          <h2>{t("Dispositivos vinculados")}</h2>
+          <LinkedDevices {onConfirm} />
+        </section>
+      {/if}
       {#if !query}
         <section id="settings-Archivos">
           <h2>{t("Otros archivos")}</h2>

@@ -30,6 +30,7 @@ pub mod re {
     pub use capy_core::search::Options as SearchOptions;
     pub use capy_core::space_memory::{Chat, Near, Room, Space as MemorySpace, Texts as MemoryTexts};
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
+    pub use capy_core::web_devices::Device as WebDevice;
     pub use capy_proto::{AgentReport, AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
@@ -89,6 +90,8 @@ macro_rules! host_commands {
             json fn space_memory_open(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts) -> $crate::re::OpenedMemory, String;
             json fn space_memory_file(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts, kind: String, what: String) -> String, String;
             json fn space_events(space: $crate::re::MemorySpace) -> $crate::re::SpaceEvents, String;
+            json fn web_devices_list() -> Vec<$crate::re::WebDevice>, String;
+            json fn web_device_revoke(id: String) -> (), String;
             json fn chat_read() -> $crate::re::Chat, String;
             json fn chat_say(room: $crate::re::Room, text: String, files: Vec<String>, names: Vec<$crate::re::Near>) -> (), String;
             json fn chat_see(conversation: String, number: u64) -> (), String;

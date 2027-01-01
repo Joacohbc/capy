@@ -484,6 +484,23 @@ describe("authentication and lifecycle", () => {
     vi.useRealTimers();
   });
 
+  it("tells it also to a page that was connected, was turned away and tries again", () => {
+    const unreachable = vi.fn();
+    const { sockets, transport } = setup({ token: () => "t", onUnreachable: unreachable });
+    transport.connect();
+    sockets[0].emitOpen();
+    sockets[0].emitText({ type: "hello", features: [] });
+    sockets[0].emitText({ type: "denied", reason: "revoked" });
+    transport.retry();
+    for (let i = 0; i < 5; i++) {
+      sockets.at(-1).close();
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(unreachable).toHaveBeenCalledOnce();
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
   it("signs in with a one-time code when that is what it has", () => {
     const { sockets, transport } = setup({ token: () => ({ otk: "c0de" }) });
     transport.invoke("term_list").catch(() => {});

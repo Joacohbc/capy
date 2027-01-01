@@ -96,7 +96,17 @@ export function createWebTransport({
   // Connections that closed before any hello: past UNREACHABLE_AFTER the page says so instead
   // of staying blank (a proxy in front refusing the WebSocket, capy-web gone).
   let closedBeforeHello = 0;
+  // The user waits for an answer: also told when the page had been connected before.
+  let isRetrying = false;
   const replay = new Map();
+
+  /** Done with it now: the browser may take long to tell that it closed. */
+  function drop(socket) {
+    try {
+      socket.close();
+    } catch {}
+    socket.onclose?.();
+  }
 
   function ensureConnected() {
     // While a reconnect is scheduled, calls only queue: the backoff must hold.
@@ -107,12 +117,7 @@ export function createWebTransport({
     let helloTimer = setTimeout(() => {
       helloTimer = null;
       if (ws !== socket) return;
-      try {
-        socket.close();
-      } catch {}
-      // Browsers report the close later (or never, for a socket still connecting through a
-      // stuck proxy): handle it now.
-      socket.onclose?.();
+      drop(socket);
     }, HELLO_TIMEOUT_MS);
     const helloSeen = () => {
       clearTimeout(helloTimer);
@@ -152,12 +157,14 @@ export function createWebTransport({
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "denied") {
         denied = true;
-        onDenied();
+        drop(socket);
+        onDenied(msg.reason);
         return;
       }
       if (msg.type === "hello") {
         helloSeen();
         closedBeforeHello = 0;
+        isRetrying = false;
         onHello(msg);
         if (connectedOnce) resubscribe();
         connectedOnce = true;
@@ -192,7 +199,7 @@ export function createWebTransport({
       helloSeen();
       if (ws !== socket) return;
       ws = null;
-      if (!connectedOnce && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
+      if ((!connectedOnce || isRetrying) && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
       queue.length = 0;
       channels.clear();
       for (const [channel, [cmd]] of subscriptions) if (announces(cmd)) channel.onmessage?.({ kind: "disconnected" });
@@ -314,6 +321,10 @@ export function createWebTransport({
   /** After a `denied`, tries again with what `token()` gives now (a token the user pasted). */
   function retry() {
     denied = false;
+    isRetrying = true;
+    closedBeforeHello = 0;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     ensureConnected();
   }
 

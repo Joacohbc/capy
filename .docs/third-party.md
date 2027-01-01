@@ -63,6 +63,7 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 | Codificar imágenes pegadas en espacios SSH | `png` | 0.18.1 | MIT / Apache-2.0 | `crates/capy-core/src/paste.rs` | — |
 | Embeber los plugins en el binario | `include_dir` | 0.7.4 | MIT | `crates/capy-host/src/plugins.rs` | — |
 | WebSocket de `capy-web` | `tungstenite` | 0.24.0 | MIT / Apache-2.0 | `crates/capy-web/src/server.rs` | — |
+| Hash del token de cada navegador vinculado | `sha2` | 0.11.3 | MIT / Apache-2.0 | `crates/capy-core/src/web_devices.rs` | — |
 | Token de sesión de `capy-web` | `getrandom` | 0.2.17 | MIT / Apache-2.0 | `crates/capy-web/src/auth.rs` | — |
 | Notificaciones de escritorio | `notify-rust` | 4.19.0 | MIT / Apache-2.0 | `app/src-tauri/src/terminal.rs` | — |
 | Traer la ventana al frente en X11 (`--focus`) | `x11rb` | 0.13.2 | MIT / Apache-2.0 | `app/src-tauri/src/focus.rs` | — |

@@ -12,14 +12,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
-use crate::auth::{content_type, ct_eq, host_pinned, origin_pinned, resolve_static_path};
+use crate::sessions::{sign_in, Credentials, Denied, Leaving, SignedIn};
+use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
 
 use crate::state::{WebState, WsClientId, WsOut};
@@ -46,6 +47,10 @@ impl Drop for UploadSlot {
 
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
+/// How often a linked browser that sends nothing is checked, in case what watches the list missed a change.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
+/// How often a browser that is in use is written down as seen.
+const SEEN_EVERY: Duration = Duration::from_secs(600);
 /// Time a new WebSocket has to send its token.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages waiting for a browser that stopped reading (a suspended tab, a frozen tunnel); past
@@ -86,6 +91,12 @@ struct InvokeJob {
     req: IncomingInvoke,
     tx: Sender<WsOut>,
     host: Arc<HostState>,
+    /// Of a linked browser: what it left in a queue is not run after it is revoked.
+    leaving: Option<Leaving>,
+}
+
+fn has_to_leave(leaving: &Option<Leaving>) -> Option<Denied> {
+    leaving.as_ref().and_then(|leaving| leaving.get().copied())
 }
 
 /// A `stream` argument arrives as the id of a channel the browser opened (`channels` map); its
@@ -99,6 +110,9 @@ fn open_channel(tx: &Sender<WsOut>, id: &Value) -> Result<capy_host::Channel, St
 }
 
 fn run_invoke(job: InvokeJob) {
+    if has_to_leave(&job.leaving).is_some() {
+        return;
+    }
     let mut args = if job.req.args.is_null() { json!({}) } else { job.req.args };
     if let Value::Object(map) = &mut args {
         for (name, id) in job.req.channels {
@@ -369,7 +383,8 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         if !origin_pinned(origin, host, cfg.state.origin().as_deref()) {
             return write_http_response(&mut stream, "403 Forbidden", &[("Content-Type", "text/plain")], b"forbidden origin");
         }
-        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation);
+        let origin = origin.unwrap_or_default().to_owned();
+        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation, &origin);
     }
 
     if let Some(rest) = path_only.strip_prefix("/capy-plugin/") {
@@ -476,31 +491,11 @@ fn start_relay(raw_rx: Receiver<WsOut>, wake: Arc<Wakeup>, backlog: Arc<AtomicUs
     out_rx
 }
 
-/// How a WebSocket signed in.
-enum Auth {
-    Token,
-    /// With a one-time code from the desktop: the page is then given the token.
-    OneTime,
-}
-
-/// The first message must be `{ type: "auth", token }` with the server's token, or
-/// `{ type: "auth", otk }` with an unspent one-time code.
-fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, token: &str, state: &WebState) -> Option<Auth> {
-    #[derive(Deserialize)]
-    struct Msg {
-        #[serde(rename = "type")]
-        kind: String,
-        #[serde(default)]
-        token: Option<String>,
-        #[serde(default)]
-        otk: Option<String>,
-    }
-    let Ok(Message::Text(text)) = ws.read() else { return None };
-    let msg = serde_json::from_str::<Msg>(&text).ok().filter(|m| m.kind == "auth")?;
-    if msg.token.is_some_and(|t| ct_eq(&t, token)) {
-        return Some(Auth::Token);
-    }
-    msg.otk.filter(|code| state.take_otk(code)).map(|_| Auth::OneTime)
+/// The first message says who it is (see [`Credentials`]).
+fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, cfg: &ServerConfig, origin: &str) -> Result<SignedIn, Denied> {
+    let Ok(Message::Text(text)) = ws.read() else { return Err(Denied::Token) };
+    let sent = serde_json::from_str::<Credentials>(&text).ok().filter(|sent| sent.kind == "auth").ok_or(Denied::Token)?;
+    sign_in(&cfg.state, &cfg.token, origin, sent)
 }
 
 fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
@@ -534,6 +529,7 @@ fn handle_websocket(
     pool: Arc<WorkerPool>,
     client_id: WsClientId,
     generation: u64,
+    origin: &str,
 ) -> io::Result<()> {
     let ws_fd = stream.as_raw_fd();
     let prefixed = PrefixedStream { prefix: Cursor::new(raw_header), inner: stream };
@@ -549,13 +545,20 @@ fn handle_websocket(
         Err(_) => return Ok(()),
     };
     let _ = ws.get_mut().inner.set_read_timeout(Some(AUTH_TIMEOUT));
-    let Some(auth) = authenticate(&mut ws, &cfg.token, &cfg.state) else {
-        let _ = ws.send(Message::Text(json!({ "type": "denied" }).to_string()));
-        let _ = ws.close(None);
-        let _ = ws.flush();
-        return Ok(());
+    let signed = match authenticate(&mut ws, &cfg, origin) {
+        Ok(signed) => signed,
+        Err(denied) => {
+            let _ = ws.send(Message::Text(denied.message()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            return Ok(());
+        }
     };
     if cfg.state.origin_generation() != generation {
+        // Its page never learns the token.
+        if let Some(device) = signed.device.as_deref().filter(|_| signed.is_new) {
+            let _ = cfg.state.sessions().devices.revoke(device);
+        }
         let _ = ws.close(None);
         let _ = ws.flush();
         return Ok(());
@@ -570,12 +573,26 @@ fn handle_websocket(
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
 
-    let host = cfg.state.connect(client_id, tx.clone(), matches!(auth, Auth::OneTime).then_some(cfg.token.as_str()));
+    let host = cfg.state.connect(client_id, tx.clone(), &signed);
+    let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
+    let mut checked = Instant::now();
+    let mut used = Instant::now();
 
     let mut alive = true;
     let mut need_flush = false;
 
     while alive {
+        // Before anything else, also if the browser does not read what it is sent.
+        if leaving.is_some() && checked.elapsed() >= CHECK_EVERY {
+            checked = Instant::now();
+            cfg.state.sessions().check();
+        }
+        if let Some(why) = has_to_leave(&leaving) {
+            let _ = ws.write(Message::Text(why.message()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            break;
+        }
         if backlog.load(Ordering::Relaxed) > MAX_BACKLOG || cfg.state.origin_generation() != generation {
             break;
         }
@@ -627,9 +644,20 @@ fn handle_websocket(
 
         // 2. Drain all incoming WebSocket messages without blocking.
         loop {
-            match ws.read() {
+            let read = ws.read();
+            if leaving.is_some() && read.is_ok() {
+                cfg.state.sessions().check();
+                if has_to_leave(&leaving).is_some() {
+                    break;
+                }
+            }
+            match read {
                 Ok(Message::Text(text)) => {
-                    route_invoke(text, &tx, &ordered_tx, &pool, &host);
+                    if let Some(device) = signed.device.as_deref().filter(|_| used.elapsed() > SEEN_EVERY) {
+                        used = Instant::now();
+                        let _ = cfg.state.sessions().devices.touch(device);
+                    }
+                    route_invoke(text, &tx, &ordered_tx, &pool, &host, &leaving);
                 }
                 Ok(Message::Ping(_)) => {
                     // tungstenite automatically queues the Pong frame; flush it on next iteration.
@@ -650,6 +678,10 @@ fn handle_websocket(
         if !alive {
             break;
         }
+        // Nothing else would wake the loop to say it and close.
+        if has_to_leave(&leaving).is_some() {
+            continue;
+        }
 
         // 3. Sleep until socket readable (or writable if flush is pending) or an outgoing message arrives.
         let ws_events = if need_flush { libc::POLLIN | libc::POLLOUT } else { libc::POLLIN };
@@ -657,7 +689,9 @@ fn handle_websocket(
             libc::pollfd { fd: ws_fd, events: ws_events, revents: 0 },
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
-        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        // One more, or it would wake just before the time and turn around for nothing.
+        let wait = if leaving.is_some() { CHECK_EVERY.saturating_sub(checked.elapsed()).as_millis() as libc::c_int + 1 } else { -1 };
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() != io::ErrorKind::Interrupted {
@@ -671,6 +705,7 @@ fn handle_websocket(
 
     drop(ordered_tx);
     let _ = ordered_worker.join();
+    cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
 }
@@ -679,7 +714,7 @@ fn is_would_block(err: &WsError) -> bool {
     matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
-fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>) {
+fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
     let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
         return;
     };
@@ -687,7 +722,7 @@ fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<Invoke
         return;
     }
     let ordered = is_ordered_cmd(&req.cmd);
-    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host) };
+    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host), leaving: leaving.clone() };
     if ordered {
         if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = ordered_tx.try_send(job) {
             let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
