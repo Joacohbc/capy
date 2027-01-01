@@ -57,6 +57,27 @@ describe("notices on a phone", () => {
     expect([current, isToldByPush()]).toEqual([null, false]);
   });
 
+  it("stays off when the user turns it off while it is being renewed", async () => {
+    devices = [{ isThis: true, notices: true, agentNotices: false }];
+    const capy = mocks.invoke.getMockImplementation();
+    mocks.invoke.mockImplementation(async (command, args) => {
+      const answer = await capy(command, args);
+      if (command === "web_push_key") await new Promise((resolve) => setTimeout(resolve, 20));
+      return answer;
+    });
+    await Promise.all([renewPush(where), disablePush(where)]);
+    expect(told().at(-1)).toBe(null);
+    expect([current, isToldByPush()]).toEqual([null, false]);
+  });
+
+  it("goes on after a change that failed", async () => {
+    devices = [{ isThis: true, notices: true, agentNotices: false }];
+    mocks.invoke.mockRejectedValueOnce(new Error("offline"));
+    await expect(renewPush(where)).rejects.toThrow("offline");
+    await renewPush(where);
+    expect(told()).toHaveLength(1);
+  });
+
   it("asks nothing of capy without permission, or without the worker", async () => {
     permission = "default";
     await expect(enablePush({}, where)).rejects.toThrow("permiso");

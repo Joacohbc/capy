@@ -41,7 +41,10 @@ pub fn browser_open(st: &HostState, panel: String, browser: String, profile: Str
         return Err("la página de un agente solo se abre en la app de escritorio".into());
     }
     let panel = panel_of(st, &panel);
-    st.browsers.expect(&panel, &viewer);
+    // In the window, [`browser_announce`] did it in the order of the user.
+    if web {
+        st.browsers.expect(&panel, &viewer);
+    }
     let viewer = Viewer {
         id: viewer,
         size,
@@ -50,6 +53,17 @@ pub fn browser_open(st: &HostState, panel: String, browser: String, profile: Str
         }),
     };
     st.browsers.open(&panel, &browser, &profile, &url, viewer)
+}
+
+/// For the window, whose commands run each in a thread: called before, in the order the user acts,
+/// so that a close does not overtake the open before it.
+pub fn browser_announce(st: &HostState, command: &str, args: &serde_json::Value) {
+    let text = |name: &str| args.get(name).and_then(|value| value.as_str());
+    match (command, text("panel"), text("viewer")) {
+        ("browser_open", Some(panel), Some(viewer)) => st.browsers.expect(panel, viewer),
+        ("browser_close", Some(panel), _) => st.browsers.forget(panel),
+        _ => {}
+    }
 }
 
 pub fn browser_hide(st: &HostState, panel: String, viewer: String) -> Result<(), String> {
@@ -70,7 +84,9 @@ pub fn browser_hide_all(st: &HostState) -> Result<(), String> {
 
 pub fn browser_close(st: &HostState, panel: String) -> Result<(), String> {
     let panel = panel_of(st, &panel);
-    st.browsers.forget(&panel);
+    if st.screens.is_some() {
+        st.browsers.forget(&panel);
+    }
     st.browsers.close(&panel);
     Ok(())
 }

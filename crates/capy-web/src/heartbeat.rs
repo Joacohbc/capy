@@ -31,6 +31,13 @@ impl Heartbeat {
         (self.heard, self.asked) = (now, None);
     }
 
+    /// It took a part of what was waiting for it, so it is there.
+    pub fn took(&mut self, now: Instant) {
+        if self.asked.is_none() {
+            self.heard = now;
+        }
+    }
+
     /// `is_sending`: it still has to take what it was sent, so a question would wait behind it.
     pub fn beat(&mut self, now: Instant, is_sending: bool) -> Beat {
         let (since, limit) = self.asked.map_or((self.heard, ASK_AFTER), |asked| (asked, ANSWER_WITHIN));
@@ -40,7 +47,11 @@ impl Heartbeat {
         }
         match self.asked {
             Some(_) => Beat::Gone,
-            None if is_sending => Beat::Wait(ASK_AFTER),
+            None if is_sending => match (ASK_AFTER + ANSWER_WITHIN).saturating_sub(now.saturating_duration_since(self.heard)) {
+                // It takes nothing of it: nobody is there.
+                Duration::ZERO => Beat::Gone,
+                left => Beat::Wait(left),
+            },
             None => {
                 self.asked = Some(now);
                 Beat::Ask
@@ -72,7 +83,27 @@ mod tests {
     fn does_not_ask_who_is_still_taking_a_long_message() {
         let start = Instant::now();
         let mut heart = Heartbeat::new(start);
-        assert_eq!(heart.beat(start + ASK_AFTER * 9, true), Beat::Wait(ASK_AFTER));
+        for n in 1..9 {
+            heart.took(start + ASK_AFTER * n);
+            assert_eq!(heart.beat(start + ASK_AFTER * (n + 1), true), Beat::Wait(ANSWER_WITHIN));
+        }
         assert_eq!(heart.beat(start + ASK_AFTER * 9, false), Beat::Ask);
+    }
+
+    #[test]
+    fn lets_go_who_left_with_something_still_to_take() {
+        let start = Instant::now();
+        let mut heart = Heartbeat::new(start);
+        assert_eq!(heart.beat(start + ASK_AFTER, true), Beat::Wait(ANSWER_WITHIN));
+        assert_eq!(heart.beat(start + ASK_AFTER + ANSWER_WITHIN, true), Beat::Gone);
+    }
+
+    #[test]
+    fn what_it_takes_is_not_the_answer_to_a_question() {
+        let start = Instant::now();
+        let mut heart = Heartbeat::new(start);
+        assert_eq!(heart.beat(start + ASK_AFTER, false), Beat::Ask);
+        heart.took(start + ASK_AFTER + ANSWER_WITHIN);
+        assert_eq!(heart.beat(start + ASK_AFTER + ANSWER_WITHIN, true), Beat::Gone);
     }
 }
