@@ -364,12 +364,11 @@ impl Pool {
         }
         let resting = lock(&self.state).resting.get(panel) == Some(&key);
         let opened = self.open_page(panel, &key, url, viewer);
-        if opened.is_err() {
-            if resting {
-                lock(&self.state).resting.insert(panel.into(), key);
-            }
-            self.stop_unused();
+        if opened.is_err() && resting {
+            lock(&self.state).resting.insert(panel.into(), key);
         }
+        // Also if it opened: it may have taken the last page of another browser.
+        self.stop_unused();
         opened
     }
 
@@ -461,6 +460,10 @@ impl Pool {
 
     pub fn close(&self, panel: &str) {
         let _guard = lock(&self.lifecycle);
+        // Opened again meanwhile, by a later turn of the user.
+        if lock(&self.state).current.contains_key(panel) {
+            return;
+        }
         self.drop_panel(panel);
         self.stop_unused();
     }
