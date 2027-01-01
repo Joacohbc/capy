@@ -4,11 +4,15 @@
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --check
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --web
+#   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --skills
 #
+# --skills also links capy's skills for AI agents (<data>/capy/skills, replaced by every install
+# and update) in ~/.agents/skills and ~/.claude/skills. Whatever is there and is not capy's stays.
 # --web installs only capy-web (with capyd and its UI bundle) from the static release tarball, for
 # x86_64 or aarch64 and without any desktop library: a server, a Raspberry Pi or a container.
-# --check only reports dependencies. A missing system library stops the install before anything
-# is replaced (CAPY_SKIP_DEPS=1 installs anyway); recommended and optional programs only warn.
+# --check only reports dependencies and the links of the skills. A missing system library stops the
+# install before anything is replaced (CAPY_SKIP_DEPS=1 installs anyway); recommended and optional
+# programs only warn.
 # The script never runs sudo: it prints the command that installs what is missing.
 # A private fork can authenticate with a logged-in `gh` or GITHUB_TOKEN.
 #
@@ -44,12 +48,79 @@ has() { command -v "$1" >/dev/null 2>&1; }
 
 CHECK_ONLY=0
 WEB=0
+LINK_SKILLS=0
+[ $# -le 1 ] || die "use only one of --check, --web or --skills"
 case "${1:-}" in
   --check) CHECK_ONLY=1 ;;
   --web) WEB=1 ;;
+  --skills) LINK_SKILLS=1 ;;
   "") ;;
-  *) die "unknown option $1 (use --check or --web)" ;;
+  *) die "unknown option $1 (use --check, --web or --skills)" ;;
 esac
+
+SKILLS_DIR="$DATA_DIR/capy/skills"
+case "$LINK_SKILLS$SKILLS_DIR" in
+  0* | 1/*) ;;
+  *) die "--skills needs an absolute XDG_DATA_HOME" ;;
+esac
+
+# A link is capy's only when it says exactly where the skill of its name is installed. The same
+# rule is in uninstall.sh. The mark keeps the line breaks that $(…) would drop.
+is_skill_link() { [ -L "$1" ] && [ "$(readlink "$1" && echo .)" = "$(printf '%s\n.' "$SKILLS_DIR/${1##*/}")" ]; }
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+
+check_skills() {
+  found=0
+  for agent in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+    for skill in "$SKILLS_DIR"/*/; do
+      [ -d "$skill" ] || continue
+      found=1
+      name=$(basename "$skill")
+      if is_skill_link "$agent/$name"; then state=linked
+      elif exists "$agent/$name"; then state="not capy's"
+      else state="not linked"; fi
+      say "skill $name in $agent: $state"
+    done
+    for link in "$agent"/*; do
+      is_skill_link "$link" && [ ! -d "$link" ] || continue
+      found=1
+      say "skill ${link##*/} in $agent: broken link"
+    done
+  done
+  [ "$found" = 1 ] || say "no skills installed"
+}
+
+# One folder that cannot be written does not stop the other, nor the install.
+link_skills() {
+  for agent in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+    if ! mkdir -p "$agent" 2>/dev/null || [ ! -w "$agent" ]; then
+      say "cannot write $agent: no skills were linked there"
+      continue
+    fi
+    for link in "$agent"/*; do
+      if is_skill_link "$link" && [ ! -d "$link" ]; then rm -f -- "$link" || say "could not remove $link"; fi
+    done
+    for skill in "$SKILLS_DIR"/*/; do
+      [ -d "$skill" ] || continue
+      path="$agent/$(basename "$skill")"
+      if is_skill_link "$path"; then continue; fi
+      if exists "$path"; then say "kept $path: it is not capy's"; continue; fi
+      ln -s "$SKILLS_DIR/${path##*/}" "$path" || say "could not link $path"
+    done
+  done
+  say "the skills of capy are in $SKILLS_DIR; see their links with --check"
+}
+
+# True when an agent folder has nothing with the name of an installed skill.
+skills_unlinked() {
+  for agent in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+    for skill in "$SKILLS_DIR"/*/; do
+      [ -d "$skill" ] || continue
+      exists "$agent/$(basename "$skill")" || return 0
+    done
+  done
+  return 1
+}
 
 # apt, dnf, pacman or empty, from /etc/os-release.
 package_manager() {
@@ -154,6 +225,7 @@ if [ "$CHECK_ONLY" = 1 ]; then
   [ -z "$tools" ] || say "missing programs to install: $(echo $tools)"
   [ -z "$libs" ] || report_libs "$libs"
   report_optional
+  check_skills
   [ -z "$tools$libs" ] || exit 1
   say "all required dependencies are present"
   exit 0
@@ -201,14 +273,17 @@ archive=$(ls "$TMP"/$PREFIX-[0-9]*-linux-$ARCH.tar.gz 2>/dev/null | head -n1)
 tar -xzf "$archive" -C "$TMP"
 src="${archive%.tar.gz}"
 
-# The UI bundle capy-web serves (it looks for it in <bin>/../share/capy/dist and in here).
-install_dist() {
-  [ -d "$src/dist" ] || return 0
+# Replaces a folder of <data>/capy whole: `dist`, the UI bundle capy-web serves (it looks for it in
+# <bin>/../share/capy/dist and in here), or `skills`. Older releases lack some. The old one is moved
+# aside first: a file in it that cannot be deleted does not leave the install half done.
+install_folder() {
+  [ -d "$src/$1" ] || return 0
   mkdir -p "$DATA_DIR/capy"
-  rm -rf "$DATA_DIR/capy/.dist.new"
-  cp -r "$src/dist" "$DATA_DIR/capy/.dist.new"
-  rm -rf "$DATA_DIR/capy/dist"
-  mv "$DATA_DIR/capy/.dist.new" "$DATA_DIR/capy/dist"
+  rm -rf "$DATA_DIR/capy/.$1.new"
+  cp -r "$src/$1" "$DATA_DIR/capy/.$1.new"
+  if exists "$DATA_DIR/capy/$1"; then mv "$DATA_DIR/capy/$1" "$DATA_DIR/capy/.$1.old.$$"; fi
+  mv "$DATA_DIR/capy/.$1.new" "$DATA_DIR/capy/$1"
+  rm -rf "$DATA_DIR/capy/.$1.old."* 2>/dev/null || say "some old files of $DATA_DIR/capy/.$1.old.* could not be deleted"
 }
 
 if [ "$WEB" = 1 ]; then
@@ -217,7 +292,7 @@ if [ "$WEB" = 1 ]; then
     install -m 755 "$src/$bin" "$BIN_DIR/.$bin.new"
     mv -f "$BIN_DIR/.$bin.new" "$BIN_DIR/$bin"
   done
-  install_dist
+  install_folder dist
   say "installed $(basename "$src") in $BIN_DIR; start it with: capy-web (capy-web --help)"
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "add $BIN_DIR to your PATH" ;; esac
   exit 0
@@ -268,10 +343,12 @@ Categories=Development;System;TerminalEmulator;
 DESKTOP
 has update-desktop-database && update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
 
-install_dist
+install_folder dist
+install_folder skills
 
-# Releases before uninstall.sh was packaged simply lack it.
-if [ -f "$src/uninstall.sh" ]; then
+# Releases before uninstall.sh was packaged simply lack it. One from before the skills would leave
+# their links broken, so it does not replace the installed one while there are skills.
+if [ -f "$src/uninstall.sh" ] && { [ -d "$src/skills" ] || [ ! -d "$SKILLS_DIR" ]; }; then
   mkdir -p "$DATA_DIR/capy"
   install -m 755 "$src/uninstall.sh" "$DATA_DIR/capy/uninstall.sh"
 fi
@@ -279,6 +356,11 @@ fi
 say "installed $(basename "$src") in $BIN_DIR"
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "add $BIN_DIR to your PATH" ;; esac
 report_optional
+if [ "$LINK_SKILLS" = 1 ]; then
+  if [ -d "$src/skills" ]; then link_skills; else say "this version has no skills to link"; fi
+elif skills_unlinked; then
+  say "capy has skills for AI agents; run the installer with --skills to link them"
+fi
 if pgrep -x capyd >/dev/null 2>&1; then
   say "capyd is running the previous version; it updates when it restarts (terminals close then)"
 fi
