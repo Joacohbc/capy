@@ -432,6 +432,30 @@ fn a_failed_open_keeps_the_clean_session() {
 }
 
 #[test]
+fn the_pages_of_who_left_make_room_for_others() {
+    let (root, fake) = (Root::new("left"), fake());
+    let (pool, _events) = pool(&root, &fake, &["here/p"]);
+    let add = |panel: &str| open(&pool, panel, "chrome", "default", "https://a.b/", viewer("v1", sink().0));
+    for n in 1..MAX_PANELS {
+        add(&format!("gone/{n}")).unwrap();
+    }
+    assert!(add("here/q").unwrap_err().contains("demasiados"), "they are still there");
+    pool.leave("gone/");
+    add("here/q").unwrap();
+    assert!(pool.tab("here/p").is_ok() && pool.tab("here/q").is_ok());
+    assert_eq!(lock(&pool.state).panels.len(), 2);
+}
+
+#[test]
+fn nothing_opens_while_capy_closes() {
+    let (root, fake) = (Root::new("closing"), fake());
+    let (pool, _events) = pool(&root, &fake, &["p1"]);
+    pool.shutdown();
+    assert!(open(&pool, "p2", "chrome", "default", "https://a.b/", viewer("v1", sink().0)).unwrap_err().contains("cerrando"));
+    assert!(lock(&pool.state).browsers.is_empty());
+}
+
+#[test]
 fn an_open_that_waited_too_long_does_nothing() {
     let (root, fake) = (Root::new("stale"), fake());
     let (pool, _events) = pool(&root, &fake, &["p1"]);

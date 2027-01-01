@@ -187,6 +187,41 @@ describe("BrowserPanel in a browser", () => {
     expect(view.onState).not.toHaveBeenCalled();
   });
 
+  it("keeps the clean session when its tab is shown again", async () => {
+    mocks.invoke.mockImplementation(async (command, args) => {
+      if (command === "browser_open" && args.profile !== "clean") throw "el perfil «default» está en uso por otra ventana de capy";
+      return null;
+    });
+    const { panelId } = show();
+    await openHere();
+    await vi.waitFor(() => expect((flushSync(), buttonWithText("limpia"))).toBeTruthy());
+    buttonWithText("limpia").click();
+    await settle();
+    unmountShown();
+    mocks.invoke.mockClear();
+    show({ panelId });
+    await settle();
+    expect(invokeCalls("browser_open").map(([, args]) => args.profile)).toEqual(["clean"]);
+  });
+
+  it("links only to a page, whatever the layout of another machine says", async () => {
+    show({ state: { ...SAVED, url: "javascript:alert(1)" } });
+    expect(target.querySelector("a.external").hasAttribute("href")).toBe(false);
+  });
+
+  it("sends what was composed before the key that follows", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    show();
+    await openHere();
+    const field = target.querySelector("textarea");
+    field.value += "hola";
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+    await settle();
+    vi.unstubAllGlobals();
+    expect(invokeCalls("browser_input").map(([, { input }]) => input.text ?? input.key)).toEqual(["hola", "\r"]);
+  });
+
   it("asks for its page again when the connection comes back, where it was", async () => {
     show();
     await settle();

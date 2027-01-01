@@ -301,6 +301,8 @@ pub(super) struct State {
     /// Sessions of agents that the user lets use the web.
     pub(super) allowed: HashSet<String>,
     sweeping: bool,
+    /// capy is closing: an [`open`](Pool::open) still waiting its turn must not start a browser.
+    closed: bool,
 }
 
 /// Every browser panel of this capy window, by panel id.
@@ -349,6 +351,9 @@ impl Pool {
         if lock(&self.state).current.get(panel) != Some(&viewer.id) {
             return Ok(());
         }
+        if lock(&self.state).closed {
+            return Err("capy se está cerrando".into());
+        }
         if lock(&self.state).signing_in.contains(&key) {
             (viewer.sink)(json!({ "kind": "closed", "reason": "signIn" }));
             return Ok(());
@@ -378,6 +383,9 @@ impl Pool {
             return Err("solo se abren direcciones https o http locales".into());
         }
         self.drop_panel(panel);
+        if lock(&self.state).panels.len() >= MAX_PANELS {
+            self.drop_left();
+        }
         if lock(&self.state).panels.len() >= MAX_PANELS {
             return Err(format!("hay demasiados paneles web abiertos (máximo {MAX_PANELS})"));
         }
@@ -455,6 +463,17 @@ impl Pool {
         let _guard = lock(&self.lifecycle);
         self.drop_panel(panel);
         self.stop_unused();
+    }
+
+    /// Unloads now the panels of who left: nobody can come back to them.
+    fn drop_left(&self) {
+        let left: Vec<String> = {
+            let st = lock(&self.state);
+            st.panels.keys().filter(|panel| !st.current.contains_key(*panel)).cloned().collect()
+        };
+        for panel in left {
+            self.drop_panel(&panel);
+        }
     }
 
     fn drop_panel(&self, panel: &str) {
@@ -570,6 +589,7 @@ impl Pool {
         let _guard = lock(&self.lifecycle);
         {
             let mut st = lock(&self.state);
+            st.closed = true;
             st.panels.clear();
             st.resting.clear();
         }
