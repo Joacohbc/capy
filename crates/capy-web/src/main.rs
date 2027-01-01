@@ -47,7 +47,7 @@ stop it:
   browser's own state (~/.local/state/capy/web), keeping backups of unsaved files. Spaces and
   terminals belong to the machine and are not touched. The token dies with the process,
   or when you revoke all in Settings: then a new URL is printed. Linked browsers stay in the
-  list (Settings) for 90 days, or until they are revoked.
+  list (Settings) for 90 days (Settings changes it), or until they are revoked.
 
 examples:
   capy-web                          listen on 127.0.0.1:7474 with a random token

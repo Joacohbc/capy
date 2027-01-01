@@ -822,6 +822,24 @@ fn a_list_that_could_not_be_read_at_the_start_lets_no_fixed_token_in() {
 }
 
 #[test]
+fn a_shorter_term_puts_out_who_is_past_it() {
+    let tmp = TempDir::new("capy-web-term");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, _) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let file = tmp.path().join("state/web-devices/devices.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    stored["devices"][0]["created"] = json!(stored["devices"][0]["created"].as_u64().unwrap() - 10 * 24 * 60 * 60);
+    let whole = tmp.path().join("whole.json");
+    fs::write(&whole, stored.to_string()).unwrap();
+    fs::rename(&whole, &file).unwrap();
+    assert!(call(&mut ws, "web_devices_set_days", json!({ "days": 11 })).get("error").is_none());
+    assert!(call(&mut ws, "web_devices_days", json!({})).to_string().contains("11"));
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).set_days(7).unwrap();
+    assert_eq!(put_out(&mut ws), "expired");
+    srv.stop();
+}
+
+#[test]
 fn a_browser_goes_out_when_its_token_ends_and_can_be_linked_again_with_the_address() {
     let tmp = TempDir::new("capy-web-ends");
     let srv = start_at_home(tmp.path(), RUN);

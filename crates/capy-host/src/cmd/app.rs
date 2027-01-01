@@ -92,6 +92,15 @@ pub fn web_devices_revoke_all(st: &HostState) -> Result<(), String> {
     st.web_devices.revoke_all()
 }
 
+/// How many days a linked browser can enter before it has to be linked again.
+pub fn web_devices_days(st: &HostState) -> Result<u32, String> {
+    st.web_devices.days()
+}
+
+pub fn web_devices_set_days(st: &HostState, days: u32) -> Result<(), String> {
+    st.web_devices.set_days(days)
+}
+
 /// The browser that calls: only a linked one gets notices, because they end when it is revoked.
 fn this_device(st: &HostState) -> Result<&str, String> {
     st.web_device.as_deref().ok_or_else(|| "solo un navegador vinculado puede recibir avisos".into())
