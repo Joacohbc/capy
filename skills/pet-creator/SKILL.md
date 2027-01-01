@@ -28,7 +28,7 @@ The full format, limits and animation semantics are in [references/format.md](re
    - Size on screen. Live SVGs use `"scale": 1` with `frame` equal to the SVG's `width`/`height` (the built-in cats are 62×55); a sheet defaults to scale 2.
 2. **Check the art's origin.** Use only art the user made, art with a license that allows it (record it in `LICENSE` and the plugin's `README`), or art you draw now. Do not recreate characters, sprites or mascots from existing games, films or brands, even renamed.
 3. **Make the art.** It faces **right** (capy mirrors it to walk left), and the feet touch the **bottom edge** of each frame.
-   - **a. Draw it (live SVGs).** Start from capy's own generators in [examples/](examples/): [rig.py](examples/rig.py) is the engine and [four_legs.py](examples/four_legs.py) (cats, dog, fox, rabbit, capybara), [birds.py](examples/birds.py) (duckling) and [critters.py](examples/critters.py) (frog, snail) are species modules; [pets.py](examples/pets.py) writes them all plus `plugin.json`. Copy the closest species and change its shapes, palette and poses. The technique:
+   - **a. Draw it (live SVGs).** Start from capy's own generators in [examples/](examples/): [rig.py](examples/rig.py) is the engine and [four_legs.py](examples/four_legs.py) (cats, dog, fox, rabbit, capybara), [birds.py](examples/birds.py) (duckling) and [critters.py](examples/critters.py) (frog, snail) are species modules; [pets.py](examples/pets.py) writes them all plus `plugin.json`. Copy `examples/` to a working folder of the user and work there, never in this skill's folder: installed with capy, it is replaced whole by every update. Start from the closest species and change its shapes, palette and poses. The technique:
      - **Rig.** The pet is drawn once as nested groups, one per moving part (tail, legs, body, head, ears, eyes, mouth), around a ground point under its feet.
      - **Pose functions.** A pose maps each part to a few numbers (position, rotation, scale); a pose function gives the pose at time `t`. `rig.svg()` samples it into one `@keyframes` per moving part, with the same transform functions in every keyframe, and plays them in steps (`steps(1, end)`) like a sprite: a continuously eased animation repaints on every display frame and costs about three times the CPU.
      - **Still frame.** Each part also carries its first pose as its `transform` attribute, and `@media (prefers-reduced-motion: reduce)` stops every animation, so a still pet still stands in place.
@@ -91,7 +91,7 @@ A plugin adds tiles with `contributes.tiles`: a sprite sheet of square cells plu
 
 ## Adapting a built-in pet
 
-To change one of capy's pets, edit its species module and run `python3 examples/pets.py <dest>`, or copy `plugins/pets/` from the repo to `~/.config/capy/plugins/pets/` and edit it. A user plugin with the same id replaces the built-in one. To keep both, give the copy another plugin id (folder name and `id`).
+To change one of capy's pets, copy `examples/` to a working folder (an update of capy replaces this skill's folder whole), edit the species module there and run `python3 pets.py <dest>` in it, or copy `plugins/pets/` from the repo to `~/.config/capy/plugins/pets/` and edit it. A user plugin with the same id replaces the built-in one. To keep both, give the copy another plugin id (folder name and `id`).
 
 ## Troubleshooting
 

@@ -1,6 +1,6 @@
 import { buildKeyAction, cycleTile, escapeAction, TOOL_KEYS } from "@/pets/keys.js";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -737,6 +737,20 @@ describe("pet-creator skill", () => {
     }
     const bad = v.checkTileset({ id: "t", sprite: "tiles.svg", size: 16, tiles: [{ id: "far", col: 40, row: 0 }] }, join(ROOT, "plugins/pets"));
     expect(bad.errors.join()).toMatch(/does not fit/);
+  });
+
+  it("also validates when the skill is run through a link, as the installer leaves it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "capy pet link-"));
+    symlinkSync(join(SCRIPTS, ".."), join(dir, "pet-creator"));
+    writeFileSync(join(dir, "plugin.json"), "{}");
+    const run = () => execFileSync(process.execPath, [join(dir, "pet-creator/scripts/validate.mjs"), dir], { encoding: "utf8" });
+    expect(run).toThrow(expect.objectContaining({ status: 1, stdout: expect.stringContaining("error") }));
+    rmSync(dir, { recursive: true });
+  });
+
+  it("can be imported by a program whose first argument is not a file", () => {
+    const code = `import(${JSON.stringify(pathToFileURL(join(SCRIPTS, "validate.mjs")).href)}).then((m) => console.log(typeof m.checkPlugin))`;
+    expect(execFileSync(process.execPath, ["-e", code, "no-such-file"], { encoding: "utf8" }).trim()).toBe("function");
   });
 
   it("composes frames into a sheet that validates", async () => {

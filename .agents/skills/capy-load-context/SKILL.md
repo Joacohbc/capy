@@ -26,7 +26,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Visual style, tokens, fonts, icons (`app/src/theme.css`, `app/src/lib/Icon.svelte`, `app/scripts/icons.mjs`, `assets/`) | `.docs/design.md`, `.docs/third-party.md` §1–§2 | D14, D15, D26 | — |
 | UI text and languages (`app/src/lib/i18n.js`, `locales/en.js`) | `.docs/i18n.md` | D25 | — |
 | Themes (`crates/capy-core/src/theme.rs`, `app/src/lib/vscode-theme.js`, `app/src/editor/highlight.js`) | `.docs/design.md` §1, `.docs/third-party.md` §4 | D15, D26 | — |
-| Self-update, focus, app icon, installer (`app/src-tauri/src/{update,focus,app_icon}.rs`, `install.sh`, `uninstall.sh`, `.github/`) | `.docs/releases.md` | D27, D28 | `capy-run-local` |
+| Self-update, focus, app icon, installer (`app/src-tauri/src/{update,focus,app_icon}.rs`, `install.sh`, `uninstall.sh`, `.github/`) | `.docs/releases.md` | D27, D28, D72 | `capy-run-local` |
 | Remote (SSH) spaces, workspace operations, synced layout (`crates/capy-rpc`, `crates/capy-core/src/{ssh,space_state}.rs`, `app/src/remote/`, `app/src-tauri/src/{remote,askpass,workspace}.rs`) | `.docs/architecture.md` §2–§3, `.docs/security.md` §7 | D30–D33, D41, D45 | `capy-add-tauri-command` |
 | Pets and tiles (`app/src/pets/`, `crates/capy-core/src/petctl.rs`, `skills/pet-creator/`) | `.docs/domain-model.md` §6, `.docs/plugins.md` §2 | D29, D34–D36 | `capy-add-builtin-plugin` |
 | Agent handoff to another space (`crates/capy-core/src/handoff.rs`, `crates/capy-host/src/cmd/handoff.rs`) | `.docs/domain-model.md` §3 | D44 | `capy-add-tauri-command` |

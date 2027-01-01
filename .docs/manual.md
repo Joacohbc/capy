@@ -12,7 +12,7 @@ curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 
 Descarga el último release, verifica el `sha256`, instala `capy` y `capyd` en `~/.local/bin` y agrega una entrada en el menú de aplicaciones. Volver a ejecutarlo actualiza: un `capyd` en marcha sigue con la versión anterior hasta que se reinicia. Variables: `CAPY_VERSION=v0.2.0` para una versión puntual y `CAPY_BIN_DIR` para otra carpeta.
 
-El script revisa las dependencias y nunca usa `sudo`; si falta algo, muestra el comando para instalarlo (`apt`, `dnf` o `pacman`). `… | sh -s -- --check` solo realiza la revisión.
+El script revisa las dependencias y nunca usa `sudo`; si falta algo, muestra el comando para instalarlo (`apt`, `dnf` o `pacman`). `… | sh -s -- --check` solo realiza la revisión, también la de las skills.
 
 | Tipo | Qué | Si falta |
 | --- | --- | --- |
@@ -20,13 +20,26 @@ El script revisa las dependencias y nunca usa `sudo`; si falta algo, muestra el 
 | Recomendadas | `git` (cliente git, historial de notas), `curl` (actualizaciones), `xdg-open` (enlaces y archivos), `fc-list` (fuentes en Ajustes) | Avisa |
 | Opcionales | `docker` (plugin Docker), `df` (discos del plugin System), `node` (plugin AI Usage), `gh` (checkout de PRs), `code` («Abrir en VS Code») | Avisa |
 
+### Skills para tus agentes
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --skills
+```
+
+Instala o actualiza capy y enlaza sus skills (`capy-ui`, `capy-delegate` y `pet-creator`) en `~/.agents/skills` (Codex, opencode y Antigravity) y `~/.claude/skills` (Claude Code). Sin `--skills` no toca esas carpetas.
+
+- **Al día:** los enlaces apuntan a `~/.local/share/capy/skills`, que se reemplaza con cada instalación y cada actualización automática. Si una versión trae una skill nueva, repite `--skills` para enlazarla. Si una desaparece, `--skills` quita su enlace.
+- **Lo tuyo no se toca:** una carpeta, un archivo o un enlace tuyo con el nombre de una skill (por ejemplo, a tu copia del repositorio) queda como está, y el script lo dice.
+- **Comprobar:** `… | sh -s -- --check` muestra cada skill en cada carpeta: enlazada (`linked`), sin enlazar (`not linked`), con el enlace roto (`broken link`) o ajena (`not capy's`).
+- `--web` no instala skills, y solo se admite una opción por ejecución.
+
 ### Desinstalar
 
 ```bash
 sh ~/.local/share/capy/uninstall.sh            # o: curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/uninstall.sh | sh
 ```
 
-Sin opciones borra `capy`, `capyd`, la entrada de menú, los íconos y la caché de binarios para servidores SSH (`~/.cache/capy`), y conserva `~/.config/capy` y `~/.local/state/capy`. Si capy está abierto, se detiene y pide `--stop`, porque cerrar `capyd` cierra todas las terminales y agentes. `--dry-run` muestra lo que borraría sin tocar nada.
+Sin opciones borra `capy`, `capyd`, la entrada de menú, los íconos, las skills con los enlaces que `--skills` creó y la caché de binarios para servidores SSH (`~/.cache/capy`), y conserva `~/.config/capy` y `~/.local/state/capy`. Si capy está abierto, se detiene y pide `--stop`, porque cerrar `capyd` cierra todas las terminales y agentes. `--dry-run` muestra lo que borraría sin tocar nada.
 
 Para que no quede **nada** de capy en este equipo:
 
@@ -302,7 +315,7 @@ Con la ventana oculta no consumen CPU, y con «reducir movimiento» del sistema 
 - dibuja una mascota original o arma el sprite sheet con tus imágenes, frames o GIF;
 - escribe el manifiesto y lo valida.
 
-Para instalarla, copia la carpeta a `~/.claude/skills/` (o a la carpeta de skills de tu agente) y pídele, por ejemplo, «crea una mascota de un gato naranja para capy».
+Para instalarla, usa `--skills` ([Skills para tus agentes](#skills-para-tus-agentes)) y pídele a tu agente, por ejemplo, «crea una mascota de un gato naranja para capy».
 
 ## Configuración (`~/.config/capy/settings.json`)
 
@@ -398,7 +411,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 - Se soportan varias carpetas de configuración de Claude (`CLAUDE_CONFIG_DIR`) o de Codex (`CODEX_HOME`), una por terminal, y cada terminal guarda su propio id de conversación junto con su carpeta. Cuando hay dudas (por ejemplo, más de un candidato posible), no se guarda ningún id y, al continuar, se ofrece la última conversación del agente.
 - **Continuar en otro Space** (paleta -> **Agentes: continuar en otro Space…**, con la terminal del agente enfocada): muestra la rama, los archivos sin commitear y los commits sin pushear, deja elegir otro Space **de la misma máquina** y abre ahí una terminal, en la misma carpeta, con el comando para reanudar la conversación (`claude --resume <id>`, o `--continue` si no se conoce el id), escrito pero sin ejecutar. Cierra el agente del origen antes de darle Enter. Solo para agentes que saben reanudar (`claude`, `codex`, `agy`, `opencode`); el trabajo no pasa a otra máquina, porque los agentes guardan su historial en la máquina donde corren.
 - **Delegar a otra máquina** (skill [`capy-delegate`](../skills/capy-delegate/SKILL.md)): pídele al agente que mude el trabajo a un servidor. Funciona con Claude Code, Codex, opencode y Antigravity.
-  - **Instalar:** desde el repo de capy, enlaza la carpeta en `~/.claude/skills/` (Claude) o `~/.agents/skills/` (Codex, opencode y Antigravity): `ln -s "$PWD/skills/capy-delegate" ~/.claude/skills/`. Necesita Node 20.11 o posterior en tu equipo, acceso SSH con llave y el mismo agente instalado y con sesión en el servidor.
+  - **Instalar:** con `--skills` ([Skills para tus agentes](#skills-para-tus-agentes)). Necesita Node 20.11 o posterior en tu equipo, acceso SSH con llave y el mismo agente instalado y con sesión en el servidor.
   - **Ida:** el agente comprueba el servidor, analiza la tarea y propone un plan; te pregunta si lo apruebas y, con tu sí, lo ejecuta él. Luego copia el estado de git, prepara y prueba el proyecto allí, y deja una nota. Cierras el agente, ejecutas `handoff --finish` y abres un espacio SSH con el comando que te muestra.
   - **Seguir desde un navegador:** pídele que incluya `capy-web` (`--web`). Si no hay uno en marcha, envía el que tienes instalado (o el de `--web-from <carpeta>`), lo deja funcionando en el servidor y, al terminar, te muestra el comando del túnel SSH y la dirección. Al abrirla, el espacio del proyecto retoma al agente. `capy-delegate web` vuelve a mostrar la dirección y `web --stop` lo apaga; `back` también lo apaga. Quien tenga esa dirección controla tus terminales del servidor.
   - **Con tu equipo apagado:** agrega `--web-at http://<IP de Tailscale>:7474`, la dirección por la que otro dispositivo llega al `capy-web` del servidor. La skill comprueba que responda, pero no abre el puerto. Sin ella recibes un túnel SSH, que termina al apagar tu equipo, aunque el agente sigue. Puedes darla después con `capy-delegate web --web-at <dirección>`.
@@ -497,7 +510,7 @@ capy ui --help                             # todos los comandos
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales (salvo la memoria del Space), borra tus archivos ni cambia ajustes.
 - Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.
-- La skill [`capy-ui`](../skills/capy-ui/SKILL.md) enseña lo mismo a un agente sin MCP: `ln -s "$PWD/skills/capy-ui" ~/.claude/skills/` (o `~/.agents/skills/`).
+- La skill [`capy-ui`](../skills/capy-ui/SKILL.md) enseña lo mismo a un agente sin MCP; se instala con `--skills` ([Skills para tus agentes](#skills-para-tus-agentes)).
 
 > Esta versión cambia el protocolo con `capyd` (v5). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
 

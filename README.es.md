@@ -46,9 +46,22 @@ Linux `x86_64`. Requiere `libwebkit2gtk-4.1` (incluida en Ubuntu 24.04 / Linux M
 curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 ```
 
-Descarga el último release, verifica el `sha256`, instala `capy` y `capyd` en `~/.local/bin` y agrega la entrada al menú de aplicaciones. Volver a ejecutarlo actualiza. Nunca usa `sudo`; si falta alguna dependencia, muestra el comando exacto para `apt`, `dnf` o `pacman` (`... | sh -s -- --check` solo revisa dependencias).
+Descarga el último release, verifica el `sha256`, instala `capy` y `capyd` en `~/.local/bin` y agrega la entrada al menú de aplicaciones. Volver a ejecutarlo actualiza. Nunca usa `sudo`; si falta alguna dependencia, muestra el comando exacto para `apt`, `dnf` o `pacman` (`... | sh -s -- --check` solo revisa dependencias y los enlaces de las skills).
 
 > Usa `CAPY_VERSION=vX.Y.Z` para una versión puntual o `CAPY_BIN_DIR` para otra carpeta. Los binarios de release buscan actualizaciones solos (configurable con `updates.mode` en `settings.json`).
+
+### Skills para tus agentes de IA
+
+capy trae skills que enseñan a tus agentes a usarlo: `capy-ui` (mostrarte archivos, diffs y tableros), `capy-delegate` (mudar trabajo a otra máquina) y `pet-creator`. Para enlazarlas en Claude Code, Codex, opencode y Antigravity:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --skills
+```
+
+- **Qué hace:** instala o actualiza capy y enlaza cada skill en `~/.agents/skills` y `~/.claude/skills`. Una skill tuya con el mismo nombre queda como está.
+- **Al día:** los enlaces apuntan a `~/.local/share/capy/skills`, que cada instalación y cada actualización automática reemplazan. Repite `--skills` solo cuando una versión añada o quite una skill: enlaza las nuevas y borra los enlaces de las que ya no están.
+- **Comprobar:** `... | sh -s -- --check` dice si cada una está enlazada, falta, está rota o no es de capy.
+- **Quitar:** al desinstalar capy se borran sus enlaces y nada más de esas carpetas.
 
 <details>
 <summary><b>Dependencias y desinstalación (local y SSH)</b></summary>

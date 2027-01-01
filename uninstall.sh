@@ -5,7 +5,8 @@
 #   sh ~/.local/share/capy/uninstall.sh --remote HOST [--stop] [--purge] [--dry-run]
 #   curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/uninstall.sh | sh -s -- [options]
 #
-# Removes capy, capyd, the menu entry, the icons and the cache of remote capyd binaries. Settings
+# Removes capy, capyd, the menu entry, the icons, the skills with their links in ~/.agents/skills and
+# ~/.claude/skills (nothing else there), and the cache of remote capyd binaries. Settings
 # (~/.config/capy) and state (~/.local/state/capy: workspace, backups of unsaved buffers, note
 # staging, saved terminals, the memory of the Spaces) stay unless --purge, which also removes sockets, SSH control
 # connections and exported prompts. A running capyd owns every terminal and agent, so it is only
@@ -56,13 +57,20 @@ if [ -n "$REMOTE" ]; then
   exec ssh -- "$REMOTE" sh -s --$forward <"$0"
 fi
 
+# What cannot be removed does not stop the rest; `finish` ends with an error then.
+LEFT=0
 remove() {
   for path in "$@"; do
     [ -e "$path" ] || [ -L "$path" ] || continue
     if [ "$DRY_RUN" = 1 ]; then say "would remove $path"; continue; fi
-    rm -rf -- "$path"
-    say "removed $path"
+    if rm -rf -- "$path"; then say "removed $path"; else LEFT=1; say "could not remove $path"; fi
   done
+}
+
+finish() {
+  [ "$LEFT" = 0 ] || die "$1, but something could not be removed (see above)"
+  say "$1"
+  exit 0
 }
 
 running() { pgrep -x capyd >/dev/null 2>&1 || pgrep -x capy >/dev/null 2>&1 || pgrep -x capy-web >/dev/null 2>&1; }
@@ -90,6 +98,12 @@ stop_capy
 remove "$BIN_DIR/capy" "$BIN_DIR/capyd" "$BIN_DIR/capy-web" "$BIN_DIR/.capy.new" "$BIN_DIR/.capyd.new" "$BIN_DIR/.capy-web.new"
 remove "$DATA_DIR/applications/capy.desktop"
 remove "$DATA_DIR"/icons/hicolor/*/apps/capy.png "$DATA_DIR"/icons/hicolor/*/apps/capy.svg
+# Only the links that say exactly where capy installs the skill of their name; same rule as install.sh.
+for link in "$HOME/.agents/skills"/* "$HOME/.claude/skills"/*; do
+  [ -L "$link" ] || continue
+  [ "$(readlink "$link" && echo .)" = "$(printf '%s\n.' "$DATA_DIR/capy/skills/${link##*/}")" ] || continue
+  remove "$link"
+done
 remove "$DATA_DIR/capy"
 remove "$CACHE_DIR"
 if [ "$DRY_RUN" = 0 ]; then
@@ -105,8 +119,7 @@ fi
 if [ "$PURGE" = 0 ]; then
   [ -d "$CONFIG_DIR" ] && say "kept settings in $CONFIG_DIR"
   [ -d "$STATE_DIR" ] && say "kept state in $STATE_DIR"
-  say "capy was uninstalled (--purge also removes settings and state)"
-  exit 0
+  finish "capy was uninstalled (--purge also removes settings and state)"
 fi
 
 backups=$(ls -A "$STATE_DIR/backups" 2>/dev/null | wc -l)
@@ -120,4 +133,4 @@ done
 remove "$CONFIG_DIR" "$STATE_DIR" "$RUNTIME_DIR" "${TMPDIR:-/tmp}"/capy-web-clean-*
 # Shared by every user of the machine: only when it is ours.
 [ ! -O "$PROMPTS_DIR" ] || remove "$PROMPTS_DIR"
-if [ "$DRY_RUN" = 1 ]; then say "dry run: nothing was removed"; else say "capy was uninstalled with its settings and state"; fi
+if [ "$DRY_RUN" = 1 ]; then say "dry run: nothing was removed"; else finish "capy was uninstalled with its settings and state"; fi

@@ -48,6 +48,7 @@ jobs:
         run: |
           sh -n install.sh
           sh -n uninstall.sh
+          sh -n .github/scripts/package-skills.sh
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -99,20 +100,22 @@ jobs:
       - name: Rust build
         run: cargo build --release
 
+      # Also without upload, so a pull request finds what would break the release.
       - name: Package
-        if: inputs.upload
         run: |
           name="capy-${{ inputs.version || 'dev' }}-linux-x86_64"
           mkdir -p "dist/$name"
           cp target/release/capy target/release/capyd target/release/capy-web README.md uninstall.sh "dist/$name/"
           # capy-web (started on demand from the desktop or the shell) serves the same UI bundle.
           cp -r app/dist "dist/$name/dist"
+          .github/scripts/package-skills.sh "dist/$name/skills"
           mkdir -p "dist/$name/icons"
           cp app/src-tauri/icons/128x128.png "dist/$name/capy.png"
           cp assets/app-icons/peek.svg "dist/$name/icons/capy.svg"
           for s in 32 128 256 512; do cp "app/src-tauri/icons/app/peek/$s.png" "dist/$name/icons/${s}x$s.png"; done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          tar -tzf "dist/$name.tar.gz" | grep -Fx "$name/skills/capy-ui/SKILL.md"
 
       - uses: actions/upload-artifact@v4
         if: inputs.upload

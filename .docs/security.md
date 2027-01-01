@@ -105,7 +105,9 @@ Inyectar input en una terminal equivale a ejecutar código como el usuario.
 
 ## 5. Actualizaciones
 
-- Solo binarios de CI se actualizan (`CAPY_RELEASE`). La descarga se verifica con `sha256` antes de reemplazar ([releases.md](releases.md)).
+- Solo binarios de CI se actualizan (`CAPY_RELEASE`). La descarga se verifica con `sha256` antes de reemplazar ([releases.md](releases.md)). Esa suma viene del mismo release: detecta una descarga dañada o incompleta, no un release ni una cuenta de GitHub comprometidos (riesgo aceptado).
+- **Skills de usuario (D72):** la misma descarga verificada reemplaza `~/.local/share/capy/skills`. Son instrucciones y scripts que ejecutan los agentes que las tienen enlazadas, así que una actualización puede cambiar lo que hacen: se confía en ellas igual que en los binarios. Enlazarlas es decisión del usuario (`install.sh --skills`); la auto-actualización nunca crea ni cambia enlaces.
+- **Carpetas de los agentes:** los scripts solo borran ahí un enlace cuyo texto es exactamente `<datos>/capy/skills/<su nombre>`. Cualquier otra entrada se conserva.
 
 ## 6. Repositorio público
 
