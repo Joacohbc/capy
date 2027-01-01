@@ -64,6 +64,9 @@ describe("browser panel input", () => {
       ["key", true, "Enter", "Enter", 13, "\r"],
       ["key", false, "Enter", "Enter", 13, null],
     ]);
+    // A word that was being composed goes first.
+    expect(textInput(typed("insertLineBreak", null, `${PAD}hola\n`))[0]).toEqual({ type: "text", text: "hola" });
+    expect(textInput(typed("insertParagraph", null, `${PAD}hola`))).toHaveLength(3);
     expect(keys(textInput(typed("insertText", "\n")))[0]).toEqual(["key", true, "Enter", "Enter", 13, "\r"]);
     const pressed = (inputType) => textInput(typed(inputType)).map((k) => [k.down, k.key, k.modifiers]);
     expect(pressed("deleteWordBackward")).toEqual([[true, "Backspace", 2], [false, "Backspace", 2]]);

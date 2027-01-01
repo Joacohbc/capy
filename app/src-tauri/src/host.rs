@@ -6,7 +6,7 @@ use std::sync::Arc;
 use capy_host::re::Value;
 use capy_host::HostState;
 use tauri::ipc::{Channel, Response};
-use tauri::State;
+use tauri::{Manager, State};
 
 /// A command's event stream over the Tauri channel the UI passed.
 fn stream(channel: Channel<Value>) -> capy_host::Channel {
@@ -76,6 +76,11 @@ pub fn invoke_handler<R: tauri::Runtime>(
     let shared = shared::<R>();
     move |invoke| {
         if capy_host::is_shared(invoke.message.command()) {
+            if let tauri::ipc::InvokeBody::Json(args) = invoke.message.payload() {
+                if let Some(st) = invoke.message.webview_ref().try_state::<Arc<HostState>>() {
+                    capy_host::cmd::browser_announce(&st, invoke.message.command(), args);
+                }
+            }
             shared(invoke)
         } else {
             desktop(invoke)
