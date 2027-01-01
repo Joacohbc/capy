@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 
@@ -15,6 +15,7 @@ vi.mock("@/icons/icons.js", () => ({ loadIcons: async () => ({}), iconUrl: () =>
 
 import { EditorView } from "@codemirror/view";
 import EditorPanel from "@/editor/EditorPanel.svelte";
+import { stateCache } from "@/editor/session.js";
 import { DEFAULT_SETTINGS } from "@/lib/settings.js";
 
 const version = { mtime_ms: 1, hash: "01" };
@@ -104,5 +105,84 @@ describe("opening at a line", () => {
     expect((await show({ line: 3, col: 2 })).head).toBe(9);
     // The position it had must not come back over the line that was asked for.
     expect(scrolled).not.toBe(500);
+  });
+});
+
+describe("an editor shown again after being hidden", () => {
+  const PANEL = "shown-again";
+
+  async function show() {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const calls = { onDirty: vi.fn(), onFocusRequest: vi.fn() };
+    const panel = mount(EditorPanel, { target, props: { panelId: PANEL, path: "/w/a.txt", relativePath: "a.txt", settings: DEFAULT_SETTINGS, tokenColors: [], onViewState: () => {}, ...calls } });
+    mounted = { panel, target };
+    await vi.waitFor(() => expect(target.querySelector(".cm-content")?.textContent).toBeTruthy());
+    const content = target.querySelector(".cm-content");
+    const type = (insert) => EditorView.findFromDOM(target.querySelector(".cm-editor")).dispatch({ changes: { from: 0, insert }, userEvent: "input.type" });
+    return { panel, target, content, type, ...calls };
+  }
+
+  function hide({ panel, target }) {
+    unmount(panel);
+    target.remove();
+    mounted = null;
+  }
+
+  async function showAgain() {
+    mocks.invoke.mockReset().mockImplementation(async (cmd) => {
+      if (cmd === "file_read") return { text: "one", version, size: 3, read_only: false, highlight: true, lossy: false };
+      if (cmd === "file_version") return version;
+      if (cmd === "file_write") return { kind: "saved", version: { mtime_ms: 2, hash: "02" } };
+      return null;
+    });
+    const first = await show();
+    hide(first);
+    first.onDirty.mockClear();
+    first.onFocusRequest.mockClear();
+    return { first, again: await show() };
+  }
+
+  const sent = (command) => mocks.invoke.mock.calls.filter(([cmd]) => cmd === command).map(([, args]) => args);
+
+  // Before, not after: unmounting the last editor of a test parks it.
+  beforeEach(() => stateCache.drop(PANEL));
+
+  it("marks the buffer as modified and backs it up", async () => {
+    const { first, again } = await showAgain();
+    again.type("x");
+    expect(again.onDirty).toHaveBeenCalledExactlyOnceWith(true);
+    expect(again.panel.isDirty()).toBe(true);
+    expect(first.onDirty).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(sent("backup_write")).toHaveLength(1), { timeout: 3000 });
+    expect(JSON.parse(sent("backup_write")[0].json).text).toBe("xone");
+  });
+
+  it("saves with the shortcut", async () => {
+    const { again } = await showAgain();
+    again.type("x");
+    again.content.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true, bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(sent("file_write")).toHaveLength(1));
+    expect(sent("file_write")[0]).toMatchObject({ path: "/w/a.txt", text: "xone", expected: version });
+    await vi.waitFor(() => expect(again.panel.isDirty()).toBe(false));
+  });
+
+  it("asks for the focus of the panel on screen", async () => {
+    const { first, again } = await showAgain();
+    again.content.dispatchEvent(new FocusEvent("focus"));
+    expect(again.onFocusRequest).toHaveBeenCalledOnce();
+    // The middle button starts no selection, which CodeMirror cannot do under happy-dom.
+    again.content.dispatchEvent(new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true }));
+    expect(again.onFocusRequest).toHaveBeenCalledTimes(2);
+    expect(first.onFocusRequest).not.toHaveBeenCalled();
+  });
+
+  it("never hibernates with the edits made after coming back", async () => {
+    const { again } = await showAgain();
+    again.type("x");
+    hide(again);
+    expect(stateCache.isDirty(PANEL)).toBe(true);
+    stateCache.sweep(Date.now() + 3_600_000);
+    expect((await show()).content.textContent).toBe("xone");
   });
 });

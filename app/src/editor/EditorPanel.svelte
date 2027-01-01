@@ -76,7 +76,7 @@
   let scrollTracker = null;
   let dirtyTimer = null;
 
-  const { language: languageConf, theme: themeConf, options: optionsConf, readOnly: readOnlyConf, vim: vimConf } = compartments;
+  const { panel: panelConf, language: languageConf, theme: themeConf, options: optionsConf, readOnly: readOnlyConf, vim: vimConf } = compartments;
 
   const isFocused = $derived(focused);
   const focusRequest = $derived(focusTick);
@@ -165,22 +165,29 @@
     view?.dispatch({ effects: vimConf.reconfigure(vim()) });
   }
 
-  function extensions() {
+  /** Everything that calls this component, so a parked state can be bound to the new one. */
+  function panelBindings() {
     return [
-      shownLines,
-      vimConf.of([]),
-      basicSetup,
       keymap.of([
         indentWithTab,
         { key: "Mod-s", preventDefault: true, run: () => (save(false), true) },
         { key: "Ctrl-g", run: gotoLine },
       ]),
+      EditorView.updateListener.of(onUpdate),
+      EditorView.domEventHandlers({ focus: () => onFocusRequest(), mousedown: () => onFocusRequest() }),
+    ];
+  }
+
+  function extensions() {
+    return [
+      shownLines,
+      vimConf.of([]),
+      basicSetup,
+      panelConf.of(panelBindings()),
       languageConf.of([]),
       themeConf.of(editorTheme()),
       optionsConf.of(options()),
       readOnlyConf.of(EditorState.readOnly.of(meta.readOnly)),
-      EditorView.updateListener.of(onUpdate),
-      EditorView.domEventHandlers({ focus: () => onFocusRequest(), mousedown: () => onFocusRequest() }),
     ];
   }
 
@@ -246,8 +253,8 @@
       dirty = parked.dirty;
       language = parked.language;
       dismissed = parked.dismissed ?? null;
-      createView(parked.state, null, parked.scrollTop ?? viewState?.scrollTop ?? 0);
-      view.dispatch({ effects: [themeConf.reconfigure(editorTheme()), optionsConf.reconfigure(options())] });
+      const effects = [panelConf.reconfigure(panelBindings()), themeConf.reconfigure(editorTheme()), optionsConf.reconfigure(options())];
+      createView(parked.state.update({ effects }).state, null, parked.scrollTop ?? viewState?.scrollTop ?? 0);
       loadVim();
       if (goto) gotoPosition(goto.line, goto.col, { focus: isFocused, end: goto.end });
       // Watcher events are missed while the panel is unmounted (and other Spaces are not watched).
