@@ -354,13 +354,19 @@ export function createWebTransport({
     if (ws?.readyState === 1) return probe(ws);
     if (ws) {
       // One that began with another network could wait for long; any other ends by its own time.
-      if (!isOtherNetwork) return;
+      const isClosing = ws.readyState > 1;
+      if (!isOtherNetwork && !isClosing) return;
       drop(ws);
     }
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
     backoffMs = INITIAL_BACKOFF_MS;
     ensureConnected();
+  }
+
+  /** The user left the page, which the browser may keep connected for minutes. `wake` comes back. */
+  function rest() {
+    ws?.close();
   }
 
   function probe(socket) {
@@ -372,5 +378,5 @@ export function createWebTransport({
     }, PROBE_TIMEOUT_MS);
   }
 
-  return { invoke, listen, dispose, connect: ensureConnected, retry, wake };
+  return { invoke, listen, dispose, connect: ensureConnected, retry, wake, rest };
 }

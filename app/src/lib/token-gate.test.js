@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({ decode: vi.fn(), retry: vi.fn() }));
 
 vi.mock("qr/decode.js", () => ({ decodeQR: (...args) => mocks.decode(...args) }));
 vi.mock("@/lib/web-transport.js", () => ({
-  createWebTransport: () => ({ connect: () => {}, retry: mocks.retry, invoke: async () => null, listen: () => async () => {}, wake: () => {} }),
+  createWebTransport: () => ({ connect: () => {}, retry: mocks.retry, invoke: async () => null, listen: () => async () => {}, wake: () => {}, rest: () => {} }),
   WebChannel: class {},
   WEB_PROTOCOL_VERSION: 1,
 }));

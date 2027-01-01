@@ -230,6 +230,7 @@ export function transportReady() {
   };
   globalThis.addEventListener?.("online", () => wake(true));
   globalThis.addEventListener?.("offline", connection.refresh);
+  globalThis.addEventListener?.("pagehide", () => transport.rest());
   globalThis.addEventListener?.("pageshow", (event) => event.persisted && wake());
   globalThis.document?.addEventListener("visibilitychange", () => globalThis.document.visibilityState === "visible" && wake());
   return helloReady;
