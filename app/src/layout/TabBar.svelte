@@ -10,7 +10,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, skillsOpen = false, onToggleSkills = null, sideOpen = null, onToggleSide = () => {}, onWebServe = null, webServing = false, onWebPhone = null, compact = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, skillsOpen = false, onToggleSkills = null, sideOpen = null, onToggleSide = () => {}, onWebServe = null, webServing = false, bell = null, onWebPhone = null, compact = false } = $props();
 
   // The tabs scroll sideways on a phone: keep the active one in sight.
   $effect(() => {
@@ -220,6 +220,7 @@
     {#if dropMark}<span class="tab-drop" style="left:{dropMark.x}px"></span>{/if}
   </nav>
   <span class="fill" data-tauri-drag-region></span>
+  {@render bell?.()}
   {#if onWebServe}
     <button class="tool" class:on={webServing} title={webServing ? t("capy-web activo: ver la URL o detenerlo") : t("Abrir esta máquina en un navegador (capy-web)")} aria-label="capy-web" onclick={onWebServe}>
       <Icon name="globe" size={14} />{#if webServing}<span class="live"></span>{/if}

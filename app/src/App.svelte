@@ -3,6 +3,9 @@
   import { linkFollower, panelOpener } from "@/browser/followLink.js";
   import { newTabIntent } from "@/layout/newTabIntent.js";
   import { onLink, openUrl } from "@/lib/links.js";
+  import NoticeBell from "@/notices/NoticeBell.svelte";
+  import { placeOf, readSeen, saveSeen, takeNoticeFromUrl, unseenNotices } from "@/notices/notices.js";
+  import { isToldByPush, onNoticePressed } from "@/lib/push.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { Channel, invoke, onConnection, onConnectionBack, onNotLinked } from "@/lib/ipc.js";
@@ -567,6 +570,49 @@
     chat = loaded;
   }
 
+  /** The last notices of the agents, the same in every window and browser (D76). */
+  let notices = $state.raw({ signal: null, notices: [] });
+  let seenNotice = $state(readSeen());
+  let noticesTimer;
+  let noticesSeq = 0;
+  let noticesShown = 0;
+  async function loadNotices() {
+    const seq = ++noticesSeq;
+    const loaded = await invoke("notices_list").catch((e) => void console.error("notices_list", e));
+    if (!loaded || seq < noticesShown) return;
+    noticesShown = seq;
+    notices = loaded;
+  }
+
+  function markNoticesSeen() {
+    const newest = notices.notices[0]?.id;
+    if (newest) saveSeen((seenNotice = newest));
+  }
+
+  /** Only the desktop window hears the agents, so it is the one that tells. */
+  function tellNotice(notice) {
+    if (!hasFeature("desktopApps")) return;
+    invoke("notice_add", { notice }).then(loadNotices, (e) => console.error("notice_add", e));
+  }
+
+  const tellQuestion = (text, tab) => tellNotice({ kind: "question", title: t("Un agente te pregunta"), text, tab });
+
+  async function openNotice(notice) {
+    if (!notice || !placeOf(latestWs, notice, labelFor)) return noticeBell?.open();
+    closeDrawer();
+    setWs(W.selectTab(latestWs, notice.tab));
+    focusTick++;
+  }
+
+  async function openNoticeById(id) {
+    await loadNotices();
+    const notice = notices.notices.find((one) => one.id === id);
+    // Its tab may be one that the desktop opened after this browser looked.
+    if (notice && !placeOf(latestWs, notice, labelFor)) await queueSpaceSync(() => syncHost(null));
+    openNotice(notice);
+  }
+  let noticeBell = $state();
+
   /** A message to scroll to and mark when the chat panel opens or is already open. */
   let chatTarget = $state(null);
   let chatTargetTick = 0;
@@ -953,8 +999,10 @@
     lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
     const title = next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent });
+    // Its question is already in the bell.
+    if (host || !hasOpenQuestion(latestWs, event.id, event.agent)) tellNotice({ kind: "agent", title, text: place, tab: where?.tab.id ?? "" });
     if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title, body: place });
-    else notifyBrowser(title, place, key);
+    else if (!isToldByPush()) notifyBrowser(title, place, key);
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
@@ -1537,6 +1585,8 @@
   };
 
   function showControlNotice(next) {
+    if (next.kind === "message") tellNotice({ kind: "message", title: next.from, text: next.text, tab: next.tabId });
+    if (next.kind === "question") tellQuestion(next.text, next.tabId);
     clearTimeout(controlNoticeTimer);
     controlNotice = next;
     controlNoticeTimer = setTimeout(() => (controlNotice = null), CONTROL_NOTICE_MS);
@@ -1607,6 +1657,7 @@
     if (result.progress) controlProgress = result.progress;
     if (result.reports) controlReports = result.reports;
     if (result.board) boards.allow(result.board);
+    if (result.asked && result.notice?.kind !== "question" && !document.hasFocus()) tellQuestion(request.args.question, result.reply.data?.tab);
     if (result.asked) controlAsked = { ...controlAsked, [result.asked.terminal]: result.asked.id };
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
@@ -2334,7 +2385,9 @@
       : "",
   );
   $effect(() => {
-    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : [])])], host: space?.host ?? null });
+    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : []), ...(notices.signal && !space?.host ? [notices.signal] : [])])], host: space?.host ?? null });
+    // The bell is always of this machine.
+    if (space?.host && notices.signal) invoke("file_watch", { paths: [notices.signal], host: null });
   });
 
   const chatSignal = $derived(chat?.signal ?? null);
@@ -2346,7 +2399,7 @@
   });
   const eventsSpaceKey = $derived(space ? `${space.id}\0${space.host ?? ""}` : null);
   $effect(() => {
-    if (eventsSpaceKey) untrack(() => { loadSpaceEvents(); loadChat(); });
+    if (eventsSpaceKey) untrack(() => { loadSpaceEvents(); loadChat(); loadNotices(); });
   });
 
   const spaceGitKey = $derived(space ? `${space.id}\0${space.cwd}\0${space.host ?? ""}` : null);
@@ -2471,10 +2524,17 @@
         clearTimeout(chatTimer);
         chatTimer = setTimeout(loadChat, 100);
       }
+      if (ev.payload === notices.signal) {
+        clearTimeout(noticesTimer);
+        noticesTimer = setTimeout(loadNotices, 100);
+      }
       if (!eventsSignals.split("\n").includes(ev.payload)) return;
       clearTimeout(eventsTimer);
       eventsTimer = setTimeout(loadSpaceEvents, 100);
     });
+    const noticeFromUrl = takeNoticeFromUrl();
+    if (noticeFromUrl) openNoticeById(noticeFromUrl);
+    const stopNotices = onNoticePressed(openNoticeById);
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
     const stopBoards = await hearBoards({ onFocus: focusBoard, onOpen: openFromBoard, onZoom: zoomBoard });
     const stopUiControl = await listen("ui-control", (ev) => onUiControl(ev.payload));
@@ -2485,7 +2545,7 @@
       countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); stopNotices(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -2498,7 +2558,7 @@
     mark("ready");
   });
 
-  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); });
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); clearTimeout(noticesTimer); });
 </script>
 
 <svelte:window onkeydowncapture={(e) => { newTab.record(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); newTab.record(e); }} onclickcapture={newTab.record} />
@@ -2929,9 +2989,13 @@
       </NavSidebar>
     {/if}
     <div class="column">
+    {#snippet bellButton()}
+      <NoticeBell bind:this={noticeBell} notices={notices.notices} unseen={unseenNotices(notices.notices, seenNotice)} placeOf={(notice) => placeOf(ws, notice, labelFor)} onOpen={openNotice} onSeen={markNoticesSeen} onClear={() => invoke("notices_clear").then(loadNotices, (e) => (notice = String(e)))} compact={view.compact} />
+    {/snippet}
     <TabBar
       bind:this={tabBar}
       onOpenSessions={detachedCount ? pickSession : null}
+      bell={bellButton}
       onWebServe={hasFeature("desktopApps") ? () => { webServePhone = false; webServeOpen = true; } : null}
       onWebPhone={hasFeature("desktopApps") && settings["web.access"] ? () => { webServePhone = true; webServeOpen = true; } : null}
       {webServing}

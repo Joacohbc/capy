@@ -1,6 +1,12 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use capy_core::notices::{self, Kind, Notice};
+use capy_core::push::{self, Subscription};
 use capy_core::web_devices::Device;
 use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Room, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
@@ -78,6 +84,55 @@ pub fn web_devices_list(st: &HostState) -> Result<Vec<Device>, String> {
 /// Every `capy-web` watches the list, and closes what that browser has open.
 pub fn web_device_revoke(st: &HostState, id: String) -> Result<(), String> {
     st.web_devices.revoke(&id)
+}
+
+/// The browser that calls: only a linked one gets notices, because they end when it is revoked.
+fn this_device(st: &HostState) -> Result<&str, String> {
+    st.web_device.as_deref().ok_or_else(|| "solo un navegador vinculado puede recibir avisos".into())
+}
+
+/// The key that a browser needs to subscribe (D76).
+pub fn web_push_key(st: &HostState) -> Result<String, String> {
+    this_device(st)?;
+    st.web_devices.push_key()
+}
+
+/// Where the notices of the browser that calls go. None: it wants no more.
+pub fn web_push_subscribe(st: &HostState, subscription: Option<Subscription>) -> Result<(), String> {
+    st.web_devices.subscribe(this_device(st)?, subscription)
+}
+
+const TEST_EVERY: Duration = Duration::from_secs(3);
+
+/// A notice only for the browser that calls, which is not kept.
+pub fn web_push_test(st: &HostState, title: String) -> Result<(), String> {
+    let notice = Notice { id: "test".into(), at: 0, kind: Kind::Message, title: notices::clean(&title, 100, false), text: String::new(), tab: String::new() };
+    let device = this_device(st)?;
+    // Each one holds a worker of capy-web while the service answers.
+    static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.retain(|_, at| at.elapsed() < TEST_EVERY);
+    if last.contains_key(device) {
+        return Err("espera unos segundos antes de probar otra vez".into());
+    }
+    last.insert(device.into(), Instant::now());
+    drop(last);
+    if push::send_to(&st.web_devices, device, &notice)? { Ok(()) } else { Err("este navegador ya no está suscrito: activa los avisos otra vez".into()) }
+}
+
+/// The last notices, the newest first. `signal` changes with each new one: `file_watch` tells when.
+#[derive(serde::Serialize)]
+pub struct NoticeList {
+    signal: String,
+    notices: Vec<Notice>,
+}
+
+pub fn notices_list(st: &HostState) -> Result<NoticeList, String> {
+    Ok(NoticeList { signal: st.notices.signal()?.to_string_lossy().into_owned(), notices: st.notices.list()? })
+}
+
+pub fn notices_clear(st: &HostState) -> Result<(), String> {
+    st.notices.clear()
 }
 
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes

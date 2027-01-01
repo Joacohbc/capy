@@ -63,6 +63,7 @@ import svgCpu from "@tabler/icons/outline/cpu.svg?raw";
 import svgGauge from "@tabler/icons/outline/gauge.svg?raw";
 import svgClock from "@tabler/icons/outline/clock.svg?raw";
 import svgCalendar from "@tabler/icons/outline/calendar.svg?raw";
+import svgBell from "@tabler/icons/outline/bell.svg?raw";
 import svgHelpCircle from "@tabler/icons/outline/help-circle.svg?raw";
 import svgPresentation from "@tabler/icons/outline/presentation.svg?raw";
 import svgBook from "@tabler/icons/outline/book.svg?raw";
@@ -156,6 +157,7 @@ export const ICONS = {
   gauge: entry("gauge", svgGauge),
   clock: entry("clock", svgClock),
   calendar: entry("calendar", svgCalendar),
+  bell: entry("bell", svgBell),
   question: entry("help-circle", svgHelpCircle),
   board: entry("presentation", svgPresentation),
   skills: entry("book", svgBook),

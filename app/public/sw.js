@@ -45,3 +45,34 @@ self.addEventListener("fetch", (event) => {
   // `document`: not the page of a plugin inside of an iframe.
   if (method === "GET" && mode === "navigate" && destination === "document") event.respondWith(open(event));
 });
+
+// A notice of an agent (D76). The browser asks that every push is seen, also one that cannot be read.
+async function show(data) {
+  let told = {};
+  try {
+    told = Object(data.json());
+  } catch {}
+  const isSpanish = self.navigator.language?.startsWith("es");
+  await self.registration.showNotification(told.title || (isSpanish ? "capy tiene un aviso" : "capy has a notice"), {
+    body: told.text ?? "",
+    tag: told.id,
+    icon: "/pwa/icon-192.png",
+    data: { id: told.id },
+  });
+}
+
+/** To the window that is open, which goes to where the notice comes from; or a new one. */
+async function goTo(id) {
+  const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  // Not the page of a plugin inside of it.
+  const page = pages.find((one) => one.frameType !== "nested");
+  if (!page) return self.clients.openWindow(id ? `/?notice=${encodeURIComponent(id)}` : "/");
+  page.postMessage({ type: "notice", id });
+  await page.focus();
+}
+
+self.addEventListener("push", (event) => event.waitUntil(show(event.data)));
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(goTo(event.notification.data?.id));
+});

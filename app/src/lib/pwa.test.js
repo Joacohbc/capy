@@ -78,6 +78,39 @@ describe("the service worker", () => {
   });
 });
 
+describe("a notice in the service worker", () => {
+  let on, shown, pages, openWindow;
+  beforeEach(() => {
+    [on, shown, pages, openWindow] = [{}, [], [], vi.fn()];
+    const self = {
+      addEventListener: (name, run) => (on[name] = run), navigator: { language: "es-UY" },
+      registration: { showNotification: async (title, options) => void shown.push({ title, ...options }) },
+      clients: { matchAll: async () => pages, openWindow },
+    };
+    runInNewContext(readFileSync(at("/sw.js"), "utf8"), { self });
+  });
+  const during = (event, more) => new Promise((done) => on[event]({ waitUntil: done, ...more }));
+
+  it("is always shown, also one that cannot be read", async () => {
+    await during("push", { data: { json: () => ({ id: "n1", title: "claude", text: "Listo" }) } });
+    await during("push", { data: { json: () => { throw new Error("broken"); } } });
+    await during("push", { data: null });
+    expect(shown.map(({ title, body, tag }) => [title, body, tag])).toEqual([["claude", "Listo", "n1"], ["capy tiene un aviso", "", undefined], ["capy tiene un aviso", "", undefined]]);
+  });
+
+  it("takes to capy when it is pressed: the open window, or a new one", async () => {
+    const notification = { close: vi.fn(), data: { id: "n 1" } };
+    await during("notificationclick", { notification });
+    expect(openWindow).toHaveBeenCalledWith("/?notice=n%201");
+    const page = { postMessage: vi.fn(), focus: vi.fn() };
+    pages = [{ frameType: "nested" }, { ...page, frameType: "top-level" }];
+    await during("notificationclick", { notification });
+    expect(page.postMessage).toHaveBeenCalledWith({ type: "notice", id: "n 1" });
+    expect(page.focus).toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the installed app", () => {
   it("has each icon of its manifest, of the size that it says", () => {
     const manifest = JSON.parse(readFileSync(at("/manifest.webmanifest"), "utf8"));

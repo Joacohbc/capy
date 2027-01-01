@@ -282,5 +282,5 @@ Mascotas animadas que pasean sobre toda la ventana (D29, D34): se arrastran y se
 - **Solo Spaces locales:** los SSH aparecen en `spaces` y `agents`, con su máquina, y se puede ir a ellos con `focus`, pero no abrir ni marcar nada.
 - **Marcas** (`app/src/control/marks.js`): hasta 200, una por ruta (gana la última), con color y nota. Se ven sobre el árbol del explorador y junto a cada fila. `unmark` sin rutas quita solo las de quien llama.
 - **Avance:** uno por terminal, junto a su agente en la lista. Si no se reconoce la terminal, va al único agente del Space.
-- **Avisos:** uno cada 10 s por terminal; quienes llaman desde fuera comparten un solo límite. Si la ventana no tiene el foco, también es una notificación de escritorio.
+- **Avisos:** uno cada 10 s por terminal; quienes llaman desde fuera comparten un solo límite. Si la ventana no tiene el foco, también es una notificación de escritorio. Quedan en la campana y llegan a los teléfonos que lo pidieron (D76).
 - Marcas y avance viven en memoria y se van al cerrar la terminal que los puso.

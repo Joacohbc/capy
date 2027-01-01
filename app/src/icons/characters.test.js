@@ -11,6 +11,7 @@ const SEPARATOR = "› as a separator between names";
 const ALLOWED = [
   { file: "app/src/App.svelte", text: "${where.space.name} › ${labelFor(where.tab)}", why: SEPARATOR },
   { file: "app/src/agents/AgentsView.svelte", text: "{e.space} › {e.label}", why: SEPARATOR },
+  { file: "app/src/notices/NoticeBell.svelte", text: "${from.space} › ${from.tab}", why: SEPARATOR },
   { file: "app/src/control/handlers.js", text: "${a.space} › ${a.tab}", why: SEPARATOR },
   { file: "app/src/control/handlers.js", text: '.join(" › ")', why: SEPARATOR },
   { file: "app/src/App.svelte", text: "`${panel.name} ↗`", why: "the title of a command, which is only text" },

@@ -59,11 +59,12 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 | Búsqueda difusa de archivos | `nucleo-matcher` | 0.3.1 | MPL-2.0 | `crates/capy-core/src/index.rs` | La MPL obliga a publicar los cambios que se hagan a sus archivos; capy lo usa sin modificar |
 | Vigilar archivos y configuración | `notify` | 9.0.0 | CC0-1.0 | `crates/capy-core/src/{fs,config}.rs`, `crates/capy-web/src/state.rs`, `app/src-tauri/src/main.rs` | — |
 | Mover a la papelera | `trash` | 5.4.0 | MIT | `crates/capy-core/src/{fs,git}.rs` | — |
-| Decodificar las imágenes de los paneles de navegador (llegan en base64 dentro del JSON de DevTools) | `base64` | 0.22.1 | MIT / Apache-2.0 | `crates/capy-core/src/browser/tab.rs` | — |
+| Decodificar las imágenes de los paneles de navegador (llegan en base64 dentro del JSON de DevTools), y las claves de los avisos al teléfono | `base64` | 0.22.1 | MIT / Apache-2.0 | `crates/capy-core/src/{browser/tab,push}.rs` | — |
 | Codificar imágenes pegadas en espacios SSH | `png` | 0.18.1 | MIT / Apache-2.0 | `crates/capy-core/src/paste.rs` | — |
 | Embeber los plugins en el binario | `include_dir` | 0.7.4 | MIT | `crates/capy-host/src/plugins.rs` | — |
 | WebSocket de `capy-web` | `tungstenite` | 0.24.0 | MIT / Apache-2.0 | `crates/capy-web/src/server.rs` | — |
 | Hash del token de cada navegador vinculado | `sha2` | 0.11.3 | MIT / Apache-2.0 | `crates/capy-core/src/web_devices.rs` | — |
+| Cifrar y firmar los avisos para el teléfono | `p256`, `hkdf`, `aes-gcm` (RustCrypto) | 0.14.0, 0.13.0, 0.11.1 | MIT / Apache-2.0 | `crates/capy-core/src/push.rs` | El ejemplo del RFC 8291 es un test |
 | Token de sesión de `capy-web` | `getrandom` | 0.2.17 | MIT / Apache-2.0 | `crates/capy-web/src/auth.rs` | — |
 | Notificaciones de escritorio | `notify-rust` | 4.19.0 | MIT / Apache-2.0 | `app/src-tauri/src/terminal.rs` | — |
 | Traer la ventana al frente en X11 (`--focus`) | `x11rb` | 0.13.2 | MIT / Apache-2.0 | `app/src-tauri/src/focus.rs` | — |
@@ -85,7 +86,7 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 
 ## 6. Herramientas externas que capy invoca
 
-No se incluyen; se usan si están instaladas: `git` (D11), `gh`, `docker`, `node` (plugin `ai-usage`), `claude` y `agy` (cuota de IA), `code` (abrir en VS Code), `curl` y `sha256sum` (actualizaciones; `curl` también comprueba los túneles de `capy-web` y consulta las zonas en la API de Cloudflare), navegadores Chromium (abrir páginas en tu navegador y paneles de navegador, D61), GStreamer (reproducir medios en notas), `tailscale` y `cloudflared` (acceso remoto a `capy-web`, D47; capy no guarda sus credenciales; el túnel rápido con correos necesita `cloudflared` 2026.9.2 o posterior por `--allowed-mail`) y un servicio de llavero compatible con freedesktop Secret Service, como GNOME Keyring o KWallet (configuración de Cloudflare, D47; capy lo usa por D-Bus con el crate `dbus`, que ya venía como dependencia de `tao`).
+No se incluyen; se usan si están instaladas: `git` (D11), `gh`, `docker`, `node` (plugin `ai-usage`), `claude` y `agy` (cuota de IA), `code` (abrir en VS Code), `curl` y `sha256sum` (actualizaciones; `curl` también comprueba los túneles de `capy-web` y consulta las zonas en la API de Cloudflare, y envía los avisos al servicio push del navegador), navegadores Chromium (abrir páginas en tu navegador y paneles de navegador, D61), GStreamer (reproducir medios en notas), `tailscale` y `cloudflared` (acceso remoto a `capy-web`, D47; capy no guarda sus credenciales; el túnel rápido con correos necesita `cloudflared` 2026.9.2 o posterior por `--allowed-mail`) y un servicio de llavero compatible con freedesktop Secret Service, como GNOME Keyring o KWallet (configuración de Cloudflare, D47; capy lo usa por D-Bus con el crate `dbus`, que ya venía como dependencia de `tao`).
 
 ## 7. Tabler Icons
 
