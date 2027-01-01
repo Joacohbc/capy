@@ -1,6 +1,7 @@
 //! Skills and subagents found in the folders agents read (`.agents`, `.claude`, `.codex`),
 //! both in a Space and in the home of the machine.
 
+use crate::control::{is_hidden, is_unsafe};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,8 @@ use serde::{Deserialize, Serialize};
 const FOLDERS: [&str; 3] = [".agents", ".claude", ".codex"];
 const MAX_READ_BYTES: u64 = 16 * 1024;
 const MAX_FILES_PER_FOLDER: usize = 500;
+/// Looked at in one folder, whatever they are.
+const MAX_ENTRIES_PER_FOLDER: usize = 5000;
 const MAX_TEXT_CHARS: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,7 +91,7 @@ fn collect_kind(dir: &Path, kind: Kind, scope: Scope, seen: &mut HashSet<PathBuf
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut entries: Vec<_> = entries.flatten().collect();
+    let mut entries: Vec<_> = entries.flatten().take(MAX_ENTRIES_PER_FOLDER).collect();
     entries.sort_by_key(|entry| entry.file_name());
     let mut read = 0;
     for entry in entries {
@@ -140,10 +143,10 @@ fn collect_kind(dir: &Path, kind: Kind, scope: Scope, seen: &mut HashSet<PathBuf
 
 fn read_identity(path: &Path, fallback: &str) -> (String, String) {
     let Some(text) = read_head(path) else {
-        return (fallback.to_owned(), String::new());
+        return (one_line(fallback), String::new());
     };
     let (meta_name, meta_description) = parse_front_matter(&text);
-    let name = meta_name.map(|name| one_line(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| fallback.to_owned());
+    let name = meta_name.map(|name| one_line(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| one_line(fallback));
     let description = one_line(meta_description.as_deref().unwrap_or_default());
     (name, description)
 }
@@ -152,11 +155,12 @@ fn read_identity(path: &Path, fallback: &str) -> (String, String) {
 /// returning `None` when the bytes are not UTF-8.
 fn read_head(path: &Path) -> Option<String> {
     use std::io::Read;
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() {
+    use std::os::unix::fs::OpenOptionsExt;
+    // Without waiting: it can become a pipe after it was looked at.
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_READ_BYTES).read_to_end(&mut bytes).ok()?;
     decode_utf8(&bytes)
@@ -176,8 +180,11 @@ fn parse_front_matter(text: &str) -> (Option<String>, Option<String>) {
     if lines.first().map(|line| line.trim_end()) != Some("---") {
         return (None, None);
     }
-    let Some(end) = lines.iter().skip(1).position(|line| line.trim_end() == "---").map(|i| i + 1) else {
-        return (None, None);
+    let end = match lines.iter().skip(1).position(|line| line.trim_end() == "---") {
+        Some(at) => at + 1,
+        // Only the head of the file was read, and the end is further.
+        None if text.len() + 4 >= MAX_READ_BYTES as usize => lines.len(),
+        None => return (None, None),
     };
     let body = &lines[1..end];
     let mut name = None;
@@ -193,7 +200,7 @@ fn parse_front_matter(text: &str) -> (Option<String>, Option<String>) {
             i += 1;
             continue;
         };
-        let key = line[..colon].trim();
+        let key = line[..colon].trim().trim_matches(['"', '\'']);
         let slot = match key {
             "name" => &mut name,
             "description" => &mut description,
@@ -211,14 +218,28 @@ fn parse_front_matter(text: &str) -> (Option<String>, Option<String>) {
 }
 
 fn read_scalar(rest: &str, body: &[&str], next: usize) -> (String, usize) {
-    let rest = rest.trim();
-    if rest.is_empty() || is_block_indicator(rest) {
-        let (parts, after) = collect_indented(body, next);
+    let (parts, after) = collect_indented(body, next);
+    if is_block_indicator(without_comment(rest)) {
         return (parts.join(" "), after);
     }
-    let (parts, after) = collect_indented(body, next);
     let value = [&[rest.to_owned()], parts.as_slice()].concat().join(" ");
-    (unquote_double(&value).or_else(|| unquote_single(&value)).unwrap_or(value), after)
+    let value = without_comment(&value);
+    (unquote_double(value).or_else(|| unquote_single(value)).unwrap_or_else(|| value.to_owned()), after)
+}
+
+/// A comment starts with ` # `, after the closing quote if the value has quotes. Stricter than YAML: many
+/// descriptions say things like `see #12`.
+fn without_comment(value: &str) -> &str {
+    let value = value.trim();
+    let quoted = value.chars().next().filter(|c| matches!(c, '"' | '\''));
+    if value.starts_with('#') {
+        return "";
+    }
+    let end = match quoted {
+        Some(quote) => value.match_indices(" # ").map(|(at, _)| at).find(|at| *at > 1 && value[..*at].trim_end().ends_with(quote)),
+        None => value.find(" # "),
+    };
+    value[..end.unwrap_or(value.len())].trim_end()
 }
 
 fn is_block_indicator(rest: &str) -> bool {
@@ -256,6 +277,11 @@ fn unquote_double(text: &str) -> Option<String> {
         }
         match chars.next() {
             Some('n' | 'r' | 't') => out.push(' '),
+            Some(kind @ ('x' | 'u' | 'U')) => {
+                let digits = match kind { 'x' => 2, 'u' => 4, _ => 8 };
+                let code: String = chars.by_ref().take(digits).collect();
+                out.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+            }
             Some(other) => out.push(other),
             None => out.push('\\'),
         }
@@ -278,7 +304,7 @@ fn unquote_single(text: &str) -> Option<String> {
 
 fn one_line(text: &str) -> String {
     let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined.chars().take(MAX_TEXT_CHARS).collect()
+    joined.chars().filter(|c| !is_unsafe(*c) && !is_hidden(*c)).take(MAX_TEXT_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -289,6 +315,22 @@ mod tests {
     fn a_quoted_value_can_go_on_in_other_lines() {
         let text = "---\nname: \"two\n  words\"\ndescription: 'it''s\n  long'\nmodel: x\n---\n";
         assert_eq!(parse_front_matter(text), (Some("two words".into()), Some("it's long".into())));
+    }
+
+    #[test]
+    fn values_as_yaml_writes_them() {
+        for (written, read) in [
+            ("\n  \"hi\"", "hi"),
+            (" >- # folded\n  one\n  two", "one two"),
+            (" \"\\u0041 #1\" # note", "A #1"),
+            (" plain # note", "plain"),
+            (" C# and #1", "C# and #1"),
+            (" a\u{202e}b\u{1b}c", "abc"),
+        ] {
+            let text = format!("---\n\"description\":{written}\n---\n");
+            assert_eq!(one_line(&parse_front_matter(&text).1.unwrap()), read, "{written:?}");
+        }
+        assert_eq!(one_line("bad\nx\u{202e}"), "bad x");
     }
 
     #[test]

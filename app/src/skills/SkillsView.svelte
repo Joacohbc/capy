@@ -1,8 +1,9 @@
 <script>
   // The skills and subagents that the agents read in this Space and in the home folder, to open them like files.
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
+  import { onSshConnected } from "@/remote/status.js";
   import { groupFiles } from "@/skills/skills.js";
   import { t } from "@/lib/i18n.js";
 
@@ -46,12 +47,20 @@
     }
   }
 
+  // Derived: the Space is a new object with every change of its tabs.
+  const folder = $derived(root);
+  const host = $derived(remoteHost);
   $effect(() => {
-    // The list of another Space must not stay to be clicked.
-    files = [];
-    loaded = false;
-    load(root, remoteHost);
+    const [loadRoot, loadHost] = [folder, host];
+    untrack(() => {
+      // The list of another Space must not stay to be clicked.
+      files = [];
+      loaded = false;
+      load(loadRoot, loadHost);
+    });
   });
+  // A Space restored before its host finished connecting.
+  $effect(() => onSshConnected(host, () => untrack(() => load(folder, host))));
 
   const onWindowFocus = () => load(root, remoteHost);
 
@@ -83,14 +92,20 @@
     if (e.key === "ArrowDown") {
       e.preventDefault();
       rowButtons()[0]?.focus();
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" && query) {
       e.preventDefault();
       e.stopPropagation();
       query = "";
     }
   }
 
-  function onRowKey(e) {
+  function onRowKey(e, path) {
+    // Not left to the click that the button makes by itself: that one forgets Ctrl.
+    if (e.key === "Enter") {
+      e.preventDefault();
+      onOpen(path);
+      return;
+    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const buttons = rowButtons();
@@ -146,7 +161,7 @@
                     data-path={file.path}
                     title={rowTitle(file)}
                     onclick={() => onOpen(file.path)}
-                    onkeydown={onRowKey}
+                    onkeydown={(e) => onRowKey(e, file.path)}
                   >
                     <span class="file-icon"><Icon name={file.kind === "skill" ? "skills" : "agents"} size={14} /></span>
                     <span class="text">

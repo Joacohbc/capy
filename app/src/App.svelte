@@ -239,9 +239,15 @@
     else setSpaceUi(explorerVisible ? { leftView: next } : { filesOpen: true, leftView: next });
   }
 
+  function showSkills() {
+    showLeftView("skills");
+    // On a phone the focus opens the keyboard over the list.
+    if (!view.touch) setTimeout(() => skillsView?.focus(), 0);
+  }
+
   /** Editor mode always has the side bar: there, a view gives its place back to the explorer. */
-  function toggleLeftView(next) {
-    if (!explorerVisible || leftView !== next) return showLeftView(next);
+  function toggleSkills() {
+    if (!explorerVisible || leftView !== "skills") return showSkills();
     if (view.compact) drawer = null;
     else setSpaceUi(spUi.mode === "editor" ? { leftView: "explorer" } : { filesOpen: false });
     focusTick++;
@@ -2005,11 +2011,7 @@
       showLeftView("search");
       setTimeout(() => searchView?.focus(), 0);
     });
-    commands.register("skills.open", t("Skills y agentes: mostrar"), () => {
-      showLeftView("skills");
-      // On a phone the focus opens the keyboard over the list.
-      if (!view.touch) setTimeout(() => skillsView?.focus(), 0);
-    });
+    commands.register("skills.open", t("Skills y agentes: mostrar"), showSkills);
     commands.register("note.new", t("Nueva nota"), newNote);
     commands.register("table.resizeColumn", t("Tabla: redimensionar columna"), () => {
       const panel = tableResizePanel(tab.tree, tab.focus);
@@ -2018,7 +2020,7 @@
       component?.focusColumnResize?.();
     });
     commands.register("explorer.newFile", t("Explorador: nuevo archivo"), async () => {
-      if (!explorerVisible) showLeftView("explorer");
+      if (!explorerVisible || leftView !== "explorer") showLeftView("explorer");
       await tick();
       explorer?.newFile();
     });
@@ -2791,7 +2793,7 @@
       filesOpen={explorerVisible && leftView !== "skills"}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
       skillsOpen={explorerVisible && leftView === "skills"}
-      onToggleSkills={() => toggleLeftView("skills")}
+      onToggleSkills={toggleSkills}
       sideOpen={sideTab ? sideVisible : null}
       onToggleSide={() => commands.run("sidebar.pinned.toggle")}
     />
@@ -2801,7 +2803,7 @@
       <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
           <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? showLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
-          <button title={leftView === "skills" ? t("Volver al explorador") : t("Skills y agentes")} class:on={leftView === "skills"} onclick={() => (leftView === "skills" ? showLeftView("explorer") : commands.run("skills.open"))}><Icon name="skills" /></button>
+          <button title={leftView === "skills" ? t("Volver al explorador") : t("Skills y agentes")} aria-pressed={leftView === "skills"} class:on={leftView === "skills"} onclick={() => (leftView === "skills" ? showLeftView("explorer") : commands.run("skills.open"))}><Icon name="skills" /></button>
           {#if leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
@@ -2815,7 +2817,7 @@
           {/if}
           {#if spUi.mode !== "editor" || view.compact}
             <span class="sep"></span>
-            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => (view.compact ? (drawer = null) : setSpaceUi({ filesOpen: false }))}><Icon name="close" /></button>
+            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => { if (view.compact) drawer = null; else setSpaceUi({ filesOpen: false }); focusTick++; }}><Icon name="close" /></button>
           {/if}
         {/snippet}
         {#if leftView === "search"}

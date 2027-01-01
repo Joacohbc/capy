@@ -296,3 +296,24 @@ it("leaves the keyboard where it is when it is shown", async () => {
   shown.focus();
   expect(document.activeElement.getAttribute("aria-label")).toBe("Filtrar skills y agentes");
 });
+
+it("does not read again when the Space changes and its folder does not", async () => {
+  const space = writable({ cwd: "/r" });
+  const current = fromStore(space);
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(SkillsView, { target, props: { get root() { return current.current.cwd; }, remoteHost: null, onOpen: vi.fn() } });
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(files.length));
+  const calls = mocks.invoke.mock.calls.length;
+  space.set({ cwd: "/r" });
+  flushSync();
+  expect(mocks.invoke.mock.calls.length).toBe(calls);
+  expect(rows(target)).toHaveLength(files.length);
+});
+
+it("opens with Enter once, without the click that forgets Ctrl", async () => {
+  const { target, onOpen } = await showReady();
+  const press = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+  rows(target)[0].dispatchEvent(press);
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(press.defaultPrevented).toBe(true);
+});

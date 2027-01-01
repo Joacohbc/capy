@@ -244,12 +244,12 @@ function injectFootnotes(html, defs, renderInline, backLabel) {
   return `${replaced}\n<section class="footnotes"><hr><ol>\n${items}\n</ol></section>\n`;
 }
 
-/** The properties at the start of a skill or a page: without this, Markdown reads them as a big title. */
-const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n(?=[\w-]+:)([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+/** The properties at the start of a file (`hasProperties`), such as a skill: without this, Markdown reads them as a big title. */
+const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n(?=(?:#[^\n]*\n)*["']?[\w-]+["']?:)([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-export function renderMarkdown(text, { alertLabels = DEFAULT_ALERT_LABELS, backLabel = "Volver" } = {}) {
+export function renderMarkdown(text, { alertLabels = DEFAULT_ALERT_LABELS, backLabel = "Volver", hasProperties = false } = {}) {
   const source = String(text ?? "");
-  const [head, properties] = source.match(FRONT_MATTER) ?? [""];
+  const [head, properties] = (hasProperties && source.match(FRONT_MATTER)) || [""];
   const { body, defs } = extractFootnotes(source.slice(head.length));
   const slugCounts = new Map();
 

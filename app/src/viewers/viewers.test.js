@@ -61,13 +61,16 @@ describe("csv", () => {
 
 describe("markdown", () => {
   it("shows the properties at the start as they are, not as a title", () => {
-    const html = renderMarkdown("---\nname: deploy\ndescription: a <b>\n---\n# Deploy\n");
+    const file = (text) => renderMarkdown(text, { hasProperties: true });
+    const html = file("---\nname: deploy\ndescription: a <b>\n---\n# Deploy\n");
     expect(html).toContain('<code class="language-yaml" data-lang="yaml">name: deploy\ndescription: a &lt;b&gt;</code>');
     expect(html).not.toContain("<h2");
     expect(html).toContain('<h1 id="deploy">Deploy</h1>');
-    expect(renderMarkdown("---\r\nname: x\r\n---\r\n")).toContain("name: x</code>");
-    expect(renderMarkdown("---\n\ntext\n\n---\n")).not.toContain("front-matter");
-    expect(renderMarkdown("text\n\n---\nname: x\n---\n")).not.toContain("front-matter");
+    expect(file("---\r\nname: x\r\n---\r\n")).toContain("name: x</code>");
+    expect(file("---\n\ntext\n\n---\n")).not.toContain("front-matter");
+    expect(file("text\n\n---\nname: x\n---\n")).not.toContain("front-matter");
+    expect(file("---\n# note\n\"name\": x\n---\n")).toContain("front-matter");
+    expect(renderMarkdown("---\nNote: x\n- **a**\n---\n"), "a message is not a file").toContain("<strong>a</strong>");
   });
 
   it("strips handlers from raw html and drops unsafe links", () => {

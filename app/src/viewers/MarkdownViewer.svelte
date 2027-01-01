@@ -873,7 +873,7 @@
         }
       } else {
         loading = false;
-        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver") });
+        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver"), hasProperties: !isBare });
         error = "";
       }
       await enhance();

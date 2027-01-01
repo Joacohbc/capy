@@ -230,7 +230,7 @@
       <Icon name="files" size={compact ? 18 : 14} />{#if !compact}{t("Archivos")}{/if}
     </button>
     {#if onToggleSkills && !compact}
-      <button class="tool" class:on={skillsOpen} title={t("Skills y agentes")} aria-label={t("Skills y agentes")} onclick={onToggleSkills}>
+      <button class="tool" class:on={skillsOpen} title={t("Skills y agentes")} aria-label={t("Skills y agentes")} aria-pressed={skillsOpen} onclick={onToggleSkills}>
         <Icon name="skills" size={14} />
       </button>
     {/if}

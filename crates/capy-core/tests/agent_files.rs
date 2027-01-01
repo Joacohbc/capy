@@ -418,12 +418,9 @@ fn huge_file_with_long_front_matter_does_not_fail() {
 
     let files = list(&root, &home);
     assert_eq!(files.len(), 1);
-    assert!(
-        files[0].name == "huge-read" || files[0].name == "huge",
-        "unexpected name {}",
-        files[0].name
-    );
-    assert!(files[0].description.chars().count() <= 300);
+    assert_eq!(files[0].name, "huge-read");
+    assert!(files[0].description.starts_with("word word"));
+    assert_eq!(files[0].description.chars().count(), 300);
     let _ = std::fs::remove_dir_all(dir);
 }
 
