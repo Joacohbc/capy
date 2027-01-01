@@ -127,7 +127,7 @@ fn main() {
     let cleanup_state = state.clone();
     let bind_addr = format!("{bind}:{port}");
 
-    let running = server::start(&bind_addr, ServerConfig { token: token.clone(), dist_dir: dist_dir.clone(), state })
+    let running = server::start(&bind_addr, ServerConfig { token: token.clone(), dist_dir: dist_dir.clone(), state, patience: Default::default() })
         .unwrap_or_else(|e| die(&format!("no se pudo escuchar en {bind_addr}: {e}")));
 
     if !running.addr.ip().is_loopback() {
