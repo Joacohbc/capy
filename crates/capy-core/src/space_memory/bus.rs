@@ -342,13 +342,18 @@ impl Bus {
         self.messages.iter().filter(|message| message.is_new_for(author, space, heard)).collect()
     }
 
+    /// The agent calls from this Space: it leads no more the one that its terminal left. Not for a
+    /// `listen` that goes on from before, which would take it from the one where it is now.
+    fn arrive(&mut self, author: &Author, space: &Space) -> &mut Heard {
+        self.orchestrators.retain(|led, one| *led == space.id || *one != (author.terminal, author.started));
+        self.hear(author, space)
+    }
+
     fn hear(&mut self, author: &Author, space: &Space) -> &mut Heard {
         if self.heard.len() >= MAX_READERS && !self.heard.contains_key(&reader(author)) {
             let oldest = self.heard.iter().min_by_key(|(_, heard)| heard.at).map(|(name, _)| name.clone());
             oldest.map(|name| self.heard.remove(&name));
         }
-        // It leads only the Space where it is, and not the one that its terminal left.
-        self.orchestrators.retain(|led, one| *led == space.id || *one != (author.terminal, author.started));
         let new = Heard { agent: None, space: space.clone(), message: 0, commit: None, at: 0, connection: None, listens_until: 0 };
         let heard = self.heard.entry(reader(author)).or_insert(new);
         // Its terminal may have moved to another Space.
@@ -445,7 +450,7 @@ impl Memory {
                 return Err(format!("{name} is already connected (terminal {terminal}, Space {}): choose another name", one_line(&other.space.name)));
             }
             let last = bus.last;
-            let heard = bus.hear(author, &self.space);
+            let heard = bus.arrive(author, &self.space);
             let before = heard.connection.take();
             // Connecting again only changes the name and the topics.
             let since = before.as_ref().map_or(last, |it| it.since);
@@ -575,7 +580,7 @@ impl Memory {
             let new = bus.unheard(author, &self.space.id);
             let result = (told(&new, "No new messages for you."), !new.is_empty());
             let last = bus.last;
-            bus.hear(author, &self.space).message = last;
+            bus.arrive(author, &self.space).message = last;
             Ok(result)
         })?;
         if !is_new {
@@ -595,7 +600,7 @@ impl Memory {
     /// The agent saw the memory as it was in this commit.
     pub(super) fn note_seen(&self, commit: Option<String>, author: &Author) -> Result<(), String> {
         change(&self.bus, |bus| {
-            bus.hear(author, &self.space).commit = Some(commit.unwrap_or_default());
+            bus.arrive(author, &self.space).commit = Some(commit.unwrap_or_default());
             Ok(())
         })
     }
@@ -604,6 +609,13 @@ impl Memory {
     /// happened since it last looked counts, so nothing is missed between two calls.
     pub fn listen(&self, limit: Duration, author: &Author, is_gone: impl Fn() -> bool) -> Result<Reply, String> {
         self.repo.check_git()?;
+        let leads_elsewhere = |bus: &Bus| bus.orchestrators.iter().any(|(led, one)| *led != self.space.id && *one == (author.terminal, author.started));
+        if leads_elsewhere(&load(&self.bus)?) {
+            change(&self.bus, |bus| {
+                bus.arrive(author, &self.space);
+                Ok(())
+            })?;
+        }
         let heard = self.wait_news(limit, author, is_gone);
         if heard.is_err() {
             let _ = self.stop_listening(author);
@@ -777,7 +789,8 @@ impl Lounge {
             return Err(GONE.into());
         }
         change(&self.0, |bus| {
-            bus.orchestrators.retain(|_, orchestrator| open.contains(orchestrator));
+            // A terminal is in one Space.
+            bus.orchestrators.retain(|_, orchestrator| open.contains(orchestrator) && Some(*orchestrator) != who);
             match who {
                 Some(who) => bus.orchestrators.insert(space.into(), who),
                 None => bus.orchestrators.remove(space),
