@@ -73,7 +73,13 @@ impl PrivateFile {
 
     /// Only with the turn of [`Self::lock`].
     pub fn write(&self, text: &[u8]) -> Result<(), String> {
-        let draft = self.dir.join(format!(".{}.{}.tmp", self.name, random_hex(4)?));
+        let prefix = format!(".{}.", self.name);
+        // Of a capy that was ended while it wrote: nobody else writes now.
+        let is_draft = |entry: &fs::DirEntry| entry.file_name().to_str().is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".tmp"));
+        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten().filter(is_draft) {
+            let _ = fs::remove_file(entry.path());
+        }
+        let draft = self.dir.join(format!("{prefix}{}.tmp", random_hex(4)?));
         let saved = (|| {
             let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
             file.write_all(text)?;
@@ -131,4 +137,24 @@ pub fn random_hex(bytes: usize) -> Result<String, String> {
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_ended_writer_left_goes_with_the_next_write() {
+        let dir = std::env::temp_dir().join(format!("capy-private-{}", std::process::id()));
+        let file = PrivateFile::new(dir.clone(), "list.json", "la lista", 1000);
+        let _turn = file.lock().unwrap();
+        fs::write(dir.join(".list.json.0a1b.tmp"), "half").unwrap();
+        fs::write(dir.join(".other.tmp"), "not its own").unwrap();
+        file.write(b"new").unwrap();
+        let mut names: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, [".lock", ".other.tmp", "list.json"]);
+        assert_eq!(file.read().unwrap().as_deref(), Some("new"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

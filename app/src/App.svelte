@@ -574,9 +574,14 @@
   let notices = $state.raw({ signal: null, notices: [] });
   let seenNotice = $state(readSeen());
   let noticesTimer;
+  let noticesSeq = 0;
+  let noticesShown = 0;
   async function loadNotices() {
+    const seq = ++noticesSeq;
     const loaded = await invoke("notices_list").catch((e) => void console.error("notices_list", e));
-    if (loaded) notices = loaded;
+    if (!loaded || seq < noticesShown) return;
+    noticesShown = seq;
+    notices = loaded;
   }
 
   function markNoticesSeen() {
