@@ -80,8 +80,14 @@ export function effectiveMode(saved, options) {
   return options.find((o) => o.id === saved && o.available)?.id ?? "local";
 }
 
-/** Whether the saved Cloudflare configuration is of a tunnel of that kind that was connected before. */
-export const isSavedTunnel = (saved, isQuick) => Boolean(isQuick ? saved?.quick && saved.allowedMail : saved?.tunnel && saved.hostname && !saved.quick);
+/**
+ * Whether the tunnel in the form is one that was connected before. `isOnlyKind`: without a login in
+ * cloudflared only a quick tunnel is possible, and it is saved without saying that it was chosen.
+ */
+export function isSavedTunnel(saved, { isQuick = false, isOnlyKind = false, tunnel, hostname, mail = "" } = {}) {
+  if (isQuick) return Boolean(saved?.allowedMail && (saved.quick || isOnlyKind) && saved.allowedMail === mail.trim());
+  return Boolean(saved?.tunnel && saved.hostname && !saved.quick && saved.tunnel === tunnel && saved.hostname === hostname);
+}
 
 /** What the one-click phone dialog does: `show` the QR, `connect` first, or `ask` the user. */
 export function phoneStep({ mode, isLive = false, isAvailable = false, isConfigured = false, isPublic = false } = {}) {

@@ -432,7 +432,9 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
 
     // A tunnel comes up: the loopback page and its open connection are gone, only the tunnel's
     // origin is served (as cloudflared forwards it: Host and Origin of the public hostname).
+    state.add_otk("0123456789abcdef0123456789abcdef");
     assert!(state.pin_origin("https://abc.trycloudflare.com/#token=x"));
+    assert!(!state.take_otk("0123456789abcdef0123456789abcdef"), "a code of the address of before");
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = local.get_mut() {
         tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     }

@@ -1,4 +1,4 @@
-import { isSavedTunnel, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, isSavedTunnel, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
 import * as webAccess from "@/lib/web-access.js";
 
@@ -197,8 +197,15 @@ describe("tunnel messages", () => {
 describe("the tunnel that was saved", () => {
   it("is one that was connected before, of the same kind", () => {
     const named = { tunnel: "capy", hostname: "capy.example.com", quick: false };
-    expect([isSavedTunnel(named, false), isSavedTunnel({ ...named, quick: true, allowedMail: "a@example.com" }, true)]).toEqual([true, true]);
-    for (const [saved, isQuick] of [[null, false], [{}, false], [{ tunnel: "capy" }, false], [named, true], [{ ...named, quick: true }, false], [{ quick: true }, true]]) expect(isSavedTunnel(saved, isQuick)).toBe(false);
+    const asNamed = { tunnel: "capy", hostname: named.hostname };
+    const asQuick = { isQuick: true, mail: " a@example.com " };
+    const quick = { ...named, quick: true, allowedMail: "a@example.com" };
+    expect([isSavedTunnel(named, asNamed), isSavedTunnel(quick, asQuick), isSavedTunnel({ allowedMail: "a@example.com" }, { ...asQuick, isOnlyKind: true })]).toEqual([true, true, true]);
+    for (const [saved, form] of [
+      [null, asNamed], [{}, asNamed], [{ tunnel: "capy" }, asNamed], [named, asQuick], [quick, asNamed], [{ quick: true }, { isQuick: true }], [{ allowedMail: "a@example.com" }, asQuick],
+      // The form proposes another domain when the saved one is not in the account any more.
+      [named, { ...asNamed, hostname: "capy.other.com" }], [named, { ...asNamed, tunnel: "other" }], [quick, { isQuick: true, mail: "b@example.com" }],
+    ]) expect(isSavedTunnel(saved, form)).toBe(false);
   });
 });
 

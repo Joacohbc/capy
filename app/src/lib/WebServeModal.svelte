@@ -154,7 +154,7 @@
   };
 
   async function connectTunnel(allowOpen = false, chosen = chosenTunnel()) {
-    if (tunnelBusy) return;
+    if (tunnelBusy || settingUp) return;
     tunnelBusy = true;
     tunnelError = "";
     tunnel = null;
@@ -310,7 +310,7 @@
       isLive: remoteLive,
       isAvailable: !!byId[mode]?.available,
       // The fields also have values that nobody chose: a tunnel is only made again, never for the first time.
-      isConfigured: cfConfigured && isSavedTunnel(savedCloudflare, quick),
+      isConfigured: cfConfigured && isSavedTunnel(savedCloudflare, { isQuick: quick, isOnlyKind: cfFlavor === "quick", tunnel: cfTunnel, hostname: cfHost, mail: cfMail }),
       isPublic: quick ? !!quickRequest?.allowOpen : false,
     });
     if (step !== "connect") return;
@@ -339,7 +339,7 @@
         return null;
       });
     // Both before the tabs can be used: what comes later would change what the user chose.
-    const ready = async () => ([detect, savedCloudflare] = await Promise.all([detected, isPhone ? config : null]));
+    const ready = async () => ([detect, savedCloudflare] = await Promise.all([detected, isPhone && saved === "cloudflare" ? config : null]));
     if (running) {
       info = running;
       phase = "running";
@@ -420,7 +420,7 @@
       {:else if mode === "tailscale-ip"}
         <p class="hint">{t("HTTP sobre la IP de Tailscale: cifrado por WireGuard y solo desde tu tailnet, pero el navegador no lo trata como seguro, así que no funcionan Alt+V ni las notificaciones. Prefiere Tailscale (HTTPS).")}</p>
       {:else if settingUp}
-        <p class="hint">{t("Creando el túnel {name} y apuntando {host}…", { name: cfTunnel, host: cfHost })}</p>
+        <p class="hint">{quick ? t("Creando el túnel rápido…") : t("Creando el túnel {name} y apuntando {host}…", { name: cfTunnel, host: cfHost })}</p>
       {:else if tunnelBusy}
         <p class="hint">{mode === "tailscale" ? t("Iniciando tailscale serve…") : quick ? (quickRequest?.allowOpen ? t("Creando el túnel rápido…") : t("Creando el túnel rápido y comprobando que pida el código por correo…")) : t("Conectando el túnel y comprobando Cloudflare Access…")}</p>
       {:else if mode === "tailscale" && !tunnelReady && !tunnel && !tunnelError}
@@ -447,7 +447,7 @@
       {#if !port && mode === "cloudflare" && tunnelReady && !unprotected}
         <p class="hint">{t("Al volver del inicio de sesión, Cloudflare descarta lo que sigue a # en la dirección: pulsa «Escanear QR» en la página que se abre, o pega el token.")}</p>
       {/if}
-      {#if mode === "cloudflare" && !tunnelBusy && !tunnelReady && quick}
+      {#if mode === "cloudflare" && !tunnelBusy && !settingUp && !tunnelReady && quick}
         {#if !problem && !tunnelError}<p class="hint">{cfFlavor === "quick" ? t("cloudflared no tiene sesión iniciada: capy abre un túnel rápido en trycloudflare.com, sin cuenta. Cloudflare pide un código enviado por correo y solo deja entrar a estas direcciones.") : t("Túnel rápido en trycloudflare.com, sin tocar tu dominio ni Access. Cloudflare pide un código enviado por correo y solo deja entrar a estas direcciones.")}</p>{/if}
         <div class="form">
           <label>{t("Correos permitidos (opcional)")}<input type="text" spellcheck="false" placeholder="alice@example.com, *@example.com" bind:value={cfMail} class:invalid={cfMail.trim() && !validAllowedMail(cfMail)} /></label>
@@ -498,7 +498,7 @@
         <p class="hint faint">{port ? t("Una sola vez: en Zero Trust, crea una aplicación de Access para *.{zone} con una política que solo te deje entrar a ti; cubre todos los puertos.", { zone: cfZone || "example.com" }) : t("Falta un paso que capy no puede hacer por ti: en Zero Trust, una aplicación de Access para el dominio con una política que solo te deje entrar a ti.")} <button class="link inline" onclick={() => openLink(ACCESS_DASHBOARD)}>{t("Abrir Zero Trust")}</button></p>
       {/if}
 
-      {#if problem}
+      {#if problem && !settingUp}
         <div class="problem">
           <p class="error">{problem.text}</p>
           {#if problem.cmd}<div class="cmd"><code>{problem.cmd}</code><button class="ghost" onclick={() => copy(problem.cmd, "problem")}>{copied === "problem" ? t("Copiado") : t("Copiar")}</button></div>{/if}
@@ -509,7 +509,7 @@
           </div>
         </div>
       {/if}
-      {#if tunnelError}
+      {#if tunnelError && !settingUp}
         <div class="problem">
           <p class="error">{tunnelError}</p>
           {#if mode === "tailscale" || (cfConfigured && !(quick && quickRequest?.allowOpen))}<button class="ghost" onclick={() => connectTunnel()}>{t("Reintentar")}</button>{/if}

@@ -283,7 +283,7 @@ fn register_code(server: &WebServer) -> Result<String, String> {
 
 /// Opens the running capy-web in the browser with a one-time code instead of the token: the URL
 /// goes through xdg-open's command line, readable by every local user; the code works once,
-/// within a minute, and the page then receives the token over the WebSocket.
+/// within a minute, and the page then receives a token of its own over the WebSocket.
 #[tauri::command]
 pub fn web_serve_open(server: State<WebServer>) -> Result<(), String> {
     crate::git::open_url(register_code(&server)?)
