@@ -80,6 +80,20 @@ describe("scanning QR codes", () => {
     scanner.stop();
   });
 
+  it("rests between pictures also when reading one takes longer", async () => {
+    const decode = vi.fn(() => {
+      vi.setSystemTime(Date.now() + SCAN_EVERY_MS * 5);
+      throw new Error("no QR");
+    });
+    const scanner = createScanner({ video: {}, getCamera: async () => stream, grab: () => ({}), decode, onText: vi.fn(), onError: vi.fn() });
+    await begin(scanner);
+    await vi.advanceTimersByTimeAsync(SCAN_EVERY_MS);
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount(), "the next one is asked for only after this one").toBe(1);
+    scanner.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stops the stream and decodes nothing when stopped while waiting for the camera", async () => {
     let give;
     const camera = new Promise((resolve) => {

@@ -89,7 +89,7 @@ export function createWebLogin({ storage: find, userAgent }) {
       code = typeof next === "string" && next ? next : null;
     },
     /** What was refused was only the code of a QR. */
-    hadOnlyCode: () => Object.keys(sent).every((name) => name === "otk" || name === "device") && "otk" in sent,
+    hadOnlyCode: () => "otk" in sent && !("token" in sent),
     hadCredential: () => Object.keys(sent).length > 0,
   };
 }
@@ -105,11 +105,9 @@ export function scannedCredential(text, origin) {
     return null;
   }
   if (!["http:", "https:"].includes(url.protocol) || !["http:", "https:"].includes(own.protocol)) return null;
+  const params = new URLSearchParams(url.hash.slice(1));
+  const [otk, token] = [params.get("otk"), params.get("token")];
+  if (!otk && !token) return null;
   if (url.origin !== own.origin) return { other: url.host };
-  const params = new URLSearchParams(url.hash.replace(/^#/, ""));
-  const otk = params.get("otk");
-  if (otk) return { otk };
-  const token = params.get("token");
-  if (token) return { token };
-  return null;
+  return otk ? { otk } : { token };
 }

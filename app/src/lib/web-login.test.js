@@ -102,6 +102,7 @@ describe("what the scanner reads", () => {
 
   it("ignores this address without a credential and anything else", () => {
     expect(webLogin.scannedCredential("https://capy.example.com/", ORIGIN)).toBe(null);
+    expect(webLogin.scannedCredential("https://shop.example.org/menu", ORIGIN), "not of capy, so not another capy").toBe(null);
     for (const text of ["WIFI:S:home;;", "", "javascript:alert(1)#otk=a", null]) {
       expect(webLogin.scannedCredential(text, ORIGIN), String(text)).toBe(null);
     }
@@ -113,6 +114,11 @@ describe("what the scanner reads", () => {
   });
 
   it("knows when only the code of a QR was refused", () => {
+    login.setCode("abc");
+    login.credential();
+    expect(login.hadOnlyCode()).toBe(true);
+    // A revoked browser still brings its own token.
+    kept.set("capy-web-device", "own");
     login.setCode("abc");
     login.credential();
     expect(login.hadOnlyCode()).toBe(true);

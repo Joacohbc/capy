@@ -205,7 +205,7 @@ html.web-touch .controls > .pc-more { min-width: 40px; height: 36px; }
 ::-webkit-scrollbar-button { display: none; }
 body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
 /* capy-web turned the page away (lib/ipc.js): paste the URL or the token. */
-.token-gate { position: fixed; inset: 0; z-index: 2000; background: var(--bg-app); padding: 15vh max(16px, calc(50vw - 230px)) 16px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
+.token-gate { position: fixed; inset: 0; overflow-y: auto; z-index: 2000; background: var(--bg-app); padding: 15vh max(16px, calc(50vw - 230px)) 16px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
 .token-gate h1 { margin: 0; font-size: 16px; font-weight: 600; }
 .token-gate p { margin: 0; color: var(--fg-muted); line-height: 1.4; }
 .token-gate-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -218,7 +218,7 @@ body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) va
 .token-gate .token-gate-scan-btn { background: transparent; color: var(--fg-muted); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 12px; font: inherit; cursor: pointer; }
 .token-gate .token-gate-scan-btn:hover { background: var(--bg-hover); color: var(--fg); }
 .token-gate .qr-scan { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; width: 100%; }
-.token-gate .qr-scan video { width: 100%; max-width: 320px; max-height: 320px; border-radius: var(--radius-ctl); border: 1px solid var(--line); background: var(--bg-raised); object-fit: cover; }
+.token-gate .qr-scan video { width: 100%; max-width: 320px; max-height: 40vh; border-radius: var(--radius-ctl); border: 1px solid var(--line); background: var(--bg-raised); object-fit: cover; }
 .token-gate .qr-scan canvas { display: none; }
 .token-gate .qr-scan button { background: transparent; color: var(--fg-muted); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 12px; font: inherit; cursor: pointer; }
 .token-gate .qr-scan button:hover { background: var(--bg-hover); color: var(--fg); }

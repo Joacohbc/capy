@@ -355,7 +355,4 @@
   .menu button.muted { color: var(--fg-muted); }
   .menu .sep { height: 1px; margin: 4px 6px; background: var(--line); }
   .menu button.danger:hover { color: var(--danger); }
-  @media (pointer: coarse) {
-    .tool { min-width: 40px; height: 40px; justify-content: center; }
-  }
 </style>

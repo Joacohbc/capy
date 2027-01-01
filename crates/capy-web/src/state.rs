@@ -26,7 +26,7 @@ pub type WsClientId = u64;
 
 const LOCK_FILE: &str = ".lock";
 const OTK_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-const MAX_OTKS: usize = 4;
+const MAX_OTKS: usize = 8;
 
 fn shared_lock(dir: &Path) -> Option<std::fs::File> {
     use std::os::fd::AsRawFd;

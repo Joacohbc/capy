@@ -30,8 +30,7 @@ export function createScanner({ video, getCamera, grab, decode, onText, onError 
   function stop() {
     if (stopped) return;
     stopped = true;
-    if (timer !== null) clearInterval(timer);
-    timer = null;
+    clearTimeout(timer);
     stopTracks();
   }
 
@@ -55,6 +54,14 @@ export function createScanner({ video, getCamera, grab, decode, onText, onError 
     if (onText?.(text) === true) stop();
   }
 
+  /** Counted from the end of the one before: a slow phone still has time for the finger. */
+  function scanSoon() {
+    timer = setTimeout(() => {
+      scan();
+      if (!stopped) scanSoon();
+    }, SCAN_EVERY_MS);
+  }
+
   async function start() {
     if (stopped) return;
     try {
@@ -74,7 +81,7 @@ export function createScanner({ video, getCamera, grab, decode, onText, onError 
       const playing = video.play?.();
       if (playing?.catch) playing.catch(() => {});
     }
-    timer = setInterval(scan, SCAN_EVERY_MS);
+    scanSoon();
   }
 
   return { start, stop };

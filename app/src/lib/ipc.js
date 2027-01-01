@@ -142,6 +142,7 @@ export function onDenied(reason) {
   form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error, scanHost);
   // It stays until capy-web answers: what is behind cannot be used yet.
   const tryAgain = () => {
+    stopScanner();
     error.textContent = t("Conectando…");
     getWebTransport().retry();
   };
@@ -164,6 +165,7 @@ export function onDenied(reason) {
   if (globalThis.navigator?.mediaDevices?.getUserMedia) {
     const scan = Object.assign(el("button", "token-gate-scan-btn", t("Escanear QR")), { type: "button" });
     scan.addEventListener("click", () => {
+      input.blur();
       stopScanner();
       stopScanner = openScanner({
         into: scanHost,
@@ -177,7 +179,6 @@ export function onDenied(reason) {
             error.textContent = t("Ese QR es de otra dirección: {host}. Abre esa dirección para entrar.", { host: found.other });
             return false;
           }
-          stopScanner();
           if (found.otk) login.setCode(found.otk);
           else if (found.token) login.setToken(found.token);
           tryAgain();

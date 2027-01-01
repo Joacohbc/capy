@@ -6,12 +6,12 @@
   // system keyring, not settings.json. With a `target` ({ port, bind, addr, name }, from the Ports
   // section) the same dialog exposes that dev port instead: no token, no capy-web to start, and
   // the own domain goes through the separate `capy-ports` tunnel (one Access app for *.<zone>).
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { QUICK_TUNNEL_LIMITS, MODES, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, phoneStep, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+  import { QUICK_TUNNEL_LIMITS, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, phoneStep, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
   import { qrPath } from "@/lib/qr.js";
 
   let { settings = {}, target = null, isPhone = false, onSetSetting = () => {}, onClose = () => {}, onChange = () => {} } = $props();
@@ -101,7 +101,7 @@
       try {
         const next = await invoke("web_serve_code");
         if (cancelled) return;
-        if (!next?.url) throw new Error(t("capy no devolvió una dirección para el QR"));
+        if (new URL(next.url).origin !== new URL(address).origin) throw new Error(t("La dirección cambió. Cierra este diálogo y ábrelo otra vez."));
         qrCode = { mode: medium, address, url: next.url };
         codeError = "";
       } catch (e) {
@@ -147,15 +147,20 @@
   }
 
   /** `allowOpen`: the user confirmed, in red, a Cloudflare hostname without Access. */
-  async function connectTunnel(allowOpen = false) {
+  /** What is on the screen now: what the user changes while it connects is for the next time. */
+  const chosenTunnel = () => {
+    const q = quick ? quickRequest : null;
+    return { kind: tunnelKind, hostname: cfHost || null, allowedMail: q?.allowedMail ?? null, allowOpen: Boolean(q?.allowOpen), tunnelName: cfTunnel || null };
+  };
+
+  async function connectTunnel(allowOpen = false, chosen = chosenTunnel()) {
     if (tunnelBusy) return;
     tunnelBusy = true;
     tunnelError = "";
     tunnel = null;
     try {
-      const q = quick ? quickRequest : null;
-      const args = { kind: tunnelKind, hostname: cfHost || null, allowedMail: q?.allowedMail ?? null, allowOpen: q ? q.allowOpen : allowOpen };
-      tunnel = port ? await invoke("port_expose_start", { port, v6: !!loopbackTarget(target)?.v6, ...args }) : await invoke("web_tunnel_start", { ...args, tunnelName: cfTunnel || null });
+      const { tunnelName, ...args } = { ...chosen, allowOpen: chosen.allowOpen || allowOpen };
+      tunnel = port ? await invoke("port_expose_start", { port, v6: !!loopbackTarget(target)?.v6, ...args }) : await invoke("web_tunnel_start", { ...args, tunnelName });
     } catch (e) {
       tunnelError = String(e);
     } finally {
@@ -247,21 +252,22 @@
    */
   async function connectCloudflare() {
     if (!cfConfigured || tunnelBusy || settingUp) return;
-    await saveConfig();
-    if (!quick) {
-      settingUp = true;
-      tunnel = null;
-      tunnelError = "";
-      try {
-        await invoke("web_cloudflare_setup", { tunnelName: cfTunnel, hostname: cfHost });
-      } catch (e) {
-        tunnelError = String(e);
-        return;
-      } finally {
-        settingUp = false;
+    const [chosen, isNamed] = [chosenTunnel(), !quick];
+    settingUp = true;
+    try {
+      await saveConfig();
+      if (isNamed) {
+        tunnel = null;
+        tunnelError = "";
+        await invoke("web_cloudflare_setup", { tunnelName: chosen.tunnelName, hostname: chosen.hostname });
       }
+    } catch (e) {
+      tunnelError = String(e);
+      return;
+    } finally {
+      settingUp = false;
     }
-    connectTunnel();
+    await connectTunnel(false, chosen);
   }
 
   async function copy(text, what) {
@@ -290,9 +296,13 @@
     invoke("web_cloudflare_config_get").then((c) => (cfMail = c?.allowedMail || cfMail)).catch(() => {});
   }
 
+  let isOpen = true;
+  onDestroy(() => (isOpen = false));
+
   async function startPhone(saved) {
-    const savedMode = MODES.includes(saved) ? saved : "local";
-    if (!remoteLive) mode = savedMode;
+    // Closed or stopped while it was looking.
+    if (!isOpen || phase !== "running") return;
+    if (!remoteLive) mode = effectiveMode(saved, options);
     const step = phoneStep({
       mode,
       isLive: remoteLive,
@@ -333,8 +343,8 @@
       if (current?.kind === "cloudflare-quick") cfChoice = "quick";
       else if (current?.kind === "cloudflare") cfChoice = "named";
       detect = await detected;
+      if (isPhone) await config;
       detecting = false;
-      await config;
       seedHost();
       if (isPhone) await startPhone(saved);
       return;
@@ -343,11 +353,11 @@
     // remote starts until "Conectar".
     await start();
     detect = await detected;
+    if (isPhone) await config;
     detecting = false;
-    await config;
     seedHost();
     mode = effectiveMode(saved, options);
-    if (isPhone && phase === "running") await startPhone(saved);
+    if (isPhone) await startPhone(saved);
   });
 
   function onKeyDown(e) {

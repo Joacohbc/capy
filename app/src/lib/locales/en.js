@@ -971,7 +971,7 @@ export default {
   "No se pudo abrir la cámara.": "Could not open the camera.",
   "Ese QR es de otra dirección: {host}. Abre esa dirección para entrar.": "That QR is for another address: {host}. Open that address to get in.",
   "Ese QR no es de capy.": "That QR is not from capy.",
-  "capy no devolvió una dirección para el QR": "capy did not return an address for the QR",
+  "La dirección cambió. Cierra este diálogo y ábrelo otra vez.": "The address changed. Close this dialog and open it again.",
   "Token": "Token",
   "Copiar token": "Copy token",
   "HTTPS (tailscale serve)": "HTTPS (tailscale serve)",

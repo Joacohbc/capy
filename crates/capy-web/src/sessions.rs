@@ -183,6 +183,7 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
     let sessions = state.sessions();
     let mut denied = Denied::Token;
     // Spent in any case: a page that is already linked brings it too.
+    let brought_code = sent.otk.is_some();
     let has_code = sent.otk.is_some_and(|code| state.take_otk(&code));
     if let Some(token) = &sent.device_token {
         match sessions.watch().and_then(|()| sessions.devices.find(token, &origin)) {
@@ -198,19 +199,23 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
         }
     }
     if !has_code && !sent.token.as_deref().is_some_and(|token| ct_eq(token, run_token)) {
-        // What the user pasted now matters more than the token that the browser kept.
-        return Err(if sent.token.is_some() { Denied::Token } else { denied });
+        // What the user pasted or scanned now matters more than the token that the browser kept.
+        return Err(if sent.token.is_some() || brought_code { Denied::Token } else { denied });
     }
-    // A page that entered with a code has nothing to come back with.
-    let as_before = || if has_code { json!({ "token": run_token }) } else { json!({}) };
-    let Some(device) = sent.device.filter(|_| is_lasting(&origin)) else { return Ok(SignedIn { device: None, is_new: false, extra: as_before() }) };
-    match sessions.watch().and_then(|()| sessions.devices.link(&device.name, &origin)) {
+    if !is_lasting(&origin) {
+        // Who entered with a code has nothing else to come back with. Closing the tunnel ends it.
+        return Ok(SignedIn { device: None, is_new: false, extra: if has_code { json!({ "token": run_token }) } else { json!({}) } });
+    }
+    // Who enters with a code is always in the list, also if it does not say what it is.
+    let name = match sent.device {
+        Some(device) => device.name,
+        None if has_code => String::new(),
+        None => return Ok(SignedIn { device: None, is_new: false, extra: json!({}) }),
+    };
+    match sessions.watch().and_then(|()| sessions.devices.link(&name, &origin)) {
         Ok(linked) => Ok(SignedIn { extra: json!({ "device": { "id": linked.id, "token": linked.token } }), device: Some(linked.id), is_new: true }),
-        Err(e) => {
-            let mut extra = as_before();
-            extra["deviceError"] = json!(e);
-            Ok(SignedIn { device: None, is_new: false, extra })
-        }
+        // It can go on now, and will need another code to come back.
+        Err(e) => Ok(SignedIn { device: None, is_new: false, extra: json!({ "deviceError": e }) }),
     }
 }
 
