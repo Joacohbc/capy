@@ -969,6 +969,7 @@ export default {
   "No hay permiso para usar la cámara. Actívalo en el navegador o pega el token.": "There is no permission to use the camera. Allow it in the browser or paste the token.",
   "No se encontró una cámara.": "No camera was found.",
   "No se pudo abrir la cámara.": "Could not open the camera.",
+  "No se pudo cargar el lector de QR. Revisa la conexión y prueba otra vez.": "Could not load the QR reader. Check the connection and try again.",
   "Ese QR es de otra dirección: {host}. Abre esa dirección para entrar.": "That QR is for another address: {host}. Open that address to get in.",
   "Ese QR no es de capy.": "That QR is not from capy.",
   "La dirección cambió. Cierra este diálogo y ábrelo otra vez.": "The address changed. Close this dialog and open it again.",

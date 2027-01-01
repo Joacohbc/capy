@@ -166,7 +166,7 @@ export function openScanner({ into, onText, onClose }) {
     const decodeQR = await loadDecoder();
     if (closed) return;
     if (!decodeQR) {
-      showError(t("No se pudo abrir la cámara."));
+      showError(t("No se pudo cargar el lector de QR. Revisa la conexión y prueba otra vez."));
       return;
     }
     scanner = createScanner({
