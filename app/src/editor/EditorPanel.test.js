@@ -16,6 +16,7 @@ vi.mock("@/icons/icons.js", () => ({ loadIcons: async () => ({}), iconUrl: () =>
 import { EditorView } from "@codemirror/view";
 import EditorPanel from "@/editor/EditorPanel.svelte";
 import { stateCache } from "@/editor/session.js";
+import { onLink } from "@/lib/links.js";
 import { DEFAULT_SETTINGS } from "@/lib/settings.js";
 
 const version = { mtime_ms: 1, hash: "01" };
@@ -108,13 +109,36 @@ describe("opening at a line", () => {
   });
 });
 
+describe("web links", () => {
+  it("follows one with Ctrl+click, and says why when nothing opens it", async () => {
+    const follow = vi.fn(async () => true);
+    onLink(follow);
+    mocks.invoke.mockImplementation(async (cmd) => {
+      if (cmd === "file_read") return { text: "see http://192.168.1.5:3000/x.", version, size: 30, read_only: false, highlight: true, lossy: false };
+      if (cmd === "open_url") throw "solo enlaces https";
+      return null;
+    });
+    const target = document.body.appendChild(document.createElement("div"));
+    const onNotice = vi.fn();
+    const panel = mount(EditorPanel, { target, props: { panelId: `p${++panels}`, path: "/w/b.txt", relativePath: "b.txt", settings: DEFAULT_SETTINGS, tokenColors: [], onDirty: () => {}, onViewState: () => {}, onFocusRequest: () => true, onNotice } });
+    mounted = { panel, target };
+    await vi.waitFor(() => expect(target.querySelector(".cm-webLink")).not.toBeNull());
+    const click = () => target.querySelector(".cm-webLink").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ctrlKey: true }));
+    click();
+    expect(follow).toHaveBeenCalledWith("http://192.168.1.5:3000/x");
+    onLink(async () => false);
+    click();
+    await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("solo enlaces https"));
+  });
+});
+
 describe("an editor shown again after being hidden", () => {
   const PANEL = "shown-again";
 
   async function show() {
     const target = document.createElement("div");
     document.body.append(target);
-    const calls = { onDirty: vi.fn(), onFocusRequest: vi.fn() };
+    const calls = { onDirty: vi.fn(), onFocusRequest: vi.fn(), onNotice: vi.fn() };
     const panel = mount(EditorPanel, { target, props: { panelId: PANEL, path: "/w/a.txt", relativePath: "a.txt", settings: DEFAULT_SETTINGS, tokenColors: [], onViewState: () => {}, ...calls } });
     mounted = { panel, target };
     await vi.waitFor(() => expect(target.querySelector(".cm-content")?.textContent).toBeTruthy());
@@ -175,6 +199,23 @@ describe("an editor shown again after being hidden", () => {
     again.content.dispatchEvent(new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true }));
     expect(again.onFocusRequest).toHaveBeenCalledTimes(2);
     expect(first.onFocusRequest).not.toHaveBeenCalled();
+  });
+
+  it("tells the panel on screen why a link did not open", async () => {
+    onLink(async () => false);
+    mocks.invoke.mockReset().mockImplementation(async (cmd) => {
+      if (cmd === "file_read") return { text: "see http://192.168.1.5:3000/x.", version, size: 30, read_only: false, highlight: true, lossy: false };
+      if (cmd === "file_version") return version;
+      if (cmd === "open_url") throw "solo enlaces https";
+      return null;
+    });
+    const first = await show();
+    hide(first);
+    const again = await show();
+    await vi.waitFor(() => expect(again.target.querySelector(".cm-webLink")).not.toBeNull());
+    again.target.querySelector(".cm-webLink").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ctrlKey: true }));
+    await vi.waitFor(() => expect(again.onNotice).toHaveBeenCalledWith("solo enlaces https"));
+    expect(first.onNotice).not.toHaveBeenCalled();
   });
 
   it("never hibernates with the edits made after coming back", async () => {

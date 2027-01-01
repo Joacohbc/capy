@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLIPBOARD_URL, choiceFor, habitualChoice, normalizeWebUrl, rememberChoice, webHost } from "@/lib/webUrl.js";
+import { CLIPBOARD_URL, choiceFor, habitualChoice, normalizeWebUrl, rememberChoice, secureLink, urlsInText, webHost } from "@/lib/webUrl.js";
 
 describe("normalizeWebUrl", () => {
   it("adds http to local hosts and host:port, https to the rest", () => {
@@ -17,10 +17,50 @@ describe("normalizeWebUrl", () => {
     expect(normalizeWebUrl("")).toBeNull();
   });
 
+  it("rejects mailto, javascript and ftp while keeping local hosts on http", () => {
+    for (const bad of ["mailto:a@b.c", "mailto:123@b.c", "user:12x@a.b", "javascript:alert(1)", "ftp://a.b"]) expect(normalizeWebUrl(bad), bad).toBeNull();
+    expect(normalizeWebUrl("localhost:3000")).toBe("http://localhost:3000/");
+    expect(normalizeWebUrl("devbox:5173")).toBe("http://devbox:5173/");
+  });
+
   it("only offers clipboard text that looks like a link", () => {
     expect(CLIPBOARD_URL.test("https://a.dev/x?y=1")).toBe(true);
     expect(CLIPBOARD_URL.test("localhost:3000")).toBe(true);
     expect(CLIPBOARD_URL.test("hola mundo")).toBe(false);
+  });
+});
+
+describe("links in text", () => {
+  it("finds http(s) addresses without trailing sentence punctuation", () => {
+    const text = "see https://a.b/c). and http://x.y, end";
+    expect(urlsInText(text).map(({ from, to }) => text.slice(from, to))).toEqual(["https://a.b/c", "http://x.y"]);
+  });
+
+  it("keeps the brackets a link opened, and drops the rest of its end", () => {
+    const uris = (text) => urlsInText(text).map((l) => l.uri);
+    expect(uris("(https://a.b/x_(y)).")).toEqual(["https://a.b/x_(y)"]);
+    expect(uris("[https://a.b/x]!), {https://a.b/?q={1}}")).toEqual(["https://a.b/x", "https://a.b/?q={1}"]);
+    expect(uris("https://... https://")).toEqual([]);
+  });
+
+  it("does not stop the window on a hostile text, nor cuts a huge link", () => {
+    const line = `https://a.b/${")".repeat(2000)}\n`;
+    const start = performance.now();
+    expect(urlsInText(line.repeat(500))).toHaveLength(500);
+    expect(urlsInText(`https://a.b/${")".repeat(200_000)} https://a.b/${".".repeat(200_000)}`)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("takes a local address followed by a search or a hash as local", () => {
+    expect(normalizeWebUrl("localhost:3000?x=1")).toBe("http://localhost:3000/?x=1");
+    expect(normalizeWebUrl("devbox:5173#a")).toBe("http://devbox:5173/#a");
+  });
+
+  it("makes links secure except those of this machine", () => {
+    expect(secureLink("http://a.b/x")).toBe("https://a.b/x");
+    expect(secureLink("http://localhost.evil.com/")).toBe("https://localhost.evil.com/");
+    expect(secureLink("http://0.0.0.0:3000/")).toBe("https://0.0.0.0:3000/");
+    for (const unchanged of ["http://localhost:3000/x", "http://127.0.0.1/", "http://[::1]:5/", "http://localhost:3000?x=1", "http://127.0.0.1:8888#a", "HTTP://LOCALHOST/", "https://a.b", "mailto:a@b.c"]) expect(secureLink(unchanged), unchanged).toBe(unchanged);
   });
 });
 

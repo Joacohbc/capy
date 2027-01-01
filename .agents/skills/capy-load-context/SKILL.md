@@ -35,7 +35,7 @@ Always read first: `AGENTS.md` (MUST / NEVER) and the `.docs/context.md` rows fo
 | Shared UI commands, transports (`crates/capy-host`, `app/src-tauri/src/host.rs`) | `.docs/architecture.md` §2 | D42 | `capy-add-tauri-command` |
 | Browser UI (`crates/capy-web`, `app/src/lib/{ipc,web-transport,platform,links,viewport}.js`, phone input `app/src/terminal/{ime,touch}.js`) and remote access (`app/src-tauri/src/{webserve,webtunnel}.rs`, `app/src/lib/{WebServeModal.svelte,web-access.js,qr.js}`, `crates/capy-core/src/tunnel.rs`) | `.docs/web.md`, `.docs/security.md` §8 | D43, D47, D55 | `capy-add-tauri-command` |
 | Browser panels and saved web panels (`app/src/browser/`, `crates/capy-core/src/browser/`, `app/src-tauri/src/browser.rs`) | `.docs/domain-model.md` §1, `.docs/security.md` §3, `.docs/manual.md` | D61 | `capy-add-tauri-command` |
-| Web launcher (`app/src-tauri/src/web.rs`, `app/src/lib/{WebLauncher.svelte,webUrl.js}`, browser catalog in `crates/capy-core/src/browser/mod.rs`) | `.docs/context.md` | — | `capy-add-tauri-command` |
+| Opening pages and links (`app/src/browser/{BrowserDialog.svelte,followLink.js}`, `app/src/lib/{links,webUrl}.js`, `app/src-tauri/src/web.rs`) | `.docs/context.md`, `.docs/security.md` §3, `.docs/manual.md` | D53, D61 | `capy-add-tauri-command` |
 | Bench and performance (`bench/`, `app/src/lib/bench.js`) | `.docs/testing.md` §3, `.docs/product.md` §4 | D17 | `capy-run-local` |
 | Dependencies, toolchain, carpinote pin, copied code (`app/package.json`, `Cargo.toml`, `.capynote-rev`, `assets/fonts/`) | `.docs/third-party.md`, `.docs/dev-environment.md` §1 | D51 | `capy-best-practices` |
 

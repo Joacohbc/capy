@@ -1,7 +1,8 @@
 <script>
   import { onMount, tick } from "svelte";
   import { highlight, rank } from "@/palette/fuzzy.js";
-  import { detectMode, linkIn, orderCommands, runEntries, switchEntries } from "@/palette/sources.js";
+  import { hasFeature } from "@/lib/platform.js";
+  import { detectMode, linkEntries, linkIn, orderCommands, runEntries, switchEntries } from "@/palette/sources.js";
   import { chordLabel } from "@/keymap/keymap.js";
   import SpaceBadge from "@/layout/SpaceBadge.svelte";
   import { t } from "@/lib/i18n.js";
@@ -58,7 +59,7 @@
       const ranked = rank(orderCommands(commands, commandMru), query, (c) => c.title, MAX_VISIBLE).map(({ item, positions }) => ({
         key: item.id, label: item.title, positions, hint: chordFor(item.id) ? chordLabel(chordFor(item.id)) : "", icon: "›", run: () => onCommand(item.id),
       }));
-      return link ? [{ key: "link", label: link, positions: [], detail: t("abrir en el navegador"), icon: "↗", run: () => onOpenLink(link) }, ...ranked] : ranked;
+      return link ? [...linkEntries(link, hasFeature("desktopApps")).map(({ where, ...entry }) => ({ ...entry, positions: [], run: () => onOpenLink(link, where) })), ...ranked] : ranked;
     }
     if (mode === "switch") {
       return rank(switchEntries(ws, titleOf, activeFilter), query, (e) => `${e.label} ${e.detail}`, MAX_VISIBLE).map(({ item, positions }) => ({

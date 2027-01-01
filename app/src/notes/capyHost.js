@@ -5,7 +5,7 @@ import * as carpinote from "carpinote-editor";
 import { invoke, isTauriRuntime } from "@/lib/ipc.js";
 import { canWriteImage, readImage as capyReadImage, readText as capyReadText, writeImage as capyWriteImage, writeText as capyWriteText } from "@/lib/clipboard.js";
 import { openDialog, saveDialog } from "@/lib/window.js";
-import { openUrl as capyOpenUrl } from "@/lib/links.js";
+import { openLink } from "@/lib/links.js";
 import { getLang as getUiLang, t as capyT } from "@/lib/i18n.js";
 import { draftTokenFor } from "@/notes/draftTokens.js";
 
@@ -924,7 +924,7 @@ export function createCapyHost(options = {}) {
       lang: getUiLang(),
       notice,
       confirm: confirmRequest,
-      openUrl: (url) => (isAllowedUrl(url) ? capyOpenUrl(url) : Promise.resolve()),
+      openUrl: (url) => (isAllowedUrl(url) ? openLink(url) : Promise.resolve()),
       openCancelled,
       defaultFilename: (title) => `${slugifyTitle(title) || t("sin-titulo")}.carpi`,
       exportSelection,

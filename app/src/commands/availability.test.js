@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandAvailable } from "@/commands/availability.js";
+import { COMMAND_FEATURES, commandAvailable } from "@/commands/availability.js";
 import { CommandRegistry } from "@/commands/registry.js";
 import { featuresFromHello, setFeatures } from "@/lib/platform.js";
 
@@ -8,6 +8,13 @@ describe("command availability", () => {
     expect(commandAvailable("palette.open", () => false)).toBe(true);
     expect(commandAvailable("space.connectSsh", (f) => f === "ssh")).toBe(true);
     expect(commandAvailable("space.connectSsh", () => false)).toBe(false);
+  });
+
+  it("has no web.open and needs the desktop for browser.open", () => {
+    expect("web.open" in COMMAND_FEATURES).toBe(false);
+    expect(COMMAND_FEATURES["browser.open"]).toBe("desktopApps");
+    expect(commandAvailable("browser.open", () => false)).toBe(false);
+    expect(commandAvailable("browser.open", () => true)).toBe(true);
   });
 
   it("a web registry never lists desktop-only commands", () => {

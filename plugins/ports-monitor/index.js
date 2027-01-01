@@ -32,8 +32,8 @@ export function mount(_section, el, capy) {
   const BIND_HELP = bindHelp(L);
 
   function actions(systemCount) {
-    const web = { icon: "globe", label: "Web", title: L("Abrir en navegador: elige navegador, perfil o un puerto HTTP", "Open in browser: pick the browser, profile or an HTTP port"), run: () => capy.openWebLauncher() };
-    capy.section.setActions([web, ...(systemCount ? [{ label: `Sys ${systemCount}`, title: showSystem ? L("Ocultar puertos del sistema", "Hide system ports") : L("Mostrar puertos del sistema (procesos de otros usuarios o root)", "Show system ports (processes of other users or root)"), active: showSystem, run: () => { showSystem = !showSystem; capy.storage.set("showSystem", showSystem); render(); } }] : [])]);
+    const web = { icon: "globe", label: "Web", title: L("Abrir una página o un puerto HTTP: en un panel o en tu navegador", "Open a page or an HTTP port: in a panel or in your browser"), run: () => capy.openWebLauncher() };
+    capy.section.setActions([...(capy.canOpenWebLauncher() ? [web] : []), ...(systemCount ? [{ label: `Sys ${systemCount}`, title: showSystem ? L("Ocultar puertos del sistema", "Hide system ports") : L("Mostrar puertos del sistema (procesos de otros usuarios o root)", "Show system ports (processes of other users or root)"), active: showSystem, run: () => { showSystem = !showSystem; capy.storage.set("showSystem", showSystem); render(); } }] : [])]);
   }
 
   function pick(id) {

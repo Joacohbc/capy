@@ -39,6 +39,7 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 **Panel de navegador (`browser`, D61):** la página vive en `capy_core::browser::Pool`, por `id` de panel; el componente solo la muestra.
 
 - **Ocultar y volver:** desmontar el panel (otra pestaña, otro panel maximizado) detiene las imágenes; al volver se reengancha a la misma página. Tras `HIDDEN_LIMIT` (5 min) oculta se descarga, y al mostrarla carga su `url` de nuevo: se pierde lo escrito sin enviar. En una sesión limpia el navegador sigue abierto, con su sesión, hasta cerrar el panel. Cada apertura tiene un `viewer` propio, y ocultar con uno anterior no hace nada.
+- **Seguir un enlace** (`linkFollower`) enfoca el panel del espacio que ya tiene esa dirección exacta, salvo el de un agente, o divide el panel enfocado. Nunca abre otra pestaña por tener `Ctrl` apretado, porque así se siguen los enlaces.
 - **Cambiar de navegador o perfil** crea un panel nuevo en el mismo lugar.
 - **Iniciar sesión** cierra ese navegador, abre una ventana normal sobre el mismo perfil y, al cerrarla, `browser-signed-in` hace que sus paneles sigan. Un panel que se muestra mientras tanto espera también (`signing_in`).
 - **Si la página cae,** el panel ofrece volver a abrirla; los demás paneles de ese navegador siguen. Un diálogo o una petición de archivo que llega con el panel oculto se muestra al volver.

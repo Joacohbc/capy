@@ -1,23 +1,5 @@
+import { urlsInText } from "@/lib/webUrl.js";
 import { runWidth } from "@/terminal/frame.js";
-
-const URL_PATTERN = /\bhttps?:\/\/[^\s<>"'`]+/g;
-const TRAILING_PUNCTUATION = /[.,;:!?'"]+$/;
-const CLOSERS = { ")": "(", "]": "[", "}": "{" };
-
-const count = (text, ch) => text.split(ch).length - 1;
-
-/** Drops sentence punctuation and closing brackets that the URL itself never opened. */
-function trimUrl(url) {
-  let out = url;
-  for (;;) {
-    const next = out.replace(TRAILING_PUNCTUATION, "");
-    const last = next.at(-1);
-    const opener = CLOSERS[last];
-    const trimmed = opener && count(next, last) > count(next, opener) ? next.slice(0, -1) : next;
-    if (trimmed === out) return out;
-    out = trimmed;
-  }
-}
 
 /** Plain-text `http(s)` URLs of a row, as half-open cell ranges `[col, end)`. */
 export function findUrls(runs) {
@@ -32,13 +14,7 @@ export function findUrls(runs) {
     cell += runWidth(ch);
   }
   cellAt[text.length] = cell;
-  const found = [];
-  for (const match of text.matchAll(URL_PATTERN)) {
-    const uri = trimUrl(match[0]);
-    if (uri.length <= "https://".length) continue;
-    found.push({ col: cellAt[match.index], end: cellAt[match.index + uri.length], uri });
-  }
-  return found;
+  return urlsInText(text).map(({ from, to, uri }) => ({ col: cellAt[from], end: cellAt[to], uri }));
 }
 
 /** The link under `col`: an OSC 8 hyperlink of the row wins over a URL found in its text. */

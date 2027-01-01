@@ -1,14 +1,17 @@
 <script>
-  // Opens a page in a panel: address, installed browser and capy profile (or a clean session).
+  // Opens a page: in a panel, with an installed browser and a capy profile (or a clean session), or
+  // in the user's own browser, as a window or with its tabs (also without an address).
   // With a name it is also saved as a web panel; the saved ones are opened, edited and deleted here.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { invoke } from "@/lib/ipc.js";
+  import { readText } from "@/lib/clipboard.js";
+  import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
   import { CLEAN, cleanPanelName, isProfileName, panelBrowser, panelUrl, profileChoices, profileFrom, profileKey, profileOptions } from "@/browser/webPanels.js";
 
-  let { url: initialUrl = "", current = null, last = null, webPanels = [], onOpen, onWebPanel, onSave, onDelete, onClose } = $props();
+  let { url: initialUrl = "", place: initialPlace = "panel", current = null, last = null, webPanels = [], onOpen, onLaunch, onWebPanel, onSave, onDelete, onClose } = $props();
 
   let url = $state(initialUrl);
   let browsers = $state(null);
@@ -16,10 +19,13 @@
   let profile = $state("");
   let newProfile = $state("");
   let name = $state("");
-  /** Opens in the user's own browser instead of a panel. */
-  let inWindow = $state(false);
-  let userBrowsers = $state([]);
-  /** Browser and profile of the user for that window; none, the last ones used. */
+  /** Where it opens: "panel", or the user's own browser as a "window" of the page or with its tabs ("browser"). */
+  let place = $state(initialPlace);
+  let fromClipboard = $state(false);
+  let ports = $state([]);
+  /** null until they are known. */
+  let userBrowsers = $state(null);
+  /** Browser and profile of the user for it; none, the last ones used. */
   let own = $state({ browser: null, profile: null });
   /** Name of the saved web panel being edited. */
   let editing = $state(null);
@@ -27,15 +33,50 @@
   let input;
 
   const browser = $derived(browsers?.find((b) => b.id === browserId) ?? null);
+  const inPanel = $derived(place === "panel");
+  /** Only a browser of the user can open without an address: the system one needs a link. */
+  const opensAlone = $derived(place === "browser" && userBrowsers?.length !== 0);
+  const canOpen = $derived(inPanel ? browser && url.trim() : opensAlone || url.trim());
   const profiles = $derived(profileChoices(browser, profile));
 
   onMount(async () => {
     input?.focus();
     input?.select();
-    invoke("web_browsers").then((list) => (userBrowsers = list)).catch(() => {});
+    if (!url && !current) offerClipboard();
+    if (!current) {
+      invoke("sys_ports", { id: "ports-monitor" })
+        .then((list) => (ports = list.filter((p) => p.http && p.pid).sort((a, b) => a.port - b.port)))
+        .catch(() => {});
+    }
+    invoke("web_browsers").then((list) => (userBrowsers = list)).catch(() => (userBrowsers = []));
     browsers = await invoke("browser_list").catch((e) => { error = String(e); return []; });
     choose(current);
   });
+
+  async function offerClipboard() {
+    const text = (await readText().catch(() => "")).trim();
+    if (url || editing !== null || text.length > 2048 || !CLIPBOARD_URL.test(text)) return;
+    url = normalizeWebUrl(text) ?? "";
+    fromClipboard = url !== "";
+    await tick();
+    if (fromClipboard) input?.select();
+  }
+
+  function setUrl(next) {
+    url = next;
+    onAddress();
+  }
+
+  function setPlace(next) {
+    place = next;
+    // What one place refuses, another may accept.
+    error = "";
+  }
+
+  function onAddress() {
+    fromClipboard = false;
+    error = "";
+  }
 
   function choose(wanted) {
     const choice = panelBrowser(browsers ?? [], wanted, last);
@@ -43,11 +84,13 @@
   }
 
   function edit(panel) {
-    ({ url, name, window: inWindow } = panel ?? { url: "", name: "", window: false });
+    ({ url, name } = panel ?? { url: "", name: "" });
+    place = panel?.window ? "window" : "panel";
+    fromClipboard = false;
     editing = panel?.name ?? null;
-    own = inWindow ? { browser: panel.browser, profile: panel.profile } : { browser: null, profile: null };
+    own = panel?.window ? { browser: panel.browser, profile: panel.profile } : { browser: null, profile: null };
     newProfile = error = "";
-    choose(inWindow ? null : panel);
+    choose(panel?.window ? null : panel);
     input?.focus();
   }
 
@@ -56,9 +99,18 @@
     edit(null);
   }
 
+  function launch(app) {
+    const target = normalizeWebUrl(url);
+    if (!target && (app || !opensAlone || url.trim())) return (error = t("URL inválida: usa http:// o https://"));
+    onLaunch({ url: target, app, ...own });
+  }
+
   function open() {
+    const inWindow = place === "window";
+    const isSaved = editing !== null || (place !== "browser" && name.trim() !== "");
+    if (!inPanel && !isSaved) return launch(inWindow);
     const target = panelUrl(url);
-    if (!target) return (error = t("Un panel solo abre direcciones https o http locales."));
+    if (!target) return (error = isSaved ? t("Un panel web guardado solo admite direcciones https o http locales.") : t("Un panel solo abre direcciones https o http locales."));
     const typed = newProfile.trim();
     if (!inWindow && typed && !isProfileName(typed)) return (error = t("Nombre de perfil inválido: usa letras, números, - y _"));
     if (!inWindow && !browser) return;
@@ -67,39 +119,65 @@
     if (panel.name && panel.name !== editing && webPanels.some((p) => p.name === panel.name)) return (error = t("Ya hay un panel web con ese nombre."));
     if (panel.name) onSave(panel, editing);
     if (editing !== null) return edit(null);
-    if (inWindow) onWebPanel(panel);
+    if (inWindow) launch(true);
     else onOpen(panel);
+  }
+
+  function openWindow() {
+    // The name is hidden there, and it is not saved.
+    if (place === "browser") return launch(true);
+    place = "window";
+    open();
   }
 
   function onKeyDown(e) {
     // Already used by the profile list.
     if (e.defaultPrevented) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
-    if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); open(); }
+    const inNewWindow = e.ctrlKey && !current && editing === null;
+    if (e.key === "Enter" && (inNewWindow || e.target.tagName === "INPUT")) { e.preventDefault(); if (inNewWindow) openWindow(); else open(); }
+  }
+
+  /** After picking with the mouse, Enter opens. With the keyboard the focus stays where the user is. */
+  function onClick(e) {
+    if (e.detail > 0 && e.target.closest(".chip")) input?.focus();
   }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="backdrop" onmousedown={onClose} onkeydown={onKeyDown}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-label={t("Panel web")} tabindex="-1" onmousedown={(e) => e.stopPropagation()}>
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="dialog" role="dialog" aria-modal="true" aria-label={t("Abrir una página")} tabindex="-1" onmousedown={(e) => e.stopPropagation()} onclick={onClick}>
     <header>
       <Icon name="globe" size={15} />
-      <span class="title">{current ? t("Navegador y perfil del panel") : editing !== null ? t("Editar «{name}»", { name: editing }) : t("Panel web nuevo")}</span>
+      <span class="title">{current ? t("Navegador y perfil del panel") : editing !== null ? t("Editar «{name}»", { name: editing }) : t("Abrir una página")}</span>
       <button class="x" aria-label={t("Cerrar")} onclick={onClose}><Icon name="close" size={12} /></button>
     </header>
-    <input bind:this={input} bind:value={url} spellcheck="false" aria-label={t("Dirección")} placeholder={t("https://… o localhost:3000")} oninput={() => (error = "")} />
+    <input bind:this={input} bind:value={url} spellcheck="false" aria-label={t("Dirección")} placeholder={opensAlone ? t("Pega un link o déjalo vacío para abrir el navegador…") : t("https://… o localhost:3000")} oninput={onAddress} />
+    {#if fromClipboard}<p class="hint">{t("Link del portapapeles")}</p>{/if}
     {#if !current}
-      <input bind:value={name} spellcheck="false" maxlength="60" aria-label={t("Nombre")} placeholder={editing !== null ? t("Nombre") : t("Nombre (opcional): lo guarda en la paleta")} oninput={() => (error = "")} />
+      {#if ports.length}
+        <p class="label">{t("Puertos HTTP activos")}</p>
+        <div class="chips">
+          {#each ports as p (p.port)}
+            {@const target = `http://localhost:${p.port}/`}
+            <button class="chip" class:on={url === target} title="{target}\n{p.name}" onclick={() => setUrl(target)}>:{p.port} <span class="dim">{p.name}</span></button>
+          {/each}
+        </div>
+      {/if}
       <p class="label">{t("Dónde se abre")}</p>
       <div class="chips">
-        <button class="chip" class:on={!inWindow} onclick={() => (inWindow = false)}>{t("En un panel")}</button>
-        <button class="chip" class:on={inWindow} title={t("Con tus perfiles y sesiones. Para sitios que rechazan un navegador sin ventana, como Claude.")} onclick={() => (inWindow = true)}>{t("En una ventana de tu navegador")}</button>
+        <button class="chip" class:on={inPanel} onclick={() => setPlace("panel")}>{t("En un panel")}</button>
+        <button class="chip" class:on={place === "window"} title={t("Abre el link en una ventana propia, sin pestañas ni barra de direcciones")} onclick={() => setPlace("window")}>{t("En una ventana")}</button>
+        {#if editing === null}<button class="chip" class:on={place === "browser"} onclick={() => setPlace("browser")}>{t("En tu navegador")}</button>{/if}
       </div>
+      {#if place !== "browser"}<input bind:value={name} spellcheck="false" maxlength="60" aria-label={t("Nombre")} placeholder={editing !== null ? t("Nombre") : t("Nombre (opcional): lo guarda en la paleta")} oninput={() => (error = "")} />{/if}
     {/if}
-    {#if inWindow}
+    {#if !inPanel}
       <p class="label">{t("Perfil")}</p>
-      <Combo wide value={profileKey(own.browser, own.profile)} options={profileOptions({ window: true, ...own }, [], userBrowsers, t)} onChange={(v) => (own = profileFrom(v))} />
+      <Combo wide value={profileKey(own.browser, own.profile)} options={profileOptions({ window: true, ...own }, [], userBrowsers ?? [], t)} onChange={(v) => (own = profileFrom(v))} />
       <p class="hint">{t("Con tus perfiles y sesiones. Para sitios que rechazan un navegador sin ventana, como Claude.")}</p>
+      {#if userBrowsers?.length === 0}<p class="hint">{t("No se encontró ningún navegador Chromium: se usa el navegador del sistema.")}</p>{/if}
     {:else if browsers === null}
       <p class="hint">{t("Buscando navegadores…")}</p>
     {:else if !browsers.length}
@@ -128,8 +206,9 @@
       {:else}
         <button class="ghost" onclick={onClose}>{t("Cancelar")}</button>
       {/if}
-      <button class="primary" disabled={(!inWindow && !browser) || !url.trim()} onclick={open}>{current ? t("Aplicar") : editing !== null ? t("Guardar") : name.trim() ? t("Guardar y abrir") : t("Abrir")}</button>
+      <button class="primary" disabled={!canOpen} onclick={open}>{current ? t("Aplicar") : editing !== null ? t("Guardar") : place !== "browser" && name.trim() ? t("Guardar y abrir") : t("Abrir")}</button>
     </div>
+    {#if !current && editing === null}<p class="keys"><kbd>Enter</kbd> {t("abrir")} · <kbd>Ctrl+Enter</kbd> {t("en una ventana")} · <kbd>Esc</kbd> {t("cerrar")}</p>{/if}
     {#if !current && webPanels.length}
       <p class="label">{t("Paneles web guardados")}</p>
       <ul>
@@ -153,7 +232,7 @@
   input { height: 32px; padding: 0 10px; border-radius: var(--radius-ctl); border: 1px solid var(--line); background: var(--bg-app); color: var(--fg); font-family: var(--font-mono); font-size: 12px; outline: none; }
   input:focus { border-color: var(--accent); }
   .new { width: 130px; height: 26px; }
-  .label { margin: 8px 0 0; font-size: 11px; color: var(--fg-muted); }
+  .label { margin: 8px 0 0; font-size: 11px; font-weight: 600; color: var(--fg-muted); }
   .hint { margin: 0; font-size: 11px; color: var(--fg-faint); }
   .error { margin: 4px 0 0; font-size: 12px; color: var(--danger); }
   ul { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto; }
@@ -166,6 +245,9 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { height: 26px; padding: 0 10px; font-size: 12px; }
   .chip.on { border-color: var(--accent); color: var(--accent); background: var(--bg-selected); }
+  .dim { color: var(--fg-muted); }
+  .keys { margin: 6px 0 0; text-align: right; font-size: 11px; color: var(--fg-faint); }
+  kbd { font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   button { white-space: nowrap; height: 30px; border-radius: var(--radius-ctl); padding: 0 14px; cursor: pointer; border: 1px solid var(--line); background: var(--bg-selected); color: var(--fg); font: inherit; transition: background var(--ease), filter var(--ease); }
   button:hover:not(:disabled) { background: var(--bg-hover); }

@@ -20,6 +20,7 @@ export function cmTheme(highlight, tokenColors) {
       ".cm-panels input, .cm-panels button": { color: "var(--fg)" },
       ".cm-textfield": { backgroundColor: "var(--bg-input, var(--bg))", border: "1px solid var(--border)" },
       ".cm-button": { backgroundImage: "none", backgroundColor: "var(--bg-active)", border: "1px solid var(--border)" },
+      ".cm-webLink": { textDecoration: "underline dotted color-mix(in srgb, currentColor 60%, transparent)", textUnderlineOffset: "3px" },
       ".cm-shownLine": { backgroundColor: "color-mix(in srgb, var(--accent) 16%, transparent)", boxShadow: "inset 2px 0 0 var(--accent)" },
       ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--warning) 35%, transparent)" },
       ".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--accent) 50%, transparent)" },

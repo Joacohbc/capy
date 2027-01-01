@@ -1,6 +1,7 @@
 // Pure data for the palette modes. Each item: { id, label, detail?, hint?, icon?, run }.
 
 import { t } from "@/lib/i18n.js";
+import { panelUrl } from "@/browser/webPanels.js";
 import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
 
 export const MAX_COMMAND_MRU = 50;
@@ -25,10 +26,16 @@ export function detectMode(text) {
   return { mode: "commands", query: text };
 }
 
-/** A link typed or pasted in commands mode, to open in the web launcher; null for anything else. */
+/** A link typed or pasted in commands mode, to open; null for anything else. */
 export function linkIn(query) {
   const text = query.trim();
   return text.length <= 2048 && CLIPBOARD_URL.test(text) ? normalizeWebUrl(text) : null;
+}
+
+/** Where a link can open, first what Enter does. `hasPanels`: this window shows browser panels. */
+export function linkEntries(link, hasPanels) {
+  const outside = { key: "link:browser", where: "browser", label: hasPanels ? t("Abrir en tu navegador…") : t("Abrir en navegador"), detail: link, icon: "↗" };
+  return hasPanels && panelUrl(link) ? [{ key: "link:panel", where: "panel", label: t("Abrir en un panel"), detail: link, icon: "▣" }, outside] : [outside];
 }
 
 export function touch(list, value, max) {

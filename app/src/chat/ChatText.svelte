@@ -2,7 +2,8 @@
   // The Markdown of a message, with its diagrams. Another agent wrote it: nothing is loaded from
   // the network, and it only becomes HTML through the sanitizer.
   import { onDestroy, tick } from "svelte";
-  import { openUrl } from "@/lib/links.js";
+  import { openLink } from "@/lib/links.js";
+  import { secureLink } from "@/lib/webUrl.js";
   import { t } from "@/lib/i18n.js";
   import { hasSelection, MAX_MERMAID_CHARS, renderMarkdown } from "@/viewers/markdown.js";
   import { linkOf, showDrawing } from "@/viewers/drawing.js";
@@ -67,7 +68,7 @@
     // The page of capy itself never goes anywhere.
     e.preventDefault();
     const address = link.getAttribute("href") ?? "";
-    if (/^https?:/i.test(address)) return void openUrl(address.replace(/^http:/i, "https:")).catch((error) => onNotice(String(error?.message ?? error)));
+    if (/^https?:/i.test(address)) return void openLink(secureLink(address)).catch((error) => onNotice(String(error?.message ?? error)));
     const path = safeDecode(address.split("#")[0]);
     if (path.startsWith("/")) onOpenPath(path);
     else if (path) onNotice(t("Ese enlace no tiene la ruta completa del archivo"));

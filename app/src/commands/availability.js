@@ -10,7 +10,6 @@ export const COMMAND_FEATURES = Object.freeze({
   "app.restartUpdate": "updates",
   "git.openInVSCode": "desktopApps",
   "space.openInVSCode": "desktopApps",
-  "web.open": "desktopApps",
   "browser.open": "desktopApps",
   "browser.edit": "desktopApps",
   "web.serve": "desktopApps",
