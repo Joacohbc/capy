@@ -39,7 +39,7 @@ export const filterOptions = () => [
 
 const BOLD = /(?<![\p{L}\p{N}*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\p{L}\p{N}*])/gu;
 const ITALIC = /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])/gu;
-const UNDERLINED = /(?<![\p{L}\p{N}_])(_{1,2})(?=[^\s_])([^_]*[^\s_]|[^\s_])\1(?![\p{L}\p{N}_])/gu;
+const UNDERLINED = /(?<![\p{L}\p{N}_])(_{1,2})(?=[^\s_])(.+?)(?<=[^\s_])\1(?![\p{L}\p{N}_])/gu;
 const DUNDER = /^__\w+__$/;
 /** Of a text that was cut before it closed. */
 const OPEN_BOLD = /(?<![\p{L}\p{N}*])\*\*(?=[^\s*][^*]*…$)/u;
@@ -49,8 +49,12 @@ const withoutEmphasis = (text) =>
 
 /** Markdown as one plain line: no marks, and names such as `a_b_c`, `__init__`, `2 ** 8` or `*.js` intact. */
 export function plainText(markdown) {
+  // What is in backticks is literal, and can be inside of a bold text.
+  const literals = [];
   const lines = String(markdown ?? "")
+    .replace(/\uE000/g, "")
     .replace(/(?:```|~~~)(?:[\w+.-]+(?=\s))?/g, " ")
+    .replace(/`([^`\n]+)`/g, (_, code) => (literals.push(code), "\uE000"))
     .split(/\r?\n|\r/)
     .map((line) =>
       line
@@ -60,10 +64,7 @@ export function plainText(markdown) {
         .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
         .replace(/!?\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1"),
     );
-  // What is in backticks is literal, and can be inside of a bold text.
-  const literals = [];
-  const text = lines.join(" ").replace(/\uE000/g, "").replace(/`([^`]+)`/g, (_, code) => (literals.push(code), "\uE000"));
-  return withoutEmphasis(text).replaceAll("`", "").replace(/\uE000/g, () => literals.shift()).replace(/\s+/g, " ").trim();
+  return withoutEmphasis(lines.join(" ")).replaceAll("`", "").replace(/\uE000/g, () => literals.shift()).replace(/\s+/g, " ").trim();
 }
 
 const classOf = (event) => (event.kind === "message" ? "messages" : event.kind === "task" ? "tasks" : "memory");

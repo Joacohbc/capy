@@ -567,12 +567,14 @@
   let chatTargetTick = 0;
 
   /** Shows the chat of this Space, in the conversation of a message if there is one. */
+  let chatOpening = 0;
   async function openChat(number = null) {
+    const turn = ++chatOpening;
     closeDrawer();
     if (number != null && !conversationOf(rooms, number)) {
       const { id } = space;
       await loadChat();
-      if (space?.id !== id) return;
+      if (space?.id !== id || turn !== chatOpening) return;
     }
     const conversation = conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
     const target = number == null ? null : { number, tick: ++chatTargetTick };
@@ -2891,7 +2893,7 @@
           {#if section.key === "agents"}
             {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
           {:else if section.key === "activity"}
-            {#if mode !== "rail"}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} filter={spUi.activityFilter} limit={5} onFilter={(activityFilter) => setSpaceUi({ activityFilter })} onSeen={markEventsSeen} onOpen={(event) => { drawer = null; openActivityEvent(event); }} onAll={() => { drawer = null; openActivity(); }} />{/if}
+            {#if mode !== "rail"}{#key space?.id}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} filter={spUi.activityFilter} limit={5} onFilter={(activityFilter) => setSpaceUi({ activityFilter })} onSeen={markEventsSeen} onOpen={(event) => { drawer = null; openActivityEvent(event); }} onAll={() => { drawer = null; openActivity(); }} />{/key}{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />

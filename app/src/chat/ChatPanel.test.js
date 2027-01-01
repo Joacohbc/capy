@@ -175,6 +175,29 @@ it("scrolls to the target message once per tick and does not jump to the end", a
   }
 });
 
+it("does not lose the message it went to when one that was being sent arrives", async () => {
+  const state = writable({ selected: "a", target: null });
+  const current = fromStore(state);
+  const [rooms, target] = [[roomOf("a", []), roomOf("b", [said(7, { text: "siete" })])], document.body.appendChild(document.createElement("div"))];
+  let arrive;
+  mocks.invoke.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+  const onChanged = vi.fn();
+  shown = mount(ChatPanel, { target, props: { rooms, agents: [], onChanged, get selected() { return current.current.selected; }, get target() { return current.current.target; } } });
+  flushSync();
+  const area = target.querySelector("textarea");
+  area.value = "Hello";
+  area.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  state.set({ selected: "b", target: { number: 7, tick: 1 } });
+  flushSync();
+  await vi.waitFor(() => expect(target.querySelector(".is-target")).not.toBeNull());
+  arrive();
+  await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
+  flushSync();
+  expect(target.querySelector(".is-target")).not.toBeNull();
+});
+
 it("takes the focus when it gets the keyboard, not with each change of its tab", () => {
   const layout = writable({ focus: "chat" });
   const asks = writable(0);

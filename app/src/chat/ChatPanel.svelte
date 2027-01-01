@@ -113,6 +113,7 @@
       marked = number;
       markTimer = setTimeout(letGo, TARGET_MARK_MS);
       await tick();
+      if (own !== aim) return;
       content?.querySelector(`[data-number="${number}"]`)?.scrollIntoView({ block: "center" });
       // The first messages need no scroll, which would tell that it is not at the end.
       if (scroller) onScroll();
@@ -168,14 +169,17 @@
     if (isSending || !room?.room || (!draft.text.trim() && !draft.files.length)) return;
     isSending = true;
     error = "";
-    const [target, sent] = [key, draft];
+    const [target, sent, own] = [key, draft, aim];
     try {
       const names = agents.map(({ agent, sessionId }) => ({ agent, terminal: sessionId }));
       await invoke("chat_say", { room: room.room, text: sent.text, files: sent.files, names });
       if (drafts.get(target) === sent) drafts.delete(target);
       if (key === target && draft === sent) draft = EMPTY;
-      letGo();
-      isAtEnd = true;
+      // Unless meanwhile the user went to another conversation or message.
+      if (own === aim) {
+        letGo();
+        isAtEnd = true;
+      }
       onChanged();
     } catch (e) {
       error = String(e?.message ?? e);

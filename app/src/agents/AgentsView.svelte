@@ -24,12 +24,12 @@
 <div class="agents">
   {#each sorted as e (e.key ?? e.sessionId)}
     <div class="row">
-    <div class="agent" role="button" tabindex="-1" title={e.cwd} onclick={() => onSelect(e)} onkeydown={() => {}}>
+    <button class="agent" title={e.cwd} onclick={() => onSelect(e)}>
       <span class="icon">
         {#if iconFor(e.agent)}<img src={iconFor(e.agent)} alt="" width="18" height="18" />{/if}
         <span class="dot {e.state}"></span>
       </span>
-      <div class="text">
+      <span class="text">
         <span class="name">{e.agent} <span class="state {e.state}">{LABELS[e.state] ?? e.state}</span></span>
         <span class="meta">{e.space} › {e.label}</span>
         {#if e.report?.text}<span class="task" title={e.report.text}>{e.report.text}</span>{/if}
@@ -40,8 +40,8 @@
           <span class="progress" role="progressbar" aria-valuenow={e.progress.percent} aria-valuemin="0" aria-valuemax="100"><span style="width:{e.progress.percent}%"></span></span>
           <span class="meta">{e.progress.percent} %{e.progress.text ? ` · ${e.progress.text}` : ""}</span>
         {/if}
-      </div>
-    </div>
+      </span>
+    </button>
       {#if !e.host && hasBoards(e)}
         <button class="boards" title={t("Ver sus tableros")} aria-label={t("Ver sus tableros")} onclick={() => onBoards(e)}><Icon name="board" size={14} /></button>
       {/if}
@@ -57,8 +57,9 @@
   .rail .icon { background: none; border: 0; padding: 0; cursor: pointer; }
   .rail-head { display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--fg-muted); font-family: var(--font-mono); font-size: 9.5px; font-weight: 600; }
   .agents { flex: 1; min-height: 0; overflow-y: auto; }
-  .row { display: flex; align-items: center; }
-  .agent { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 10px; cursor: pointer; }
+  .row { display: flex; }
+  .agent { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .agent:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .row:hover { background: var(--bg-hover); }
   .icon { position: relative; width: 18px; height: 18px; flex-shrink: 0; }
   .icon img { display: block; }
@@ -82,9 +83,9 @@
   .progress { height: 3px; margin: 3px 0; border-radius: 2px; background: var(--line); overflow: hidden; }
   .progress span { display: block; height: 100%; background: var(--accent); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
-  .boards { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; margin-right: 8px; border-radius: var(--radius-chip); background: none; color: var(--fg-faint); cursor: pointer; transition: background var(--ease), color var(--ease); }
-  :global(html.web-touch) .boards { width: 40px; height: 40px; margin-right: 2px; }
+  .boards { border: 0; padding: 0; display: grid; place-items: center; flex-shrink: 0; width: 32px; border-radius: var(--radius-chip); background: none; color: var(--fg-faint); cursor: pointer; transition: background var(--ease), color var(--ease); }
+  :global(html.web-touch) .boards { width: 44px; min-height: 40px; }
   .boards:hover { background: var(--bg-hover); color: var(--fg); }
-  .boards:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .boards:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   code { font-family: var(--font-mono); }
 </style>
