@@ -9,6 +9,7 @@ export const MAX_MRU = 20;
 export const MAX_TAB_TITLE = 80;
 export const MAX_SPACE_GIT_REPOS = 64;
 export const LEFT_VIEWS = ["explorer", "search", "skills"];
+export const ACTIVITY_FILTERS = ["all", "messages", "memory", "tasks"];
 export const DEFAULT_SPACE_UI = Object.freeze({
   mode: "normal",
   filesOpen: true,
@@ -17,6 +18,7 @@ export const DEFAULT_SPACE_UI = Object.freeze({
   gitFollow: "space",
   sideOpen: true,
   sideWidth: 0.35,
+  activityFilter: "all",
 });
 export const MIN_SIDE_WIDTH = 0.15;
 export const MAX_SIDE_WIDTH = 0.6;
@@ -35,6 +37,7 @@ function cleanSpaceUi(raw) {
   if (GIT_FOLLOW.includes(raw.gitFollow)) out.gitFollow = raw.gitFollow;
   if (typeof raw.sideOpen === "boolean") out.sideOpen = raw.sideOpen;
   if (typeof raw.sideWidth === "number" && Number.isFinite(raw.sideWidth)) out.sideWidth = clampSideWidth(raw.sideWidth);
+  if (ACTIVITY_FILTERS.includes(raw.activityFilter)) out.activityFilter = raw.activityFilter;
   return Object.keys(out).length ? out : null;
 }
 
@@ -58,6 +61,7 @@ export function spaceUi(space, fallback = null) {
     gitFollow: GIT_FOLLOW.includes(space?.ui?.gitFollow) ? space.ui.gitFollow : DEFAULT_SPACE_UI.gitFollow,
     sideOpen: typeof space?.ui?.sideOpen === "boolean" ? space.ui.sideOpen : DEFAULT_SPACE_UI.sideOpen,
     sideWidth: cleanSpaceUi(space?.ui)?.sideWidth ?? DEFAULT_SPACE_UI.sideWidth,
+    activityFilter: ACTIVITY_FILTERS.includes(space?.ui?.activityFilter) ? space.ui.activityFilter : DEFAULT_SPACE_UI.activityFilter,
   };
 }
 

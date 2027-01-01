@@ -389,7 +389,7 @@ describe("space git repos", () => {
 });
 
 describe("per-space UI state", () => {
-  const SIDE = { sideOpen: true, sideWidth: 0.35 };
+  const SIDE = { activityFilter: "all", sideOpen: true, sideWidth: 0.35 };
 
   it("isolates Files, Editor mode and Git Changes per space and survives serialize/deserialize", () => {
     let ws = addSpace(base(), "other", "/other");
@@ -450,6 +450,22 @@ describe("per-space UI state", () => {
     const raw = JSON.parse(serialize(base()));
     raw.spaces[0].ui = { leftView: "unknown" };
     expect(spaceUi(deserialize(JSON.stringify(raw), "/home/u").spaces[0]).leftView).toBe("explorer");
+  });
+
+  it("keeps the activity filter per space through a save and falls back to all for unknown values", () => {
+    let ws = addSpace(base(), "other", "/other");
+    const [first, second] = ws.spaces;
+    ws = updateSpaceUi(ws, first.id, { activityFilter: "messages" });
+    expect(spaceUi(ws.spaces[0]).activityFilter).toBe("messages");
+    expect(spaceUi(ws.spaces[1]).activityFilter).toBe("all");
+
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(spaceUi(restored.spaces[0]).activityFilter).toBe("messages");
+    expect(spaceUi(restored.spaces[1]).activityFilter).toBe("all");
+
+    const raw = JSON.parse(serialize(base()));
+    raw.spaces[0].ui = { activityFilter: "unknown" };
+    expect(spaceUi(deserialize(JSON.stringify(raw), "/home/u").spaces[0]).activityFilter).toBe("all");
   });
 
   it("keeps whether Changes follows the focused terminal per space, through a save", () => {

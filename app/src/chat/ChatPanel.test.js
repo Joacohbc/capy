@@ -127,6 +127,54 @@ it("takes the keyboard to the conversation that is chosen, and keeps each draft"
   expect(show([roomOf("g", [])]).target.querySelector("textarea").value).toBe("half a thought");
 });
 
+it("scrolls to the target message once per tick and does not jump to the end", async () => {
+  const messages = Array.from({ length: 8 }, (_, i) => said(i + 1, { text: i + 1 === 7 ? "siete" : `m${i + 1}`, at: 100 + i }));
+  const rooms = [roomOf("target", messages)];
+  const targetStore = writable({ number: 7, tick: 1 });
+  const current = fromStore(targetStore);
+  const heightDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+  const topDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  const scrolled = [];
+  let endScrolls = 0;
+  Object.defineProperty(Element.prototype, "scrollHeight", {
+    configurable: true,
+    get() { return this.classList?.contains("messages") ? 1000 : heightDesc.get.call(this); },
+  });
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get() { return topDesc.get.call(this); },
+    set(value) {
+      if (this.classList?.contains("messages") && value === 1000) endScrolls++;
+      topDesc.set.call(this, value);
+    },
+  });
+  Element.prototype.scrollIntoView = function () { scrolled.push(this); };
+  try {
+    const target = document.body.appendChild(document.createElement("div"));
+    shown = mount(ChatPanel, { target, props: { rooms, selected: "target", get target() { return current.current; } } });
+    flushSync();
+    const article7 = [...target.querySelectorAll("article")].find((a) => a.textContent.includes("siete"));
+    expect(article7).not.toBeNull();
+    const hits = () => scrolled.filter((element) => element === article7).length;
+
+    await vi.waitFor(() => expect(article7.classList.contains("is-target")).toBe(true));
+    expect(hits()).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(endScrolls).toBe(0);
+
+    const before = hits();
+    targetStore.set({ number: 7, tick: 2 });
+    flushSync();
+    await vi.waitFor(() => expect(hits()).toBe(before + 1));
+    expect(endScrolls).toBe(0);
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+    Object.defineProperty(Element.prototype, "scrollHeight", heightDesc);
+    Object.defineProperty(Element.prototype, "scrollTop", topDesc);
+  }
+});
+
 it("takes the focus when it gets the keyboard, not with each change of its tab", () => {
   const layout = writable({ focus: "chat" });
   const asks = writable(0);
