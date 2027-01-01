@@ -14,6 +14,9 @@ async function keepPage() {
   await (await caches.open(CACHE)).put(PAGE, page);
 }
 
+/** Of this cache: another program may have used this address before. */
+const keptPage = () => caches.match(PAGE, { cacheName: CACHE });
+
 const isOfCapy = (answer) => answer.headers.get("X-Capy-Web") === "1";
 
 async function open(event) {
@@ -24,9 +27,9 @@ async function open(event) {
       if (answer.ok && isOfCapy(answer)) event.waitUntil(keepPage().catch(() => {}));
       return answer;
     }
-    return (await caches.match(PAGE)) ?? answer;
+    return (await keptPage()) ?? answer;
   } catch (error) {
-    const page = await caches.match(PAGE);
+    const page = await keptPage();
     if (page) return page;
     throw error;
   }

@@ -559,6 +559,10 @@ describe("authentication and lifecycle", () => {
     sockets[0].emitText({ type: "ok", id: JSON.parse(sockets[0].sent.at(-1)).id, value: {} });
     vi.advanceTimersByTime(PROBE_TIMEOUT_MS + 1000);
     expect(sockets).toHaveLength(1);
+    // One that just answered can die a moment later.
+    transport.wake();
+    sockets[0].emitText({ type: "ok", id: JSON.parse(sockets[0].sent.at(-1)).id, value: {} });
+    vi.advanceTimersByTime(1000);
     transport.wake();
     vi.advanceTimersByTime(PROBE_TIMEOUT_MS + 1000);
     expect(sockets).toHaveLength(2);
@@ -573,9 +577,11 @@ describe("authentication and lifecycle", () => {
     expect(sockets).toHaveLength(2);
     transport.wake();
     expect(sockets).toHaveLength(2);
-    vi.advanceTimersByTime(1500);
-    transport.wake();
+    transport.wake(true);
     expect(sockets).toHaveLength(3);
+    vi.advanceTimersByTime(3500);
+    transport.wake();
+    expect(sockets).toHaveLength(4);
     transport.dispose();
     vi.useRealTimers();
   });

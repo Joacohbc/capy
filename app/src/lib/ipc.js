@@ -52,8 +52,12 @@ export const onConnectionBack = (save) => (saveWaiting = save);
 
 let heardConnection = () => {};
 /** `heard` gets how the connection of the page is (`connection.js`); never on the desktop. */
-export const onConnection = (heard) => (heardConnection = heard);
-const connection = createConnection({ onChange: (state) => heardConnection(state) });
+export function onConnection(heard) {
+  heardConnection = heard;
+  heard(connectionState);
+}
+let connectionState = null;
+const connection = createConnection({ onChange: (state) => heardConnection((connectionState = state)) });
 
 let linkProblem = null;
 let heardNotLinked = null;
@@ -182,7 +186,7 @@ export function transportReady() {
   const wake = () => transport.wake();
   globalThis.addEventListener?.("online", () => {
     connection.refresh();
-    wake();
+    transport.wake(true);
   });
   globalThis.addEventListener?.("offline", connection.refresh);
   globalThis.addEventListener?.("pageshow", (event) => event.persisted && wake());

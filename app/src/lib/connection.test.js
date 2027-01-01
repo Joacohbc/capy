@@ -76,6 +76,13 @@ describe("the connection of the page", () => {
     expect(said).toEqual(["lost"]);
   });
 
+  it("does not say it of a connection that was cut meanwhile", () => {
+    connection.lost(0);
+    connection.stale();
+    vi.advanceTimersByTime(SHOW_AFTER_MS);
+    expect(said).toEqual(["lost"]);
+  });
+
   it("goes on telling that the page is of before, until it is lost again", () => {
     connection.stale();
     connection.refresh();

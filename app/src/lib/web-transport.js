@@ -71,7 +71,7 @@ export const UNREACHABLE_AFTER = 3;
 export const HELLO_TIMEOUT_MS = 10_000;
 /** How long a connection that was asleep has to say anything. */
 export const PROBE_TIMEOUT_MS = 10_000;
-const STALE_ATTEMPT_MS = 1000;
+const STALE_ATTEMPT_MS = 3000;
 
 export function createWebTransport({
   url = defaultWsUrl,
@@ -104,7 +104,6 @@ export function createWebTransport({
   let isRetrying = false;
   // Connections in a row that ended without a hello, since the last one that had it.
   let failures = 0;
-  let heard = 0;
   let probeTimer = null;
   let openedAt = 0;
   const replay = new Map();
@@ -147,7 +146,8 @@ export function createWebTransport({
 
     socket.onmessage = (event) => {
       if (ws !== socket) return;
-      heard++;
+      clearTimeout(probeTimer);
+      probeTimer = null;
       if (event.data instanceof ArrayBuffer) {
         const decoded = decodeBinaryReply(event.data);
         if (!decoded) return;
@@ -352,12 +352,12 @@ export function createWebTransport({
    * The network is back or the page is seen again: connects now instead of when its turn comes. A
    * connection that was open may have died while the phone slept, without the browser knowing.
    */
-  function wake() {
+  function wake(isOtherNetwork = false) {
     if (disposed || denied) return;
     if (ws?.readyState === 1) return probe(ws);
     if (ws) {
-      // It began with the network of before, and could wait for long. A new one gets its time.
-      if (Date.now() - openedAt < STALE_ATTEMPT_MS) return;
+      // It began with another network or before the phone slept, and could wait for long.
+      if (!isOtherNetwork && Date.now() - openedAt < STALE_ATTEMPT_MS) return;
       drop(ws);
     }
     clearTimeout(reconnectTimer);
@@ -368,11 +368,10 @@ export function createWebTransport({
 
   function probe(socket) {
     if (probeTimer) return;
-    const before = heard;
     invoke("app_info").catch(() => {});
     probeTimer = setTimeout(() => {
       probeTimer = null;
-      if (ws === socket && heard === before) drop(socket);
+      if (ws === socket) drop(socket);
     }, PROBE_TIMEOUT_MS);
   }
 

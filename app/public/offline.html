@@ -51,15 +51,16 @@
 
       byId("again").textContent = say("Reintentar", "Retry");
       byId("again").addEventListener("click", enter);
-      addEventListener("online", () => {
+      /** One that began with the other network, or before sleeping, may never end. */
+      function attemptNow() {
         tell();
-        // One that began with the other network may never end.
         trying?.abort();
         trying = null;
         attempt();
-      });
+      }
+      addEventListener("online", attemptNow);
       addEventListener("offline", tell);
-      document.addEventListener("visibilitychange", attempt);
+      document.addEventListener("visibilitychange", attemptNow);
       setInterval(attempt, 10_000);
       tell();
     </script>
