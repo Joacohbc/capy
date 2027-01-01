@@ -17,7 +17,7 @@ use capy_core::tunnel::{self, AccessCheck, CloudflaredLine, QuickLine, ServeLine
 use serde::Serialize;
 use tauri::State;
 
-use crate::webserve::{web_serve_status, WebServer};
+use crate::webserve::{with_current_token, WebServer};
 
 const SERVE_TIMEOUT: Duration = Duration::from_secs(20);
 const CLOUDFLARED_TIMEOUT: Duration = Duration::from_secs(30);
@@ -60,6 +60,15 @@ pub enum TunnelStatus {
     Unprotected,
     /// Cloudflare quick tunnel: this `cloudflared` has no `--allowed-mail`.
     NeedsUpdate,
+}
+
+impl TunnelStatus {
+    fn with_current_token(mut self, server: &WebServer) -> Self {
+        if let Self::Ready { url, .. } = &mut self {
+            *url = with_current_token(server, std::mem::take(url));
+        }
+        self
+    }
 }
 
 /// A tunnel child: stopped with `signal` (SIGKILL if it does not exit within STOP_WAIT, then
@@ -683,7 +692,7 @@ pub async fn web_tunnel_start(
     server: State<'_, WebServer>,
     state: State<'_, WebTunnel>,
 ) -> Result<TunnelStatus, String> {
-    let web = web_serve_status(server.clone()).ok_or("capy-web no está activo")?;
+    let web = crate::webserve::running(&server).ok_or("capy-web no está activo")?;
     if web.host != "127.0.0.1" {
         return Err("el túnel necesita capy-web escuchando en 127.0.0.1".into());
     }
@@ -708,7 +717,7 @@ pub async fn web_tunnel_start(
         return Ok(status);
     }
     // The capy-web it was started for must still be the one running.
-    if web_serve_status(server.clone()).is_none_or(|now| now.url != web.url) {
+    if crate::webserve::running(&server).is_none_or(|now| now.url != web.url) {
         child.stop();
         return Err("capy-web se detuvo mientras se conectaba el túnel".into());
     }
@@ -720,7 +729,7 @@ pub async fn web_tunnel_start(
         state.stop_for(&web.url);
         return Err(why);
     }
-    Ok(status)
+    Ok(status.with_current_token(&server))
 }
 
 #[tauri::command]
@@ -732,14 +741,14 @@ pub async fn web_tunnel_stop(state: State<'_, WebTunnel>) -> Result<(), String> 
 /// The running tunnel, if it is still up and capy-web too (a tunnel to nothing is stopped).
 #[tauri::command]
 pub fn web_tunnel_status(server: State<WebServer>, state: State<WebTunnel>) -> Option<TunnelStatus> {
-    let web_url = web_serve_status(server).map(|w| w.url);
+    let web_url = crate::webserve::running(&server).map(|w| w.url);
     let mut slot = state.slot();
     if slot.as_ref().is_some_and(|r| r.child.exited.load(Ordering::SeqCst) || web_url.as_deref() != Some(r.web_url.as_str())) {
         if let Some(r) = slot.take() {
             r.child.stop();
         }
     }
-    slot.as_ref().map(|r| r.status.clone())
+    slot.as_ref().map(|r| r.status.clone().with_current_token(&server))
 }
 
 #[cfg(test)]

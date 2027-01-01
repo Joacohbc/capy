@@ -28,11 +28,16 @@ pub struct WebServe {
     pub origin: String,
 }
 
+type Renewed = Arc<Mutex<Option<String>>>;
+
 /// The running capy-web: its pid and whether it has exited (set by the thread that waits on it).
 struct Running {
     pid: i32,
     exited: Arc<AtomicBool>,
+    /// Its `url` tells this run from others: it keeps the first token.
     info: WebServe,
+    /// The token it made when the user revoked all.
+    renewed: Renewed,
     /// capy-web's stdin: "Abrir" hands it one-time codes (`otk <code>`) so the token never
     /// lands on a command line other local users can read.
     stdin: Option<std::process::ChildStdin>,
@@ -84,9 +89,29 @@ fn lock(server: &WebServer) -> std::sync::MutexGuard<'_, Option<Running>> {
     server.0.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What the user opens: `url` with the token that is good now.
 #[tauri::command]
 pub fn web_serve_status(server: State<WebServer>) -> Option<WebServe> {
-    let mut slot = lock(&server);
+    let mut info = running(&server)?;
+    info.url = with_current_token(&server, info.url);
+    Some(info)
+}
+
+/// `url` with the token that capy-web has now, if it had to make another.
+pub fn with_current_token(server: &WebServer, url: String) -> String {
+    let renewed = lock(server).as_ref().and_then(|running| running.renewed.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    replace_token(url, renewed.as_deref())
+}
+
+fn replace_token(url: String, token: Option<&str>) -> String {
+    match token.zip(url.split_once("#token=")) {
+        Some((token, (base, _))) => format!("{base}#token={token}"),
+        None => url,
+    }
+}
+
+pub fn running(server: &WebServer) -> Option<WebServe> {
+    let mut slot = lock(server);
     if slot.as_ref().is_some_and(|r| r.exited.load(Ordering::SeqCst)) {
         *slot = None;
     }
@@ -182,6 +207,8 @@ fn launch(host: &str, port: u16, its_tunnel: crate::webtunnel::WebTunnel) -> Res
     let (spawned_tx, spawned_rx) = mpsc::channel();
     let (url_tx, url_rx) = mpsc::channel();
     let done = exited.clone();
+    let renewed = Renewed::default();
+    let renewed_later = renewed.clone();
     std::thread::Builder::new().name("capy-web".into()).spawn(move || {
         let mut child = match cmd.spawn() {
             Ok(child) => child,
@@ -199,11 +226,12 @@ fn launch(host: &str, port: u16, its_tunnel: crate::webtunnel::WebTunnel) -> Res
         let reader = std::thread::spawn(move || {
             let mut sent = None;
             for line in stdout.into_iter().flat_map(|o| BufReader::new(o).lines().map_while(Result::ok)) {
+                let Some(url) = ready_url(&line) else { continue };
                 if sent.is_none() {
-                    if let Some(url) = ready_url(&line) {
-                        let _ = ready_tx.send(Ok(url.clone()));
-                        sent = Some(url);
-                    }
+                    let _ = ready_tx.send(Ok(url.clone()));
+                    sent = Some(url);
+                } else {
+                    *renewed_later.lock().unwrap_or_else(|e| e.into_inner()) = capy_core::tunnel::token_of(&url).map(str::to_owned);
                 }
             }
             sent
@@ -228,11 +256,11 @@ fn launch(host: &str, port: u16, its_tunnel: crate::webtunnel::WebTunnel) -> Res
         Ok(Ok(url)) => url,
         Ok(Err(why)) => return Err(why),
         _ => {
-            Running { pid, exited, info: WebServe { url: String::new(), port, host, origin }, stdin: None }.stop();
+            Running { pid, exited, info: WebServe { url: String::new(), port, host, origin }, renewed, stdin: None }.stop();
             return Err("capy-web no respondió a tiempo".into());
         }
     };
-    Ok(Running { pid, exited, info: WebServe { url, port, host, origin }, stdin })
+    Ok(Running { pid, exited, info: WebServe { url, port, host, origin }, renewed, stdin })
 }
 
 #[tauri::command]
@@ -316,6 +344,14 @@ mod tests {
         assert_eq!(ready_url("  http://127.0.0.1:7474/#token=abc").as_deref(), Some("http://127.0.0.1:7474/#token=abc"));
         assert_eq!(ready_url("capy-web escuchando en http://127.0.0.1:7474"), None);
         assert_eq!(ready_url("Abre esta URL (o reenvía el puerto por SSH: ssh -L 7474:127.0.0.1:7474 <host>):"), None);
+    }
+
+    #[test]
+    fn the_url_has_the_token_that_is_good_now() {
+        let url = || "https://capy.example.com/#token=old".to_owned();
+        assert_eq!(replace_token(url(), None), url());
+        assert_eq!(replace_token(url(), Some("new")), "https://capy.example.com/#token=new");
+        assert_eq!(replace_token("http://localhost:3000".into(), Some("new")), "http://localhost:3000");
     }
 
     #[test]

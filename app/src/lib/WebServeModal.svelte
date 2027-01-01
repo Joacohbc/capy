@@ -553,6 +553,7 @@
             <rect class="qr-bg" x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} />
             <path class="qr-fg" d={qr.path} />
           </svg>
+          {#if !port}<button class="ghost" title={t("Sirve una vez y dura un minuto. También para un navegador revocado.")} onclick={() => copy(qrTarget, "code")}>{copied === "code" ? t("Copiado") : t("Copiar enlace de un solo uso")}</button>{/if}
           {#if !port}<p class="hint">{t("Sirve una vez y cambia cada 40 segundos.")}</p>{/if}
         {/if}
         {#if showQr && codeError}<p class="error">{codeError}</p>{/if}

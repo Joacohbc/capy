@@ -67,7 +67,8 @@ pub struct WebState {
     uploads: Mutex<Vec<PathBuf>>,
     /// One-time codes the desktop hands out to open a browser without the token on a command
     /// line (`#otk=…`): each works once, within OTK_TTL.
-    otks: Mutex<Vec<(String, std::time::Instant)>>,
+    /// Each with the run token it was given with.
+    otks: Mutex<Vec<(String, std::time::Instant, u64)>>,
     /// The one origin requests may come from, pinned by the desktop for the medium the user
     /// chose (`--origin`, then `origin <url>` on stdin); None for a standalone capy-web.
     origin: Mutex<Option<String>>,
@@ -221,20 +222,21 @@ impl WebState {
         if code.len() < 32 || code.len() > 128 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
             return false;
         }
+        let (run, _) = self.sessions.run();
         let mut otks = lock(&self.otks);
-        otks.retain(|(_, at)| at.elapsed() < OTK_TTL);
+        otks.retain(|(_, at, _)| at.elapsed() < OTK_TTL);
         if otks.len() >= MAX_OTKS {
             otks.remove(0);
         }
-        otks.push((code.to_owned(), std::time::Instant::now()));
+        otks.push((code.to_owned(), std::time::Instant::now(), run));
         true
     }
 
     /// Spends a one-time code: true once, if it was handed out less than OTK_TTL ago.
-    pub fn take_otk(&self, code: &str) -> bool {
+    pub fn take_otk(&self, code: &str, run: u64) -> bool {
         let mut otks = lock(&self.otks);
-        otks.retain(|(_, at)| at.elapsed() < OTK_TTL);
-        match otks.iter().position(|(c, _)| crate::auth::ct_eq(c, code)) {
+        otks.retain(|(_, at, of)| at.elapsed() < OTK_TTL && *of == run);
+        match otks.iter().position(|(c, _, _)| crate::auth::ct_eq(c, code)) {
             Some(i) => {
                 otks.remove(i);
                 true

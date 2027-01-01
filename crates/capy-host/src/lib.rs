@@ -98,6 +98,7 @@ macro_rules! host_commands {
             json fn space_events(space: $crate::re::MemorySpace) -> $crate::re::SpaceEvents, String;
             json fn web_devices_list() -> Vec<$crate::re::WebDevice>, String;
             json fn web_device_revoke(id: String) -> (), String;
+            json fn web_devices_revoke_all() -> (), String;
             json fn web_push_key() -> String, String;
             json fn web_push_subscribe(subscription: Option<$crate::re::Subscription>) -> (), String;
             json fn web_push_test(title: String) -> (), String;

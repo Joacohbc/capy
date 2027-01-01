@@ -140,7 +140,19 @@ fn main() {
     println!("capy-web escuchando en http://{}", running.addr);
     println!("Abre esta URL (o reenvía el puerto por SSH: ssh -L {0}:127.0.0.1:{0} <host>):", running.addr.port());
     // In the fragment: the browser keeps it for this origin and never sends it in a request.
-    println!("  http://{}/#token={}", running.addr, token);
+    let addr = running.addr;
+    let url = move |token: &str| format!("  http://{addr}/#token={token}");
+    let sessions = cleanup_state.sessions();
+    // The desktop reads this line too, the first time and after the user revokes all.
+    sessions.on_renewed(move |token| {
+        println!("Se revocaron todos los accesos: la URL de antes ya no sirve. La nueva es:");
+        println!("{}", url(token));
+    });
+    let current = sessions.run_token().unwrap_or_default();
+    if current != token {
+        eprintln!("capy-web: aviso: ese token se revocó; se usa uno nuevo. Cambia CAPY_WEB_TOKEN o --token");
+    }
+    println!("{}", url(&current));
 
     // The desktop that started this capy-web hands one-time codes for "Abrir" through stdin
     // (`otk <code>`), never on a command line other users can read.

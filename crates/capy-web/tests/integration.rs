@@ -381,7 +381,7 @@ fn a_one_time_code_signs_in_once_and_always_links_who_brings_it() {
     let hello = otk_ws();
     assert_eq!(hello["type"], "hello");
     assert!(hello["device"]["token"].is_string() && hello.get("token").is_none(), "it never gets the token that opens everything: {hello}");
-    assert_eq!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().len(), 1, "also if it does not say what it is");
+    assert_eq!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).access().unwrap().devices.len(), 1, "also if it does not say what it is");
     assert_eq!(otk_ws()["type"], "denied", "a code works only once");
     let mut plain = connect_ws(srv.addr, token);
     assert!(next_json(&mut plain).get("token").is_none(), "a page that already has the token is not sent it");
@@ -484,7 +484,7 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
     // origin is served (as cloudflared forwards it: Host and Origin of the public hostname).
     state.add_otk("0123456789abcdef0123456789abcdef");
     assert!(state.pin_origin("https://abc.trycloudflare.com/#token=x"));
-    assert!(!state.take_otk("0123456789abcdef0123456789abcdef"), "a code of the address of before");
+    assert!(!state.take_otk("0123456789abcdef0123456789abcdef", state.sessions().run().0), "a code of the address of before");
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = local.get_mut() {
         tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     }
@@ -766,13 +766,70 @@ fn a_revoked_browser_comes_back_only_with_a_new_code() {
     srv.stop();
 }
 
+#[test]
+fn revoking_all_puts_out_every_browser_and_changes_the_token() {
+    let tmp = TempDir::new("capy-web-all");
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state: state.clone(), patience: Default::default() }).unwrap();
+    let (told, renewed) = std::sync::mpsc::channel();
+    state.sessions().on_renewed(move |token| told.send(token.to_owned()).unwrap());
+    let (mut linked, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "linked" } }));
+    let (mut unlinked, unlinked_hello) = enter(&srv, json!({ "token": RUN }));
+    let key = |hello: &Value| hello["pluginBase"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    let code = "d".repeat(32);
+    assert!(state.add_otk(&code));
+
+    let start = std::time::Instant::now();
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke_all().unwrap();
+    assert_eq!((put_out(&mut linked), put_out(&mut unlinked)), ("revoked".into(), "revoked".into()));
+    let new = renewed.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    assert!(!srv_has_key(&srv, &key(&hello)) && !srv_has_key(&srv, &key(&unlinked_hello)));
+    let own = &hello["device"]["token"];
+    for (sent, reason) in [(json!({ "token": RUN }), "token"), (json!({ "otk": code }), "token"), (json!({ "deviceToken": own }), "revoked"), (json!({ "deviceToken": own, "token": new }), "revoked")] {
+        assert_eq!(enter(&srv, sent.clone()).1["reason"], reason, "{sent}");
+    }
+    let (mut again, _) = enter(&srv, json!({ "token": new, "device": { "name": "again" } }));
+    assert!(call(&mut again, "web_devices_list", json!({})).get("error").is_none());
+    srv.stop();
+
+    // A fixed token is the same in the next start.
+    let srv = start_at_home(tmp.path(), RUN);
+    assert_eq!(enter(&srv, json!({ "token": RUN })).1["reason"], "token");
+    srv.stop();
+}
+
+#[test]
+fn a_browser_goes_out_when_its_token_ends_and_can_be_linked_again_with_the_address() {
+    let tmp = TempDir::new("capy-web-ends");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let file = tmp.path().join("state/web-devices/devices.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let ends = 90 * 24 * 60 * 60 - 2;
+    stored["devices"][0]["created"] = json!(stored["devices"][0]["created"].as_u64().unwrap() - ends);
+    fs::write(&file, stored.to_string()).unwrap();
+    // Nothing else changes the list: the time alone puts it out, when it does something.
+    std::thread::sleep(Duration::from_millis(2500));
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 1, "cmd": "web_devices_list", "args": {} }).to_string())).unwrap();
+    assert_eq!(put_out(&mut ws), "expired");
+    let own = &hello["device"]["token"];
+    assert_eq!(enter(&srv, json!({ "deviceToken": own })).1["reason"], "expired");
+    assert!(enter(&srv, json!({ "deviceToken": own, "token": RUN, "device": { "name": "x" } })).1["device"]["token"].is_string());
+    srv.stop();
+}
+
 /// The same, for what does not pass through the socket.
 #[test]
 fn a_key_ends_with_its_device_also_when_nothing_was_noticed() {
     let tmp = TempDir::new("capy-web-key");
     let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    state.sessions().begin(RUN);
     let sent = serde_json::from_value(json!({ "type": "auth", "token": RUN, "device": { "name": "x" } })).unwrap();
-    let device = capy_web::sessions::sign_in(&state, RUN, "https://capy.example.com", sent).ok().unwrap().device.unwrap();
+    let device = capy_web::sessions::sign_in(&state, "https://capy.example.com", sent).ok().unwrap().device.unwrap();
     let key = state.sessions().key(Some(&device));
     assert!(state.sessions().is_key(&key));
     let folder = tmp.path().join("state/web-devices");
@@ -785,9 +842,10 @@ fn a_key_ends_with_its_device_also_when_nothing_was_noticed() {
 fn a_quick_tunnel_links_nobody_however_it_is_written() {
     let tmp = TempDir::new("capy-web-quick");
     let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    state.sessions().begin(RUN);
     for origin in ["https://abc-def.trycloudflare.com", "https://ABC-def.trycloudflare.com/", "https://abc-def.trycloudflare.com:443", "https://abc-def.trycloudflare.com."] {
         let sent = serde_json::from_value(json!({ "type": "auth", "token": RUN, "device": { "name": "x" } })).unwrap();
-        let signed = capy_web::sessions::sign_in(&state, RUN, origin, sent).ok().unwrap();
+        let signed = capy_web::sessions::sign_in(&state, origin, sent).ok().unwrap();
         assert!(signed.device.is_none(), "{origin}");
     }
 }
@@ -848,6 +906,7 @@ fn a_broken_list_lets_in_only_the_token_of_the_run() {
     fs::write(tmp.path().join("state/web-devices/devices.json"), "{ broken").unwrap();
     assert_eq!(put_out(&mut ws), "unreadable", "it is not told that it was revoked");
     assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"] })).1["reason"], "unreadable");
+    assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"], "token": RUN })).1["reason"], "unreadable", "it may be a revoked one");
     let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
     assert!(hello["deviceError"].as_str().unwrap().contains("devices.json"));
     assert!(call(&mut ws, "web_devices_list", json!({}))["error"].as_str().unwrap().contains("devices.json"));
@@ -871,7 +930,7 @@ fn a_page_of_before_enters_without_being_linked() {
     let (_ws, hello) = enter(&srv, json!({ "token": RUN }));
     assert!(hello["type"] == "hello" && hello.get("device").is_none());
     assert!(http_status(&srv, "/").contains("200"));
-    assert!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().is_empty());
+    assert!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).access().unwrap().devices.is_empty());
     srv.stop();
 }
 
