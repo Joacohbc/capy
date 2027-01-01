@@ -3,8 +3,9 @@
 // Mirrors app/src/pets/spec.js (capy's test suite checks that LIMITS stay in sync) and also
 // checks that each animation fits inside the sprite sheet and that every live SVG exists and
 // carries no script or external reference. No dependencies.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const LIMITS = {
   minFrame: 8, maxFrame: 128, maxFrames: 16, minFps: 1, maxFps: 24, maxVariants: 8,
@@ -225,7 +226,8 @@ export function checkPlugin(dir) {
   return { errors, warnings };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// The skill is usually run through a link, which argv keeps and import.meta does not.
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const dir = process.argv[2];
   if (!dir) {
     console.error("usage: node validate.mjs <plugin-dir>");

@@ -128,13 +128,40 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
 }
 
-/// Replaces the installed UI bundle the way install.sh does: copied beside it, then swapped in.
-fn swap_dist(from: &Path, to: &Path) -> Result<(), String> {
-    let staged = to.with_file_name(".dist.new");
+/// Replaces the UI bundle and the user skills in `data` with those of the extracted archive `src`;
+/// one that the archive lacks stays as it is. Agents see the skills through links to this folder,
+/// so the links are never touched.
+fn swap_data(src: &Path, data: &Path) -> Result<(), String> {
+    for (name, sample) in [("dist", "dist/index.html"), ("skills", "skills")] {
+        if src.join(sample).exists() {
+            swap_folder(&src.join(name), &data.join("capy"), name)?;
+        }
+    }
+    Ok(())
+}
+
+/// Replaces a folder whole, the way install.sh does: copied beside it, then swapped in. The old one
+/// is moved aside first, so a file in it that cannot be deleted does not stop the update halfway;
+/// what earlier updates could not delete is tried again.
+fn swap_folder(from: &Path, data: &Path, name: &str) -> Result<(), String> {
+    let to = data.join(name);
+    let staged = data.join(format!(".{name}.new"));
+    let old_prefix = format!(".{name}.old.");
     let _ = std::fs::remove_dir_all(&staged);
     copy_dir(from, &staged).map_err(|e| format!("{}: {e}", staged.display()))?;
-    let _ = std::fs::remove_dir_all(to);
-    std::fs::rename(&staged, to).map_err(|e| format!("{}: {e}", to.display()))
+    if std::fs::symlink_metadata(&to).is_ok() {
+        // A name of its own: this process may have left one that cannot be deleted.
+        let old = (0u32..).map(|n| data.join(format!("{old_prefix}{}-{n}", std::process::id()))).find(|p| std::fs::symlink_metadata(p).is_err());
+        std::fs::rename(&to, old.unwrap_or_else(|| data.join(&old_prefix))).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    std::fs::rename(&staged, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in std::fs::read_dir(data).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&old_prefix) {
+            // Without following it when it is a link.
+            let _ = std::fs::remove_dir_all(entry.path()).or_else(|_| std::fs::remove_file(entry.path()));
+        }
+    }
+    Ok(())
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -151,14 +178,23 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn probe_writable(dir: &Path) -> Result<(), String> {
+    let probe = dir.join(".capy-write-test");
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&probe, b""))
+        .map_err(|_| format!("{} is not writable: update with install.sh", dir.display()))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
 fn install() -> Result<Installed, String> {
     if !ENABLED {
         return Err("this build does not update itself (built locally)".into());
     }
     let dir = exe()?.parent().map(Path::to_path_buf).ok_or("cannot locate the install folder")?;
-    let probe = dir.join(".capy-write-test");
-    std::fs::write(&probe, b"").map_err(|_| format!("{} is not writable: update with install.sh", dir.display()))?;
-    let _ = std::fs::remove_file(&probe);
+    // Both before downloading: a failure after the first replaced file leaves two versions mixed.
+    probe_writable(&dir)?;
+    probe_writable(&data_dir().join("capy"))?;
 
     let release = latest_release()?;
     let version = release.tag_name.trim_start_matches('v').to_string();
@@ -186,9 +222,7 @@ fn install() -> Result<Installed, String> {
         if src.join("capy-web").is_file() {
             replace(&src.join("capy-web"), &dir.join("capy-web"))?;
         }
-        if src.join("dist/index.html").is_file() {
-            swap_dist(&src.join("dist"), &data_dir().join("capy/dist"))?;
-        }
+        swap_data(&src, &data_dir())?;
         replace(&src.join("capy"), &dir.join("capy"))?;
         Ok(Installed { version: version.clone(), protocol_changed: matches!(protocol, Some(p) if p != capy_proto::PROTOCOL_VERSION) })
     })();
@@ -239,18 +273,86 @@ mod tests {
     }
 
     #[test]
-    fn the_ui_bundle_is_swapped_whole() {
+    fn the_ui_bundle_and_the_skills_are_swapped_whole_and_only_if_they_come() {
         let root = std::env::temp_dir().join(format!("capy-update-dist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("new/assets")).unwrap();
-        std::fs::write(root.join("new/index.html"), "new").unwrap();
-        std::fs::write(root.join("new/assets/a.js"), "a").unwrap();
-        std::fs::create_dir_all(root.join("share/dist")).unwrap();
-        std::fs::write(root.join("share/dist/old.js"), "old").unwrap();
-        swap_dist(&root.join("new"), &root.join("share/dist")).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("share/dist/index.html")).unwrap(), "new");
-        assert!(root.join("share/dist/assets/a.js").is_file());
-        assert!(!root.join("share/dist/old.js").exists(), "nothing of the old bundle stays");
+        let write = |path: &str, text: &str| {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        };
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        write("new/dist/index.html", "new");
+        write("new/dist/assets/a.js", "a");
+        write("share/capy/dist/old.js", "old");
+        write("share/capy/skills/alpha/SKILL.md", "old");
+        write("share/capy/skills/gone/SKILL.md", "old");
+        write("share/capy/uninstall.sh", "kept");
+        std::fs::create_dir_all(root.join("agents")).unwrap();
+        let link = root.join("agents/alpha");
+        std::os::unix::fs::symlink(root.join("share/capy/skills/alpha"), &link).unwrap();
+
+        swap_data(&root.join("new"), &root.join("share")).unwrap();
+        assert_eq!(read("share/capy/dist/index.html"), "new");
+        assert!(root.join("share/capy/dist/assets/a.js").is_file());
+        assert!(!root.join("share/capy/dist/old.js").exists(), "nothing of the old bundle stays");
+        assert_eq!(read("share/capy/skills/gone/SKILL.md"), "old", "an archive without skills leaves them");
+
+        write("skills-only/skills/alpha/SKILL.md", "new");
+        swap_data(&root.join("skills-only"), &root.join("share")).unwrap();
+        assert_eq!(read("share/capy/skills/alpha/SKILL.md"), "new");
+        assert!(!root.join("share/capy/skills/gone").exists(), "nothing of the old skills stays");
+        assert_eq!(read("share/capy/dist/index.html"), "new", "an archive without dist leaves it");
+        assert_eq!(read("share/capy/uninstall.sh"), "kept");
+        assert_eq!(std::fs::read_link(&link).unwrap(), root.join("share/capy/skills/alpha"));
+        assert_eq!(read("agents/alpha/SKILL.md"), "new", "agents see the new version");
+        let left: Vec<_> = std::fs::read_dir(root.join("share/capy")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().starts_with('.')).collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        // A program of a skill, run as root, leaves files that the user cannot delete.
+        use std::os::unix::fs::PermissionsExt;
+        let locked = root.join("share/capy/skills/alpha");
+        let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(&locked, 0o555);
+        write("third/skills/alpha/SKILL.md", "third");
+        swap_data(&root.join("third"), &root.join("share")).unwrap();
+        assert_eq!(read("agents/alpha/SKILL.md"), "third");
+
+        // What an interrupted update left is neither installed nor kept.
+        write("share/capy/.skills.new/stale/SKILL.md", "stale");
+        write("share/capy/.skills.old.1/alpha/SKILL.md", "stale");
+        swap_data(&root.join("third"), &root.join("share")).unwrap();
+        assert!(!root.join("share/capy/skills/stale").exists());
+        assert!(!root.join("share/capy/.skills.old.1").exists());
+
+        // A copy that fails leaves the installed skills as they were.
+        write("broken/skills/alpha/SKILL.md", "broken");
+        std::os::unix::fs::symlink("nowhere", root.join("broken/skills/alpha/link")).unwrap();
+        assert!(swap_data(&root.join("broken"), &root.join("share")).is_err());
+        assert_eq!(read("agents/alpha/SKILL.md"), "third");
+        for entry in std::fs::read_dir(root.join("share/capy")).unwrap().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".skills.old.") {
+                mode(&entry.path().join("alpha"), 0o755);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_is_told_before_updating() {
+        let root = std::env::temp_dir().join(format!("capy-update-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(probe_writable(&root.join("share/capy")), Ok(()));
+        assert_eq!(std::fs::read_dir(root.join("share/capy")).unwrap().count(), 0);
+        std::fs::write(root.join("file"), "").unwrap();
+        assert!(probe_writable(&root.join("file")).unwrap_err().contains("install.sh"));
+        use std::os::unix::fs::PermissionsExt;
+        let locked = root.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes anywhere: there is nothing to check then.
+        if std::fs::write(locked.join("x"), "").is_err() {
+            assert!(probe_writable(&locked).is_err());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

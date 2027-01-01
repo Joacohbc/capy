@@ -46,9 +46,22 @@ Linux `x86_64`. Requires `libwebkit2gtk-4.1` (included in Ubuntu 24.04 / Linux M
 curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh
 ```
 
-The installer downloads the latest release, verifies `sha256`, installs `capy` and `capyd` into `~/.local/bin`, and creates a desktop menu entry. Re-run it to update. It never runs `sudo`; if dependencies are missing, it prints the exact `apt`, `dnf`, or `pacman` command (`... | sh -s -- --check` only checks dependencies).
+The installer downloads the latest release, verifies `sha256`, installs `capy` and `capyd` into `~/.local/bin`, and creates a desktop menu entry. Re-run it to update. It never runs `sudo`; if dependencies are missing, it prints the exact `apt`, `dnf`, or `pacman` command (`... | sh -s -- --check` only checks dependencies and the links of the skills).
 
 > Set `CAPY_VERSION=vX.Y.Z` for a specific release or `CAPY_BIN_DIR` for a custom directory. Release binaries check for updates automatically (configurable via `updates.mode` in `settings.json`).
+
+### Skills for your AI agents
+
+capy comes with skills that teach your agents to use it: `capy-ui` (show you files, diffs and boards), `capy-delegate` (move work to another machine) and `pet-creator`. To link them for Claude Code, Codex, opencode and Antigravity:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --skills
+```
+
+- **What it does:** installs or updates capy and links each skill in `~/.agents/skills` and `~/.claude/skills`. A skill of yours with the same name stays as it is.
+- **Up to date:** the links point to `~/.local/share/capy/skills`, which every install and automatic update replaces. Run `--skills` again only when a version adds or drops a skill: it links the new ones and removes the links of those that are gone.
+- **Check:** `... | sh -s -- --check` says whether each one is linked, missing, broken or not capy's.
+- **Remove:** uninstalling capy removes its links and nothing else there.
 
 <details>
 <summary><b>Dependencies and uninstall (local and SSH)</b></summary>
