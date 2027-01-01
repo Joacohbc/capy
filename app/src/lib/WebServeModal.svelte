@@ -130,9 +130,9 @@
     if (port || phase !== "running") return;
     const timer = setInterval(async () => {
       const [now, current] = await Promise.all([invoke("web_serve_status"), invoke("web_tunnel_status")]).catch(() => []);
-      if (!isOpen || tunnelBusy || settingUp || phase !== "running" || !now || now.url === info?.url || now.port !== info?.port) return;
-      info = now;
-      if (tunnel?.state === "ready" && current?.state === "ready") tunnel = current;
+      if (!isOpen || tunnelBusy || settingUp || phase !== "running" || now?.port !== info?.port) return;
+      if (now.url !== info.url) info = now;
+      if (tunnel?.state === "ready" && current?.state === "ready" && current.url !== tunnel.url) tunnel = current;
     }, URL_CHECK_MS);
     return () => clearInterval(timer);
   });
