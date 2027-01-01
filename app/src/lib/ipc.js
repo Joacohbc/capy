@@ -127,7 +127,7 @@ export function tokenFromInput(text) {
  */
 export function onDenied(reason) {
   connection.back();
-  const text = deniedText(login.hadCredential(), reason);
+  const text = reason === "token" && login.hadOnlyCode() ? t("Ese código ya se usó o venció. Escanea el QR que capy muestra ahora.") : deniedText(login.hadCredential(), reason);
   login.refuse();
   const doc = globalThis.document;
   if (!doc?.body) return;

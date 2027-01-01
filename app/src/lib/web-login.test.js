@@ -111,4 +111,13 @@ describe("what the scanner reads", () => {
     login.setCode("abc");
     expect(login.credential()).toEqual({ otk: "abc", device });
   });
+
+  it("knows when only the code of a QR was refused", () => {
+    login.setCode("abc");
+    login.credential();
+    expect(login.hadOnlyCode()).toBe(true);
+    login.setToken("t");
+    login.credential();
+    expect(login.hadOnlyCode()).toBe(false);
+  });
 });

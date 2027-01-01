@@ -88,6 +88,8 @@ export function createWebLogin({ storage: find, userAgent }) {
     setCode: (next) => {
       code = typeof next === "string" && next ? next : null;
     },
+    /** What was refused was only the code of a QR. */
+    hadOnlyCode: () => Object.keys(sent).every((name) => name === "otk" || name === "device") && "otk" in sent,
     hadCredential: () => Object.keys(sent).length > 0,
   };
 }

@@ -965,6 +965,7 @@ export default {
   "Conectar un teléfono con QR": "Connect a phone with QR",
   "capy-web: conectar un teléfono…": "capy-web: connect a phone…",
   "Escanear QR": "Scan QR",
+  "Ese código ya se usó o venció. Escanea el QR que capy muestra ahora.": "That code was already used or has expired. Scan the QR that capy shows now.",
   "No hay permiso para usar la cámara. Actívalo en el navegador o pega el token.": "There is no permission to use the camera. Allow it in the browser or paste the token.",
   "No se encontró una cámara.": "No camera was found.",
   "No se pudo abrir la cámara.": "Could not open the camera.",
