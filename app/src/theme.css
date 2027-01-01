@@ -34,6 +34,9 @@
   --danger: #ef6b73;
   --warning: #e8b964;
   --success: #7fc787;
+  --kind-chat: #4fd6c8;
+  --kind-question: #c084fc;
+  --kind-board: #f78fc4;
   --radius-card: 8px;
   --radius-ctl: 6px;
   --radius-chip: 4px;
@@ -106,6 +109,9 @@
   --danger: #d14b55;
   --warning: #b7862a;
   --success: #3f9a4f;
+  --kind-chat: #0c736d;
+  --kind-question: #7a3bc9;
+  --kind-board: #b32d7b;
   --shadow-pop: 0 8px 24px #0002;
   --gutter-modified: #005fb8;
   --bracket-1: #0431fa;

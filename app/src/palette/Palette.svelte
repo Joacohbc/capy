@@ -4,6 +4,7 @@
   import { hasFeature } from "@/lib/platform.js";
   import { detectMode, linkEntries, linkIn, orderCommands, runEntries, switchEntries } from "@/palette/sources.js";
   import { chordLabel } from "@/keymap/keymap.js";
+  import PanelIcon from "@/layout/PanelIcon.svelte";
   import SpaceBadge from "@/layout/SpaceBadge.svelte";
   import { t } from "@/lib/i18n.js";
 
@@ -147,7 +148,7 @@
     <div class="list" bind:this={list} role="listbox">
       {#each results as item, i (item.key)}
         <div class="item" class:selected={i === selected} role="option" aria-selected={i === selected} onmousemove={() => (selected = i)} onclick={() => accept(item)}>
-          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon glyph">{item.icon}</span>{/if}
+          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.icon && typeof item.icon === "object"}<span class="icon"><PanelIcon icon={item.icon} size={16} /></span>{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon glyph">{item.icon}</span>{/if}
           <span class="label">{#each highlight(item.label, item.positions) as part}<span class:hit={part.hit}>{part.text}</span>{/each}</span>
           {#if item.active}<span class="badge">{t("actual")}</span>{/if}
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}
