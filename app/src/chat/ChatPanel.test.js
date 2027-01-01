@@ -8,6 +8,7 @@ vi.mock("@/icons/icons.js", () => ({ loadIcons: async () => {}, iconUrl: () => "
 vi.mock("@/chat/diagrams.js", () => ({ drawDiagram: mocks.draw }));
 
 import ChatPanel from "@/chat/ChatPanel.svelte";
+import { onLink } from "@/lib/links.js";
 
 const said = (number, extra = {}) => ({ number, at: 100, from: "claude", agent: "claude", isUser: false, channel: "direct", target: null, members: { "1:5": "claude" }, space: null, text: "hi", files: [], heard: [], ...extra });
 const roomOf = (key, messages, extra = {}) => ({ key, kind: "direct", title: key, members: [{ name: key, agent: "claude", isOpen: true, space: "" }], room: { direct: [[1, 5]] }, messages, last: messages.at(-1)?.number ?? 0, unread: 0, ...extra });
@@ -84,6 +85,15 @@ it("draws the diagrams, loads no image and opens a linked path in capy", async (
   expect(target.querySelector(".text img, .text script, .text [id]")).toBeNull();
   [...target.querySelectorAll(".text a")].find((a) => a.textContent === "plan").click();
   expect(onOpenPath).toHaveBeenCalledWith("/p/my plan.md");
+});
+
+it("follows the web links of a message, with https except on this machine", () => {
+  const follow = vi.fn(async () => true);
+  onLink(follow);
+  const { target } = show([roomOf("w", [said(1, { text: "[a](http://a.b/x) [b](http://localhost:3000/y)" })])]);
+  for (const link of target.querySelectorAll(".text a")) link.click();
+  expect(follow.mock.calls).toEqual([["https://a.b/x"], ["http://localhost:3000/y"]]);
+  onLink(async () => false);
 });
 
 it("marks as seen only what is in front of the user", () => {

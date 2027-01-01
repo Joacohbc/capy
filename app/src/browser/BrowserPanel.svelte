@@ -10,7 +10,10 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
   import { clipboardAction, isComposing, keyInput, mouseInput, wheelInput } from "@/browser/input.js";
-  import { atMostEvery, CLEAN, isAgentProfile, panelTitle, panelUrl } from "@/browser/webPanels.js";
+  import { atMostEvery, CLEAN, isAgentProfile, panelTitle, panelUrl, profileFrom, profileOptions } from "@/browser/webPanels.js";
+
+  /** `MAX_SHOWN_CHARS` of `capy_core::browser::tab`. */
+  const MAX_SHOWN = 2048;
 
   let { panelId, state: saved, focused = false, focusTick = 0, zoom = 1, onZoom, onFocusRequest = () => {}, onState = () => {}, onPopup = () => {}, onChangeBrowser = () => {}, onOpenWindow = () => {}, onNotice = () => {}, controls } = $props();
 
@@ -29,11 +32,18 @@
   let page = $state({ back: false, forward: false });
   /** Where the page is now; `saved.url` follows it later, and not to an address the panel cannot keep. */
   let current = $state(null);
+  /** `current` is only the start of a huge address: good to show, not to open. */
+  let cut = $state(false);
   let title = "";
   const saving = atMostEvery(SAVE_EVERY_MS, (patch) => onState(patch));
   let dialog = $state(null);
   let okButton = $state(null);
   let menuOpen = $state(false);
+  /** The menu to take the page out of capy; `outside` are the profiles of the user's browsers. */
+  let outsideOpen = $state(false);
+  let outside = $state([]);
+  let outsideMenu = $state(null);
+  let outsideButton = $state(null);
   let address = $state("");
   let editing = false;
   let size = null;
@@ -115,6 +125,7 @@
       if ("back" in event) page = { back: event.back, forward: event.forward };
       title = event.title ?? (event.url === (current ?? saved.url) ? title : "");
       current = event.url;
+      cut = !event.saveable && event.url.length >= MAX_SHOWN;
       if (wanted || !event.saveable) saving.drop();
       else if (event.url !== saved.url || title !== saved.title) saving.push({ url: event.url, title });
     }
@@ -177,9 +188,21 @@
     input?.focus({ preventScroll: true });
   }
 
+  function toggleOutside() {
+    outsideOpen = !outsideOpen;
+    if (!outsideOpen) return;
+    // The first choice is «the last one used», which is what the window does.
+    invoke("web_browsers").then((found) => (outside = profileOptions({ window: true }, [], found, t).slice(1))).catch((e) => onNotice(String(e)));
+  }
+
+  function openOutside(choice = null) {
+    outsideOpen = false;
+    onOpenWindow(!cut && /^https?:/i.test(current ?? "") ? current : saved.url, choice);
+  }
+
   async function signIn() {
     if (isClean) return onNotice(t("Una sesión limpia no guarda el inicio de sesión: elige un perfil."));
-    invoke("browser_sign_in", { browser: saved.browser, profile: saved.profile, url: panelUrl(current) ?? saved.url }).catch((e) => onNotice(String(e)));
+    invoke("browser_sign_in", { browser: saved.browser, profile: saved.profile, url: (!cut && panelUrl(current)) || saved.url }).catch((e) => onNotice(String(e)));
   }
 
   // One message per screen refresh for moves and scrolls; a click sends the pending ones first.
@@ -311,7 +334,7 @@
   });
 </script>
 
-<svelte:window onmousemove={onMouseMove} onmouseup={onMouseUp} />
+<svelte:window onmousemove={onMouseMove} onmouseup={onMouseUp} onmousedowncapture={(e) => outsideOpen && !outsideMenu?.contains(e.target) && !outsideButton?.contains(e.target) && (outsideOpen = false)} onkeydown={(e) => outsideOpen && e.key === "Escape" && (outsideOpen = false)} />
 
 <PanelFrame title={panelTitle(saved)} subtitle={available ? profileLabel : ""} subtitleIsPath={false} iconName="globe" {focused} zoom={available ? zoom : null} {onZoom} {onFocusRequest} {controls}>
   <div class="browser">
@@ -339,9 +362,18 @@
         <button title={t("Cambiar de navegador o perfil…")} aria-label={t("Cambiar de navegador o perfil…")} onclick={onChangeBrowser}><Icon name="swap" size={13} /></button>
         <button title={isClean ? t("Una sesión limpia no guarda el inicio de sesión: elige un perfil.") : t("Iniciar sesión: abre este perfil en una ventana normal; al cerrarla, el panel continúa")} aria-label={t("Iniciar sesión")} disabled={isClean || status === "signIn"} onclick={signIn}><Icon name="user" size={13} /></button>
         {/if}
-        <button title={t("Abrir en una ventana de tu navegador")} aria-label={t("Abrir en una ventana de tu navegador")} onclick={() => onOpenWindow(panelUrl(current) ?? saved.url)}><Icon name="external" size={13} /></button>
+        <button bind:this={outsideButton} title={outsideOpen ? null : t("Abrir en tu navegador: ventana o perfil…")} aria-label={t("Abrir en tu navegador: ventana o perfil…")} aria-expanded={outsideOpen} onclick={toggleOutside}><Icon name="external" size={13} /></button>
         </span>
       </div>
+      {#if outsideOpen}
+        <div class="outside" bind:this={outsideMenu}>
+          <button onclick={() => openOutside()}><Icon name="external" size={13} /> {t("Abrir en una ventana")}</button>
+          {#if outside.length}<p>{t("Abrir en un navegador y perfil")}</p>{/if}
+          {#each outside as choice (choice.value)}
+            <button title={[choice.label, choice.hint].filter(Boolean).join("\n")} onclick={() => openOutside(profileFrom(choice.value))}><Icon name="user" size={13} /> <span>{choice.label}</span></button>
+          {/each}
+        </div>
+      {/if}
       {#if isAgent && status === "open"}
         <div class="agent" class:stopped={!agentAllowed}>
           <Icon name="agents" size={13} />
@@ -406,6 +438,11 @@
     .extra { display: none; }
     .extra.open { position: absolute; z-index: 2; right: 6px; top: 28px; display: flex; gap: 2px; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
   }
+  .outside { position: absolute; z-index: 3; right: 6px; top: 30px; display: flex; flex-direction: column; min-width: 190px; max-width: calc(100% - 12px); max-height: calc(100% - 38px); overflow-y: auto; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
+  .outside p { margin: 6px 8px 2px; font-size: 11px; color: var(--fg-muted); font-weight: 600; }
+  .outside button { display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: var(--row-h); padding: 0 8px; border: 0; border-radius: var(--radius-ctl); background: none; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; transition: background var(--ease); }
+  .outside button:hover { background: var(--bg-hover); }
+  .outside span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agent { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 8px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--accent); }
   .agent.stopped { color: var(--fg-muted); }
   .agent span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -425,7 +462,7 @@
   .dialog { position: absolute; left: 12px; right: 12px; top: 40px; max-width: 420px; max-height: 60%; overflow: auto; margin: 0 auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-pop); font-size: 12px; white-space: pre-wrap; }
   .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .dialog .actions { justify-content: flex-end; }
-  .actions button { height: 26px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; }
+  .actions button { min-height: 26px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--radius-ctl); background: var(--bg-selected); color: var(--fg); font: inherit; cursor: pointer; }
   .actions button:hover { background: var(--bg-hover); }
   .actions .primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); font-weight: 600; }
   .actions .primary:hover { background: var(--accent); filter: brightness(1.1); }

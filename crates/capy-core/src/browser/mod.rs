@@ -1,4 +1,4 @@
-//! Installed Chromium browsers: their catalog and profiles (web launcher), and the headless one
+//! Installed Chromium browsers: their catalog and profiles (to open pages in the one of the user), and the headless one
 //! that browser panels drive over the DevTools protocol (D61).
 
 mod agent;

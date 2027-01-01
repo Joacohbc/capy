@@ -15,6 +15,7 @@ vi.mock("@/icons/icons.js", () => ({ loadIcons: async () => ({}), iconUrl: () =>
 
 import { EditorView } from "@codemirror/view";
 import EditorPanel from "@/editor/EditorPanel.svelte";
+import { onLink } from "@/lib/links.js";
 import { DEFAULT_SETTINGS } from "@/lib/settings.js";
 
 const version = { mtime_ms: 1, hash: "01" };
@@ -104,5 +105,28 @@ describe("opening at a line", () => {
     expect((await show({ line: 3, col: 2 })).head).toBe(9);
     // The position it had must not come back over the line that was asked for.
     expect(scrolled).not.toBe(500);
+  });
+});
+
+describe("web links", () => {
+  it("follows one with Ctrl+click, and says why when nothing opens it", async () => {
+    const follow = vi.fn(async () => true);
+    onLink(follow);
+    mocks.invoke.mockImplementation(async (cmd) => {
+      if (cmd === "file_read") return { text: "see http://192.168.1.5:3000/x.", version, size: 30, read_only: false, highlight: true, lossy: false };
+      if (cmd === "open_url") throw "solo enlaces https";
+      return null;
+    });
+    const target = document.body.appendChild(document.createElement("div"));
+    const onNotice = vi.fn();
+    const panel = mount(EditorPanel, { target, props: { panelId: `p${++panels}`, path: "/w/b.txt", relativePath: "b.txt", settings: DEFAULT_SETTINGS, tokenColors: [], onDirty: () => {}, onViewState: () => {}, onFocusRequest: () => true, onNotice } });
+    mounted = { panel, target };
+    await vi.waitFor(() => expect(target.querySelector(".cm-webLink")).not.toBeNull());
+    const click = () => target.querySelector(".cm-webLink").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, ctrlKey: true }));
+    click();
+    expect(follow).toHaveBeenCalledWith("http://192.168.1.5:3000/x");
+    onLink(async () => false);
+    click();
+    await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("solo enlaces https"));
   });
 });

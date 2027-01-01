@@ -4,7 +4,7 @@
 
 import { mergeAnswer, savedAnswer } from "@/questions/questions.js";
 import { panels } from "@/layout/model.js";
-import { normalizeWebUrl } from "@/lib/webUrl.js";
+import { isLocalHost, normalizeWebUrl } from "@/lib/webUrl.js";
 
 export const CLEAN = "clean";
 /** The session of an agent: temporary, and of one terminal only (`capy_core::browser::agent_profile`). */
@@ -24,19 +24,18 @@ export const DEFAULT_WEB_PANELS = [
 ];
 
 const MAX_URL_LENGTH = 16 * 1024;
-const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
 /** The same rule as `capy_core::browser::is_panel_url`: https, or http on this machine. */
 export function panelUrl(raw) {
   const url = normalizeWebUrl(raw);
-  if (!url || url.length > MAX_URL_LENGTH) return null;
+  if (!url || url.length > MAX_URL_LENGTH || url.includes("\\")) return null;
   const { protocol, hostname, username, password } = new URL(url);
   if (username || password) return null;
-  return protocol === "https:" || LOCAL_HOST.test(hostname) ? url : null;
+  return protocol === "https:" || isLocalHost(hostname) ? url : null;
 }
 
 /** Whether a panel address is a server of this machine. */
-export const isLocalPanelUrl = (url) => LOCAL_HOST.test(new URL(url).hostname);
+export const isLocalPanelUrl = (url) => isLocalHost(new URL(url).hostname);
 
 export const isProfileName = (name) => /^[A-Za-z0-9_-]{1,40}$/.test(name);
 

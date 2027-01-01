@@ -3,7 +3,7 @@
 
 import { hydrateDocJson, initCore, open, pack, parseMarkdownToBlocks, serializeDocJson, serializeToMarkdown } from "carpinote-editor";
 import { readText, writeText } from "@/lib/clipboard.js";
-import { openUrl } from "@/lib/links.js";
+import { openLink } from "@/lib/links.js";
 import { getLang, t } from "@/lib/i18n.js";
 
 /** The editor's draft → Markdown. */
@@ -53,7 +53,7 @@ export function createAnswerHost({ draft, onDraft, onNotice }) {
       lang: getLang(),
       // The editor would say that a note was saved.
       notice: (message) => !isSaving && onNotice(String(message)),
-      openUrl,
+      openUrl: openLink,
     },
     features: { history: false, clipboardImage: false },
     /** Runs `save` of the editor, which gives the last edits to `onDraft`. */

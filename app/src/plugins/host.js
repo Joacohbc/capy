@@ -255,8 +255,10 @@ export function createApi(info, hooks, section) {
       ports: () => invoke("sys_ports", { id: info.id, host: pluginTargetHost(info, hooks.activeHost?.()) }),
     },
     openUrl: (url) => openUrl(url).catch((e) => hooks.notice(String(e))),
-    /** Opens the web launcher dialog (browser and profile picker), optionally with a link filled in. */
-    openWebLauncher: (url = "") => hooks.openWebLauncher?.(url),
+    /** Whether there is a dialog to open a page: on the desktop. */
+    canOpenWebLauncher: () => hasFeature("desktopApps"),
+    /** Opens the dialog to open a page (panel, window, or browser and profile), optionally with a link filled in. */
+    openWebLauncher: (url = "") => (api.canOpenWebLauncher() ? hooks.openWebLauncher?.(url) : url && api.openUrl(url)),
     /**
      * Opens a page (`https`, or `http` on this machine) in a browser panel; desktop only. A
      * plugin that shows another machine cannot open this one's ports by mistake.

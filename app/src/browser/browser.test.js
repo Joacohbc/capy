@@ -65,7 +65,7 @@ describe("web panels", () => {
   it("opens https and local http only", () => {
     expect(panelUrl("localhost:5173")).toBe("http://localhost:5173/");
     expect(panelUrl("example.com")).toBe("https://example.com/");
-    for (const bad of ["http://example.com", "http://localhost@evil.com", "file:///x", "", "javascript:alert(1)", `https://a.b/${"x".repeat(16 * 1024)}`]) expect(panelUrl(bad), bad).toBeNull();
+    for (const bad of ["http://example.com", "http://localhost@evil.com", "file:///x", "", "javascript:alert(1)", "https://a.b/?q=\\d", `https://a.b/${"x".repeat(16 * 1024)}`]) expect(panelUrl(bad), bad).toBeNull();
   });
 
   it("adds, edits and deletes panels, leaving the other lines as written", () => {

@@ -45,7 +45,7 @@ flowchart LR
 | `updates` | no | Búsqueda e instalación de actualizaciones |
 | `window` | no | Controles y bordes de ventana, ícono de la app |
 | `agentPanels` | no | Leer y responder las preguntas de los agentes (D68) y ver sus tableros (D69); el panel dice «Ábrelo en capy de escritorio» |
-| `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, lanzador web, paneles de navegador (uno abierto en el escritorio muestra un aviso), fuentes del sistema |
+| `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, diálogo «Abrir una página», paneles de navegador (los enlaces se abren en otra pestaña del navegador; un panel abierto en el escritorio muestra un aviso), fuentes del sistema |
 | `desktopNotifications` | no | Notificaciones de agentes |
 | `plugins` | sí | Módulos laterales y mascotas. Los muestreos (`capy.watch`) son por pestaña: cada una recibe su `plugin-poll` y al cerrarse se cancelan los suyos |
 

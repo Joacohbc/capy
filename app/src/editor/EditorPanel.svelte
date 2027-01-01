@@ -12,6 +12,8 @@
   import { indentUnit } from "@codemirror/language";
   import { cmTheme, languageFor } from "@/editor/cm.js";
   import { bracketColors, gitChanges, indentColors, sameGitBase, setGitBase, showLines, shownLines } from "@/editor/decorations.js";
+  import { webLinks } from "@/editor/webLinks.js";
+  import { openLink } from "@/lib/links.js";
   import { compartments, fileName, parkState, stateCache } from "@/editor/session.js";
   import { createScrollTopTracker } from "@/viewers/scrollAnchor.js";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
@@ -49,6 +51,7 @@
     zoom = 1,
     onOpenViewer = null,
     onOpenExternal = () => {},
+    onNotice = () => {},
   } = $props();
 
   let host;
@@ -180,7 +183,8 @@
       optionsConf.of(options()),
       readOnlyConf.of(EditorState.readOnly.of(meta.readOnly)),
       EditorView.updateListener.of(onUpdate),
-      EditorView.domEventHandlers({ focus: () => onFocusRequest(), mousedown: () => onFocusRequest() }),
+      EditorView.domEventHandlers({ focus: () => onFocusRequest(), mousedown: () => void onFocusRequest() }),
+      webLinks(t("Ctrl + clic para abrir"), (url) => openLink(url).catch((e) => onNotice(String(e)))),
     ];
   }
 

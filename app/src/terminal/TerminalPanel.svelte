@@ -4,7 +4,7 @@
 </script>
 
 <script>
-  import { openUrl } from "@/lib/links.js";
+  import { openLink as followLink } from "@/lib/links.js";
   import { onMount, untrack } from "svelte";
   import { invoke, Channel } from "@/lib/ipc.js";
   import { onSshConnected } from "@/remote/status.js";
@@ -506,7 +506,7 @@
     const target = linkTarget(uri);
     if (!target) return onNotice(t("No se puede abrir este enlace: {uri}", { uri }));
     if (target.kind === "file") return onOpenFile(target.path);
-    openUrl(target.url).catch((err) => onNotice(String(err)));
+    followLink(target.url).catch((err) => onNotice(String(err)));
   }
 
   function onMouseDown(e) {

@@ -1,4 +1,4 @@
-//! Web launcher: finds the installed Chromium browsers with their profiles and opens a link in
+//! Pages in the browser of the user: finds the installed Chromium browsers with their profiles and opens a link in
 //! one of them, as a normal window, an app window or a throwaway clean session.
 
 use capy_core::browser::{find_bin, installed, profiles_in, Profile, CATALOG, CLEAN};

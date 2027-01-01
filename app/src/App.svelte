@@ -1,5 +1,8 @@
 <script>
-  import { openUrl } from "@/lib/links.js";
+  import { launchBrowser } from "@/browser/launch.js";
+  import { linkFollower, panelOpener } from "@/browser/followLink.js";
+  import { newTabIntent } from "@/layout/newTabIntent.js";
+  import { onLink, openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { Channel, invoke } from "@/lib/ipc.js";
@@ -47,11 +50,9 @@
   import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "@/lib/settings.js";
   import { fileName, stateCache } from "@/editor/session.js";
   import Confirm from "@/lib/Confirm.svelte";
-  import WebLauncher from "@/lib/WebLauncher.svelte";
   import BrowserDialog from "@/browser/BrowserDialog.svelte";
   import { afterState, shownState } from "@/agents/reports.js";
-  import { agentProfile, panelBrowser, panelTitle, parseWebPanels, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
-  import { habitualChoice } from "@/lib/webUrl.js";
+  import { agentProfile, panelTitle, parseWebPanels, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
   import { fileSource } from "@/palette/files.js";
   import { explorerRoot, relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
@@ -143,8 +144,7 @@
   let viewerRefs = {};
   let confirmDialog = $state(null);
   let confirmQueue = [];
-  let webLauncher = $state(null);
-  /** The «open in a panel» dialog: `{ url, panel }`, with `panel` to change an open one. */
+  /** The dialog to open a page: `{ url, place, panel }`, with `panel` to change an open one. */
   let browserDialog = $state(null);
   let sshConnectOpen = $state(false);
   let askpassRequest = $state(null);
@@ -415,32 +415,21 @@
     return ws.spaces.flatMap((s) => s.tabs.flatMap((t) => panels(t.tree).map((p) => ({ space: s, tab: t, panel: p }))));
   }
 
-  /**
-   * Opens a file in its viewer (by extension) or the editor. A position or `as: "editor"` forces
-   * the editor; `split` keeps the current panel (side-by-side preview).
-   */
-  // Ctrl+click (or Ctrl+Enter) anywhere asks the next open to use a new tab; plain click reuses
-  // the current one. Recorded at capture time so no component has to forward the event.
-  let openIntent = { ctrl: false, at: 0 };
-  const NEW_TAB_INTENT_MS = 1500;
-  function recordIntent(e) {
-    if (e.type === "keydown" && e.key !== "Enter") return;
-    openIntent = { ctrl: e.ctrlKey || e.metaKey, at: performance.now() };
-  }
-  function takeNewTabIntent() {
-    const wants = openIntent.ctrl && performance.now() - openIntent.at < NEW_TAB_INTENT_MS;
-    openIntent = { ctrl: false, at: 0 };
-    return wants;
-  }
+  const newTab = newTabIntent();
+
   function openInNewTab(panel) {
     setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: panel, focus: panel.id }));
     focusTick++;
   }
 
-  function openFile(path, position = null, { as = null, split = false, newTab = takeNewTabIntent() } = {}) {
+  /**
+   * Opens a file in its viewer (by extension) or the editor. A position or `as: "editor"` forces
+   * the editor; `split` keeps the current panel (side-by-side preview).
+   */
+  function openFile(path, position = null, { as = null, split = false, newTab: inNewTab = newTab.take() } = {}) {
     drawer = null;
     const kind = as ?? (position ? "editor" : viewerFor(path) ?? "editor");
-    if (newTab) return openInNewTab(makePanel(kind, kind === "editor" ? { path, goto: position } : { path }));
+    if (inNewTab) return openInNewTab(makePanel(kind, kind === "editor" ? { path, goto: position } : { path }));
     const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === kind && p.state.path === path);
     if (inSpace) {
       const next = W.selectTab(ws, inSpace.tab.id);
@@ -522,7 +511,7 @@
   /** A palette note lives only in its staging folder until Ctrl+S asks where to save it. */
   function newNote() {
     const panel = makePanel("note", { path: "" });
-    if (takeNewTabIntent()) return openInNewTab(panel);
+    if (newTab.take()) return openInNewTab(panel);
     setWs(W.splitFocused(ws, panel, autoDir(layout.panelRect(tab.focus))));
   }
 
@@ -533,34 +522,47 @@
   function openBrowserPanel(choice) {
     try { localStorage.setItem(BROWSER_PANEL_KEY, JSON.stringify({ browser: choice.browser, profile: choice.profile })); } catch {}
     const next = makePanel("browser", { url: choice.url, browser: choice.browser, profile: choice.profile, title: choice.name ?? "" });
-    if (takeNewTabIntent()) return openInNewTab(next);
+    if (newTab.take()) return openInNewTab(next);
     setWs(W.splitFocused(latestWs, next, autoDir(layout.panelRect(tab.focus))));
     focusTick++;
   }
 
-  /** Opens a page in the user's own browser, as an app window, with the profile asked for or the last used. */
-  async function openInAppWindow(url, wanted = null) {
+  /** Opens a page in the user's own browser (see `launchBrowser`). */
+  async function launchPage(page) {
     try {
-      const last = { browser: localStorage.getItem("capy.web.browser"), profile: localStorage.getItem("capy.web.profile") };
-      const browsers = await invoke("web_browsers");
-      const exists = browsers.find((b) => b.id === wanted?.browser)?.profiles.some((p) => p.id === wanted.profile);
-      const choice = exists ? wanted : habitualChoice(browsers, stored("capy.web.domains", {}), last, url);
-      if (choice) await invoke("web_launch", { browser: choice.browser, profile: choice.profile, url, app: true });
-      else await openUrl(url);
+      const opened = await launchBrowser({ invoke, openUrl, storage: localStorage }, page);
+      if (!opened) notice = t("No se encontró ningún navegador Chromium (Chrome, Chromium, Brave, Vivaldi, Edge u Opera).");
     } catch (e) {
       notice = String(e);
     }
   }
 
-  /** Opens a saved web panel, or any address, with the browser it asks for or the last one used. */
-  async function openWebPanel(wanted) {
-    if (wanted.window) return openInAppWindow(wanted.url, wanted);
-    const browsers = await invoke("browser_list").catch((e) => { notice = String(e); return null; });
-    if (!browsers) return;
-    const choice = panelBrowser(browsers, wanted, stored(BROWSER_PANEL_KEY));
-    if (!choice) return (browserDialog = { url: wanted.url });
-    openBrowserPanel({ ...wanted, ...choice });
+  const openInPanel = panelOpener({
+    browsers: () => invoke("browser_list"),
+    last: () => stored(BROWSER_PANEL_KEY),
+    open: openBrowserPanel,
+    openOutside: openUrl,
+    ask: (url) => (browserDialog = { url }),
+  });
+
+  /** Opens a saved web panel, or any address; `options` of `panelOpener`. */
+  function openWebPanel(wanted, options) {
+    if (wanted.window) return launchPage({ ...wanted, app: true });
+    return openInPanel(wanted, options).catch((e) => (notice = String(e)));
   }
+
+  onLink(linkFollower({
+    hasPanels: () => hasFeature("desktopApps"),
+    intent: newTab,
+    browsers: () => invoke("browser_list"),
+    panels: () => allPanels().filter((p) => p.space.id === space.id),
+    focus: ({ tab: shown, panel }) => {
+      setWs(W.updateTab(W.selectTab(latestWs, shown.id), (tb) => ({ ...tb, focus: panel.id, zoom: false })));
+      focusTick++;
+    },
+    open: (url, browsers) => openWebPanel({ url }, { found: browsers, isLink: true }),
+    ask: (url) => (browserDialog = { url, place: "browser" }),
+  }));
 
   function changePanelBrowser(p, choice) {
     // The page stays in the old browser: a new panel id loads it in the new one.
@@ -651,7 +653,7 @@
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
   function openDiff(state) {
     drawer = null;
-    if (takeNewTabIntent()) {
+    if (newTab.take()) {
       const panel = makePanel("diff", state);
       openInNewTab(panel);
       return panel.id;
@@ -1408,7 +1410,7 @@
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
-          busy: Boolean(palette || confirmDialog || folderPicker || webLauncher || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
+          busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
@@ -1659,7 +1661,7 @@
     notice: (text) => (notice = text),
     confirm: ({ message, detail = "", action = "Aceptar" }) => new Promise((resolve) => askConfirm({ message, detail, action, run: () => resolve(true), cancel: () => resolve(false) })),
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
-    openWebLauncher: (url) => (webLauncher = { url }),
+    openWebLauncher: (url) => (browserDialog = { url }),
     openWebPanel: (url) => {
       if (!hasFeature("desktopApps")) return false;
       openWebPanel({ url });
@@ -1888,8 +1890,7 @@
     commands.register("git.refresh", t("Git: actualizar"), () => refreshGit(0));
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
-    commands.register("web.open", t("Web: abrir en navegador"), () => (webLauncher = { url: "" }));
-    commands.register("browser.open", t("Panel web: nuevo…"), () => (browserDialog = { url: "" }));
+    commands.register("browser.open", t("Panel web: abrir una página…"), () => (browserDialog = { url: "" }));
     commands.register("browser.edit", t("Panel web: editar o borrar…"), () => (browserDialog = { url: "" }));
     commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => (webServeOpen = true));
     commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; showGit(); });
@@ -2277,7 +2278,7 @@
   onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); });
 </script>
 
-<svelte:window onkeydowncapture={(e) => { recordIntent(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); recordIntent(e); }} onclickcapture={recordIntent} />
+<svelte:window onkeydowncapture={(e) => { newTab.record(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); newTab.record(e); }} onclickcapture={newTab.record} />
 
 {#snippet paneControls(p)}
   <PanelControls
@@ -2492,6 +2493,7 @@
               <EditorPanel
                 bind:this={editorRefs[p.id]}
                 panelId={p.id}
+                onNotice={(text) => (notice = text)}
                 path={p.state.path}
                 remoteHost={space.host ?? null}
                 relativePath={relativeTo(space.cwd, p.state.path)}
@@ -2713,9 +2715,9 @@
                 onZoom={(steps) => zoomPanel(p, steps)}
                 onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
                 onState={(patch) => patchPanelState(p.id, patch)}
-                onPopup={(url) => { openIntent = { ctrl: false, at: 0 }; openBrowserPanel({ url, browser: p.state.browser, profile: p.state.profile }); }}
+                onPopup={(url) => { newTab.drop(); openBrowserPanel({ url, browser: p.state.browser, profile: p.state.profile }); }}
                 onChangeBrowser={() => (browserDialog = { url: p.state.url, panel: p })}
-                onOpenWindow={(url) => openInAppWindow(url)}
+                onOpenWindow={(url, choice) => launchPage(choice ? { url, ...choice, remember: true } : { url, app: true })}
                 onNotice={(text) => (notice = text)}
               >
                 {#snippet controls()}{@render paneControls(p)}{/snippet}
@@ -2769,7 +2771,11 @@
             onCommand={runCommand}
             onSwitch={switchTo}
             onRun={runInTerminal}
-            onOpenLink={(url) => (hasFeature("desktopApps") ? (webLauncher = { url }) : openUrl(url).catch((e) => (notice = String(e))))}
+            onOpenLink={(url, where) => {
+              if (where === "panel") openWebPanel({ url }, { isLink: true });
+              else if (hasFeature("desktopApps")) browserDialog = { url, place: "browser" };
+              else openUrl(url).catch((e) => (notice = String(e)));
+            }}
             onClose={() => { palette = null; focusTick++; }}
           />
         {/key}
@@ -2784,16 +2790,15 @@
           onCancel={() => settleConfirm(false)}
         />
       {/if}
-      {#if webLauncher}
-        <WebLauncher url={webLauncher.url} onClose={() => { webLauncher = null; focusTick++; }} />
-      {/if}
       {#if browserDialog}
         <BrowserDialog
           url={browserDialog.url}
+          place={browserDialog.place}
           current={browserDialog.panel?.state ?? null}
           last={stored(BROWSER_PANEL_KEY)}
           webPanels={parseWebPanels(settings["webPanels.list"])}
           onOpen={(choice) => { const { panel } = browserDialog; browserDialog = null; if (panel) changePanelBrowser(panel, choice); else openBrowserPanel(choice); }}
+          onLaunch={(page) => { browserDialog = null; launchPage({ ...page, remember: true }); focusTick++; }}
           onWebPanel={(panel) => { browserDialog = null; openWebPanel(panel); }}
           onSave={(panel, replaces) => setSetting("webPanels.list", withWebPanel(settings["webPanels.list"], panel, replaces))}
           onDelete={(name) => setSetting("webPanels.list", withoutWebPanel(settings["webPanels.list"], name))}

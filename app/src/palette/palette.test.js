@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fuzzyMatch, highlight, rank } from "@/palette/fuzzy.js";
-import { detectMode, linkIn, orderCommands, parseAliases, runEntries, switchEntries, touch } from "@/palette/sources.js";
+import { detectMode, linkEntries, linkIn, orderCommands, parseAliases, runEntries, switchEntries, touch } from "@/palette/sources.js";
 import { addSpace, addTab, emptyWorkspace, newTab } from "@/layout/workspace.js";
 
 describe("fuzzy", () => {
@@ -36,6 +36,15 @@ describe("modes", () => {
     expect(linkIn("zoom in")).toBeNull();
     expect(linkIn("github.com")).toBeNull();
     expect(detectMode("https://a.dev").mode).toBe("commands");
+  });
+
+  it("offers a panel and the browser for a page, and only the browser where a panel refuses it", () => {
+    const places = (...args) => linkEntries(...args).map((entry) => entry.where);
+    expect(places("https://a.b/", true)).toEqual(["panel", "browser"]);
+    expect(places("http://192.168.1.5:3000/", true)).toEqual(["browser"]);
+    expect(places("https://a.b/", false)).toEqual(["browser"]);
+    // What each one does comes first: a long link would hide it.
+    expect(linkEntries("https://a.b/", true).map(({ label, detail }) => [label, detail])).toEqual([["Abrir en un panel", "https://a.b/"], ["Abrir en tu navegador…", "https://a.b/"]]);
   });
 
   it("orders commands by recent use", () => {

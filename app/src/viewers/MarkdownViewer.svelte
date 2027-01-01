@@ -1,5 +1,6 @@
 <script>
-  import { openUrl } from "@/lib/links.js";
+  import { openLink } from "@/lib/links.js";
+  import { secureLink } from "@/lib/webUrl.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
@@ -1060,7 +1061,7 @@
       return;
     }
     if (/^https?:/i.test(href)) {
-      openUrl(href.replace(/^http:/i, "https:")).catch((err) => onNotice(String(err)));
+      openLink(secureLink(href)).catch((err) => onNotice(String(err)));
       return;
     }
     const local = resolveRelative(path, href);
