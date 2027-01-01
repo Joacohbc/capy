@@ -125,6 +125,7 @@ impl Devices {
 
     /// Another one after each change, to know without reading the list whether it is the same. None: there is none.
     pub fn stamp(&self) -> Option<Stamp> {
+        fs::symlink_metadata(&self.dir).ok().filter(|dir| dir.is_dir())?;
         let meta = fs::symlink_metadata(self.dir.join(FILE)).ok()?;
         Some(Stamp([meta.dev() as i64, meta.ino() as i64, meta.ctime(), meta.ctime_nsec(), meta.mtime(), meta.mtime_nsec(), meta.size() as i64]))
     }

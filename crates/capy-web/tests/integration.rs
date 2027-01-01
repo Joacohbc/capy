@@ -632,6 +632,17 @@ fn a_change_that_was_not_noticed_counts_at_the_next_thing_it_does() {
     srv.stop();
 }
 
+#[test]
+fn a_revoked_browser_that_brings_a_wrong_token_is_told_about_that_one() {
+    let tmp = TempDir::new("capy-web-wrong");
+    let srv = start_at_home(tmp.path(), RUN);
+    let old = "0".repeat(64);
+    assert_eq!(enter(&srv, json!({ "deviceToken": old })).1["reason"], "revoked");
+    assert_eq!(enter(&srv, json!({ "deviceToken": old, "token": "not-the-token" })).1["reason"], "token");
+    assert!(enter(&srv, json!({ "deviceToken": old, "token": RUN, "device": { "name": "x" } })).1["device"]["token"].is_string());
+    srv.stop();
+}
+
 /// The same, for what does not pass through the socket.
 #[test]
 fn a_key_ends_with_its_device_also_when_nothing_was_noticed() {

@@ -644,14 +644,15 @@ fn handle_websocket(
 
         // 2. Drain all incoming WebSocket messages without blocking.
         loop {
-            match ws.read() {
+            let read = ws.read();
+            if leaving.is_some() && read.is_ok() {
+                cfg.state.sessions().check();
+                if has_to_leave(&leaving).is_some() {
+                    break;
+                }
+            }
+            match read {
                 Ok(Message::Text(text)) => {
-                    if leaving.is_some() {
-                        cfg.state.sessions().check();
-                    }
-                    if has_to_leave(&leaving).is_some() {
-                        break;
-                    }
                     if let Some(device) = signed.device.as_deref().filter(|_| used.elapsed() > SEEN_EVERY) {
                         used = Instant::now();
                         let _ = cfg.state.sessions().devices.touch(device);

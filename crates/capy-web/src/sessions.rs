@@ -136,15 +136,27 @@ impl Sessions {
     }
 
     pub fn is_key(&self, key: &str) -> bool {
-        self.check();
-        lock(&self.open).keys.values().fold(false, |found, one| ct_eq(key, one) | found)
+        let owner = || lock(&self.open).keys.iter().fold(None, |found, (owner, one)| if ct_eq(key, one) { Some(owner.clone()) } else { found });
+        match owner() {
+            // The disk is not read for somebody who only guesses.
+            None => false,
+            Some(None) => true,
+            Some(Some(_)) => {
+                self.check();
+                owner().is_some()
+            }
+        }
     }
 }
 
 /// Also when the list cannot be read: better closed than open to one that was revoked. Without `always`,
 /// only if its file is another.
 fn end_revoked(open: &Mutex<Open>, devices: &Devices, always: bool) {
+    // Kept while it reads: one that is linked meanwhile would be missing in what was read.
     let mut open = lock(open);
+    if open.sessions.is_empty() && open.keys.keys().all(Option::is_none) {
+        return;
+    }
     let stamp = devices.stamp();
     if !always && stamp.is_some() && stamp == open.stamp {
         return;
@@ -185,8 +197,10 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
             }
         }
     }
-    if !has_code && !sent.token.is_some_and(|token| ct_eq(&token, run_token)) {
-        return Err(denied);
+    if !has_code && !sent.token.as_deref().is_some_and(|token| ct_eq(token, run_token)) {
+        // What the user pasted now matters more than the old token of a revoked browser.
+        let is_wrong = sent.token.is_some() && matches!(denied, Denied::Revoked);
+        return Err(if is_wrong { Denied::Token } else { denied });
     }
     // A page that entered with a code has nothing to come back with.
     let as_before = || if has_code { json!({ "token": run_token }) } else { json!({}) };

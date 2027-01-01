@@ -43,9 +43,9 @@ let heardNotLinked = null;
 function tellNotLinked(why) {
   if (why === linkProblem) return;
   linkProblem = why;
-  if (why) heardNotLinked?.(why);
+  heardNotLinked?.(why);
 }
-/** `heard` gets why this browser could not be linked, now or later: it will need the URL again. */
+/** `heard` gets why this browser could not be linked, now or later, or null once it is: without it, it will need the URL again. */
 export function onNotLinked(heard) {
   heardNotLinked = heard;
   if (linkProblem) heard(linkProblem);
@@ -108,6 +108,11 @@ function onDenied(reason) {
   const row = el("div", "token-gate-row");
   row.append(input, Object.assign(el("button", "token-gate-go", t("Entrar")), { type: "submit" }));
   form.append(el("h1", "", t("Abrir capy")), el("p", "", text), el("p", "", t("O pega aquí la URL completa (o solo el token) que muestra capy en «Abrir esta máquina en un navegador».")), row, error);
+  // It stays until capy-web answers: what is behind cannot be used yet.
+  const tryAgain = () => {
+    error.textContent = t("Conectando…");
+    getWebTransport().retry();
+  };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const token = tokenFromInput(input.value);
@@ -116,16 +121,12 @@ function onDenied(reason) {
       return;
     }
     login.setToken(token);
-    form.remove();
-    getWebTransport().retry();
+    tryAgain();
   });
   // Once the list is corrected, what it has is good again.
   if (reason === "unreadable") {
     const again = Object.assign(el("button", "token-gate-go", t("Reintentar")), { type: "button" });
-    again.addEventListener("click", () => {
-      form.remove();
-      getWebTransport().retry();
-    });
+    again.addEventListener("click", tryAgain);
     row.append(again);
   }
   doc.body.append(form);

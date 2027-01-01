@@ -2345,7 +2345,11 @@
   });
 
   onMount(async () => {
-    onNotLinked((why) => (notice = t("Este navegador no quedó vinculado: {why}", { why })));
+    let told = null;
+    onNotLinked((why) => {
+      if (why) notice = told = t("Este navegador no quedó vinculado: {why}", { why });
+      else if (notice === told) notice = "";
+    });
     registerCommands();
     const [info, saved, bench, savedPalette] = await Promise.all([
       invoke("app_info"),
