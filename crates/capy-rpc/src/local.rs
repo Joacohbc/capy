@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use capy_core::agent_files::{self, AgentFile};
 use capy_core::exec::{self, ExecResult};
 use capy_core::files::{self, TextFile, Version};
 use capy_core::fs::{self, Listing};
@@ -352,6 +353,11 @@ impl Workspace for LocalWorkspace {
     fn programs_installed(&self, names: Vec<String>) -> Result<Vec<String>, String> {
         Ok(exec::installed(&names))
     }
+
+    fn agent_files(&self, root: String) -> Result<Vec<AgentFile>, String> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        Ok(agent_files::list(Path::new(&root), &home))
+    }
 }
 
 /// A regular file of at most `max` bytes. A device may never end, and a file of `/proc` says that it
@@ -469,6 +475,30 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("assets/a.png")).unwrap(), vec![1, 2]);
         assert!(!dir.join("evil").exists() && !dir.parent().unwrap().join("evil").exists());
         assert!(out.markdown.contains(&format!("{}/assets/a.png", out.dir)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn agent_files_answers_with_a_skill_of_root_and_wire_version_is_twelve() {
+        let dir = std::env::temp_dir().join(format!("capy-rpc-agent-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("space");
+        let skill = root.join(".agents/skills/from-space/SKILL.md");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(
+            &skill,
+            "---\nname: from-space\ndescription: root skill\n---\n",
+        )
+        .unwrap();
+        let ws = LocalWorkspace::with_spaces_dir(Duration::from_secs(5), dir.join("spaces"));
+        let files = ws.agent_files(root.to_string_lossy().into_owned()).unwrap();
+        let found = files
+            .iter()
+            .find(|f| f.name == "from-space" && f.scope == capy_core::agent_files::Scope::Space)
+            .expect("skill of root is listed");
+        assert_eq!(found.kind, capy_core::agent_files::Kind::Skill);
+        assert_eq!(found.description, "root skill");
+        assert_eq!(crate::WORKSPACE_RPC_VERSION, 12);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

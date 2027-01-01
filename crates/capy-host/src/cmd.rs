@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use capy_core::agent_files::AgentFile;
 use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
 use capy_core::fs::Listing;
 use capy_core::index::Results as IndexResults;
@@ -134,4 +135,8 @@ pub fn index_search(st: &HostState, root: String, query: String, host: Option<St
 
 pub fn index_invalidate(st: &HostState, host: Option<String>) -> Result<(), String> {
     st.workspaces.run(host, move |w| w.index_invalidate())
+}
+
+pub fn agent_files(st: &HostState, root: String, host: Option<String>) -> Result<Vec<AgentFile>, String> {
+    st.workspaces.run(host, move |w| w.agent_files(root))
 }
