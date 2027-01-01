@@ -73,7 +73,7 @@
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import SpaceEvents from "@/control/SpaceEvents.svelte";
-  import { conversationOf, conversations, unreadForUser } from "@/chat/chat.js";
+  import { conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
   import { unseenCount } from "@/control/spaceEvents.js";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
@@ -560,8 +560,9 @@
 
   /** What the agents of this machine and the user write to each other. */
   let chat = $state.raw(null);
+  let chatNow = $state(Date.now() / 1000);
   const localAgents = $derived(agentListEntries.filter((entry) => !entry.host));
-  const rooms = $derived(chat && ws ? conversations(chat, { spaces: ws.spaces.filter((s) => !s.host), agents: localAgents, currentSpace: space?.host ? null : space?.id }) : []);
+  const rooms = $derived(chat && ws ? conversations(chat, { spaces: ws.spaces.filter((s) => !s.host), agents: localAgents, currentSpace: space?.host ? null : space?.id }, chatNow) : []);
   const unreadChat = $derived(unreadForUser(rooms));
   let chatSeq = 0;
   let chatShown = 0;
@@ -572,7 +573,21 @@
     if (!loaded || seq < chatShown) return;
     chatShown = seq;
     chat = loaded;
+    chatNow = Date.now() / 1000;
   }
+  $effect(() => {
+    void chatNow;
+    const now = Date.now() / 1000;
+    const next = Object.values(chat?.listening ?? {})
+      .map(Number)
+      .filter((until) => until > now)
+      .sort((a, b) => a - b)[0];
+    if (next == null) return;
+    const timer = setTimeout(() => {
+      chatNow = Date.now() / 1000;
+    }, Math.max(0, (next - now) * 1000) + 20);
+    return () => clearTimeout(timer);
+  });
 
   /** The last notices of the agents, the same in every window and browser (D76). */
   let notices = $state.raw({ signal: null, notices: [] });
@@ -623,7 +638,7 @@
 
   /** Shows the chat of this Space, in the conversation of a message if there is one. */
   let chatOpening = 0;
-  async function openChat(number = null) {
+  async function openChat(number = null, { conversation: chosen = null } = {}) {
     const turn = ++chatOpening;
     closeDrawer();
     if (number != null && !conversationOf(rooms, number)) {
@@ -631,8 +646,8 @@
       await loadChat();
       if (space?.id !== id || turn !== chatOpening) return;
     }
-    const conversation = conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
-    const target = number == null ? null : { number, tick: ++chatTargetTick };
+    const conversation = chosen ?? conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
+    const target = number == null && !chosen ? null : { number, tick: ++chatTargetTick };
     const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "chat");
     if (!open) {
       const panel = makePanel("chat", conversation ? { conversation } : {});
@@ -642,6 +657,31 @@
     goToPanel(open.tb.id, open.panel.id);
     if (conversation) patchPanelState(open.panel.id, { conversation });
     chatTarget = target ? { panelId: open.panel.id, ...target } : null;
+  }
+
+  /** A notice that leaves by itself: a board hides under what covers it. */
+  function hint(text) {
+    notice = text;
+    setTimeout(() => notice === text && (notice = ""), 6000);
+  }
+
+  async function openOrchestratorChat() {
+    if (!chat) await loadChat();
+    const key = space?.id ? orchestratorRoom(rooms, space.id) : null;
+    if (!key) {
+      hint(t("Este espacio no tiene orquestador: abre la conversación de un agente y elígelo"));
+      return openChat();
+    }
+    return openChat(null, { conversation: key });
+  }
+
+  async function leadOrchestrator(spaceId, who) {
+    try {
+      await invoke("chat_lead", { space: spaceId, who });
+      await loadChat();
+    } catch (e) {
+      notice = String(e);
+    }
   }
 
   function openActivity() {
@@ -1145,6 +1185,13 @@
   function selectAgent(entry) {
     if (entry.detached) return openSession(entry.spaceId, entry.sessionId);
     goToPanel(entry.tabId, entry.panelId);
+  }
+
+  function goToAgentTerminal(sessionId) {
+    const entry = agentListEntries.find((one) => one.sessionId === sessionId && !one.host);
+    if (entry) return selectAgent(entry);
+    const found = locateSession(null, sessionId);
+    if (found) return goToPanel(found.tab.id, found.panel.id);
   }
 
   /** Looks for a newer release; in "auto" mode installs it right away (it applies on restart). */
@@ -1704,9 +1751,7 @@
     const args = await invoke("board_file", { path, line, end, folder: place.space.cwd }).catch((e) => void boards.note(panelId, `capy-file: ${e?.message ?? e}`));
     const isOpen = args && (await onUiControl({ id: null, request: { command: "open", from: panelId, args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
     if (isOpen) return;
-    // It leaves by itself: a board hides under what covers it.
-    const text = (notice = t("El tablero pidió un archivo que no se puede abrir"));
-    setTimeout(() => notice === text && (notice = ""), 6000);
+    hint(t("El tablero pidió un archivo que no se puede abrir"));
   }
 
   /** Loads the page of an agent whose panel is not in view: the panel takes it over when it is shown. */
@@ -2223,6 +2268,7 @@
     commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
     commands.register("font.ui", t("Fuente: elegir fuente de la interfaz"), () => pickFont("ui.fontFamily", false));
     commands.register("chat.open", t("Agentes: abrir el chat"), () => openChat());
+    commands.register("chat.orchestrator", t("Agentes: hablar con el orquestador"), openOrchestratorChat);
     commands.register("activity.open", t("Actividad: ver todo"), openActivity);
     commands.register("board.list", t("Tableros: ver los anteriores"), () => pickBoard());
     commands.register("space.memory", t("Espacio: abrir su memoria"), openMemory);
@@ -2820,6 +2866,8 @@
       {rooms}
       agents={localAgents}
       selected={p.state.conversation ?? null}
+      currentSpace={space?.host ? null : space?.id}
+      spaces={ws?.spaces.filter((s) => !s.host) ?? []}
       target={chatTarget?.panelId === p.id ? chatTarget : null}
       focused={hasKeyboard(p, tb)}
       {focusTick}
@@ -2831,6 +2879,8 @@
       onSelect={(conversation) => patchPanelState(p.id, { conversation })}
       onChanged={loadChat}
       onNotice={(text) => (notice = text)}
+      onLead={leadOrchestrator}
+      onTerminal={goToAgentTerminal}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={openFromChat}
     />

@@ -78,6 +78,7 @@ import svgCheck from "@tabler/icons/outline/check.svg?raw";
 import svgCircleDot from "@tabler/icons/outline/circle-dot.svg?raw";
 import svgCircleMinus from "@tabler/icons/outline/circle-minus.svg?raw";
 import svgCircle from "@tabler/icons/outline/circle.svg?raw";
+import svgCrown from "@tabler/icons/outline/crown.svg?raw";
 
 const BACKGROUND = "M0 0h24v24H0z";
 
@@ -174,6 +175,7 @@ export const ICONS = {
   pending: entry("circle-dot", svgCircleDot),
   skipped: entry("circle-minus", svgCircleMinus),
   neutral: entry("circle", svgCircle),
+  crown: entry("crown", svgCrown),
 };
 
 export const KIT_GLYPHS = {

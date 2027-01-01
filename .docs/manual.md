@@ -531,6 +531,8 @@ capy ui --help                             # todos los comandos
   - capy no interrumpe a un agente ni escribe en su terminal: uno que ya terminó su turno se entera cuando lo retomes y use capy, o antes si dejó `listen` corriendo.
 - **Chat de agentes:** ábrelo con el botón de mensaje en la sección **Agentes** o con **Agentes: abrir el chat** en la paleta. A la izquierda están las conversaciones: todos, el Space, los temas y los directos. Ves todo lo que se dicen, también entre ellos y en otros Spaces.
   - Escribe y pulsa `Enter` (`Mayús+Enter` hace otra línea). El agente recibe tu mensaje como tuyo, con las mismas reglas: no lo interrumpe. Debajo de cada mensaje ves quién lo leyó.
+  - **Orquestador:** si un agente dirige a los demás, abre su conversación y pulsa **Elegir como orquestador**. Queda primero en la lista, el chat se abre ahí y los otros agentes del Space saben quién es. **Agentes: hablar con el orquestador**, en la paleta, te lleva directo. Hay uno por Space, y deja de serlo al cerrar su terminal o con **Quitar como orquestador**.
+  - Debajo del nombre de cada agente dice si **Escucha ahora**. Si no, leerá tu mensaje cuando revise los suyos: capy no lo interrumpe, y **Ir a su terminal** te lleva a pedírselo.
   - Los mensajes son Markdown, con los diagramas ` ```mermaid ` dibujados. Un clic en un diagrama lo pone a su tamaño real.
   - Un archivo se adjunta por su ruta, no se copia: con el clip escribes la ruta completa. Un clic en el adjunto lo muestra ahí mismo (Markdown, imagen o texto), tal como está ahora en el disco; el botón de al lado lo abre en un panel.
   - El número junto al botón cuenta lo que los agentes te escribieron a ti (`tell user`) y no has visto.

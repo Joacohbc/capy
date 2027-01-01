@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conversationOf, conversations, isFollowUp, unreadForUser } from "@/chat/chat.js";
+import { conversationOf, conversations, isFollowUp, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
 
 let number = 0;
 const message = (from, extra) => ({ number: ++number, at: 100, from, agent: from === "user" ? null : from, isUser: from === "user", channel: "global", target: null, members: {}, space: null, text: "hi", files: [], heard: [], ...extra });
@@ -54,5 +54,47 @@ describe("the chat of the agents", () => {
     expect(isFollowUp(message("claude", { at: 900 }), first)).toBe(false);
     expect(isFollowUp(message("codex"), first)).toBe(false);
     expect(isFollowUp(first, undefined)).toBe(false);
+  });
+});
+
+describe("the orchestrator in the chat", () => {
+  const world = {
+    spaces: [{ id: "s1", name: "Shop" }, { id: "s2", name: "Api" }],
+    agents: [
+      { agent: "claude", sessionId: 1, spaceId: "s1", space: "Shop" },
+      { agent: "codex", sessionId: 2, spaceId: "s1", space: "Shop" },
+      { agent: "agy", sessionId: 3, spaceId: "s2", space: "Api" },
+    ],
+    currentSpace: "s1",
+  };
+  const roomChat = (extra = {}) => ({
+    messages: [],
+    open: [[1, 5], [2, 5], [3, 5]],
+    connected: [],
+    orchestrators: { s1: "2:5", s2: "3:5" },
+    listening: { "2:5": 9_999_999_999 },
+    seen: {},
+    ...extra,
+  });
+
+  it("puts the one that leads the current Space first, with leads, listens and spaceId", () => {
+    const fromCodex = message("codex", { channel: "direct", members: { "2:5": "codex" } });
+    const rooms = conversations(roomChat({ messages: [fromCodex] }), world);
+    expect(rooms[0].key).toBe("direct:2:5");
+    expect(rooms[0]).toMatchObject({ leads: "s1", listens: true, members: [{ spaceId: "s1" }], messages: [fromCodex] });
+    expect(find(rooms, "claude")).toMatchObject({ leads: null, listens: false, members: [{ spaceId: "s1" }] });
+    expect(find(rooms, "agy")).toMatchObject({ leads: "s2", listens: false, members: [{ spaceId: "s2" }] });
+    expect(rooms.filter((room) => room.key === "direct:2:5")).toHaveLength(1);
+    expect(new Set(rooms.map((room) => room.key)).size).toBe(rooms.length);
+    expect(find(rooms, "Todos")).toBeDefined();
+  });
+
+  it("finds the orchestrator room of the current Space or none", () => {
+    const rooms = conversations(roomChat(), world);
+    expect(orchestratorRoom(rooms, "s1")).toBe("direct:2:5");
+    expect(orchestratorRoom(rooms, "s2")).toBe("direct:3:5");
+    expect(orchestratorRoom(rooms, "s9")).toBeNull();
+    expect(orchestratorRoom(conversations(roomChat({ orchestrators: {} }), world), "s1")).toBeNull();
+    expect(orchestratorRoom(conversations(roomChat({ open: [[1, 5], [3, 5]] }), world), "s1")).toBeNull();
   });
 });

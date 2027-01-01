@@ -218,3 +218,95 @@ it("takes the focus when it gets the keyboard, not with each change of its tab",
   expect(document.activeElement).toBe(area);
   other.remove();
 });
+
+const agentRoom = (name, { leads = null, listens = false, spaceId = "s1", terminal = 1, started = 5 } = {}) => ({
+  key: `direct:${terminal}:${started}`,
+  kind: "direct",
+  title: name,
+  members: [{ name, agent: "claude", isOpen: true, space: "", spaceId, terminal, started }],
+  room: { direct: [[terminal, started]] },
+  messages: [],
+  last: 0,
+  unread: 0,
+  leads,
+  listens,
+});
+const buttonWith = (root, text) => [...root.querySelectorAll("button")].find((button) => button.textContent.includes(text));
+
+it("groups the orchestrator first and opens its conversation when none is selected", () => {
+  const spaces = [{ id: "s1", name: "Shop" }];
+  const lead = agentRoom("lead", { leads: "s1", listens: true, spaceId: "s1", terminal: 1, started: 5 });
+  const other = agentRoom("other", { leads: null, listens: false, spaceId: "s1", terminal: 2, started: 5 });
+  const { target } = show([other, lead], { selected: null, currentSpace: "s1", spaces });
+  const titles = [...target.querySelectorAll("nav h3")].map((heading) => heading.textContent);
+  expect(titles[0]).toBe("Orquestador");
+  const listed = [...target.querySelectorAll("nav .room")];
+  expect(listed[0].textContent).toContain("lead");
+  expect(listed.filter((room) => room.textContent.includes("lead"))).toHaveLength(1);
+  expect(target.querySelector("header b").textContent).toBe("lead");
+});
+
+it("shows the button to choose or remove the orchestrator, with its pressed state", () => {
+  const onLead = vi.fn();
+  const spaces = [{ id: "s1", name: "Shop" }];
+  const other = agentRoom("other", { leads: null, spaceId: "s1", terminal: 2, started: 5 });
+  let view = show([other], { selected: other.key, currentSpace: "s1", spaces, onLead });
+  const choose = buttonWith(view.target, "Elegir como orquestador de Shop");
+  expect(choose).toBeDefined();
+  expect(choose.getAttribute("aria-pressed")).toBe("false");
+  choose.click();
+  expect(onLead).toHaveBeenCalledWith("s1", [2, 5]);
+  unmount(shown);
+  shown = null;
+  document.body.replaceChildren();
+
+  const lead = agentRoom("lead", { leads: "s1", spaceId: "s1", terminal: 1, started: 5 });
+  view = show([lead], { selected: lead.key, currentSpace: "s1", spaces, onLead });
+  const remove = buttonWith(view.target, "Quitar como orquestador");
+  expect(remove).toBeDefined();
+  expect(remove.getAttribute("aria-pressed")).toBe("true");
+  remove.click();
+  expect(onLead).toHaveBeenLastCalledWith("s1", null);
+});
+
+it("says whether the agent listens and offers its terminal when it does not", () => {
+  const onTerminal = vi.fn();
+  const spaces = [{ id: "s1", name: "Shop" }];
+  const talking = agentRoom("talking", { leads: null, listens: true, spaceId: "s1", terminal: 2, started: 5 });
+  let view = show([talking], { selected: talking.key, currentSpace: "s1", spaces, onTerminal });
+  expect(view.target.textContent).toContain("Escucha ahora");
+  expect(view.target.textContent).not.toContain("No está escuchando: lo leerá cuando revise sus mensajes");
+  expect(buttonWith(view.target, "Ir a su terminal")).toBeUndefined();
+  unmount(shown);
+  shown = null;
+  document.body.replaceChildren();
+
+  const quiet = agentRoom("quiet", { leads: null, listens: false, spaceId: "s1", terminal: 3, started: 5 });
+  view = show([quiet], { selected: quiet.key, currentSpace: "s1", spaces, onTerminal });
+  expect(view.target.textContent).toContain("No está escuchando: lo leerá cuando revise sus mensajes");
+  expect(view.target.textContent).not.toContain("Escucha ahora");
+  const terminal = buttonWith(view.target, "Ir a su terminal");
+  expect(terminal).toBeDefined();
+  terminal.click();
+  expect(onTerminal).toHaveBeenCalledWith(3);
+});
+
+it("leaves the list of a narrow panel for a conversation that is asked for, not with each change of the focus", () => {
+  const state = writable({ selected: "direct:1:5", target: null, focusTick: 0 });
+  const live = fromStore(state);
+  const lead = agentRoom("lead", { leads: "s1" });
+  const props = { rooms: [lead], currentSpace: "s1", spaces: [{ id: "s1", name: "Shop" }], onTarget: () => {} };
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(ChatPanel, { target, props: { ...props, get selected() { return live.current.selected; }, get target() { return live.current.target; }, get focusTick() { return live.current.focusTick; } } });
+  flushSync();
+  const isListing = () => target.querySelector(".chat").classList.contains("is-listing");
+  target.querySelector(".back").click();
+  flushSync();
+  expect(isListing()).toBe(true);
+  state.update((now) => ({ ...now, focusTick: 1 }));
+  flushSync();
+  expect(isListing()).toBe(true);
+  state.update((now) => ({ ...now, target: { number: null, tick: 1 } }));
+  flushSync();
+  expect(isListing()).toBe(false);
+});
