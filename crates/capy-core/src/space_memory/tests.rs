@@ -52,7 +52,7 @@ fn agent(name: &str, terminal: u64, conversation: Option<&str>) -> Author {
 
 fn run(memory: &Memory, who: &Author, command: &str, args: Value) -> Result<Reply, String> {
     let Value::Object(args) = args else { panic!() };
-    memory.run(&Request { v: 1, command: command.into(), args, space: None, cwd: None }, who)
+    memory.run(&Request { v: 1, command: command.into(), args, space: None, cwd: None, guest: None }, who)
 }
 
 /// Replaces a topic as an agent does: with the version it just read.

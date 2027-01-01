@@ -94,10 +94,17 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
     let session = caller_session(stream);
     let mut reply = respond(app, stream, session, line);
-    if !reply.ok && session.is_none() && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
+    if !reply.ok && session.is_none() && !names_guest(line) && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
         reply.message = format!("{}. {}", reply.message, control::SHARED_HINT);
     }
     reply
+}
+
+fn names_guest(line: &str) -> bool {
+    line.trim_end()
+        .strip_prefix("ctl ")
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .is_some_and(|request| request.get("guest").is_some_and(|guest| !guest.is_null()))
 }
 
 fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, line: &str) -> Reply {
@@ -166,16 +173,35 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
 /// message is for.
 fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, request: Request, session: Option<u64>) -> Result<Reply, String> {
     replies.admit_within(ADMIT_TIME)?;
+    let guest = match request.guest.as_deref() {
+        Some(code) => match space_memory::guest_of(&space_memory::root(), code, &open_terminals(app)?) {
+            Ok(author) => Some(author),
+            Err(message) => return Ok(Reply::refused(message)),
+        },
+        None => None,
+    };
+    let session = guest.as_ref().map_or(session, |author| Some(author.terminal));
     let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), session, None), REPLY_TIMEOUT)?;
     if !told.ok {
         return Ok(told);
     }
     let memory = take_memory(&mut told)?.ok_or("the window did not tell the Space")?;
-    let terminal = session.ok_or("this terminal is unknown")?;
-    let author = author_of(app, terminal)?.0;
+    let terminal = session.ok_or("this terminal is unknown: an invited agent uses --as <code> or CAPY_INVITE")?;
+    let author = match guest {
+        Some(author) => author,
+        None => author_of(app, terminal)?.0,
+    };
     let text = |name: &str| request.args.get(name).and_then(|text| text.as_str());
     let many = |name: &str| request.args.get(name).and_then(|list| list.as_array()).into_iter().flatten().filter_map(|text| text.as_str()).collect::<Vec<_>>();
     let mut reply = match request.command.as_str() {
+        "invite" => {
+            let name = text("name").unwrap_or_default();
+            if request.args.get("end").and_then(|end| end.as_bool()) == Some(true) {
+                memory.dismiss(name, &author)?
+            } else {
+                memory.invite(name, &many("topics"), &author, &open_terminals(app)?)?
+            }
+        }
         "connect" => {
             memory.connect(text("name").unwrap_or_default(), &many("topics"), &author, &open_terminals(app)?)?
         }
@@ -477,11 +503,15 @@ fn exchange(request: &Request) -> Result<Reply, String> {
     serde_json::from_str(&reply).map_err(|_| "capy did not answer; it may be an older version: restart it".into())
 }
 
+fn invite_code() -> Option<String> {
+    std::env::var("CAPY_INVITE").ok()
+}
+
 /// `capy ui …`. Returns the exit code.
 pub fn cli(args: &[String]) -> i32 {
     let (request, json) = match control::parse_args(args, &folder(), std::io::stdin()) {
         Ok(Parsed::Help(text)) => return print(&text, 0),
-        Ok(Parsed::Send { request, json }) => (request, json),
+        Ok(Parsed::Send { request, json }) => (control::with_invite(request, invite_code()), json),
         Err(message) => {
             eprintln!("{message}");
             return 2;
@@ -586,7 +616,9 @@ pub fn mcp(args: &[String]) -> i32 {
             }
         };
     }
-    let served = control::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &folder(), send);
+    let served = control::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &folder(), |request| {
+        send(&control::with_invite(request.clone(), invite_code()))
+    });
     i32::from(served.inspect_err(|e| eprintln!("capy mcp: {e}")).is_err())
 }
 
@@ -604,7 +636,7 @@ mod tests {
     #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
-            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "connect"), "{command}");
+            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect"), "{command}");
         }
     }
 
@@ -632,7 +664,7 @@ mod tests {
         assert!(is_gone(&ours));
         let wait = |seconds: Option<u64>| {
             let args = seconds.map(|n| ("seconds".to_string(), n.into())).into_iter().collect();
-            Request { v: 1, command: "listen".into(), args, space: None, cwd: None }
+            Request { v: 1, command: "listen".into(), args, space: None, cwd: None, guest: None }
         };
         assert_eq!(listen_time(&wait(None)), Duration::from_secs(50));
         assert!(wait_of(&wait(Some(3600))) > Duration::from_secs(3600), "the client outlasts the wait");

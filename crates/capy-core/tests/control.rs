@@ -359,3 +359,159 @@ fn the_memory_is_only_about_the_space_of_the_terminal() {
     assert!(long(10_000).is_ok() && long(10_001).is_err());
     assert!(sent_by(&["decide", &"x".repeat(201), "--text", "x"], "").is_err() && sent_by(&["task", &"x".repeat(301)], "").is_err());
 }
+
+#[test]
+fn the_as_option_sets_the_guest_without_touching_the_text() {
+    let dir = Dir::new("as-option");
+    for line in ["tell boss --text hi --as abc", "tell boss --text hi --as=abc"] {
+        let parsed = request(line, &dir.0);
+        assert_eq!(parsed.guest.as_deref(), Some("abc"), "{line}");
+        assert_eq!(parsed.args["text"], "hi", "{line}");
+        assert_eq!(parsed.args["to"], "boss", "{line}");
+    }
+}
+
+#[test]
+fn the_invite_variable_joins_a_tell_as_a_guest() {
+    let dir = Dir::new("invite-variable");
+    let req = request("tell boss --text hi", &dir.0);
+    assert_eq!(req.guest, None);
+    let joined = control::with_invite(req, Some("env".into()));
+    assert_eq!(joined.guest.as_deref(), Some("env"));
+    assert_eq!(joined.args["text"], "hi");
+}
+
+#[test]
+fn the_as_option_wins_over_the_invite_variable() {
+    let dir = Dir::new("as-wins");
+    let req = request("tell boss --text hi --as abc", &dir.0);
+    assert_eq!(req.guest.as_deref(), Some("abc"));
+    assert_eq!(control::with_invite(req, Some("env".into())).guest.as_deref(), Some("abc"));
+}
+
+#[test]
+fn the_invite_variable_is_ignored_by_other_commands() {
+    let dir = Dir::new("invite-other");
+    for line in ["open a.rs", "report working x", "invite a"] {
+        let req = request(line, &dir.0);
+        assert_eq!(req.guest, None, "{line}");
+        assert_eq!(control::with_invite(req, Some("env".into())).guest, None, "{line}");
+    }
+}
+
+#[test]
+fn a_blank_invite_variable_gives_no_guest() {
+    let dir = Dir::new("invite-blank");
+    let tell = || request("tell boss --text hi", &dir.0);
+    assert_eq!(control::with_invite(tell(), Some("env".into())).guest.as_deref(), Some("env"), "a real code is used");
+    for blank in ["", "   "] {
+        assert_eq!(control::with_invite(tell(), Some(blank.into())).guest, None, "{blank:?}");
+    }
+}
+
+#[test]
+fn the_as_option_is_refused_in_other_commands() {
+    let dir = Dir::new("as-refused");
+    for (name, line, arguments) in [
+        ("open", "open a.rs --as abc", json!({ "path": dir.0.join("a.rs") })),
+        ("report", "report working x --as abc", json!({ "state": "working", "text": "x" })),
+        ("invite", "invite a --as abc", json!({ "name": "a" })),
+    ] {
+        let refused = control::parse_args(&line.split(' ').map(String::from).collect::<Vec<_>>(), &dir.0, std::io::empty());
+        let err = refused.expect_err(line);
+        let first = err.lines().next().unwrap_or_default();
+        assert!(first.contains(name), "{line}: {err}");
+        assert!(!first.contains("unknown command") && !first.contains("unknown option"), "{line}: {err}");
+        let raw = json!({ "v": control::CONTROL_PROTOCOL, "command": name, "args": arguments, "cwd": dir.0, "guest": "abc" });
+        let err = control::parse_request_line(&format!("ctl {raw}\n")).expect_err(&format!("{name} refuses a guest"));
+        let first = err.lines().next().unwrap_or_default();
+        assert!(first.contains(name), "{name}: {err}");
+    }
+}
+
+#[test]
+fn a_bad_guest_code_is_refused() {
+    let dir = Dir::new("as-bad");
+    let long = "x".repeat(300);
+    let bad = [String::new(), long, "a\u{1b}b".into()];
+    for code in &bad {
+        let args = ["tell", "boss", "--text", "hi", "--as", code];
+        assert!(control::parse_args(&args.map(String::from), &dir.0, std::io::empty()).is_err(), "--as {code:?}");
+        let inline = format!("--as={code}");
+        let args = ["tell", "boss", "--text", "hi", inline.as_str()];
+        assert!(control::parse_args(&args.map(String::from), &dir.0, std::io::empty()).is_err(), "{inline:?}");
+        let line = json!({ "v": control::CONTROL_PROTOCOL, "command": "tell", "guest": code, "cwd": dir.0, "args": { "text": "hi" } });
+        assert!(control::parse_request_line(&format!("ctl {line}\n")).is_err(), "line with {code:?}");
+    }
+}
+
+#[test]
+fn a_request_line_keeps_the_guest_and_a_plain_one_does_not_name_it() {
+    let dir = Dir::new("kept-line");
+    let with = request("tell boss --text hi --as abc", &dir.0);
+    let line = control::request_line(&with);
+    assert!(line.contains("\"guest\":\"abc\""), "{line}");
+    let back = control::parse_request_line(&line).unwrap();
+    assert_eq!(back.guest.as_deref(), Some("abc"));
+    assert_eq!(back, with);
+    let plain = request("tell boss --text hi", &dir.0);
+    let plain_line = control::request_line(&plain);
+    assert!(!plain_line.contains("guest"), "{plain_line}");
+    let back = control::parse_request_line(&plain_line).unwrap();
+    assert_eq!(back.guest, None);
+    assert_eq!(back, plain);
+}
+
+#[test]
+fn an_old_request_line_without_a_guest_is_still_read() {
+    let line = json!({ "v": control::CONTROL_PROTOCOL, "command": "status" });
+    let request = control::parse_request_line(&format!("ctl {line}\n")).unwrap();
+    assert_eq!(request.command, "status");
+    assert_eq!(request.guest, None);
+}
+
+#[test]
+fn the_catalogue_has_the_invite_command() {
+    let invite = control::find("invite").expect("invite command");
+    assert!(invite.own_space);
+    assert_eq!(invite.args.len(), 3);
+    let arg = |name: &str| invite.args.iter().find(|a| a.name == name).unwrap_or_else(|| panic!("invite has no {name}"));
+    let name = arg("name");
+    assert!(name.positional && name.required);
+    let topics = arg("topics");
+    assert!(topics.many && !topics.positional);
+    let end = arg("end");
+    assert_eq!(end.kind, Kind::Boolean);
+    assert!(!end.positional);
+}
+
+#[test]
+fn mcp_tools_take_as_only_where_it_is_allowed_and_send_it_as_the_guest() {
+    let dir = Dir::new("mcp-guest");
+    let reply = Reply { ok: true, message: "sent".into(), data: Value::Null };
+    let (answers, sent) = talk(
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+            call(2, "tell", json!({ "to": "boss", "text": "hi", "as": "abc" })),
+        ],
+        &dir.0,
+        reply,
+    );
+    let tools = answers[0]["result"]["tools"].as_array().unwrap();
+    let has_as = |name: &str| {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("no tool {name}"));
+        tool["inputSchema"]["properties"].get("as").is_some()
+    };
+    for name in ["tell", "memory", "listen"] {
+        assert!(has_as(name), "{name} takes as");
+    }
+    for name in ["open", "report", "invite"] {
+        assert!(!has_as(name), "{name} does not take as");
+    }
+    assert_eq!(sent.len(), 1, "the call is sent");
+    assert_eq!(sent[0].guest.as_deref(), Some("abc"));
+    assert!(sent[0].args.get("as").is_none(), "as is not a normal argument");
+    assert_eq!(sent[0].args["text"], "hi");
+    assert_eq!(sent[0].args["to"], "boss");
+    assert_eq!(answers[1]["result"]["isError"], false);
+}
