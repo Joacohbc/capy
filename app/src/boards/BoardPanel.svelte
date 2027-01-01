@@ -15,13 +15,14 @@
     state: board,
     /** The panel is in a Space of this machine; the layout of another may say anything. */
     isLocal = true,
-    focused = false, focusTick = 0, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {} } = $props();
+    focused = false, focusTick = 0, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {}, onTitles = () => {} } = $props();
 
   // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
   const isFocused = $derived(focused);
   const isHere = $derived(isLocal && hasFeature("agentPanels"));
   let gap = $state(null);
   let root = $state(null);
+  let markdown = $state.raw(null);
   let status = $state("off");
   let why = $state("");
   let isTextGone = $state(false);
@@ -30,6 +31,9 @@
   const notice = $derived(isHtmlGone ? { text: t("El contenido de este tablero ya no está") } : noticeOf(status, why));
 
   const read = async (path) => (await invoke("file_read", { path, host: null })).text;
+
+  /** One of the titles of `onTitles`, by its place. */
+  export const goToTitle = (index) => markdown?.goToTitle(index);
 
   async function load() {
     const html = await read(board.html).catch((e) => {
@@ -86,7 +90,7 @@
     {#if board.text && !(isTextGone && isHtmlGone)}
       <div class="text">
         {#if isTextGone}<p class="note">{t("El contenido de este tablero ya no está")}</p>
-        {:else}<MarkdownViewer isBare path={board.text} relativePath="" {focused} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/if}
+        {:else}<MarkdownViewer bind:this={markdown} isBare {onTitles} path={board.text} relativePath="" {focused} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/if}
       </div>
     {/if}
     {#if board.html}

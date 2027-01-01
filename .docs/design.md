@@ -5,7 +5,7 @@ Aspecto curvo y minimalista (referencia: Herdr), no el de VS Code (D26). Los tok
 ## 1. Principios
 
 - **Tarjetas flotantes:** cada panel es una tarjeta sobre un fondo más oscuro, con gap de 6 px, radio de 8 px y sin líneas divisorias.
-- **Paleta neutra:** grises sin tinte y un solo acento azul suave. La única excepción son los íconos de Chat, Pregunta y Tablero, con un color propio cada uno para reconocerlos entre las pestañas (D73). El tema de VS Code importado colorea solo la terminal, el código, git y los diffs; **nunca la interfaz** (variables `--term-*` y resaltado de CodeMirror, vía `app/src/lib/vscode-theme.js`). Un tema claro cambia la interfaz con `:root[data-light="1"]`.
+- **Paleta neutra:** grises sin tinte y un solo acento azul suave. La única excepción son los íconos de Chat, Actividad, Pregunta y Tablero, con un color propio cada uno para reconocerlos entre las pestañas (D73). El tema de VS Code importado colorea solo la terminal, el código, git y los diffs; **nunca la interfaz** (variables `--term-*` y resaltado de CodeMirror, vía `app/src/lib/vscode-theme.js`). Un tema claro cambia la interfaz con `:root[data-light="1"]`.
 - **Densidad aireada:** filas de 28 px; encabezados de sección pequeños y tenues.
 - **Foco:** la tarjeta con foco tiene un borde claro tenue de 1 px; las inactivas, uno casi invisible.
 - **Animaciones sutiles (120 ms):** solo hover, foco y abrir o cerrar secciones. Nada en bucle, cero CPU en reposo, y se respeta `prefers-reduced-motion`.
@@ -40,7 +40,7 @@ Detrás de la fuente elegida siempre van las Nerd Font de respaldo (`NERD_FALLBA
 | `--line-focus` | `#ffffff38` | Borde de la tarjeta con foco |
 | `--fg` / `--fg-muted` / `--fg-faint` | `#e4e4e7` / `#8b8b93` / `#5c5c63` | Texto principal / secundario y encabezados / metadatos y barra de estado |
 | `--accent` | `#7aa2f7` | Foco de inputs, selección activa, botón activo, progreso |
-| `--kind-chat` / `--kind-question` / `--kind-board` | `#4fd6c8` / `#c084fc` / `#f78fc4` | Ícono del Chat, la Pregunta y el Tablero (D73). Solo en el ícono, nunca como estado |
+| `--kind-chat` / `--kind-activity` / `--kind-question` / `--kind-board` | `#4fd6c8` / `#f5a97f` / `#c084fc` / `#f78fc4` | Ícono del Chat, la Actividad, la Pregunta y el Tablero (D73). Solo en el ícono, nunca como estado |
 | `--danger` / `--warning` / `--success` | `#ef6b73` / `#e8b964` / `#7fc787` | Estados, con la saturación baja para no competir con el acento |
 | `--radius-card` / `--radius-ctl` / `--radius-chip` | `8px` / `6px` / `4px` | Tarjetas / botones, pestañas e inputs / chips y tags |
 | `--gap` | `6px` | Separación entre tarjetas y con el borde de la ventana |
@@ -61,7 +61,7 @@ Tokens de código que el tema de VS Code puede reemplazar (valores por defecto d
 
 ## 4. Componentes
 
-- **Pestañas:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`); las inactivas son solo texto `--fg-muted`. Llevan el ícono del panel con foco si es un Chat, una Pregunta o un Tablero; si no, el logo de su agente más urgente, y si no hay, el del panel (`tabIcon`). El punto de estado del agente aparece siempre. Cierran con × al hacer hover.
+- **Pestañas:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`); las inactivas son solo texto `--fg-muted`. Llevan el ícono del panel con foco si es un Chat, la Actividad, una Pregunta o un Tablero; si no, el logo de su agente más urgente, y si no hay, el del panel (`tabIcon`). El punto de estado del agente aparece siempre. Cierran con × al hacer hover.
 - **Botones del header:** ghost con ícono y texto; el activo usa `--bg-selected` y texto `--fg`.
 - **Barra fijada (D74):** sus paneles son tarjetas iguales a las de la pestaña, con el mismo gap; solo el panel con el teclado lleva el borde de foco, esté en la barra o en la pestaña. Su botón usa `pin` y va entre Archivos y Git.
 - **Controles de ventana propios:** `decorations: false` en Tauri; minimizar, maximizar y cerrar a la derecha del header. La zona vacía arrastra la ventana (`data-tauri-drag-region`) y el doble clic maximiza.

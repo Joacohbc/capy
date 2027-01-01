@@ -82,6 +82,8 @@
     zoom = 1,
     /** Inside another panel, which has its own header. */
     isBare = false,
+    /** The titles of the document each time it is drawn: `{ text, level }`. */
+    onTitles = () => {},
     onZoom = () => {},
     themeTick = 0,
     tokenColors = null,
@@ -879,6 +881,7 @@
       await enhance();
       if (req !== loadGen) return LOAD.superseded;
       restorePosition();
+      onTitles(titles().map((title) => ({ text: title.textContent.trim(), level: Number(title.tagName[1]) })));
       return LOAD.ok;
     } catch (e) {
       if (req !== loadGen) return LOAD.superseded;
@@ -960,6 +963,10 @@
     const heading = [...article.querySelectorAll("h1,h2,h3,h4,h5,h6")].find((h) => slugifyHeading(h.textContent) === slug);
     heading?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+
+  const titles = () => [...article.querySelectorAll("h1,h2,h3,h4,h5,h6")];
+  /** One of the titles of `onTitles`, by its place. */
+  export const goToTitle = (index) => titles()[index]?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   function onMouseDown(e) {
     if (startColumnDrag(e)) return;

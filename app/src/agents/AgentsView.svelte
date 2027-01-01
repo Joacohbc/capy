@@ -2,7 +2,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { entries, iconFor = () => null, onSelect, rail = false } = $props();
+  let { entries, iconFor = () => null, onSelect, hasBoards = () => false, onBoards = null, rail = false } = $props();
 
   const LABELS = { working: t("trabajando"), waiting: t("esperando"), done: t("terminó"), idle: t("inactivo") };
   const SUBAGENT_LABELS = { working: LABELS.working, asking: LABELS.waiting, done: LABELS.done, failed: t("falló") };
@@ -40,6 +40,9 @@
           <span class="meta">{e.progress.percent} %{e.progress.text ? ` · ${e.progress.text}` : ""}</span>
         {/if}
       </div>
+      {#if !e.host && hasBoards(e)}
+        <button class="boards" title={t("Ver sus tableros")} aria-label={t("Ver sus tableros")} onclick={(ev) => { ev.stopPropagation(); onBoards(e); }}><Icon name="board" size={14} /></button>
+      {/if}
     </div>
   {:else}
     <p class="empty">{#each t("Ningún agente detectado. Inicia {examples} en una terminal; agrega otros en {file}.").split(/(\{\w+\})/) as part}{#if part === "{examples}"}<code>claude</code>, <code>codex</code>, <code>opencode</code>…{:else if part === "{file}"}<code>agents.json</code>{:else}{part}{/if}{/each}</p>
@@ -76,5 +79,8 @@
   .progress { height: 3px; margin: 3px 0; border-radius: 2px; background: var(--line); overflow: hidden; }
   .progress span { display: block; height: 100%; background: var(--accent); }
   .empty { color: var(--fg-muted); padding: 8px 12px; margin: 0; font-size: 12px; }
+  .boards { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; border-radius: var(--radius-chip); background: none; color: var(--fg-faint); cursor: pointer; transition: background var(--ease), color var(--ease); }
+  .boards:hover { background: var(--bg-hover); color: var(--fg); }
+  .boards:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   code { font-family: var(--font-mono); }
 </style>
