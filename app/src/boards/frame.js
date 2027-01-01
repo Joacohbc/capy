@@ -15,11 +15,26 @@ const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u
 const isTooLong = (text) => text.length > MAX_LENGTH || (text.length * 3 > MAX_LENGTH && new TextEncoder().encode(text).length > MAX_LENGTH);
 const isLine = (value) => value === undefined || (Number.isInteger(value) && value > 0);
 
-/** Whether the user touched this board a moment ago: a touch anywhere in the page counts for the page, so the board must have the keyboard too. */
-export const wasTouched = (frame) => document.activeElement === frame && Boolean(navigator.userActivation?.isActive);
+/** The longest that a browser counts a touch as of a moment ago. */
+const TOUCH_LASTS_MS = 5000;
+
+/**
+ * Whether the user touched a board a moment ago. A touch anywhere in capy counts for the whole
+ * page, and a board can take the keyboard by itself, so what the page saw the user do elsewhere
+ * is left out: until it no longer counts, or the pointer went into the board after it.
+ */
+export function createTouchWatch(now = () => performance.now()) {
+  let [elsewhere, entered] = [-Infinity, -Infinity];
+  return {
+    /** The user did something in the page; what they do in the frame does not reach it. */
+    elsewhere: () => (elsewhere = now()),
+    enter: () => (entered = now()),
+    isTouched: (frame) => Boolean(frame) && document.activeElement === frame && Boolean(navigator.userActivation?.isActive) && (entered > elsewhere || now() - elsewhere > TOUCH_LASTS_MS),
+  };
+}
 
 /** What to do with each message of one board since it loaded. After `onFlood` it hears nothing else. */
-export function createInbox({ onOpen, onError, onFlood, isTouched, now = () => performance.now() }) {
+export function createInbox({ onOpen, onError, onFlood, isTouched = () => false, now = () => performance.now() }) {
   let [since, count, openedAt, isOver] = [-Infinity, 0, -Infinity, false];
   return (data) => {
     if (isOver) return;
