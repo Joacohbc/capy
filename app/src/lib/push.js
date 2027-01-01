@@ -57,13 +57,23 @@ async function tell(where, agents) {
   hasAgentNotices = agents;
 }
 
+/** One change at a time: a renewal that started before would put back what the user turns off. */
+let turn = Promise.resolve();
+const inTurn = (change) => {
+  const done = turn.then(change);
+  turn = done.catch(() => {});
+  return done;
+};
+
 /** From a click: the browser asks the user for permission. */
 export async function enablePush({ agents = false } = {}, where = globalThis) {
   if ((await where.Notification.requestPermission()) !== "granted") throw new Error(t("El navegador no dio permiso para notificaciones"));
-  await tell(where, agents);
+  await inTurn(() => tell(where, agents));
 }
 
-export async function disablePush(where = globalThis) {
+export const disablePush = (where = globalThis) => inTurn(() => end(where));
+
+async function end(where) {
   await invoke("web_push_subscribe", { subscription: null });
   hasAgentNotices = false;
   const worker = await where.navigator.serviceWorker?.getRegistration();
@@ -74,11 +84,13 @@ export async function disablePush(where = globalThis) {
 export const isToldByPush = () => hasAgentNotices;
 
 /** The browser can change its subscription on its own: told again each time the app starts. */
-export async function renewPush(where = globalThis) {
+export const renewPush = (where = globalThis) => inTurn(() => renew(where));
+
+async function renew(where) {
   const device = (await invoke("web_devices_list")).find((one) => one.isThis);
   if (!device?.notices) return void (hasAgentNotices = false);
   // The user took the permission away: capy would go on sending to nobody.
-  if (!canNotify(where)) return disablePush(where);
+  if (!canNotify(where)) return end(where);
   await tell(where, device.agentNotices);
 }
 
