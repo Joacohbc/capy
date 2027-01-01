@@ -99,6 +99,7 @@ async function loadDecoder() {
 /** Opens the camera into `into`, previews it and calls onText with each new QR text. */
 export function openScanner({ into, onText, onClose }) {
   const doc = into.ownerDocument ?? globalThis.document;
+  const opener = doc.activeElement;
   const box = doc.createElement("div");
   box.className = "qr-scan";
   const video = doc.createElement("video");
@@ -139,7 +140,10 @@ export function openScanner({ into, onText, onClose }) {
   }
 
   doc.addEventListener?.("visibilitychange", onVisibility);
-  cancel.addEventListener("click", close);
+  cancel.addEventListener("click", () => {
+    close();
+    opener?.focus?.();
+  });
 
   function getCamera() {
     const media = globalThis.navigator?.mediaDevices;

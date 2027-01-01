@@ -165,7 +165,8 @@ export function onDenied(reason) {
   if (globalThis.navigator?.mediaDevices?.getUserMedia) {
     const scan = Object.assign(el("button", "token-gate-scan-btn", t("Escanear QR")), { type: "button" });
     scan.addEventListener("click", () => {
-      input.blur();
+      // Takes the focus from the field, whose keyboard would cover the camera. Safari does not by itself.
+      scan.focus();
       stopScanner();
       stopScanner = openScanner({
         into: scanHost,

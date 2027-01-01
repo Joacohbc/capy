@@ -68,6 +68,17 @@ describe("token gate camera", () => {
     expect(document.querySelector(".qr-scan")).toBeNull();
   });
 
+  it("gives the focus back to its button when the scan is cancelled", () => {
+    onDenied("token");
+    const button = (text) => [...document.querySelectorAll("button")].find((b) => b.textContent === text);
+    button("Escanear QR").click();
+    expect(document.activeElement).toBe(button("Escanear QR"));
+    button("Cancelar").focus();
+    button("Cancelar").click();
+    expect(document.querySelector(".qr-scan")).toBeNull();
+    expect(document.activeElement).toBe(button("Escanear QR"));
+  });
+
   it("hides the scan button without a camera API", () => {
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined });
     onDenied("token");
