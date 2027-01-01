@@ -632,6 +632,21 @@ fn a_change_that_was_not_noticed_counts_at_the_next_thing_it_does() {
     srv.stop();
 }
 
+/// The same, for what does not pass through the socket.
+#[test]
+fn a_key_ends_with_its_device_also_when_nothing_was_noticed() {
+    let tmp = TempDir::new("capy-web-key");
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let sent = serde_json::from_value(json!({ "type": "auth", "token": RUN, "device": { "name": "x" } })).unwrap();
+    let device = capy_web::sessions::sign_in(&state, RUN, "https://capy.example.com", sent).ok().unwrap().device.unwrap();
+    let key = state.sessions().key(Some(&device));
+    assert!(state.sessions().is_key(&key));
+    let folder = tmp.path().join("state/web-devices");
+    fs::rename(&folder, tmp.path().join("aside")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(!state.sessions().is_key(&key));
+}
+
 #[test]
 fn a_quick_tunnel_links_nobody_however_it_is_written() {
     let tmp = TempDir::new("capy-web-quick");
@@ -673,7 +688,7 @@ fn a_broken_list_lets_in_only_the_token_of_the_run() {
     let srv = start_at_home(tmp.path(), RUN);
     let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
     fs::write(tmp.path().join("state/web-devices/devices.json"), "{ broken").unwrap();
-    assert_eq!(put_out(&mut ws), "unreadable", "its page must not forget its token");
+    assert_eq!(put_out(&mut ws), "unreadable", "it is not told that it was revoked");
     assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"] })).1["reason"], "unreadable");
     let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
     assert!(hello["deviceError"].as_str().unwrap().contains("devices.json"));

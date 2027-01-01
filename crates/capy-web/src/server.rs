@@ -47,8 +47,8 @@ impl Drop for UploadSlot {
 
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
-/// How often a linked browser that only looks is checked, in case what watches the list missed a change.
-const CHECK_EVERY_MS: libc::c_int = 30_000;
+/// How often a linked browser that sends nothing is checked, in case what watches the list missed a change.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// How often a browser that is in use is written down as seen.
 const SEEN_EVERY: Duration = Duration::from_secs(600);
 /// Time a new WebSocket has to send its token.
@@ -575,13 +575,7 @@ fn handle_websocket(
 
     let host = cfg.state.connect(client_id, tx.clone(), &signed);
     let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
-    let check = || {
-        if let (Some(device), Some(leaving)) = (&signed.device, &leaving) {
-            if let Err(why) = cfg.state.sessions().check(device) {
-                let _ = leaving.set(why);
-            }
-        }
-    };
+    let mut checked = Instant::now();
     let mut used = Instant::now();
 
     let mut alive = true;
@@ -589,6 +583,10 @@ fn handle_websocket(
 
     while alive {
         // Before anything else, also if the browser does not read what it is sent.
+        if leaving.is_some() && checked.elapsed() >= CHECK_EVERY {
+            checked = Instant::now();
+            cfg.state.sessions().check();
+        }
         if let Some(why) = has_to_leave(&leaving) {
             let _ = ws.write(Message::Text(why.message()));
             let _ = ws.close(None);
@@ -648,7 +646,9 @@ fn handle_websocket(
         loop {
             match ws.read() {
                 Ok(Message::Text(text)) => {
-                    check();
+                    if leaving.is_some() {
+                        cfg.state.sessions().check();
+                    }
                     if has_to_leave(&leaving).is_some() {
                         break;
                     }
@@ -688,10 +688,9 @@ fn handle_websocket(
             libc::pollfd { fd: ws_fd, events: ws_events, revents: 0 },
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
-        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, if leaving.is_some() { CHECK_EVERY_MS } else { -1 }) };
-        if rc == 0 {
-            check();
-        }
+        // One more, or it would wake just before the time and turn around for nothing.
+        let wait = if leaving.is_some() { CHECK_EVERY.saturating_sub(checked.elapsed()).as_millis() as libc::c_int + 1 } else { -1 };
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() != io::ErrorKind::Interrupted {

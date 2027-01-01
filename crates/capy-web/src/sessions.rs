@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use capy_core::web_devices::Devices;
+use capy_core::web_devices::{Devices, Stamp};
 use notify::{RecursiveMode, Watcher};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -33,13 +33,10 @@ struct Introduced {
     name: String,
 }
 
-/// The stamp of the file, and who was in it.
-type LastList = (Option<[i64; 4]>, Result<Vec<String>, Denied>);
-
 /// Set once, when that browser has to leave.
 pub type Leaving = Arc<OnceLock<Denied>>;
 
-/// Why a page is turned away. It only forgets its own token with `revoked`.
+/// Why a page is turned away.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Denied {
     Token,
@@ -79,6 +76,8 @@ struct Open {
     sessions: HashMap<WsClientId, Session>,
     /// By device. None: those that entered with the token of the run.
     keys: HashMap<Option<String>, String>,
+    /// Of the list that was last compared with them.
+    stamp: Option<Stamp>,
 }
 
 pub struct Sessions {
@@ -86,8 +85,6 @@ pub struct Sessions {
     open: Arc<Mutex<Open>>,
     /// None: a revoked browser would not be noticed, so none enters with its own token.
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
-    /// The last list, while its file is the same.
-    last: Mutex<Option<LastList>>,
 }
 
 impl Sessions {
@@ -97,10 +94,10 @@ impl Sessions {
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             // Reading the list is an event too. An error may hide a change.
             if event.map_or(true, |event| !event.kind.is_access()) {
-                end_revoked(&seen, &list);
+                end_revoked(&seen, &list, true);
             }
         });
-        Self { devices, open, watcher: Mutex::new(watcher.ok()), last: Mutex::default() }
+        Self { devices, open, watcher: Mutex::new(watcher.ok()) }
     }
 
     /// Each time: the user may have deleted the folder, and with it what was watched.
@@ -111,16 +108,10 @@ impl Sessions {
         watcher.watch(folder, RecursiveMode::NonRecursive).map_err(|e| format!("no se puede vigilar la lista de dispositivos: {e}"))
     }
 
-    /// Whether it may go on. Asked before each thing it does: what watches the folder makes revoking
-    /// quick, but it can miss a change, for example if the user moves the folder.
-    pub fn check(&self, device: &str) -> Result<(), Denied> {
-        let stamp = self.devices.stamp();
-        let mut last = lock(&self.last);
-        if last.as_ref().is_none_or(|(known, _)| *known != stamp) {
-            *last = Some((stamp, self.devices.ids().map_err(|_| Denied::Unreadable)));
-        }
-        let (_, linked) = last.as_ref().expect("just set");
-        if linked.as_ref().map_err(|denied| *denied)?.iter().any(|one| one == device) { Ok(()) } else { Err(Denied::Revoked) }
+    /// Asked before each thing that a linked browser does, and now and then. What watches the folder
+    /// makes revoking quick, but it can miss a change, for example if the user moves the folder.
+    pub fn check(&self) {
+        end_revoked(&self.open, &self.devices, false);
     }
 
     /// The device that connects now.
@@ -128,7 +119,7 @@ impl Sessions {
         let leaving = Leaving::default();
         lock(&self.open).sessions.insert(id, Session { device: device.into(), tx, leaving: leaving.clone() });
         // It may have been revoked since its token was read.
-        end_revoked(&self.open, &self.devices);
+        end_revoked(&self.open, &self.devices, true);
         leaving
     }
 
@@ -145,17 +136,25 @@ impl Sessions {
     }
 
     pub fn is_key(&self, key: &str) -> bool {
+        self.check();
         lock(&self.open).keys.values().fold(false, |found, one| ct_eq(key, one) | found)
     }
 }
 
-/// Also when the list cannot be read: better closed than open to one that was revoked.
-fn end_revoked(open: &Mutex<Open>, devices: &Devices) {
+/// Also when the list cannot be read: better closed than open to one that was revoked. Without `always`,
+/// only if its file is another.
+fn end_revoked(open: &Mutex<Open>, devices: &Devices, always: bool) {
+    let mut open = lock(open);
+    let stamp = devices.stamp();
+    if !always && stamp.is_some() && stamp == open.stamp {
+        return;
+    }
     let (linked, why) = match devices.ids() {
         Ok(linked) => (linked, Denied::Revoked),
         Err(_) => (vec![], Denied::Unreadable),
     };
-    let mut open = lock(open);
+    // If it changed meanwhile, what was read may be of any of the two.
+    open.stamp = stamp.filter(|_| devices.stamp() == stamp);
     open.keys.retain(|device, _| device.as_ref().is_none_or(|device| linked.contains(device)));
     for session in open.sessions.values().filter(|session| !linked.contains(&session.device)) {
         let _ = session.leaving.set(why);

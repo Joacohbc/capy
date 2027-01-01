@@ -62,7 +62,7 @@ Garantías y límites en [security.md §8](security.md#8-interfaz-web-capy-web-d
   - Un túnel rápido no vincula: su dirección no vuelve. Ahí la página sigue con el token de la sesión.
   - Son 20 como máximo (`MAX_DEVICES`). Si no se pudo vincular, el `hello` trae `deviceError` y la página entra igual con el token de la sesión.
   - **Revocar:** `web_device_revoke` lo quita de la lista. Cada `capy-web` vigila esa carpeta (`crates/capy-web/src/sessions.rs`) y corta su conexión con `{type:"denied", reason:"revoked"}`, aunque el navegador no lea lo que se le manda.
-  - `reason` es `token`, `revoked` o `unreadable` (la lista está dañada). Con `unreadable` la página conserva su token, porque volverá a servir cuando el archivo se corrija.
+  - `reason` es `token`, `revoked` o `unreadable` (la lista está dañada). La página nunca borra su token propio: la misma dirección puede llevar a otra máquina (un túnel SSH) o la lista volver a servir, y uno revocado no abre nada. Vincularse otra vez lo reemplaza.
 - **Qué exige el token:** el WebSocket. El primer mensaje debe ser `{type:"auth", …}` con alguna de esas credenciales; si no, responde `{type:"denied"}`, cierra y la UI deja de reconectar. La página y sus archivos son públicos (el mismo bundle del release); los de plugins y las subidas exigen la clave de `pluginBase`, que es una por dispositivo y por inicio y termina al revocarlo. Los SVG de plugins van con `Content-Security-Policy: sandbox`, y `_appicon` busca íconos por nombre, nunca por ruta.
 - **Pegar el token:** si `capy-web` rechaza la página, la UI muestra **Abrir capy** con un campo para la URL completa o solo el token (`tokenFromInput` en `app/src/lib/ipc.js`). Abre un WebSocket nuevo desde la misma página (`retry()`), **sin recargar**: la recarga volvería a pasar por el inicio de sesión de Cloudflare. Sin ningún token, `deniedText` explica que ese inicio de sesión vuelve a la página sin `#token=…`. Estilos `.token-gate` en `app/src/theme.css`.
 - **Origen fijado:** con `--origin <url>`, `capy-web` sirve solo ese origen (`capy_core::tunnel::origin_of`, `WebState::pin_origin`, `auth::host_pinned`, `auth::origin_pinned`); otro `Host` recibe 421 y otro `Origin`, 403.
@@ -174,6 +174,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 | --- | --- |
 | Servidor HTTP/WS, colas, frames binarios | `crates/capy-web/src/server.rs` |
 | Token, `Origin`, archivos estáticos | `crates/capy-web/src/auth.rs` |
+| Dispositivos vinculados: entrar, revocar, claves; su lista; lado del navegador y Ajustes | `crates/capy-web/src/sessions.rs`, `crates/capy-core/src/web_devices.rs`, `app/src/lib/web-login.js`, `app/src/settings/LinkedDevices.svelte` |
 | Estado compartido, un `HostState` por navegador, `hello` | `crates/capy-web/src/state.rs` |
 | Acceso remoto: parsers, argv y validación (Tailscale, Cloudflare) | `crates/capy-core/src/tunnel.rs` |
 | `capy-web` y su túnel lanzados desde el escritorio | `app/src-tauri/src/{webserve,webtunnel}.rs`, `app/src/lib/WebServeModal.svelte` |

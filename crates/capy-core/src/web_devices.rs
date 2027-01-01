@@ -64,6 +64,14 @@ pub struct Devices {
     dir: PathBuf,
 }
 
+/// What changes when a file does.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Stamp([i64; 7]);
+
+fn not_a_folder(path: &Path) -> String {
+    format!("{} no es una carpeta: capy no sigue enlaces ahí", path.display())
+}
+
 impl Devices {
     /// `state_dir` is capy's own, the same for every process.
     pub fn new(state_dir: &Path) -> Self {
@@ -75,7 +83,7 @@ impl Devices {
         DirBuilder::new().recursive(true).mode(0o700).create(&self.dir).map_err(|e| failed(&e))?;
         let meta = fs::symlink_metadata(&self.dir).map_err(|e| failed(&e))?;
         if !meta.is_dir() {
-            return Err(format!("{} no es una carpeta: capy no sigue enlaces ahí", self.dir.display()));
+            return Err(not_a_folder(&self.dir));
         }
         if meta.permissions().mode() & 0o777 != 0o700 {
             fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700)).map_err(|e| failed(&e))?;
@@ -116,9 +124,9 @@ impl Devices {
     }
 
     /// Another one after each change, to know without reading the list whether it is the same. None: there is none.
-    pub fn stamp(&self) -> Option<[i64; 4]> {
+    pub fn stamp(&self) -> Option<Stamp> {
         let meta = fs::symlink_metadata(self.dir.join(FILE)).ok()?;
-        Some([meta.ino() as i64, meta.mtime(), meta.mtime_nsec(), meta.size() as i64])
+        Some(Stamp([meta.dev() as i64, meta.ino() as i64, meta.ctime(), meta.ctime_nsec(), meta.mtime(), meta.mtime_nsec(), meta.size() as i64]))
     }
 
     pub fn ids(&self) -> Result<Vec<String>, String> {
@@ -140,6 +148,9 @@ impl Devices {
     }
 
     fn read(&self) -> Result<Vec<Entry>, String> {
+        if fs::symlink_metadata(&self.dir).is_ok_and(|meta| !meta.is_dir()) {
+            return Err(not_a_folder(&self.dir));
+        }
         let path = self.dir.join(FILE);
         let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
@@ -199,6 +210,7 @@ impl Devices {
             if start.elapsed() > LOCK_WAIT {
                 return Err("no se pudo usar la lista de dispositivos: su carpeta cambia todo el tiempo".into());
             }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }
@@ -305,6 +317,7 @@ mod tests {
         fs::create_dir_all(&outside.0).unwrap();
         std::os::unix::fs::symlink(&outside.0, dir.0.join("web-devices")).unwrap();
         assert!(dir.devices().link("x", HOME).is_err());
+        assert!(dir.devices().ids().is_err());
         assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
         fs::remove_file(dir.0.join("web-devices")).unwrap();
         fs::create_dir(dir.0.join("web-devices")).unwrap();

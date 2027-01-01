@@ -33,6 +33,7 @@ function safeStorage(find) {
     remove(key) {
       memory.delete(key);
       attempt((storage) => storage?.removeItem(key));
+      if (attempt((storage) => storage?.getItem(key))) memory.set(key, "");
     },
   };
 }
@@ -68,13 +69,13 @@ export function createWebLogin({ storage: find, userAgent }) {
   }
 
   /**
-   * Forgets what it sent, not what another tab got meanwhile. Its own token only when it was revoked:
-   * if the list cannot be read, or the server is an older one, it will be good again.
+   * Forgets the token of the run if another tab did not bring a new one. That of this browser stays:
+   * the same address can lead to another machine (an SSH tunnel), or the list be broken for now. A
+   * revoked one opens nothing, and linking again replaces it.
    */
-  function refuse(reason) {
+  function refuse() {
     code = null;
     if (storage.get(RUN_KEY) === sent.token) storage.remove(RUN_KEY);
-    if (reason === "revoked" && storage.get(DEVICE_KEY) === sent.deviceToken) storage.remove(DEVICE_KEY);
   }
 
   return {

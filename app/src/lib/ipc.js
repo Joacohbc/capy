@@ -21,7 +21,8 @@ const helloReady = new Promise((resolve) => (helloSeen = resolve));
 function onHello(hello) {
   // Before any reload: its token is given only once.
   login.welcome(hello);
-  linkProblem = hello.deviceError ?? null;
+  globalThis.document?.querySelector(".token-gate")?.remove();
+  tellNotLinked(hello.deviceError ?? null);
   // A server of another version would answer with other shapes: load its own UI instead.
   if (hello.webProtocolVersion !== WEB_PROTOCOL_VERSION && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) {
     globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
@@ -38,8 +39,17 @@ function onHello(hello) {
 }
 
 let linkProblem = null;
-/** Why this browser could not be linked: it will need the URL again. */
-export const whyNotLinked = () => linkProblem;
+let heardNotLinked = null;
+function tellNotLinked(why) {
+  if (why === linkProblem) return;
+  linkProblem = why;
+  if (why) heardNotLinked?.(why);
+}
+/** `heard` gets why this browser could not be linked, now or later: it will need the URL again. */
+export function onNotLinked(heard) {
+  heardNotLinked = heard;
+  if (linkProblem) heard(linkProblem);
+}
 
 const login = createWebLogin({ storage: () => globalThis.localStorage, userAgent: globalThis.navigator?.userAgent });
 
@@ -87,7 +97,7 @@ export function tokenFromInput(text) {
  */
 function onDenied(reason) {
   const text = deniedText(login.hadCredential(), reason);
-  login.refuse(reason);
+  login.refuse();
   const doc = globalThis.document;
   if (!doc?.body) return;
   doc.querySelector(".token-gate")?.remove();
@@ -109,6 +119,15 @@ function onDenied(reason) {
     form.remove();
     getWebTransport().retry();
   });
+  // Once the list is corrected, what it has is good again.
+  if (reason === "unreadable") {
+    const again = Object.assign(el("button", "token-gate-go", t("Reintentar")), { type: "button" });
+    again.addEventListener("click", () => {
+      form.remove();
+      getWebTransport().retry();
+    });
+    row.append(again);
+  }
   doc.body.append(form);
   input.focus();
 }

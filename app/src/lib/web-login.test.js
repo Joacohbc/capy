@@ -37,15 +37,13 @@ describe("what a browser enters with", () => {
 
   it("forgets what was revoked, not what cannot be checked now", () => {
     kept.set("capy-web-device", "own");
-    for (const reason of ["unreadable", "token", undefined]) {
-      login.credential();
-      login.refuse(reason);
-      expect(login.credential().deviceToken).toBe("own");
-    }
-    login.refuse("revoked");
-    expect(kept.size).toBe(0);
+    // The same address may lead to another machine, which does not know it.
+    login.setToken("wrong");
     login.credential();
-    expect(login.hadCredential()).toBe(false);
+    login.refuse();
+    expect(login.credential()).toEqual({ deviceToken: "own", device });
+    login.welcome({ device: { id: "2", token: "another" } });
+    expect(login.credential().deviceToken).toBe("another");
   });
 
   it("works without storage and without an address", () => {
@@ -54,8 +52,6 @@ describe("what a browser enters with", () => {
     expect(bare.credential()).toEqual({ device: { name: "" } });
     bare.welcome({ device: { token: "x" } });
     expect(bare.credential().deviceToken).toBe("x");
-    bare.refuse("revoked");
-    expect(bare.credential().deviceToken).toBeUndefined();
   });
 
   it("enters while the page lasts when the storage fails", () => {
@@ -73,11 +69,11 @@ describe("what a browser enters with", () => {
   });
 
   it("does not forget what another tab got meanwhile", () => {
-    kept.set("capy-web-device", "old");
+    login.setToken("old");
     login.credential();
-    kept.set("capy-web-device", "new");
-    login.refuse("revoked");
-    expect(kept.get("capy-web-device")).toBe("new");
+    kept.set("capy-web-token", "new");
+    login.refuse();
+    expect(kept.get("capy-web-token")).toBe("new");
   });
 
   it("names the browser and the system", () => {
