@@ -52,7 +52,9 @@
   ];
 
   const leadKey = $derived(currentSpace ? orchestratorRoom(rooms, currentSpace) : null);
-  const room = $derived(rooms.find((one) => one.key === selected) ?? rooms.find((one) => one.key === leadKey) ?? rooms[0] ?? null);
+  /** The conversation that it opened by itself: it stays if the user changes the orchestrator from there. */
+  let opened = $state(null);
+  const room = $derived(rooms.find((one) => one.key === selected) ?? rooms.find((one) => one.key === (opened ?? leadKey)) ?? rooms[0] ?? null);
   const groups = $derived([
     ...(leadKey ? [{ title: t("Orquestador"), icon: "crown", rooms: rooms.filter((one) => one.key === leadKey) }] : []),
     ...GROUPS().map(([title, kinds]) => ({ title, rooms: rooms.filter((one) => kinds.includes(one.kind) && one.key !== leadKey) })),
@@ -95,7 +97,9 @@
   });
 
   $effect(() => {
-    if (selected == null && leadKey) untrack(() => (isListing = false));
+    if (selected != null || !leadKey || untrack(() => opened)) return;
+    opened = leadKey;
+    isListing = false;
   });
 
   const key = $derived(room?.key ?? null);
@@ -245,7 +249,7 @@
           <span class="about">
             <span class="title-row">
               <span class="title">{one.title}</span>
-              {#if leadsOther(one)}<span class="crown" title={t("Orquestador de {space}", { space: spaceNameOf(one) })}><Icon name="crown" size={12} /></span>{/if}
+              {#if leadsOther(one)}<span class="crown"><Icon name="crown" size={12} title={t("Orquestador de {space}", { space: spaceNameOf(one) })} /></span>{/if}
             </span>
             {#if previewOf(one)}<span class="last">{previewOf(one)}</span>{/if}
           </span>
@@ -384,6 +388,9 @@
   .write .send:disabled { opacity: 0.5; cursor: default; }
   textarea { flex: 1; min-width: 0; padding: 5px 2px; border: 0; outline: 0; background: none; color: inherit; font: inherit; line-height: 1.4; resize: none; }
   .files input { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-card); color: inherit; font: inherit; }
+  @container chat (max-width: 760px) {
+    .action-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  }
   @container chat (max-width: 560px) {
     nav { display: none; }
     .back { display: flex; }
@@ -392,7 +399,6 @@
     header { gap: 6px; padding: 8px 10px; }
     .status { white-space: normal; }
     .action { padding: 4px; }
-    .action-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   }
   @media (pointer: coarse) {
     .action, .back { min-width: 40px; min-height: 40px; justify-content: center; }

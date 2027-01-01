@@ -585,6 +585,8 @@
     if (next == null) return;
     const timer = setTimeout(() => {
       chatNow = Date.now() / 1000;
+      // One that listens again and again tells no change, only a later time.
+      loadChat();
     }, Math.max(0, (next - now) * 1000) + 20);
     return () => clearTimeout(timer);
   });
@@ -666,6 +668,7 @@
   }
 
   async function openOrchestratorChat() {
+    if (space?.host) return hint(t("Solo los espacios de esta máquina tienen orquestador"));
     if (!chat) await loadChat();
     const key = space?.id ? orchestratorRoom(rooms, space.id) : null;
     if (!key) {

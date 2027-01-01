@@ -246,6 +246,21 @@ it("groups the orchestrator first and opens its conversation when none is select
   expect(target.querySelector("header b").textContent).toBe("lead");
 });
 
+it("stays in the conversation that it opened when the orchestrator changes", () => {
+  const lead = agentRoom("lead", { leads: "s1", terminal: 1 });
+  const other = agentRoom("other", { terminal: 2 });
+  const state = writable([lead, other]);
+  const live = fromStore(state);
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(ChatPanel, { target, props: { selected: null, currentSpace: "s1", spaces: [{ id: "s1", name: "Shop" }], get rooms() { return live.current; } } });
+  flushSync();
+  target.querySelector(".back").click();
+  state.set([{ ...other, leads: "s1" }, { ...lead, leads: null }]);
+  flushSync();
+  expect(target.querySelector("header b").textContent).toBe("lead");
+  expect(target.querySelector(".chat").classList.contains("is-listing"), "the user went back to the list").toBe(true);
+});
+
 it("shows the button to choose or remove the orchestrator, with its pressed state", () => {
   const onLead = vi.fn();
   const spaces = [{ id: "s1", name: "Shop" }];

@@ -304,6 +304,58 @@ fn listening_clears_when_the_caller_goes_away() {
 }
 
 #[test]
+fn another_call_of_the_same_terminal_that_ends_does_not_hide_the_one_that_goes_on() {
+    let dir = Dir::new();
+    let lounge = dir.lounge();
+    let codex = agent("codex", 2);
+    let memory = dir.memory("w1");
+    let (first, second) = (AtomicBool::new(false), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| memory.listen(Duration::from_secs(20), &codex, || first.load(Ordering::Relaxed)));
+        wait_listening(&lounge, &OPEN, "2:5");
+        let other = scope.spawn(|| memory.listen(Duration::from_secs(20), &codex, || second.load(Ordering::Relaxed)));
+        std::thread::sleep(Duration::from_millis(100));
+        second.store(true, Ordering::Relaxed);
+        assert!(other.join().unwrap().is_err());
+        wait_listening(&lounge, &OPEN, "2:5");
+        first.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(listening(&chat(&lounge, &OPEN)).get("2:5"), None);
+}
+
+#[test]
+fn a_listen_that_fails_halfway_is_not_listening() {
+    let dir = Dir::new();
+    let lounge = dir.lounge();
+    let codex = agent("codex", 2);
+    let memory = dir.memory("w1");
+    memory.open().unwrap();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| memory.listen(Duration::from_secs(20), &codex, || false));
+        wait_listening(&lounge, &OPEN, "2:5");
+        fs::write(dir.of("w1").join(".git/commondir"), "/elsewhere").unwrap();
+        lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
+        assert!(waiting.join().unwrap().is_err());
+    });
+    assert_eq!(listening(&chat(&lounge, &OPEN)).get("2:5"), None);
+}
+
+#[test]
+fn an_orchestrator_whose_terminal_moved_leads_the_old_space_no_more() {
+    let dir = Dir::new();
+    let lounge = dir.lounge();
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    dir.memory("w1").connect("backend", &[], &claude, &OPEN).unwrap();
+    lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
+    lounge.lead("w2", Some((1, 5)), &OPEN).unwrap();
+    hear(&dir.memory("w2"), &claude);
+    let now = chat(&lounge, &OPEN);
+    assert_eq!(orchestrators(&now).get("w1"), None, "it is in the other one");
+    assert_eq!(orchestrators(&now).get("w2"), Some(&json!("1:5")));
+    assert!(dir.memory("w1").tell(BusTarget::One("orchestrator"), "hi", &[], &near(), &codex, &OPEN).is_err());
+}
+
+#[test]
 fn a_quiet_listen_stays_for_grace_and_does_not_change_the_signal() {
     let dir = Dir::new();
     let lounge = dir.lounge();

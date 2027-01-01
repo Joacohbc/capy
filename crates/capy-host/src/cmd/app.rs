@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use capy_core::notices::{Kind, Notice};
+use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
@@ -107,7 +107,7 @@ const TEST_EVERY: Duration = Duration::from_secs(3);
 
 /// A notice only for the browser that calls, which is not kept.
 pub fn web_push_test(st: &HostState, title: String) -> Result<(), String> {
-    let notice = Notice { id: "test".into(), at: 0, kind: Kind::Message, title: title.chars().take(100).collect(), text: String::new(), tab: String::new() };
+    let notice = Notice { id: "test".into(), at: 0, kind: Kind::Message, title: notices::clean(&title, 100, false), text: String::new(), tab: String::new() };
     let device = this_device(st)?;
     // Each one holds a worker of capy-web while the service answers.
     static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
@@ -196,6 +196,9 @@ pub fn chat_see(_st: &HostState, conversation: String, number: u64) -> Result<()
 }
 
 pub fn chat_lead(st: &HostState, space: String, who: Option<Open>) -> Result<(), String> {
+    if !capy_core::space_state::valid_id(&space) {
+        return Err("el espacio no es válido".into());
+    }
     lounge().lead(&space, who, &super::open_terminals(st)?).map_err(|e| chat_error(&e))
 }
 

@@ -72,8 +72,11 @@ export function textInput(e) {
       return text ? { type: "text", text } : null;
     }
     case "insertLineBreak":
-    case "insertParagraph":
-      return enter();
+    case "insertParagraph": {
+      // A word that was still being composed, which the field loses after this.
+      const text = value.replace(/\n$/, "");
+      return text ? [{ type: "text", text }, ...enter()] : enter();
+    }
     default:
       return null;
   }

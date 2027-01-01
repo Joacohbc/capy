@@ -1240,6 +1240,7 @@ export default {
   "No está escuchando: lo leerá cuando revise sus mensajes": "Not listening: it will read it when it checks its messages",
   "Ir a su terminal": "Go to its terminal",
   "Este espacio no tiene orquestador: abre la conversación de un agente y elígelo": "This Space has no orchestrator: open an agent's conversation and choose it",
+  "Solo los espacios de esta máquina tienen orquestador": "Only Spaces of this machine have an orchestrator",
   "Ese archivo está en esta máquina: ábrelo desde un espacio local": "That file is on this machine: open it from a local Space",
   "todo el espacio": "the whole Space",
   "guardó «{topic}»": "saved “{topic}”",

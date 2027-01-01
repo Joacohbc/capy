@@ -1,6 +1,8 @@
 <script module>
   /** Panels the user already chose to open in this load of the page. */
   const openedHere = new Set();
+  /** Panels shown with a clean session only here, because their profile is in use. */
+  const cleanHere = new Set();
 </script>
 
 <script>
@@ -41,7 +43,7 @@
   /** "opening" | "open" | "closed" (the browser died) | "signIn" (its window is open) | "error" | "held" (another machine added it) | "agent" (it needs permission) */
   let status = $state("opening");
   let away = $state(available && !desktop && !openedHere.has(untrack(() => panelId)));
-  let cleanSession = $state(false);
+  let cleanSession = $state(cleanHere.has(untrack(() => panelId)));
   let error = $state("");
   let loading = $state(false);
   let page = $state({ back: false, forward: false });
@@ -74,7 +76,7 @@
   /** The user lets the agent of this session act on the page. */
   let agentAllowed = $state(true);
   const profileLabel = $derived(isClean ? t("Sesión limpia") : isAgent ? t("Sesión del agente") : saved.profile);
-  const externalUrl = $derived(!cut && /^https?:/i.test(current ?? "") ? current : saved.url);
+  const externalUrl = $derived(!cut && /^https?:/i.test(current ?? "") ? current : panelUrl(saved.url));
   const canClean = $derived(!desktop && status === "error" && !isClean && error.includes("en uso"));
 
   async function allowAgent(allowed) {
@@ -142,6 +144,7 @@
   }
 
   function openClean() {
+    cleanHere.add(panelId);
     cleanSession = true;
     open();
   }
@@ -343,6 +346,7 @@
 
   function onKeyDown(e) {
     if (isComposing(e)) return;
+    sendComposed();
     e.preventDefault();
     const action = clipboardAction(e);
     if (action) return e.repeat && action !== "paste" ? undefined : clipboard(action);
@@ -369,7 +373,15 @@
     if (text) send({ type: "text", text });
   }
 
-  const onCompositionEnd = () => setTimeout(() => input && onInput({ isComposing: false, inputType: "insertCompositionText", target: input }), 0);
+  let composed = 0;
+  /** What was composed goes before the key that follows it. */
+  function sendComposed() {
+    if (!composed) return;
+    clearTimeout(composed);
+    composed = 0;
+    if (input) onInput({ isComposing: false, inputType: "insertCompositionText", target: input });
+  }
+  const onCompositionEnd = () => (composed = setTimeout(sendComposed, 0));
 
   onMount(() => {
     if (!available) return;
