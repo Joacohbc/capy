@@ -16,10 +16,13 @@
   let isBusy = $state(false);
   let message = $state("");
   let isError = $state(false);
+  /** A change waits for it: it would put back what the user just turned off. */
+  let checking = null;
 
   async function run(change, done = "") {
     if (isBusy) return;
     [isBusy, message, isError] = [true, "", false];
+    await checking;
     try {
       await change();
       message = done;
@@ -35,7 +38,8 @@
   async function check() {
     browser = look();
     if (!device?.notices || isBusy) return;
-    await renewPush().catch((e) => ([message, isError] = [String(e?.message ?? e), true]));
+    checking = renewPush().catch((e) => ([message, isError] = [String(e?.message ?? e), true]));
+    await checking;
     onChange();
   }
   onMount(check);

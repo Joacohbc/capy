@@ -76,7 +76,7 @@ export const isToldByPush = () => hasAgentNotices;
 /** The browser can change its subscription on its own: told again each time the app starts. */
 export async function renewPush(where = globalThis) {
   const device = (await invoke("web_devices_list")).find((one) => one.isThis);
-  if (!device?.notices) return;
+  if (!device?.notices) return void (hasAgentNotices = false);
   // The user took the permission away: capy would go on sending to nobody.
   if (!canNotify(where)) return disablePush(where);
   await tell(where, device.agentNotices);

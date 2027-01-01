@@ -103,7 +103,7 @@ describe("a notice in the service worker", () => {
     await during("notificationclick", { notification });
     expect(openWindow).toHaveBeenCalledWith("/?notice=n%201");
     const page = { postMessage: vi.fn(), focus: vi.fn() };
-    pages = [page];
+    pages = [{ frameType: "nested" }, { ...page, frameType: "top-level" }];
     await during("notificationclick", { notification });
     expect(page.postMessage).toHaveBeenCalledWith({ type: "notice", id: "n 1" });
     expect(page.focus).toHaveBeenCalled();

@@ -172,13 +172,18 @@ impl Devices {
     }
 
     /// None: it wants no more notices. A device that was revoked meanwhile does not come back.
-    pub fn subscribe(&self, id: &str, subscription: Option<Subscription>) -> Result<(), String> {
+    pub fn subscribe(&self, id: &str, mut subscription: Option<Subscription>) -> Result<(), String> {
         if let Some(subscription) = &subscription {
             subscription.check()?;
         }
         self.change(|stored| {
             if !stored.devices.iter().any(|device| device.id == id) {
                 return Err("este navegador ya no está vinculado".into());
+            }
+            let known = stored.devices.iter().find(|device| device.id == id).and_then(|device| device.push.as_ref());
+            if let Some(subscription) = &mut subscription {
+                // Nothing that the browser adds is kept.
+                subscription.other = known.map(|old| old.other.clone()).unwrap_or_default();
             }
             for device in &mut stored.devices {
                 // A browser that was linked again keeps its subscription: it is only of the last one.
@@ -417,6 +422,22 @@ mod tests {
         assert_eq!(devices.subscribed(false).unwrap(), vec![new.id.clone()]);
         devices.revoke(&new.id).unwrap();
         assert!(devices.subscribed(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_a_newer_capy_wrote_in_a_subscription_stays_and_what_the_browser_adds_does_not() {
+        let dir = Dir::new("newer-push");
+        let devices = dir.devices();
+        let linked = devices.link("Chrome", HOME).unwrap();
+        let push = push::tests::subscription("https://fcm.googleapis.com/fcm/send/same");
+        devices.subscribe(&linked.id, Some(push.clone())).unwrap();
+        let mut stored: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.file()).unwrap()).unwrap();
+        stored["devices"][0]["push"]["quiet"] = true.into();
+        fs::write(dir.file(), stored.to_string()).unwrap();
+        let other = serde_json::from_str(r#"{"junk":1}"#).unwrap();
+        devices.subscribe(&linked.id, Some(Subscription { other, ..push })).unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.file()).unwrap()).unwrap();
+        assert_eq!((&stored["devices"][0]["push"]["quiet"], stored["devices"][0]["push"].get("junk")), (&true.into(), None));
     }
 
     #[test]

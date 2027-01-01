@@ -1,6 +1,7 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -108,12 +109,13 @@ pub fn web_push_test(st: &HostState, title: String) -> Result<(), String> {
     let notice = Notice { id: "test".into(), at: 0, kind: Kind::Message, title: title.chars().take(100).collect(), text: String::new(), tab: String::new() };
     let device = this_device(st)?;
     // Each one holds a worker of capy-web while the service answers.
-    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if last.is_some_and(|at| at.elapsed() < TEST_EVERY) {
+    last.retain(|_, at| at.elapsed() < TEST_EVERY);
+    if last.contains_key(device) {
         return Err("espera unos segundos antes de probar otra vez".into());
     }
-    *last = Some(Instant::now());
+    last.insert(device.into(), Instant::now());
     drop(last);
     if push::send_to(&st.web_devices, device, &notice)? { Ok(()) } else { Err("este navegador ya no está suscrito: activa los avisos otra vez".into()) }
 }

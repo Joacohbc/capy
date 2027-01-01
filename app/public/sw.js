@@ -63,7 +63,9 @@ async function show(data) {
 
 /** To the window that is open, which goes to where the notice comes from; or a new one. */
 async function goTo(id) {
-  const [page] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  // Not the page of a plugin inside of it.
+  const page = pages.find((one) => one.frameType !== "nested");
   if (!page) return self.clients.openWindow(id ? `/?notice=${encodeURIComponent(id)}` : "/");
   page.postMessage({ type: "notice", id });
   await page.focus();

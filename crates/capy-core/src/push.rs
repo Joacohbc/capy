@@ -50,6 +50,9 @@ pub struct Subscription {
     /// Also when an agent finishes or waits.
     #[serde(default)]
     pub agents: bool,
+    /// What a newer capy wrote, kept for it.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Subscription {
@@ -280,6 +283,7 @@ pub mod tests {
             p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
             auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
             agents: false,
+            other: Default::default(),
         }
     }
 

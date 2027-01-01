@@ -59,7 +59,7 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 | Búsqueda difusa de archivos | `nucleo-matcher` | 0.3.1 | MPL-2.0 | `crates/capy-core/src/index.rs` | La MPL obliga a publicar los cambios que se hagan a sus archivos; capy lo usa sin modificar |
 | Vigilar archivos y configuración | `notify` | 9.0.0 | CC0-1.0 | `crates/capy-core/src/{fs,config}.rs`, `crates/capy-web/src/state.rs`, `app/src-tauri/src/main.rs` | — |
 | Mover a la papelera | `trash` | 5.4.0 | MIT | `crates/capy-core/src/{fs,git}.rs` | — |
-| Decodificar las imágenes de los paneles de navegador (llegan en base64 dentro del JSON de DevTools) | `base64` | 0.22.1 | MIT / Apache-2.0 | `crates/capy-core/src/browser/tab.rs` | — |
+| Decodificar las imágenes de los paneles de navegador (llegan en base64 dentro del JSON de DevTools), y las claves de los avisos al teléfono | `base64` | 0.22.1 | MIT / Apache-2.0 | `crates/capy-core/src/{browser/tab,push}.rs` | — |
 | Codificar imágenes pegadas en espacios SSH | `png` | 0.18.1 | MIT / Apache-2.0 | `crates/capy-core/src/paste.rs` | — |
 | Embeber los plugins en el binario | `include_dir` | 0.7.4 | MIT | `crates/capy-host/src/plugins.rs` | — |
 | WebSocket de `capy-web` | `tungstenite` | 0.24.0 | MIT / Apache-2.0 | `crates/capy-web/src/server.rs` | — |
