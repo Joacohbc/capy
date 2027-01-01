@@ -24,17 +24,22 @@ function onHello(hello) {
   login.welcome(hello);
   globalThis.document?.querySelector(".token-gate")?.remove();
   tellNotLinked(hello.deviceError ?? null);
-  // A server of another version would answer with other shapes: load its own UI instead.
-  if (hello.webProtocolVersion !== WEB_PROTOCOL_VERSION && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) {
-    globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
-    return globalThis.location?.reload();
-  }
-  if (hello.webProtocolVersion === WEB_PROTOCOL_VERSION) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
-  // A restarted server serves plugin files under a new key: modules, pets and icons already
-  // loaded point at the old one, so start over (layout and unsaved buffers are kept by the server).
-  const saved = saveWaiting();
-  if (pluginBase() && hello.pluginBase !== pluginBase()) return Promise.race([saved, wait(SAVE_BEFORE_RELOAD_MS)]).then(() => globalThis.location?.reload());
+  const isOther = hello.webProtocolVersion !== WEB_PROTOCOL_VERSION;
+  if (!isOther) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
+  // A server of another version would answer with other shapes: load its own UI instead, once. And a
+  // restarted one serves plugin files under a new key: modules, pets and icons already loaded point at
+  // the old one, so start over (layout and unsaved buffers are kept by the server).
+  const mustReload = (isOther && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) || (pluginBase() && hello.pluginBase !== pluginBase());
   connection.back();
+  const saved = saveWaiting();
+  if (mustReload) {
+    // What is only in this page would be lost: then it is the user who decides.
+    return void saved.then((isSaved) => {
+      if (!isSaved) return connection.stale();
+      if (isOther) globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
+      globalThis.location?.reload();
+    });
+  }
   setFeatures(featuresFromHello(hello));
   setPluginBase(hello.pluginBase);
   setUploadUrl(hello.uploadUrl);
@@ -42,10 +47,8 @@ function onHello(hello) {
 }
 
 /** What must be saved before the page loads again, or as soon as there is a connection. */
-let saveWaiting = async () => {};
+let saveWaiting = async () => true;
 export const onConnectionBack = (save) => (saveWaiting = save);
-const SAVE_BEFORE_RELOAD_MS = 5000;
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let heardConnection = () => {};
 /** `heard` gets how the connection of the page is (`connection.js`); never on the desktop. */
@@ -177,7 +180,10 @@ export function transportReady() {
   const transport = getWebTransport();
   transport.connect();
   const wake = () => transport.wake();
-  globalThis.addEventListener?.("online", wake);
+  globalThis.addEventListener?.("online", () => {
+    connection.refresh();
+    wake();
+  });
   globalThis.addEventListener?.("offline", connection.refresh);
   globalThis.addEventListener?.("pageshow", (event) => event.persisted && wake());
   globalThis.document?.addEventListener("visibilitychange", () => globalThis.document.visibilityState === "visible" && wake());

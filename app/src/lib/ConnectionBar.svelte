@@ -2,9 +2,9 @@
   // Over the top of the panels while the page has no connection with capy-web.
   import { t } from "@/lib/i18n.js";
 
-  let { state, onSignIn } = $props();
+  let { state, onReload } = $props();
   const text = $derived(
-    { offline: t("Sin red. Lo que escribas en las terminales no llega."), lost: t("Sin conexión con capy. Reconectando…"), "signed-out": t("Terminó la sesión de Cloudflare Access.") }[state],
+    { offline: t("Sin red. Lo que escribas en las terminales no llega."), lost: t("Sin conexión con capy. Reconectando…"), "signed-out": t("Terminó la sesión de Cloudflare Access."), stale: t("capy-web se reinició y hay cambios sin copia. Guárdalos y recarga.") }[state],
   );
 </script>
 
@@ -13,7 +13,7 @@
   {#if state}
     <div class="bar">
       <span>{text}</span>
-      {#if state === "signed-out"}<button onclick={onSignIn}>{t("Iniciar sesión")}</button>{/if}
+      {#if state === "signed-out" || state === "stale"}<button onclick={onReload}>{state === "stale" ? t("Recargar") : t("Iniciar sesión")}</button>{/if}
     </div>
   {/if}
 </div>

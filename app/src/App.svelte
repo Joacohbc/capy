@@ -1177,12 +1177,12 @@
     showNextConfirm();
   }
 
-  /** Signing in loads the page again, and what was written without a connection is only here. */
-  function signInAgain() {
+  /** To sign in again, or after capy-web restarted. What was written without a connection may be only here. */
+  function reloadPage() {
     if (!W.unsavedPanels(ws, dirtyPanels).length) return location.reload();
     askConfirm({
       message: t("Hay cambios sin guardar"),
-      detail: t("Para iniciar sesión se recarga la página, y lo que escribiste sin conexión se pierde. También puedes iniciar sesión en otra pestaña y volver a esta."),
+      detail: t("Al recargar se pierde lo que escribiste sin conexión. Si tienes que iniciar sesión, puedes hacerlo en otra pestaña y volver a esta."),
       action: t("Recargar"),
       run: () => location.reload(),
     });
@@ -2963,7 +2963,7 @@
       sideOpen={sideTab ? sideVisible : null}
       onToggleSide={() => commands.run("sidebar.pinned.toggle")}
     />
-    <ConnectionBar state={connection} onSignIn={signInAgain} />
+    <ConnectionBar state={connection} onReload={reloadPage} />
     {@render panelSwitcher(mainTab)}
     <div class="body">
     {#if explorerVisible}

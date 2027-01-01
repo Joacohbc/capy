@@ -64,6 +64,27 @@ describe("the connection of the page", () => {
     expect(said).toEqual(["lost"]);
   });
 
+  it("forgets it also when it was lost again meanwhile", async () => {
+    const answers = [];
+    connection = createConnection({ onChange: (state) => said.push(state), isOnline: () => true, checkSignedOut: () => new Promise((resolve) => answers.push(resolve)), now: () => time });
+    const asked = connection.lost(3);
+    connection.back();
+    connection.lost(0);
+    answers[0](true);
+    await asked;
+    vi.advanceTimersByTime(SHOW_AFTER_MS);
+    expect(said).toEqual(["lost"]);
+  });
+
+  it("goes on telling that the page is of before, until it is lost again", () => {
+    connection.stale();
+    connection.refresh();
+    expect(said).toEqual(["stale"]);
+    connection.lost(0);
+    vi.advanceTimersByTime(SHOW_AFTER_MS);
+    expect(said).toEqual(["stale", "lost"]);
+  });
+
   it("knows the redirect of a sign-in from an error and from capy", async () => {
     expect(await isSignedOut(async () => ({ type: "opaqueredirect" }))).toBe(true);
     expect(await isSignedOut(async () => ({ type: "basic", ok: true }))).toBe(false);

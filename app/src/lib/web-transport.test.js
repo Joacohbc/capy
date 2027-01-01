@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWebTransport, decodeBinaryReply, WebChannel } from "@/lib/web-transport.js";
+import { createWebTransport, decodeBinaryReply, PROBE_TIMEOUT_MS, WebChannel } from "@/lib/web-transport.js";
 import { Channel, deniedText, tokenFromInput, unwrapInvokeArgs } from "@/lib/ipc.js";
 
 function makeFakeSocket() {
@@ -557,11 +557,25 @@ describe("authentication and lifecycle", () => {
     const { sockets, transport } = connected();
     transport.wake();
     sockets[0].emitText({ type: "ok", id: JSON.parse(sockets[0].sent.at(-1)).id, value: {} });
-    vi.advanceTimersByTime(6000);
+    vi.advanceTimersByTime(PROBE_TIMEOUT_MS + 1000);
     expect(sockets).toHaveLength(1);
     transport.wake();
-    vi.advanceTimersByTime(6000);
+    vi.advanceTimersByTime(PROBE_TIMEOUT_MS + 1000);
     expect(sockets).toHaveLength(2);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("does not wait for an attempt that began with the network of before", () => {
+    const { sockets, transport } = connected();
+    sockets[0].close();
+    vi.advanceTimersByTime(300);
+    expect(sockets).toHaveLength(2);
+    transport.wake();
+    expect(sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1500);
+    transport.wake();
+    expect(sockets).toHaveLength(3);
     transport.dispose();
     vi.useRealTimers();
   });

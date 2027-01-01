@@ -5,37 +5,53 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerWorker } from "@/lib/pwa.js";
 
 const at = (path) => fileURLToPath(new URL(`../../public${path}`, import.meta.url));
-const OFFLINE = { status: 200, isOffline: true };
+const headers = (own) => ({ get: (name) => (own && name === "X-Capy-Web" ? "1" : null) });
+const OFFLINE = { status: 200, ok: true, headers: headers(true) };
+const SIGN_IN = { status: 200, ok: true, headers: headers(false) };
 
 describe("the service worker", () => {
-  let on, kept, network, added;
+  let on, kept, network, page;
   beforeEach(() => {
-    [on, kept, added] = [{}, new Map(), []];
-    const cache = { add: async (request) => void (added.push(request.url), kept.set(request.url, OFFLINE)) };
+    [on, kept, page] = [{}, new Map(), async () => OFFLINE];
+    const cache = { put: async (path, answer) => void kept.set(path, answer) };
     const self = { addEventListener: (name, run) => (on[name] = run), skipWaiting: vi.fn(), clients: { claim: vi.fn() } };
-    class Request { constructor(url, options) { Object.assign(this, { url, options }); } }
-    runInNewContext(readFileSync(at("/sw.js"), "utf8"), { self, Request, fetch: (request) => network(request), caches: { open: async () => cache, match: async (path) => kept.get(path) } });
+    runInNewContext(readFileSync(at("/sw.js"), "utf8"), { self, fetch: (request, options) => (request === "/offline.html" ? page(options) : network(request)), caches: { open: async () => cache, match: async (path) => kept.get(path) } });
   });
 
   const install = () => new Promise((done) => on.install({ waitUntil: done }));
+  let later;
   /** What a request gets; undefined if the worker leaves it to the browser. */
   function ask(request) {
     let answer;
-    const later = [];
-    on.fetch({ request: { mode: "navigate", destination: "document", url: "/", ...request }, respondWith: (given) => (answer = given), waitUntil: (work) => later.push(work) });
+    later = [];
+    on.fetch({ request: { method: "GET", mode: "navigate", destination: "document", url: "/", ...request }, respondWith: (given) => (answer = given), waitUntil: (work) => later.push(work) });
     return answer;
   }
 
   it("keeps only the page that says that there is no connection", async () => {
     await install();
-    network = async () => ({ status: 200, ok: true });
+    network = async () => ({ status: 200, ok: true, headers: headers(true) });
     await ask();
     await ask({ url: "/index.html" });
-    expect(new Set(added)).toEqual(new Set(["/offline.html"]));
+    await Promise.all(later);
+    expect([...kept.keys()]).toEqual(["/offline.html"]);
+  });
+
+  it("never keeps in its place the sign-in of what is in front", async () => {
+    await install();
+    page = async () => SIGN_IN;
+    for (const given of [SIGN_IN, { status: 200, ok: true, headers: headers(true) }]) {
+      network = async () => given;
+      await ask();
+      await Promise.all(later);
+      expect(kept.get("/offline.html")).toBe(OFFLINE);
+    }
+    page = async (options) => (expect(options.redirect).toBe("manual"), { status: 0, ok: false, type: "opaqueredirect", headers: headers(false) });
+    await expect(install()).rejects.toThrow();
   });
 
   it("does not touch what is not opening a page", () => {
-    for (const other of [{ mode: "no-cors", destination: "script" }, { mode: "cors", destination: "" }, { mode: "navigate", destination: "iframe" }]) expect(ask(other)).toBeUndefined();
+    for (const other of [{ method: "POST" }, { mode: "no-cors", destination: "script" }, { mode: "cors", destination: "" }, { mode: "navigate", destination: "iframe" }]) expect(ask(other)).toBeUndefined();
   });
 
   it("shows it without network, or when a proxy has no server behind", async () => {
@@ -50,7 +66,7 @@ describe("the service worker", () => {
 
   it("gives back the answers of capy and the redirect of a sign-in as they are", async () => {
     await install();
-    for (const given of [{ status: 200, ok: true }, { status: 404, ok: false }, { status: 403, ok: false }, { status: 503, ok: false }, { status: 0, ok: false, type: "opaqueredirect" }]) {
+    for (const given of [SIGN_IN, { status: 404, ok: false }, { status: 403, ok: false }, { status: 503, ok: false }, { status: 0, ok: false, type: "opaqueredirect" }]) {
       network = async () => given;
       expect(await ask()).toBe(given);
     }

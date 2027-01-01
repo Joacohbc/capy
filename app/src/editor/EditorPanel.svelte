@@ -4,7 +4,7 @@
   import { benchConfig, mark } from "@/lib/bench.js";
   import { invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
-  import { dropBackup, saveBackup } from "@/editor/backups.js";
+  import { dropBackup, onFlush, saveBackup } from "@/editor/backups.js";
   import { basicSetup } from "codemirror";
   import { EditorSelection, EditorState } from "@codemirror/state";
   import { EditorView, keymap } from "@codemirror/view";
@@ -218,6 +218,7 @@
   }
 
   function writeBackup() {
+    backupTimer = null;
     if (!view || !dirty) return;
     const json = JSON.stringify({ path, text: view.state.doc.toString(), version });
     saveBackup(panelId, json);
@@ -449,6 +450,11 @@
   });
 
   const stopWatch = listen("file-changed", onFileChanged);
+  const stopFlush = onFlush(() => {
+    if (backupTimer === null) return;
+    clearTimeout(backupTimer);
+    writeBackup();
+  });
 
   onMount(() => {
     loadIcons().then(() => (iconSrc = iconUrl(fileName(path))));
@@ -457,6 +463,7 @@
 
   onDestroy(() => {
     stopWatch.then((un) => un());
+    stopFlush();
     clearTimeout(viewTimer);
     clearTimeout(dirtyTimer);
     if (!view) return;

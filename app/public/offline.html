@@ -31,22 +31,33 @@
           : say("Este dispositivo no tiene red. Entraré en cuanto vuelva.", "This device has no network. This page opens as soon as it is back.");
       }
 
+      /** With its fragment, which can bring a token. This page can also be opened by its own address. */
+      const enter = () => (location.pathname === "/offline.html" ? location.replace("/" + location.hash) : location.reload());
+
       /** Loads only when something answers, so the page does not blink while it waits. */
-      let isTrying = false;
+      let trying = null;
       async function attempt() {
-        if (isTrying || document.visibilityState !== "visible") return;
-        isTrying = true;
+        if (trying || document.visibilityState !== "visible") return;
+        const mine = (trying = new AbortController());
+        const timer = setTimeout(() => mine.abort(), 8000);
         try {
-          const answer = await fetch("/", { redirect: "manual", cache: "no-store" });
+          const answer = await fetch("/", { redirect: "manual", cache: "no-store", signal: mine.signal });
           // An opaque redirect is the sign-in of Cloudflare Access.
-          if (answer.ok || answer.type === "opaqueredirect") location.reload();
+          if (answer.ok || answer.type === "opaqueredirect") enter();
         } catch {}
-        isTrying = false;
+        clearTimeout(timer);
+        if (trying === mine) trying = null;
       }
 
       byId("again").textContent = say("Reintentar", "Retry");
-      byId("again").addEventListener("click", () => location.reload());
-      addEventListener("online", () => (tell(), attempt()));
+      byId("again").addEventListener("click", enter);
+      addEventListener("online", () => {
+        tell();
+        // One that began with the other network may never end.
+        trying?.abort();
+        trying = null;
+        attempt();
+      });
       addEventListener("offline", tell);
       document.addEventListener("visibilitychange", attempt);
       setInterval(attempt, 10_000);

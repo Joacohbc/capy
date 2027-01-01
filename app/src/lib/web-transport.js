@@ -70,7 +70,8 @@ export const UNREACHABLE_AFTER = 3;
  */
 export const HELLO_TIMEOUT_MS = 10_000;
 /** How long a connection that was asleep has to say anything. */
-export const PROBE_TIMEOUT_MS = 5000;
+export const PROBE_TIMEOUT_MS = 10_000;
+const STALE_ATTEMPT_MS = 1000;
 
 export function createWebTransport({
   url = defaultWsUrl,
@@ -104,7 +105,8 @@ export function createWebTransport({
   // Connections in a row that ended without a hello, since the last one that had it.
   let failures = 0;
   let heard = 0;
-  let isProbing = false;
+  let probeTimer = null;
+  let openedAt = 0;
   const replay = new Map();
 
   /** Done with it now: the browser may take long to tell that it closed. */
@@ -121,6 +123,7 @@ export function createWebTransport({
     const socket = createSocket(typeof url === "function" ? url() : url);
     socket.binaryType = "arraybuffer";
     ws = socket;
+    openedAt = Date.now();
     let helloTimer = setTimeout(() => {
       helloTimer = null;
       if (ws !== socket) return;
@@ -208,6 +211,8 @@ export function createWebTransport({
       helloSeen();
       if (ws !== socket) return;
       ws = null;
+      clearTimeout(probeTimer);
+      probeTimer = null;
       if ((!connectedOnce || isRetrying) && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
       if (connectedOnce && !denied && !disposed) onLost(failures++);
       queue.length = 0;
@@ -311,6 +316,7 @@ export function createWebTransport({
 
   function dispose() {
     disposed = true;
+    clearTimeout(probeTimer);
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -348,7 +354,12 @@ export function createWebTransport({
    */
   function wake() {
     if (disposed || denied) return;
-    if (ws) return probe(ws);
+    if (ws?.readyState === 1) return probe(ws);
+    if (ws) {
+      // It began with the network of before, and could wait for long. A new one gets its time.
+      if (Date.now() - openedAt < STALE_ATTEMPT_MS) return;
+      drop(ws);
+    }
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
     backoffMs = INITIAL_BACKOFF_MS;
@@ -356,12 +367,11 @@ export function createWebTransport({
   }
 
   function probe(socket) {
-    if (isProbing || socket.readyState !== 1) return;
-    isProbing = true;
+    if (probeTimer) return;
     const before = heard;
     invoke("app_info").catch(() => {});
-    setTimeout(() => {
-      isProbing = false;
+    probeTimer = setTimeout(() => {
+      probeTimer = null;
       if (ws === socket && heard === before) drop(socket);
     }, PROBE_TIMEOUT_MS);
   }

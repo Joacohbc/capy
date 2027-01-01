@@ -7,17 +7,21 @@ const PAGE = "/offline.html";
 /** What a proxy in front (Cloudflare, nginx) answers when capy-web is not behind it. */
 const NO_SERVER = new Set([502, 504, 521, 522, 523, 524, 530]);
 
+/** Only the one of capy: what is in front (Cloudflare Access) can answer with its sign-in. */
 async function keepPage() {
-  const cache = await caches.open(CACHE);
-  await cache.add(new Request(PAGE, { cache: "reload" }));
+  const page = await fetch(PAGE, { cache: "reload", redirect: "manual" });
+  if (!page.ok || !isOfCapy(page)) throw new Error("the page without a connection is not there");
+  await (await caches.open(CACHE)).put(PAGE, page);
 }
+
+const isOfCapy = (answer) => answer.headers.get("X-Capy-Web") === "1";
 
 async function open(event) {
   try {
     // As it came, with `redirect: "manual"`: the browser itself follows the sign-in of Cloudflare Access.
     const answer = await fetch(event.request);
     if (!NO_SERVER.has(answer.status)) {
-      if (answer.ok) event.waitUntil(keepPage().catch(() => {}));
+      if (answer.ok && isOfCapy(answer)) event.waitUntil(keepPage().catch(() => {}));
       return answer;
     }
     return (await caches.match(PAGE)) ?? answer;
@@ -31,6 +35,7 @@ async function open(event) {
 self.addEventListener("install", (event) => event.waitUntil(keepPage().then(() => self.skipWaiting())));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (event) => {
+  const { method, mode, destination } = event.request;
   // `document`: not the page of a plugin inside of an iframe.
-  if (event.request.mode === "navigate" && event.request.destination === "document") event.respondWith(open(event));
+  if (method === "GET" && mode === "navigate" && destination === "document") event.respondWith(open(event));
 });
