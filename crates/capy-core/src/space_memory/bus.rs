@@ -3,7 +3,7 @@
 //! machine, next to the memories and not in their history: a message is for now.
 
 use super::repo::{read_plain, Repo};
-use super::{check_topic, iso, marked, now_unix, one_line, reply, Author, Memory, Space};
+use super::{check_topic, iso, marked, now_unix, one_line, reply, shown_what, Author, Memory, Space};
 use crate::control::Reply;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +17,7 @@ const MAX_FILE: usize = 8 * 1024 * 1024;
 /// The changes that are looked at, and those that are shown.
 const LOOKED: usize = 200;
 const SHOWN: usize = 20;
+const SHOWN_EVENTS: usize = 100;
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// The person, who writes from the chat of the window.
 const USER: &str = "user";
@@ -605,13 +606,16 @@ impl Memory {
                     Channel::Topic(_) | Channel::Global => true,
                 }
         };
-        let mut events: Vec<Event> = bus.messages.iter().rev().filter(is_shown).take(SHOWN).map(Event::of_message).collect();
+        let mut events: Vec<Event> = bus.messages.iter().rev().filter(is_shown).take(SHOWN_EVENTS).map(Event::of_message).collect();
         // Without git there are still messages.
         if self.repo.check_git().is_ok() {
             events.extend(self.repo.log(None, LOOKED)?.1);
         }
         events.sort_by_key(|event| std::cmp::Reverse(event.at));
-        events.truncate(SHOWN);
+        events.truncate(SHOWN_EVENTS);
+        for event in &mut events {
+            event.what = shown_what(&event.what);
+        }
         Ok((events, [&self.repo, &self.bus].map(|repo| repo.beside("changed").to_string_lossy().into_owned())))
     }
 }

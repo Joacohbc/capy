@@ -1175,3 +1175,117 @@ fn the_window_sees_who_did_what_and_hears_of_every_change() {
     let who = Some("claude");
     assert_eq!(seen, [("decision", who, "Task T9, done: x"), ("message", who, "hi there"), ("other", None, "Decide: all"), ("outside", None, ""), ("result", who, ""), ("topic", who, "api")]);
 }
+
+#[test]
+fn the_window_lists_the_last_hundred_events_and_agents_keep_twenty() {
+    let dir = Dir::new();
+    let (memory, claude, codex) = (dir.memory("w1"), agent("claude", 1, None), agent("codex", 2, None));
+    for n in 1..=130 {
+        tell(&dir, "w1", &claude, BusTarget::Space, &format!("m{n}")).unwrap();
+    }
+    let events = memory.events().unwrap().0;
+    assert_eq!(events.len(), 100);
+    let said: Vec<&str> = events.iter().map(|event| event.what.as_str()).collect();
+    let expected: Vec<String> = (0..100).map(|n| format!("m{}", 130 - n)).collect();
+    assert_eq!(said, expected.iter().map(String::as_str).collect::<Vec<_>>());
+    let read = run(&memory, &codex, "messages", json!({ "all": true })).unwrap();
+    let texts: Vec<&str> = read.data["messages"].as_array().unwrap().iter().map(|message| message["text"].as_str().unwrap()).collect();
+    assert_eq!(texts.len(), 20);
+    assert_eq!((texts.first().copied(), texts.last().copied()), (Some("m111"), Some("m130")));
+    memory.listen(NOW, &codex, || false).unwrap();
+    for n in 0..25 {
+        run(&memory, &claude, "remember", json!({ "topic": format!("t{n}"), "text": "x" })).unwrap();
+    }
+    let news = memory.listen(NOW, &codex, || false).unwrap();
+    assert_eq!(news.data["changes"].as_array().unwrap().len(), 20);
+    assert!(news.message.contains("(and 5 more)"), "{}", news.message);
+}
+
+#[test]
+fn a_long_event_text_is_cut_to_three_hundred_characters() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let claude = agent("claude", 1, None);
+    tell(&dir, "w1", &claude, BusTarget::Space, &"ñ".repeat(2000)).unwrap();
+    let events = memory.events().unwrap().0;
+    let what = &events.iter().find(|event| event.kind == "message").unwrap().what;
+    let length = what.chars().count();
+    assert!(length <= 300, "{length}");
+    assert!(length >= 299, "{length}");
+    assert!(!what.contains('\u{FFFD}'), "valid text");
+    assert!(what.chars().all(|c| c == 'ñ' || c == '.' || c == '…'), "{what}");
+}
+
+#[test]
+fn file_of_finds_the_file_of_a_topic_task_and_decision() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    let topic = memory.file_of("topic", "api").unwrap();
+    assert_eq!(topic, dir.of("w1").join("memory/api.md"));
+    assert!(topic.exists());
+    run(&memory, &claude, "task", json!({ "task": "T1 Probar" })).unwrap();
+    let task = memory.file_of("task", "T1 Probar").unwrap();
+    assert_eq!(task, dir.of("w1").join("tasks/T1.json"));
+    assert!(task.exists());
+    run(&memory, &claude, "decide", json!({ "title": "Use X", "text": "primera" })).unwrap();
+    run(&memory, &claude, "decide", json!({ "title": "Use X", "text": "segunda" })).unwrap();
+    let decision = memory.file_of("decision", "Use X").unwrap();
+    assert_eq!(decision, dir.of("w1").join("decisions/0002.md"));
+    assert!(fs::read_to_string(&decision).unwrap().contains("segunda"));
+}
+
+#[test]
+fn file_of_finds_a_decision_by_the_cut_title_that_events_show() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let title = "D".repeat(350);
+    run(&memory, &claude, "decide", json!({ "title": title, "text": "porque sí" })).unwrap();
+    let events = memory.events().unwrap().0;
+    let event = events.iter().find(|event| event.kind == "decision").unwrap();
+    assert!(event.what.chars().count() <= 300, "{}", event.what.chars().count());
+    let decision = memory.file_of("decision", &event.what).unwrap();
+    assert_eq!(decision, dir.of("w1").join("decisions/0001.md"));
+    assert!(decision.exists());
+}
+
+#[test]
+fn file_of_does_not_invent_files_that_are_gone() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    run(&memory, &claude, "remember", json!({ "topic": "soon", "text": "x" })).unwrap();
+    run(&memory, &claude, "task", json!({ "task": "Probar" })).unwrap();
+    run(&memory, &claude, "decide", json!({ "title": "Real", "text": "x" })).unwrap();
+    for (kind, what) in [("topic", "missing"), ("task", "T9 Borrar"), ("decision", "Otra")] {
+        let err = memory.file_of(kind, what).unwrap_err();
+        assert!(err == NOT_THERE, "{kind} {what}: {err}");
+    }
+    fs::remove_file(dir.of("w1").join("memory/soon.md")).unwrap();
+    let err = memory.file_of("topic", "soon").unwrap_err();
+    assert!(err == NOT_THERE, "{err}");
+}
+
+#[test]
+fn file_of_rejects_names_that_could_leave_the_memory() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let claude = agent("claude", 1, None);
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    for (kind, what) in [("topic", "../x"), ("topic", "a/b"), ("topic", ""), ("task", "../T1"), ("task", "T"), ("task", ""), ("message", "m1")] {
+        assert!(memory.file_of(kind, what).is_err(), "{kind}: {what:?}");
+    }
+}
+
+#[test]
+fn file_of_rejects_a_topic_that_is_a_link_outside_the_memory() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    let secret = dir.0.join("secret.md");
+    fs::write(&secret, "outside").unwrap();
+    let topic = dir.of("w1").join("memory/api.md");
+    fs::remove_file(&topic).unwrap();
+    symlink(&secret, &topic).unwrap();
+    assert!(memory.file_of("topic", "api").is_err());
+}

@@ -87,6 +87,7 @@ macro_rules! host_commands {
             json fn space_state_save(id: String, base_rev: u64, json: String, host: Option<String>) -> $crate::re::SaveOutcome, String;
             json fn space_state_delete(id: String, host: Option<String>) -> (), String;
             json fn space_memory_open(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts) -> $crate::re::OpenedMemory, String;
+            json fn space_memory_file(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts, kind: String, what: String) -> String, String;
             json fn space_events(space: $crate::re::MemorySpace) -> $crate::re::SpaceEvents, String;
             json fn chat_read() -> $crate::re::Chat, String;
             json fn chat_say(room: $crate::re::Room, text: String, files: Vec<String>, names: Vec<$crate::re::Near>) -> (), String;
