@@ -1,7 +1,7 @@
 <script>
   // A page of a headless Chromium browser drawn on a canvas (D61). The browser belongs to Rust: this
   // shows its pictures and sends the mouse and the keyboard. Unmounting only hides the page.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { Channel, invoke, listen } from "@/lib/ipc.js";
   import { hasFeature } from "@/lib/platform.js";
   import { readText, writeText } from "@/lib/clipboard.js";
@@ -73,7 +73,8 @@
 
   $effect(() => {
     focusTick;
-    if (focused && !editing) (okButton ?? input)?.focus({ preventScroll: true });
+    const field = focused && !editing ? (okButton ?? input) : null;
+    untrack(() => field?.focus({ preventScroll: true }));
   });
 
   const run = (command, args = {}) => invoke(command, { panel: panelId, ...args }).catch((e) => status === "open" && onNotice(String(e)));

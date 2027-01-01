@@ -94,7 +94,8 @@
 
   $effect(() => {
     void key;
-    if (focused && !isListing) input?.focus({ preventScroll: true });
+    const field = focused && !isListing ? input : null;
+    untrack(() => field?.focus({ preventScroll: true }));
   });
 
   function choose(next) {

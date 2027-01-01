@@ -678,7 +678,7 @@
     // On a phone the focus opens the keyboard: only a tap on the terminal asks for it. With the
     // keyboard already writing to another terminal, it follows the focused one.
     if (touch && !document.activeElement?.matches("[data-terminal-input]")) return;
-    if (isFocused && input && document.activeElement !== input) input.focus({ preventScroll: true });
+    if (isFocused && input && document.activeElement !== input) untrack(() => input.focus({ preventScroll: true }));
   });
 
   /** Theme palette with this panel's zoom applied to the font size. */

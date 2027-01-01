@@ -415,7 +415,8 @@
 
   $effect(() => {
     void focusRequest;
-    if (isFocused && view && !view.hasFocus) view.focus();
+    // Untracked here and in the other panels: what the focus handlers read would bring the focus back later.
+    if (isFocused && view && !view.hasFocus) untrack(() => view.focus());
   });
 
   $effect(() => {

@@ -64,7 +64,7 @@
   // The keyboard goes from the native view to this panel, never to a terminal. After a click in the
   // view it stays there: taking it would undo the click.
   const takeKeyboard = () => {
-    if (focused && root && !isClicked(panelId) && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    if (focused && root && !isClicked(panelId) && !root.contains(document.activeElement)) untrack(() => root.focus({ preventScroll: true }));
   };
   $effect(() => {
     if (!focused) forgetClick(panelId);
