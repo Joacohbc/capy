@@ -111,6 +111,12 @@ it("does not let the user write to an agent that closed", () => {
   expect(target.querySelector("textarea")).toBeNull();
 });
 
+it("shows a guest and its space in the header", () => {
+  const members = [{ name: "tester", agent: null, guest: "tester", isOpen: true, space: "Shop" }];
+  const { target } = show([roomOf("tester", [], { members, room: { direct: [[1, 5, "tester"]] } })]);
+  expect(target.querySelector("header").textContent).toContain("invitado, Shop");
+});
+
 it("sends to the room of a guest", async () => {
   const { write, press } = show([roomOf("tester", [], { room: { direct: [[1, 5, "tester"]] } })]);
   const area = write("Hi");

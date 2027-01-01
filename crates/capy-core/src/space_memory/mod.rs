@@ -82,6 +82,9 @@ pub struct Author {
     pub conversation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest: Option<String>,
+    /// The code of its invitation: it stays with the caller and is never saved or shown.
+    #[serde(skip)]
+    pub code: Option<String>,
     pub terminal: u64,
     /// When its terminal started: another one may get its number one day.
     pub started: u64,
@@ -206,6 +209,9 @@ impl Memory {
         let is_reading = matches!(request.command.as_str(), "memory" | "tasks");
         let turn = is_reading.then(|| READING.lock().unwrap_or_else(PoisonError::into_inner));
         let need = |name: &str| text(name).ok_or(format!("{} needs {name}", request.command));
+        if request.command != "messages" {
+            bus::may_act(&self.bus, author)?;
+        }
         match request.command.as_str() {
             "memory" => match text("topic") {
                 None => {

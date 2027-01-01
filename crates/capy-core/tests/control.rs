@@ -515,3 +515,23 @@ fn mcp_tools_take_as_only_where_it_is_allowed_and_send_it_as_the_guest() {
     assert_eq!(sent[0].args["to"], "boss");
     assert_eq!(answers[1]["result"]["isError"], false);
 }
+
+#[test]
+fn mcp_tools_refuse_as_where_it_is_not_allowed_and_send_nothing() {
+    let dir = Dir::new("mcp-as-refused");
+    let reply = Reply { ok: true, message: "sent".into(), data: Value::Null };
+    let (answers, sent) = talk(
+        &[
+            call(1, "open", json!({ "path": "a.rs", "as": "abc" })),
+            call(2, "invite", json!({ "name": "a", "as": "abc" })),
+        ],
+        &dir.0,
+        reply,
+    );
+    assert_eq!(answers.len(), 2);
+    for answer in &answers {
+        assert_eq!(answer["result"]["isError"], true, "{answer}");
+        assert!(answer["result"]["content"][0]["text"].as_str().unwrap().contains("does not take --as"), "{answer}");
+    }
+    assert!(sent.is_empty(), "{sent:?}");
+}

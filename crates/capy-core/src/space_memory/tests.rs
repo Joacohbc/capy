@@ -47,7 +47,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn agent(name: &str, terminal: u64, conversation: Option<&str>) -> Author {
-    Author { agent: Some(name.into()), conversation: conversation.map(String::from), guest: None, terminal, started: 5 }
+    Author { agent: Some(name.into()), conversation: conversation.map(String::from), guest: None, code: None, terminal, started: 5 }
 }
 
 fn run(memory: &Memory, who: &Author, command: &str, args: Value) -> Result<Reply, String> {
@@ -1440,4 +1440,82 @@ fn an_invitation_tells_the_topics_that_the_guest_hears() {
     let dir = Dir::new();
     let reply = dir.memory("w1").invite("tester", &["api"], &agent("claude", 1, None), &OPEN).unwrap();
     assert_eq!(reply.data["topics"], json!(["api"]));
+}
+
+#[test]
+fn a_guest_that_ended_can_do_nothing_more_even_if_its_name_is_invited_again() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    memory.connect("boss", &[], &boss, &OPEN).unwrap();
+    let old = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    memory.dismiss("tester", &boss).unwrap();
+    let is_refused = |who: &Author| {
+        assert!(memory.listen(NOW, who, || false).is_err(), "listen");
+        assert!(run(&memory, who, "messages", json!({})).is_err(), "messages");
+        assert!(run(&memory, who, "remember", json!({ "topic": "api", "text": "x" })).is_err(), "remember");
+        assert!(memory.tell(BusTarget::One("boss"), "late", &[], &near(), who, &OPEN).is_err(), "tell");
+        assert!(memory.connect("tester", &["new"], who, &OPEN).is_err(), "connect");
+        assert!(memory.peers(&near(), who, &OPEN).is_err(), "peers");
+    };
+    is_refused(&old);
+    let new = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &boss));
+    tell(&dir, "w1", &boss, BusTarget::One("tester"), "for the new one").unwrap();
+    is_refused(&old);
+    assert_eq!(hear(&dir, "w1", &new), ["for the new one"]);
+}
+
+#[test]
+fn a_guest_sees_nothing_of_one_with_its_name_in_a_terminal_that_had_the_same_number() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    invite_code(&dir, "w1", "tester", &[], &boss);
+    tell(&dir, "w1", &boss, BusTarget::One("tester"), "secret of the first").unwrap();
+    let (later, open) = (Author { started: 9, ..boss }, [(1, 9)]);
+    let memory = dir.memory("w1");
+    let code = memory.invite("tester", &[], &later, &open).unwrap().data["code"].as_str().unwrap().to_string();
+    let tester = guest_of(&bus_root(&dir), &code, &open).unwrap();
+    let all = run(&memory, &tester, "messages", json!({ "all": true })).unwrap().message;
+    assert!(!all.contains("secret of the first"), "{all}");
+}
+
+#[test]
+fn many_guests_do_not_push_out_the_agents_of_the_terminals() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let open: Vec<Open> = (1..=8).map(|terminal| (terminal, 5)).collect();
+    memory.connect("boss", &[], &agent("claude", 1, None), &open).unwrap();
+    for terminal in 2..=8 {
+        for n in 0..32 {
+            memory.invite(&format!("g{terminal}-{n}"), &[], &agent("codex", terminal, None), &open).unwrap();
+        }
+    }
+    let peers = memory.peers(&[], &agent("claude", 1, None), &open).unwrap();
+    assert!(peers.message.contains("| boss (claude, terminal 1, Space Work, you)"), "{}", &peers.message[..200]);
+}
+
+#[test]
+fn a_guest_tells_the_space_and_everyone_and_the_user_answers_it_while_it_is_there() {
+    let dir = Dir::new();
+    let boss = agent("claude", 1, None);
+    let memory = dir.memory("w1");
+    memory.connect("boss", &[], &boss, &OPEN).unwrap();
+    let reply = memory.invite("tester", &[], &boss, &OPEN).unwrap();
+    let code = reply.data["code"].as_str().unwrap();
+    assert!(reply.message.lines().any(|line| line == format!("capy ui messages --as {code}")), "a line to copy: {}", reply.message);
+    let tester = guest_of_code(&dir, code);
+    tell(&dir, "w1", &tester, BusTarget::Space, "to the space").unwrap();
+    tell(&dir, "w1", &tester, BusTarget::Global, "to all").unwrap();
+    assert_eq!(hear(&dir, "w1", &boss), ["to the space", "to all"]);
+    let lounge = Lounge::new(&bus_root(&dir));
+    let room = || serde_json::from_value::<Room>(json!({ "direct": [[1, 5, "tester"]] })).unwrap();
+    lounge.say(room(), "from the user", &[], &[], &OPEN).unwrap();
+    assert_eq!(hear(&dir, "w1", &tester), ["from the user"]);
+    assert!(hear(&dir, "w1", &boss).is_empty(), "only the guest");
+    let chat = serde_json::to_value(lounge.chat(&OPEN).unwrap()).unwrap();
+    assert_eq!(chat["guests"], json!(["1:5:tester"]));
+    assert!(!chat.to_string().contains(code), "the code is not for the window");
+    assert!(memory.dismiss("tester", &tester).is_err(), "a guest ends nobody");
+    memory.dismiss("tester", &boss).unwrap();
+    assert_eq!(lounge.say(room(), "late", &[], &[], &OPEN).unwrap_err(), GONE);
 }

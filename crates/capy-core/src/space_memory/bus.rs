@@ -85,7 +85,7 @@ impl Who {
     }
 
     fn same_terminal_guest(&self, other: &Self) -> bool {
-        self.terminal == other.terminal && self.guest == other.guest
+        self.terminal == other.terminal && self.guest == other.guest && (self.guest.is_none() || self.started == other.started)
     }
 }
 
@@ -447,6 +447,13 @@ impl Linked<'_> {
 }
 
 impl Bus {
+    /// Whether the author may act now: a guest only while its code is still invited.
+    fn may_act(&self, author: &Author) -> Result<(), String> {
+        let Some(_) = &author.guest else { return Ok(()) };
+        let active = author.code.as_deref().is_some_and(|code| self.guests.get(code).is_some_and(|guest| guest.who() == Who::from(author)));
+        if active { Ok(()) } else { Err("this guest invitation has ended".into()) }
+    }
+
     fn unheard(&self, author: &Author, space: &str) -> Vec<&Message> {
         let heard = self.heard.get(&reader(author));
         self.messages.iter().filter(|message| message.is_new_for(author, space, heard)).collect()
@@ -458,9 +465,12 @@ impl Bus {
 
     fn hear(&mut self, author: &Author, space: &Space) -> &mut Heard {
         let key = reader(author);
-        if self.heard.len() >= MAX_READERS && !self.heard.contains_key(&key) {
-            let oldest = self.heard.iter().filter(|(key, _)| !self.is_guest_key(key)).min_by_key(|(_, heard)| heard.at).map(|(name, _)| name.clone());
-            oldest.map(|name| self.heard.remove(&name));
+        if !Who::from(author).is_guest() && !self.heard.contains_key(&key) {
+            let readers = self.heard.keys().filter(|key| !self.is_guest_key(key)).count();
+            if readers >= MAX_READERS {
+                let oldest = self.heard.iter().filter(|(key, _)| !self.is_guest_key(key)).min_by_key(|(_, heard)| heard.at).map(|(name, _)| name.clone());
+                oldest.map(|name| self.heard.remove(&name));
+            }
         }
         let new = Heard { agent: None, space: space.clone(), message: 0, commit: None, at: 0, connection: None };
         let heard = self.heard.entry(key).or_insert(new);
@@ -543,7 +553,18 @@ pub fn guest_of(root: &Path, code: &str, open: &[Open]) -> Result<Author, String
     if !who.is_open(open) {
         return Err("the terminal that invited this guest is closed".into());
     }
-    Ok(Author { agent: None, conversation: None, guest: who.guest, terminal: who.terminal, started: who.started })
+    Ok(Author { agent: None, conversation: None, guest: who.guest, code: Some(code.into()), terminal: who.terminal, started: who.started })
+}
+
+/// Reads the bus with the turn taken, checking that the author may act.
+fn locked<T>(repo: &Repo, how: impl FnOnce(&Bus) -> Result<T, String>) -> Result<T, String> {
+    let _turn = repo.lock()?;
+    let bus = load(repo)?;
+    how(&bus)
+}
+
+pub(super) fn may_act(repo: &Repo, author: &Author) -> Result<(), String> {
+    locked(repo, |bus| bus.may_act(author))
 }
 
 /// Changes the bus, one at a time, of any process.
@@ -601,7 +622,7 @@ impl Memory {
             let at = now_unix();
             let guest = Guest { name: name.into(), terminal: author.terminal, started: author.started, at };
             let who = guest.who();
-            let guest_author = Author { agent: None, conversation: None, guest: who.guest.clone(), terminal: who.terminal, started: who.started };
+            let guest_author = Author { agent: None, conversation: None, guest: who.guest.clone(), code: Some(code.clone()), terminal: who.terminal, started: who.started };
             let started = topics.iter().map(|topic| (topic.to_string(), last)).collect();
             let heard = bus.hear(&guest_author, &self.space);
             *heard = Heard {
@@ -651,12 +672,7 @@ impl Memory {
         }
         change(&self.bus, |bus| {
             bus.prune_guests(open);
-            if author.guest.is_some() {
-                let who = Who::from(author);
-                if !bus.guests.values().any(|one| one.who() == who) {
-                    return Err("this guest invitation is no longer valid".into());
-                }
-            }
+            bus.may_act(author)?;
             if let Some(other) = bus.connected(open).find(|link| link.connection.name == name && !link.is_author(author)) {
                 return Err(format!("{name} is already connected (terminal {}, Space {}): choose another name", other.who.terminal, one_line(&other.heard.space.name)));
             }
@@ -677,31 +693,34 @@ impl Memory {
 
     /// `peers`: who can be told something.
     pub fn peers(&self, near: &[Near], author: &Author, open: &[Open]) -> Result<Reply, String> {
-        let bus = load(&self.bus)?;
-        let connected: Vec<_> = bus.connected(open).collect();
-        let you = |link: &Linked| if link.is_author(author) { ", you" } else { "" };
-        let near_you = |terminal: u64| if author.guest.is_none() && terminal == author.terminal { ", you" } else { "" };
-        let mut lines = vec![format!("Connected ({}), and the user, who reads the chat of capy (tell user):", connected.len())];
-        lines.extend(connected.iter().map(|link| {
-            let topics = if link.connection.topics.is_empty() { String::new() } else { format!("; topics: {}", listed(link.connection.topics.keys().cloned())) };
-            let place = if link.who.is_guest() {
-                format!("guest of terminal {}, Space {}{}", link.who.terminal, one_line(&link.heard.space.name), you(link))
-            } else {
-                format!("{}, terminal {}, Space {}{}", link.heard.agent.as_deref().unwrap_or("no agent"), link.who.terminal, one_line(&link.heard.space.name), you(link))
-            };
-            format!("| {} ({place}){topics}", link.connection.name)
-        }));
-        let others: Vec<_> = near.iter().filter(|one| connected.iter().all(|link| link.who.is_guest() || link.who.terminal != one.terminal)).collect();
-        lines.push(format!("Other agents of this Space, not connected ({}):", others.len()));
-        lines.extend(others.iter().map(|one| format!("| {} (terminal {}{})", one_line(&one.agent), one.terminal, near_you(one.terminal))));
-        let data = connected.iter().map(|link| json!({ "name": link.connection.name, "agent": link.heard.agent, "terminal": link.who.terminal, "guest": link.who.is_guest(), "space": one_line(&link.heard.space.name), "topics": link.connection.topics.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
-        Ok(reply(lines.join("\n"), json!({ "connected": data, "others": others })))
+        locked(&self.bus, |bus| {
+            bus.may_act(author)?;
+            let connected: Vec<_> = bus.connected(open).collect();
+            let you = |link: &Linked| if link.is_author(author) { ", you" } else { "" };
+            let near_you = |terminal: u64| if author.guest.is_none() && terminal == author.terminal { ", you" } else { "" };
+            let mut lines = vec![format!("Connected ({}), and the user, who reads the chat of capy (tell user):", connected.len())];
+            lines.extend(connected.iter().map(|link| {
+                let topics = if link.connection.topics.is_empty() { String::new() } else { format!("; topics: {}", listed(link.connection.topics.keys().cloned())) };
+                let place = if link.who.is_guest() {
+                    format!("guest of terminal {}, Space {}{}", link.who.terminal, one_line(&link.heard.space.name), you(link))
+                } else {
+                    format!("{}, terminal {}, Space {}{}", link.heard.agent.as_deref().unwrap_or("no agent"), link.who.terminal, one_line(&link.heard.space.name), you(link))
+                };
+                format!("| {} ({place}){topics}", link.connection.name)
+            }));
+            let others: Vec<_> = near.iter().filter(|one| connected.iter().all(|link| link.who.is_guest() || link.who.terminal != one.terminal)).collect();
+            lines.push(format!("Other agents of this Space, not connected ({}):", others.len()));
+            lines.extend(others.iter().map(|one| format!("| {} (terminal {}{})", one_line(&one.agent), one.terminal, near_you(one.terminal))));
+            let data = connected.iter().map(|link| json!({ "name": link.connection.name, "agent": link.heard.agent, "terminal": link.who.terminal, "guest": link.who.is_guest(), "space": one_line(&link.heard.space.name), "topics": link.connection.topics.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
+            Ok(reply(lines.join("\n"), json!({ "connected": data, "others": others })))
+        })
     }
 
     /// `tell`: stays until each one that it is for hears it, also if capy restarts.
     pub fn tell(&self, target: Target, text: &str, files: &[&str], near: &[Near], author: &Author, open: &[Open]) -> Result<Reply, String> {
         let message = change(&self.bus, |bus| {
             bus.prune_guests(open);
+            bus.may_act(author)?;
             let (to, message) = {
                 let others: Vec<Linked> = bus.connected(open).filter(|link| !link.is_author(author)).collect();
                 let near: Vec<_> = near.iter().filter(|one| author.guest.is_some() || one.terminal != author.terminal).collect();
@@ -756,12 +775,15 @@ impl Memory {
     /// `messages`: the new ones for this agent, or the last ones that it may see.
     pub fn messages(&self, all: bool, author: &Author) -> Result<Reply, String> {
         if all {
-            let bus = load(&self.bus)?;
-            let mut last: Vec<_> = bus.messages.iter().rev().filter(|message| message.is_open_to(author, &self.space.id)).take(SHOWN).collect();
-            last.reverse();
-            return Ok(told(&last, "No messages yet."));
+            return locked(&self.bus, |bus| {
+                bus.may_act(author)?;
+                let mut last: Vec<_> = bus.messages.iter().rev().filter(|message| message.is_open_to(author, &self.space.id)).take(SHOWN).collect();
+                last.reverse();
+                Ok(told(&last, "No messages yet."))
+            });
         }
         let (reply, is_new) = change(&self.bus, |bus| {
+            bus.may_act(author)?;
             let new = bus.unheard(author, &self.space.id);
             let result = (told(&new, "No new messages for you."), !new.is_empty());
             let last = bus.last;
@@ -783,6 +805,7 @@ impl Memory {
     /// The agent saw the memory as it was in this commit.
     pub(super) fn note_seen(&self, commit: Option<String>, author: &Author) -> Result<(), String> {
         change(&self.bus, |bus| {
+            bus.may_act(author)?;
             bus.hear(author, &self.space).commit = Some(commit.unwrap_or_default());
             Ok(())
         })
@@ -790,7 +813,7 @@ impl Memory {
 
     /// `listen`: until there is a message for this agent, or another one changes the memory. What
     /// happened since it last looked counts, so nothing is missed between two calls.
-    pub fn listen(&self, limit: Duration, author: &Author, is_gone: impl Fn() -> bool) -> Result<Reply, String> {
+    pub fn listen(&self, limit: Duration, author: &Author, mut is_gone: impl FnMut() -> bool) -> Result<Reply, String> {
         self.repo.check_git()?;
         let end = Instant::now() + limit;
         let signals = || (self.repo.signal(), self.bus.signal());
@@ -813,7 +836,10 @@ impl Memory {
 
     fn news(&self, author: &Author) -> Result<Option<Reply>, String> {
         // Git may take long, and the bus is of every Space: it is asked before the turn.
-        let known = load(&self.bus)?.heard.get(&reader(author)).and_then(|heard| heard.commit.clone());
+        let known = locked(&self.bus, |bus| {
+            bus.may_act(author)?;
+            Ok(bus.heard.get(&reader(author)).and_then(|heard| heard.commit.clone()))
+        })?;
         let mut is_lost = false;
         let (head, changes) = match known.as_deref() {
             // The first time, what comes from now on.
@@ -830,6 +856,7 @@ impl Memory {
         };
         let changes: Vec<Event> = changes.into_iter().filter(|event| !event.is_of(author)).collect();
         let (news, is_new) = change(&self.bus, |bus| {
+            bus.may_act(author)?;
             let messages: Vec<Message> = bus.unheard(author, &self.space.id).into_iter().cloned().collect();
             let last = bus.last;
             let heard = bus.hear(author, &self.space);
@@ -933,7 +960,7 @@ impl Lounge {
                             if !bus.guests.values().any(|one| one.who() == who) {
                                 return Err(GONE.into());
                             }
-                            Author { terminal: who.terminal, started: who.started, agent: None, conversation: None, guest: Some(guest.clone()) }
+                            Author { terminal: who.terminal, started: who.started, agent: None, conversation: None, guest: Some(guest.clone()), code: None }
                         } else {
                             Author {
                                 terminal: who.terminal,
@@ -941,6 +968,7 @@ impl Lounge {
                                 agent: names.iter().find(|one| one.terminal == who.terminal).map(|one| one.agent.clone()),
                                 conversation: None,
                                 guest: None,
+                                code: None,
                             }
                         };
                         let name = bus.name_of(&author);
