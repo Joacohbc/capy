@@ -149,7 +149,7 @@ El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`
 
 - **Copiar en la terminal:** `Ctrl+Shift+C` abre las DevTools en Chrome, así que en el navegador no se intercepta; se copia con `Alt+C` o con la paleta («Terminal: copiar la selección»).
 - **Pegar:** `Ctrl+Shift+V` (o `Shift+Insert`) es el pegado propio del navegador: la terminal lee el evento `paste`, sin pedir permiso de portapapeles. `Alt+V` pega leyendo el portapapeles con la API del navegador (Chrome pide permiso la primera vez; Firefox muestra un botón «Pegar»). Una imagen pegada (con `Ctrl+Shift+V` o `Alt+V`), un archivo soltado sobre la terminal o adjuntado con el clip de la cabecera del panel (o «Terminal: adjuntar archivos o imágenes para el agente…») **se sube** a la máquina y su ruta se escribe en la terminal; los agentes como Claude Code la adjuntan. El agente no puede leer el portapapeles del navegador, así que este es el camino (`app/src/lib/upload.js`).
-- **Notificaciones:** paleta -> «Notificaciones: avisarme en este navegador cuando un agente espera» pide permiso; desde ahí un agente que espera o termina avisa con una notificación del navegador (`app/src/lib/notify.js`).
+- **Notificaciones:** paleta -> «Notificaciones: avisarme en este navegador cuando un agente espera» pide permiso; desde ahí un agente que espera o termina avisa con una notificación del navegador (`app/src/lib/notify.js`), solo con la página abierta. Con los avisos push de ese dispositivo activados para lo mismo, no se repite.
 
 ## 7. Teléfonos y pantallas táctiles
 
@@ -180,6 +180,16 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 - **Instalar detrás de Access:** en Android el paquete de la app se arma fuera del teléfono y puede necesitar los íconos. Si la instalación falla, agrega en Access una aplicación con la política **Bypass** solo para `/pwa/*` y `/manifest.webmanifest`; no contienen secretos. No hagas lo mismo con `/` ni con `/ws`.
 - **iPhone:** la app instalada guarda sus datos aparte de Safari, así que hay que vincularla una vez desde ella.
 
+### Avisos en el teléfono y campana (D76)
+
+- **Qué es un aviso:** el `notify` de un agente, una pregunta (`ask`) que nadie está mirando, y un agente que termina o espera (D10). Solo la ventana del escritorio oye a los agentes, así que es la única que los guarda (`notice_add`); con ella cerrada no hay avisos. `capy-web` no hace falta para enviarlos.
+- **Campana:** los últimos 100, en `notices/notices.json` (`capy_core::notices`). `notices_list` da también el archivo a vigilar con `file_watch`, así la campana del escritorio y la de cada navegador cambian solas. Lo visto se recuerda por dispositivo (`localStorage`). Vaciarla la vacía en todos.
+- **Push:** `capy_core::push` cifra el aviso para ese navegador (RFC 8291) y lo firma (VAPID, RFC 8292); lo manda con `curl` al servicio del navegador (Google, Mozilla, Apple o Microsoft), que lo guarda hasta un día si el teléfono está apagado. No necesita cuenta en ninguno.
+- **Activarlo:** en el teléfono, **Ajustes → Dispositivos vinculados → Recibir avisos en este dispositivo** (`app/src/lib/push.js`). Solo un navegador vinculado puede. La suscripción va dentro de su ficha en `devices.json`: revocarlo la borra en la misma escritura. Al abrir la app se vuelve a mandar, porque el navegador puede cambiarla.
+- **En `sw.js`:** `push` muestra siempre una notificación, también si no puede leer lo que llegó (los navegadores lo exigen). Al tocarla va a la ventana abierta, o abre `/?notice=<id>`; la página lleva a la pestaña de la que salió el aviso, o abre la campana si ya no está.
+- **Límites:** uno cada 10 s por terminal (`notify`), y 30 envíos cada 10 minutos entre todos; los que sobran quedan solo en la campana.
+- **iPhone:** solo desde la app instalada en la pantalla de inicio (iOS 16.4 o posterior).
+
 ## 8. Archivos
 
 | Qué | Dónde |
@@ -195,6 +205,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 | Modos de acceso, guía y mensajes; QR | `app/src/lib/{web-access,qr,qrScan}.js` |
 | Transporte del navegador | `app/src/lib/{ipc,web-transport,platform,links,clipboard,window}.js` |
 | App instalada, aviso sin conexión | `app/public/{sw.js,offline.html,manifest.webmanifest}`, `app/src/lib/{pwa,connection}.js`, `app/src/lib/ConnectionBar.svelte`, `app/src/editor/backups.js` |
+| Avisos en el teléfono y campana | `crates/capy-core/src/{push,notices,private_file}.rs`, `app/src-tauri/src/notices.rs`, `app/src/lib/push.js`, `app/src/notices/`, `app/src/settings/DeviceNotices.svelte` |
 | Área visible y vista compacta | `app/src/lib/viewport.js`, `app/src/layout/PanelSwitcher.svelte`, `app/src/App.svelte` |
 | Entrada táctil de la terminal | `app/src/terminal/{ime,touch}.js`, `app/src/terminal/TouchKeys.svelte` |
-| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,web-login,pwa,connection,platform,web-access,qr,qrScan,qrDecode,token-gate,viewport}.test.js`, `app/src/editor/backups.test.js`, `app/src/settings/LinkedDevices.test.js`, `app/src/terminal/{ime,touch}.test.js`, `app/src/commands/availability.test.js` |
+| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,web-login,pwa,push,connection,platform,web-access,qr,qrScan,qrDecode,token-gate,viewport}.test.js`, `app/src/editor/backups.test.js`, `app/src/settings/LinkedDevices.test.js`, `app/src/notices/notices.test.js`, `app/src/terminal/{ime,touch}.test.js`, `app/src/commands/availability.test.js` |
