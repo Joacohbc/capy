@@ -347,11 +347,23 @@ fn an_orchestrator_whose_terminal_moved_leads_the_old_space_no_more() {
     let (claude, codex) = (agent("claude", 1), agent("codex", 2));
     // Chosen before it ever used the bus.
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
-    lounge.lead("w2", Some((1, 5)), &OPEN).unwrap();
     hear(&dir.memory("w2"), &claude);
-    let now = chat(&lounge, &OPEN);
-    assert_eq!(orchestrators(&now).get("w1"), None, "it is in the other one");
-    assert_eq!(orchestrators(&now).get("w2"), Some(&json!("1:5")));
+    assert_eq!(orchestrators(&chat(&lounge, &OPEN)).get("w1"), None, "it is in the other one");
+    lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
+    dir.memory("w2").listen(Duration::ZERO, &claude, || false).unwrap();
+    assert_eq!(orchestrators(&chat(&lounge, &OPEN)).get("w1"), None, "also if it only listens");
+
+    // One that listens since before it moved does not take it from the Space where it is now.
+    let (old, gone) = (dir.memory("w1"), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| old.listen(Duration::from_secs(20), &claude, || gone.load(Ordering::Relaxed)));
+        wait_listening(&lounge, &OPEN, "1:5");
+        hear(&dir.memory("w2"), &claude);
+        lounge.lead("w2", Some((1, 5)), &OPEN).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        gone.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(orchestrators(&chat(&lounge, &OPEN)).get("w2"), Some(&json!("1:5")));
     assert!(dir.memory("w1").tell(BusTarget::One("orchestrator"), "hi", &[], &near(), &codex, &OPEN).is_err());
 }
 
