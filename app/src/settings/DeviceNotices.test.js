@@ -2,9 +2,9 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ isAllowed: true, obstacle: null, enable: vi.fn(async () => {}), disable: vi.fn(async () => {}) }));
+const mocks = vi.hoisted(() => ({ isAllowed: true, obstacle: null, enable: vi.fn(async () => {}), disable: vi.fn(async () => {}), renew: vi.fn(async () => {}) }));
 vi.mock("@/lib/ipc.js", () => ({ invoke: vi.fn(async () => {}) }));
-vi.mock("@/lib/push.js", () => ({ canNotify: () => mocks.isAllowed, pushObstacle: () => mocks.obstacle, enablePush: mocks.enable, disablePush: mocks.disable }));
+vi.mock("@/lib/push.js", () => ({ canNotify: () => mocks.isAllowed, pushObstacle: () => mocks.obstacle, enablePush: mocks.enable, disablePush: mocks.disable, renewPush: mocks.renew }));
 
 import { setLang } from "@/lib/i18n.js";
 import DeviceNotices from "@/settings/DeviceNotices.svelte";
@@ -34,6 +34,8 @@ it("is on only while the browser lets it, and sees the change when the user come
   flushSync();
   expect(switches()).toEqual([["false", true]]);
   expect(target.textContent).toContain("bloqueadas");
+  // Capy learns it too.
+  expect(mocks.renew).toHaveBeenCalledTimes(2);
 });
 
 it("tells a browser that is not linked why it gets none", () => {

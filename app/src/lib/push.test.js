@@ -98,6 +98,18 @@ describe("notices on a phone", () => {
     expect(told()).toEqual([null]);
   });
 
+  it("does not say that capy tells it when it could not be renewed", async () => {
+    await disablePush(where);
+    devices = [{ isThis: true, notices: true, agentNotices: true }];
+    Object.defineProperty(where.navigator.serviceWorker, "ready", { value: new Promise(() => {}), configurable: true });
+    vi.useFakeTimers();
+    const renewed = expect(renewPush(where)).rejects.toThrow("recarga");
+    await vi.advanceTimersByTimeAsync(5000);
+    await renewed;
+    vi.useRealTimers();
+    expect(isToldByPush()).toBe(false);
+  });
+
   it("hears the notice that was pressed", () => {
     const heard = vi.fn();
     const stop = onNoticePressed(heard, where);

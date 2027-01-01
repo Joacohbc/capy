@@ -67,8 +67,8 @@ impl PrivateFile {
         };
         let mut bytes = vec![];
         file.take(self.max_bytes + 1).read_to_end(&mut bytes).map_err(|e| self.failed(&e))?;
-        // What is not text is broken for who reads it, as any other damage.
-        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+        // What is not text is broken for who reads it, as any other damage: never a guess of what it said.
+        Ok(Some(String::from_utf8(bytes).unwrap_or_default()))
     }
 
     /// Only with the turn of [`Self::lock`].

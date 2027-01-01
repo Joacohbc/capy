@@ -11,23 +11,28 @@
   let button = $state();
   let place = $state({ top: 0, right: 0 });
   /** Those that were new when it was opened stay marked until it is closed. */
-  let fresh = $state(0);
+  let fresh = $state.raw(new Set());
 
   export function open() {
     const box = button.getBoundingClientRect();
     place = { top: box.bottom + 4, right: Math.max(8, innerWidth - box.right) };
-    fresh = unseen;
+    fresh = new Set(notices.slice(0, unseen).map((notice) => notice.id));
     isOpen = true;
     onSeen();
   }
 
-  function close() {
+  function leave() {
     isOpen = false;
+    onSeen();
+  }
+
+  function close() {
+    leave();
     button?.focus();
   }
 
   function go(notice) {
-    isOpen = false;
+    leave();
     onOpen(notice);
   }
 
@@ -41,7 +46,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => isOpen && e.key === "Escape" && (e.stopPropagation(), close())} />
+<!-- The palette or a dialog opened over it takes the keyboard, and it goes away. -->
+<svelte:window onkeydown={(e) => isOpen && e.key === "Escape" && (e.stopPropagation(), close())} onfocusin={(e) => isOpen && e.target !== button && !panel?.contains(e.target) && leave()} />
 
 <button bind:this={button} class="bell" class:compact class:on={isOpen} aria-haspopup="dialog" aria-expanded={isOpen} title={t("Avisos de los agentes")} aria-label={unseen ? t("Avisos de los agentes: {n} sin ver", { n: unseen }) : t("Avisos de los agentes")} onclick={() => (isOpen ? close() : open())}>
   <Icon name="bell" size={14} />{#if unseen}<span class="count">{unseen > 99 ? "99+" : unseen}</span>{/if}
@@ -60,7 +66,7 @@
         {#each notices as notice, at (notice.id)}
           {@const from = placeOf(notice)}
           <li>
-            <button class="notice" class:fresh={at < fresh} disabled={!from} onclick={() => go(notice)}>
+            <button class="notice" class:fresh={at < unseen || fresh.has(notice.id)} disabled={!from} onclick={() => go(notice)}>
               <Icon name={ICONS[notice.kind] ?? "bell"} size={14} />
               <span class="told">
                 <span class="title">{notice.title}</span>
@@ -83,8 +89,8 @@
   .bell:hover { color: var(--fg); background: var(--bg-hover); }
   .bell.on { color: var(--fg); background: var(--bg-selected); }
   .count { margin-left: 4px; color: var(--accent); font-size: 11px; font-weight: 600; }
-  .notices-behind { position: fixed; inset: 0; z-index: 199; }
-  .notices-panel { position: fixed; z-index: 200; display: flex; flex-direction: column; width: 360px; max-height: min(520px, 70vh); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg-raised); color: var(--fg); box-shadow: var(--shadow-pop); outline: none; }
+  .notices-behind { position: fixed; inset: 0; z-index: 45; }
+  .notices-panel { position: fixed; z-index: 46; display: flex; flex-direction: column; width: 360px; max-height: min(520px, 70vh); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--bg-raised); color: var(--fg); box-shadow: var(--shadow-pop); outline: none; }
   .notices-panel.compact { left: 8px; right: 8px; width: auto; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); }
   h2 { margin: 0; font-size: 13px; font-weight: 600; }

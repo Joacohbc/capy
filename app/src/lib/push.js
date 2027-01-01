@@ -28,10 +28,17 @@ const isSameKey = (subscription, key) => {
   return used.length === key.length && used.every((byte, at) => byte === key[at]);
 };
 
+const INSTALL_MS = 5000;
+
 /** `ready` alone would wait for ever for a worker that could not be installed. */
 async function managerOf(where) {
-  if (!(await where.navigator.serviceWorker.getRegistration())) throw new Error(t("La app no terminó de instalarse en este navegador: recarga la página."));
-  return (await where.navigator.serviceWorker.ready).pushManager;
+  const worker = where.navigator.serviceWorker;
+  const notInstalled = () => new Error(t("La app no terminó de instalarse en este navegador: recarga la página."));
+  if (!(await worker.getRegistration())) throw notInstalled();
+  let timer;
+  const isLate = new Promise((_, reject) => (timer = setTimeout(() => reject(notInstalled()), INSTALL_MS)));
+  const registration = await Promise.race([worker.ready, isLate]).finally(() => clearTimeout(timer));
+  return registration.pushManager;
 }
 
 async function subscription(where) {
@@ -72,14 +79,22 @@ export async function renewPush(where = globalThis) {
   if (!device?.notices) return;
   // The user took the permission away: capy would go on sending to nobody.
   if (!canNotify(where)) return disablePush(where);
-  hasAgentNotices = device.agentNotices;
   await tell(where, device.agentNotices);
 }
+
+/** One that was pressed while the app was still loading. */
+let pressed = null;
+const isNotice = (event) => event.data?.type === "notice";
+const early = (event) => isNotice(event) && (pressed = event.data.id);
+globalThis.navigator?.serviceWorker?.addEventListener?.("message", early);
 
 /** `heard` gets the id of the notice that the user pressed, with capy already open. */
 export function onNoticePressed(heard, where = globalThis) {
   const worker = where.navigator?.serviceWorker;
-  const listen = (event) => event.data?.type === "notice" && heard(event.data.id);
+  worker?.removeEventListener("message", early);
+  if (pressed) heard(pressed);
+  pressed = null;
+  const listen = (event) => isNotice(event) && heard(event.data.id);
   worker?.addEventListener("message", listen);
   return () => worker?.removeEventListener("message", listen);
 }

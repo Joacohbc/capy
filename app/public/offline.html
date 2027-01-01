@@ -32,7 +32,9 @@
       }
 
       /** With its fragment, which can bring a token. This page can also be opened by its own address. */
-      const enter = () => (location.pathname === "/offline.html" ? location.replace("/" + location.hash) : location.reload());
+      let notice = null;
+      navigator.serviceWorker?.addEventListener("message", (event) => event.data?.type === "notice" && (notice = event.data.id));
+      const enter = () => (notice ? location.replace("/?notice=" + encodeURIComponent(notice) + location.hash) : location.pathname === "/offline.html" ? location.replace("/" + location.hash) : location.reload());
 
       /** Loads only when something answers, so the page does not blink while it waits. */
       let trying = null;

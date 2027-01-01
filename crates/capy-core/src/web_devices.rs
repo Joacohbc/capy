@@ -156,10 +156,11 @@ impl Devices {
 
     /// The public key a browser subscribes with. The private one is made the first time.
     pub fn push_key(&self) -> Result<String, String> {
+        let is_good = |key: &Option<String>| key.as_deref().is_some_and(|key| push::public_key(key).is_ok());
         let mut key = self.read()?.push_key;
-        if key.is_none() {
+        if !is_good(&key) {
             self.change(|stored| {
-                let is_new = stored.push_key.is_none();
+                let is_new = !is_good(&stored.push_key);
                 if is_new {
                     stored.push_key = Some(push::new_key()?);
                 }
@@ -176,8 +177,16 @@ impl Devices {
             subscription.check()?;
         }
         self.change(|stored| {
-            let device = stored.devices.iter_mut().find(|device| device.id == id).ok_or("este navegador ya no está vinculado")?;
-            device.push = subscription;
+            if !stored.devices.iter().any(|device| device.id == id) {
+                return Err("este navegador ya no está vinculado".into());
+            }
+            for device in &mut stored.devices {
+                // A browser that was linked again keeps its subscription: it is only of the last one.
+                let is_taken = device.push.as_ref().zip(subscription.as_ref()).is_some_and(|(old, new)| old.endpoint == new.endpoint);
+                if device.id == id || is_taken {
+                    device.push = if device.id == id { subscription.clone() } else { None };
+                }
+            }
             Ok(true)
         })
     }
@@ -395,6 +404,35 @@ mod tests {
         let linked = dir.devices().link("Chrome", HOME).unwrap();
         assert!(!fs::read_to_string(dir.file()).unwrap().contains("push"));
         assert_eq!(dir.devices().find(&linked.token, HOME).unwrap(), Some(linked.id));
+    }
+
+    #[test]
+    fn a_browser_linked_again_gets_each_notice_once_and_none_when_it_is_revoked() {
+        let dir = Dir::new("again");
+        let devices = dir.devices();
+        let (old, new) = (devices.link("Chrome", HOME).unwrap(), devices.link("Chrome", HOME).unwrap());
+        let push = push::tests::subscription("https://fcm.googleapis.com/fcm/send/same");
+        devices.subscribe(&old.id, Some(push.clone())).unwrap();
+        devices.subscribe(&new.id, Some(push)).unwrap();
+        assert_eq!(devices.subscribed(false).unwrap(), vec![new.id.clone()]);
+        devices.revoke(&new.id).unwrap();
+        assert!(devices.subscribed(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_key_is_made_again_and_a_damaged_byte_closes_the_list() {
+        let dir = Dir::new("damaged");
+        dir.devices().link("Chrome", HOME).unwrap();
+        dir.devices().push_key().unwrap();
+        let text = fs::read_to_string(dir.file()).unwrap();
+        let mut stored: serde_json::Value = serde_json::from_str(&text).unwrap();
+        stored["push_key"] = "x".into();
+        fs::write(dir.file(), stored.to_string()).unwrap();
+        let key = dir.devices().push_key().unwrap();
+        assert_eq!(dir.devices().push_key().unwrap(), key);
+        let broken: Vec<u8> = text.replace("Chrome", "Chr*me").bytes().map(|byte| if byte == b'*' { 0xff } else { byte }).collect();
+        fs::write(dir.file(), broken).unwrap();
+        assert!(dir.devices().ids().is_err());
     }
 
     #[test]

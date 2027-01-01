@@ -1,7 +1,8 @@
 <script>
   // Whether the notices of the agents reach this browser, also with capy closed (D76).
   import { invoke } from "@/lib/ipc.js";
-  import { canNotify, disablePush, enablePush, pushObstacle } from "@/lib/push.js";
+  import { onMount } from "svelte";
+  import { canNotify, disablePush, enablePush, pushObstacle, renewPush } from "@/lib/push.js";
   import { t } from "@/lib/i18n.js";
 
   /** `device`: this browser in the list, if it is linked. */
@@ -30,6 +31,15 @@
     onChange();
   }
 
+  /** What capy has and what the browser does can differ: the user changed it there, or it lost it. */
+  async function check() {
+    browser = look();
+    if (!device?.notices || isBusy) return;
+    await renewPush().catch((e) => ([message, isError] = [String(e?.message ?? e), true]));
+    onChange();
+  }
+  onMount(check);
+
   const setNotices = () => run(() => (isOn ? disablePush() : enablePush()));
   const setAgents = () => run(() => enablePush({ agents: !device.agentNotices }));
   const test = () => run(() => invoke("web_push_test", { title: t("Los avisos de capy llegan a este dispositivo") }), t("Aviso enviado: debería aparecer en unos segundos."));
@@ -42,7 +52,7 @@
   </label>
 {/snippet}
 
-<svelte:window onfocus={() => (browser = look())} />
+<svelte:window onfocus={check} />
 
 <div class="notices">
   {@render option(t("Recibir avisos en este dispositivo"), isOn, setNotices, Boolean(obstacle))}

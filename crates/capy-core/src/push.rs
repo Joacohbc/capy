@@ -458,6 +458,21 @@ pub mod tests {
     }
 
     #[test]
+    fn what_reaches_the_service_is_read_only_by_that_browser() {
+        let dir = Dir::new("whole");
+        let devices = Devices::new(&dir.0);
+        let linked = devices.link("Chrome", "https://capy.example.com").unwrap();
+        devices.push_key().unwrap();
+        devices.subscribe(&linked.id, Some(subscription(FCM))).unwrap();
+        let (endpoint, heard) = service("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+        let sent = send_with(&devices, &linked.id, &notice(Kind::Message), |request, folder| post(&Request { endpoint: &endpoint, authorization: request.authorization.clone(), body: request.body.clone() }, folder, "=http"));
+        assert_eq!(sent, Ok(true));
+        let (head, body) = heard.join().unwrap();
+        assert!(head.contains("Authorization: vapid t=") && !String::from_utf8_lossy(&body).contains("Claude"));
+        assert!(open(&body).contains("\"title\":\"Claude\""));
+    }
+
+    #[test]
     fn curl_sends_it_whole_and_leaves_nothing() {
         let dir = Dir::new("curl");
         for (answer, expected) in [

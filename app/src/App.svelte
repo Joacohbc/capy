@@ -601,7 +601,10 @@
 
   async function openNoticeById(id) {
     await loadNotices();
-    openNotice(notices.notices.find((notice) => notice.id === id));
+    const notice = notices.notices.find((one) => one.id === id);
+    // Its tab may be one that the desktop opened after this browser looked.
+    if (notice && !placeOf(latestWs, notice, labelFor)) await queueSpaceSync(() => syncHost(null));
+    openNotice(notice);
   }
   let noticeBell = $state();
 

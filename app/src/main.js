@@ -19,6 +19,8 @@ const report = (label, error) => invoke("bench_mark", { label: `error ${label}: 
 window.addEventListener("error", (e) => report("uncaught", e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => report("unhandled", e.reason));
 
+const RENEW_AGAIN_MS = 30_000;
+
 // The language must be set before App (and every module with labels) is evaluated, so App is
 // imported only after reading ui.language from settings.json.
 async function start() {
@@ -34,7 +36,8 @@ async function start() {
   mount(App, { target: document.getElementById("app") });
   if (!isWebMode() || !import.meta.env.PROD) return;
   await registerWorker();
-  renewPush().catch((e) => report("push", e));
+  const renew = (left) => renewPush().catch((e) => (left ? setTimeout(renew, RENEW_AGAIN_MS, left - 1) : report("push", e)));
+  renew(3);
 }
 
 // A page that cannot load the app (a chunk refused by a proxy in front, a server that went
