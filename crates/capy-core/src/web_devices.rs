@@ -2,24 +2,24 @@
 //! is given once and kept here only as a hash. Several processes use the file: the window of capy and
 //! each `capy-web`.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::fs::File;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::control::is_hidden;
+use crate::private_file::{hex, random_hex, PrivateFile};
+use crate::push::{self, Subscription};
+
+pub use crate::private_file::Stamp;
 
 pub const MAX_DEVICES: usize = 20;
 const MAX_NAME: usize = 60;
 const MAX_ORIGIN: usize = 300;
 const MAX_BYTES: u64 = 256 * 1024;
 const VERSION: u32 = 1;
-const LOCK_WAIT: Duration = Duration::from_secs(2);
 const FILE: &str = "devices.json";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -32,11 +32,17 @@ struct Entry {
     origin: String,
     created: u64,
     seen: u64,
+    /// Where its notices go (D76). It ends with the device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<Subscription>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Stored {
     version: u32,
+    /// The private key that signs the notices: every subscription is tied to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push_key: Option<String>,
     devices: Vec<Entry>,
 }
 
@@ -52,6 +58,9 @@ pub struct Device {
     pub seen: u64,
     /// The one that asks.
     pub is_this: bool,
+    /// It gets notices, and also those of an agent that finished or waits.
+    pub notices: bool,
+    pub agent_notices: bool,
 }
 
 /// The token is not printed by mistake: it has no `Debug`.
@@ -61,41 +70,35 @@ pub struct Linked {
 }
 
 pub struct Devices {
-    dir: PathBuf,
-}
-
-/// What changes when a file does.
-#[derive(Clone, Copy, PartialEq)]
-pub struct Stamp([i64; 7]);
-
-fn not_a_folder(path: &Path) -> String {
-    format!("{} no es una carpeta: capy no sigue enlaces ahí", path.display())
+    file: PrivateFile,
 }
 
 impl Devices {
     /// `state_dir` is capy's own, the same for every process.
     pub fn new(state_dir: &Path) -> Self {
-        Self { dir: state_dir.join("web-devices") }
+        Self { file: PrivateFile::new(state_dir.join("web-devices"), FILE, "la lista de dispositivos", MAX_BYTES) }
     }
 
     /// What changes when one is linked or revoked. It exists after this call.
     pub fn folder(&self) -> Result<&Path, String> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.dir).map_err(|e| failed(&e))?;
-        let meta = fs::symlink_metadata(&self.dir).map_err(|e| failed(&e))?;
-        if !meta.is_dir() {
-            return Err(not_a_folder(&self.dir));
-        }
-        if meta.permissions().mode() & 0o777 != 0o700 {
-            fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700)).map_err(|e| failed(&e))?;
-        }
-        Ok(&self.dir)
+        self.file.folder()
     }
 
     pub fn list(&self, this: Option<&str>) -> Result<Vec<Device>, String> {
         let mut devices: Vec<Device> = self
             .read()?
+            .devices
             .into_iter()
-            .map(|Entry { id, name, origin, created, seen, .. }| Device { is_this: this == Some(id.as_str()), id, name, origin, created, seen })
+            .map(|Entry { id, name, origin, created, seen, push, .. }| Device {
+                is_this: this == Some(id.as_str()),
+                notices: push.is_some(),
+                agent_notices: push.is_some_and(|push| push.agents),
+                id,
+                name,
+                origin,
+                created,
+                seen,
+            })
             .collect();
         devices.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.id.cmp(&b.id)));
         Ok(devices)
@@ -105,13 +108,13 @@ impl Devices {
         if origin.is_empty() || origin.len() > MAX_ORIGIN {
             return Err("la dirección del navegador no es válida".into());
         }
-        let linked = Linked { id: random(8)?, token: random(32)? };
-        self.change(|devices| {
+        let linked = Linked { id: random_hex(8)?, token: random_hex(32)? };
+        self.change(|Stored { devices, .. }| {
             if devices.len() >= MAX_DEVICES {
                 return Err(format!("ya hay {MAX_DEVICES} dispositivos vinculados: revoca alguno en Ajustes"));
             }
             let now = now();
-            devices.push(Entry { id: linked.id.clone(), name: clean_name(name), hash: hash(&linked.token), origin: origin.into(), created: now, seen: now });
+            devices.push(Entry { id: linked.id.clone(), name: clean_name(name), hash: hash(&linked.token), origin: origin.into(), created: now, seen: now, push: None });
             Ok(true)
         })?;
         Ok(linked)
@@ -120,122 +123,98 @@ impl Devices {
     /// The device of a token, if it is good for that origin.
     pub fn find(&self, token: &str, origin: &str) -> Result<Option<String>, String> {
         let wanted = hash(token);
-        Ok(self.read()?.into_iter().find(|device| device.hash == wanted && device.origin == origin).map(|device| device.id))
+        Ok(self.read()?.devices.into_iter().find(|device| device.hash == wanted && device.origin == origin).map(|device| device.id))
     }
 
     /// Another one after each change, to know without reading the list whether it is the same. None: there is none.
     pub fn stamp(&self) -> Option<Stamp> {
-        fs::symlink_metadata(&self.dir).ok().filter(|dir| dir.is_dir())?;
-        let meta = fs::symlink_metadata(self.dir.join(FILE)).ok()?;
-        Some(Stamp([meta.dev() as i64, meta.ino() as i64, meta.ctime(), meta.ctime_nsec(), meta.mtime(), meta.mtime_nsec(), meta.size() as i64]))
+        self.file.stamp()
     }
 
     pub fn ids(&self) -> Result<Vec<String>, String> {
-        Ok(self.read()?.into_iter().map(|device| device.id).collect())
+        Ok(self.read()?.devices.into_iter().map(|device| device.id).collect())
     }
 
     /// It was used now.
     pub fn touch(&self, id: &str) -> Result<(), String> {
-        self.change(|devices| Ok(devices.iter_mut().find(|device| device.id == id).map(|device| device.seen = now()).is_some()))
+        self.change(|stored| Ok(stored.devices.iter_mut().find(|device| device.id == id).map(|device| device.seen = now()).is_some()))
     }
 
     /// One that is not there is already revoked.
     pub fn revoke(&self, id: &str) -> Result<(), String> {
-        self.change(|devices| {
+        self.change(|Stored { devices, .. }| {
             let before = devices.len();
             devices.retain(|device| device.id != id);
             Ok(devices.len() != before)
         })
     }
 
-    fn read(&self) -> Result<Vec<Entry>, String> {
-        if fs::symlink_metadata(&self.dir).is_ok_and(|meta| !meta.is_dir()) {
-            return Err(not_a_folder(&self.dir));
+    /// The public key a browser subscribes with. The private one is made the first time.
+    pub fn push_key(&self) -> Result<String, String> {
+        let mut key = self.read()?.push_key;
+        if key.is_none() {
+            self.change(|stored| {
+                let is_new = stored.push_key.is_none();
+                if is_new {
+                    stored.push_key = Some(push::new_key()?);
+                }
+                key = stored.push_key.clone();
+                Ok(is_new)
+            })?;
         }
-        let path = self.dir.join(FILE);
-        let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
-            file => file.map_err(|e| failed(&e))?,
-        };
-        let mut text = String::new();
-        file.take(MAX_BYTES + 1).read_to_string(&mut text).map_err(|e| failed(&e))?;
-        let stored: Option<Stored> = serde_json::from_str(&text).ok().filter(|stored: &Stored| stored.version == VERSION);
+        push::public_key(&key.unwrap_or_default())
+    }
+
+    /// None: it wants no more notices. A device that was revoked meanwhile does not come back.
+    pub fn subscribe(&self, id: &str, subscription: Option<Subscription>) -> Result<(), String> {
+        if let Some(subscription) = &subscription {
+            subscription.check()?;
+        }
+        self.change(|stored| {
+            let device = stored.devices.iter_mut().find(|device| device.id == id).ok_or("este navegador ya no está vinculado")?;
+            device.push = subscription;
+            Ok(true)
+        })
+    }
+
+    /// The service says that this subscription ended. One that the browser made later stays.
+    pub fn end_subscription(&self, id: &str, endpoint: &str) -> Result<(), String> {
+        self.change(|stored| {
+            let device = stored.devices.iter_mut().find(|device| device.id == id && device.push.as_ref().is_some_and(|push| push.endpoint == endpoint));
+            Ok(device.map(|device| device.push = None).is_some())
+        })
+    }
+
+    /// The private key and where the notices of a device go, as they are now.
+    pub fn subscription(&self, id: &str) -> Result<Option<(String, Subscription)>, String> {
+        let stored = self.read()?;
+        let push = stored.devices.into_iter().find(|device| device.id == id).and_then(|device| device.push);
+        Ok(stored.push_key.zip(push))
+    }
+
+    fn read(&self) -> Result<Stored, String> {
+        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![] }) };
         // Never replaced: it may be of a newer capy, or the user can correct it.
-        stored.map(|stored| stored.devices).ok_or_else(|| format!("no se pudo leer la lista de dispositivos ({}): corrige o borra ese archivo", path.display()))
+        serde_json::from_str(&text).ok().filter(|stored: &Stored| stored.version == VERSION).ok_or_else(|| format!("no se pudo leer la lista de dispositivos ({}): corrige o borra ese archivo", self.file.path().display()))
     }
 
     /// `edit` tells whether there is something to save.
-    fn change(&self, edit: impl FnOnce(&mut Vec<Entry>) -> Result<bool, String>) -> Result<(), String> {
-        let _turn = self.lock()?;
-        let mut devices = self.read()?;
-        if !edit(&mut devices)? {
+    fn change(&self, edit: impl FnOnce(&mut Stored) -> Result<bool, String>) -> Result<(), String> {
+        let _turn: File = self.file.lock()?;
+        let mut stored = self.read()?;
+        if !edit(&mut stored)? {
             return Ok(());
         }
-        let text = serde_json::to_vec_pretty(&Stored { version: VERSION, devices }).map_err(|e| e.to_string())?;
-        self.write(&text).map_err(|e| failed(&e))
+        self.file.write(&serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?)
     }
-
-    fn write(&self, text: &[u8]) -> io::Result<()> {
-        let draft = self.dir.join(format!(".devices.{}.tmp", random(4).map_err(io::Error::other)?));
-        let saved = (|| {
-            let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft)?;
-            file.write_all(text)?;
-            file.sync_all()?;
-            fs::rename(&draft, self.dir.join(FILE))
-        })();
-        if saved.is_err() {
-            let _ = fs::remove_file(&draft);
-        }
-        saved
-    }
-
-    /// One writer at a time, of any process, until the file is dropped.
-    fn lock(&self) -> Result<File, String> {
-        let start = Instant::now();
-        loop {
-            let path = self.folder()?.join(".lock");
-            let file = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&path).map_err(|e| failed(&e))?;
-            // SAFETY: `file` owns a valid descriptor; closing it releases the lock.
-            while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() != ErrorKind::WouldBlock || start.elapsed() > LOCK_WAIT {
-                    return Err(failed(&e));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            // The user may have deleted the folder meanwhile: then others wait for another file.
-            let own = file.metadata().map_err(|e| failed(&e))?.ino();
-            if fs::symlink_metadata(&path).is_ok_and(|now| now.ino() == own) {
-                return Ok(file);
-            }
-            if start.elapsed() > LOCK_WAIT {
-                return Err("no se pudo usar la lista de dispositivos: su carpeta cambia todo el tiempo".into());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-fn failed(e: &io::Error) -> String {
-    format!("no se pudo usar la lista de dispositivos: {e}")
 }
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 fn hash(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
-}
-
-fn random(bytes: usize) -> Result<String, String> {
-    let mut buffer = vec![0; bytes];
-    File::open("/dev/urandom").and_then(|mut source| source.read_exact(&mut buffer)).map_err(|e| e.to_string())?;
-    Ok(hex(&buffer))
 }
 
 /// The browser says it: one short line, without characters that are not seen or turn the text.
@@ -248,6 +227,9 @@ fn clean_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
 
     const HOME: &str = "https://capy.example.com";
 
@@ -359,6 +341,35 @@ mod tests {
         dir.devices().revoke(&linked.id).unwrap();
         dir.devices().touch(&linked.id).unwrap();
         assert!(dir.devices().ids().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_notices_of_a_device_end_with_it() {
+        let dir = Dir::new("push");
+        let linked = dir.devices().link("Chrome", HOME).unwrap();
+        let key = dir.devices().push_key().unwrap();
+        assert_eq!(dir.devices().push_key().unwrap(), key);
+        let subscription = push::tests::subscription("https://fcm.googleapis.com/fcm/send/a");
+        dir.devices().subscribe(&linked.id, Some(subscription.clone())).unwrap();
+        assert!(dir.devices().list(None).unwrap()[0].notices);
+        dir.devices().touch(&linked.id).unwrap();
+        assert!(dir.devices().subscription(&linked.id).unwrap().is_some());
+        dir.devices().end_subscription(&linked.id, "https://fcm.googleapis.com/fcm/send/older").unwrap();
+        assert!(dir.devices().subscription(&linked.id).unwrap().is_some());
+
+        dir.devices().revoke(&linked.id).unwrap();
+        assert!(dir.devices().subscription(&linked.id).unwrap().is_none());
+        assert!(!fs::read_to_string(dir.file()).unwrap().contains("fcm.googleapis.com"));
+        assert!(dir.devices().subscribe(&linked.id, Some(subscription)).is_err());
+        assert!(dir.devices().ids().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_list_of_before_the_notices_is_read() {
+        let dir = Dir::new("before");
+        let linked = dir.devices().link("Chrome", HOME).unwrap();
+        assert!(!fs::read_to_string(dir.file()).unwrap().contains("push"));
+        assert_eq!(dir.devices().find(&linked.token, HOME).unwrap(), Some(linked.id));
     }
 
     #[test]
