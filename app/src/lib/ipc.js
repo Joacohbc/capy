@@ -4,6 +4,7 @@ import { createWebTransport, WebChannel, WEB_PROTOCOL_VERSION } from "@/lib/web-
 import { featuresFromHello, pluginBase, setFeatures, setPluginBase, setUploadUrl } from "@/lib/platform.js";
 import { t } from "@/lib/i18n.js";
 import { createWebLogin } from "@/lib/web-login.js";
+import { createConnection } from "@/lib/connection.js";
 
 export function isTauriRuntime() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -23,20 +24,40 @@ function onHello(hello) {
   login.welcome(hello);
   globalThis.document?.querySelector(".token-gate")?.remove();
   tellNotLinked(hello.deviceError ?? null);
-  // A server of another version would answer with other shapes: load its own UI instead.
-  if (hello.webProtocolVersion !== WEB_PROTOCOL_VERSION && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) {
-    globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
-    return globalThis.location?.reload();
+  const isOther = hello.webProtocolVersion !== WEB_PROTOCOL_VERSION;
+  if (!isOther) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
+  // A server of another version would answer with other shapes: load its own UI instead, once. And a
+  // restarted one serves plugin files under a new key: modules, pets and icons already loaded point at
+  // the old one, so start over (layout and unsaved buffers are kept by the server).
+  const mustReload = (isOther && !globalThis.sessionStorage?.getItem("capy-web-reloaded")) || (pluginBase() && hello.pluginBase !== pluginBase());
+  connection.back();
+  const saved = saveWaiting();
+  if (mustReload) {
+    // What is only in this page would be lost: then it is the user who decides.
+    return void saved.then((isSaved) => {
+      if (!isSaved) return connection.stale();
+      if (isOther) globalThis.sessionStorage?.setItem("capy-web-reloaded", "1");
+      globalThis.location?.reload();
+    });
   }
-  if (hello.webProtocolVersion === WEB_PROTOCOL_VERSION) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
-  // A restarted server serves plugin files under a new key: modules, pets and icons already
-  // loaded point at the old one, so start over (layout and unsaved buffers are kept by the server).
-  if (pluginBase() && hello.pluginBase !== pluginBase()) return globalThis.location?.reload();
   setFeatures(featuresFromHello(hello));
   setPluginBase(hello.pluginBase);
   setUploadUrl(hello.uploadUrl);
   helloSeen(hello);
 }
+
+/** What must be saved before the page loads again, or as soon as there is a connection. */
+let saveWaiting = async () => true;
+export const onConnectionBack = (save) => (saveWaiting = save);
+
+let heardConnection = () => {};
+/** `heard` gets how the connection of the page is (`connection.js`); never on the desktop. */
+export function onConnection(heard) {
+  heardConnection = heard;
+  heard(connectionState);
+}
+let connectionState = null;
+const connection = createConnection({ onChange: (state) => heardConnection((connectionState = state)) });
 
 let linkProblem = null;
 let heardNotLinked = null;
@@ -96,6 +117,7 @@ export function tokenFromInput(text) {
  * its session.
  */
 function onDenied(reason) {
+  connection.back();
   const text = deniedText(login.hadCredential(), reason);
   login.refuse();
   const doc = globalThis.document;
@@ -124,7 +146,7 @@ function onDenied(reason) {
     tryAgain();
   });
   // Once the list is corrected, what it has is good again.
-  if (reason === "unreadable") {
+  if (reason !== "revoked" && login.isLinked()) {
     const again = Object.assign(el("button", "token-gate-go", t("Reintentar")), { type: "button" });
     again.addEventListener("click", tryAgain);
     row.append(again);
@@ -152,14 +174,23 @@ function onUnreachable() {
 }
 
 function getWebTransport() {
-  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, token: webCredential });
+  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, onLost: connection.lost, token: webCredential });
   return webTransport;
 }
 
 /** Resolves once the transport knows what it offers (at once on the desktop). */
 export function transportReady() {
   if (isTauriRuntime()) return Promise.resolve();
-  getWebTransport().connect();
+  const transport = getWebTransport();
+  transport.connect();
+  const wake = (isOtherNetwork) => {
+    connection.refresh();
+    transport.wake(isOtherNetwork);
+  };
+  globalThis.addEventListener?.("online", () => wake(true));
+  globalThis.addEventListener?.("offline", connection.refresh);
+  globalThis.addEventListener?.("pageshow", (event) => event.persisted && wake());
+  globalThis.document?.addEventListener("visibilitychange", () => globalThis.document.visibilityState === "visible" && wake());
   return helloReady;
 }
 

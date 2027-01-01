@@ -5,7 +5,7 @@
   import { onLink, openUrl } from "@/lib/links.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { Channel, invoke, onNotLinked } from "@/lib/ipc.js";
+  import { Channel, invoke, onConnection, onConnectionBack, onNotLinked } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
@@ -54,6 +54,8 @@
   import { applyThemeVars, themeToCss } from "@/lib/vscode-theme.js";
   import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "@/lib/settings.js";
   import { fileName, tabName, stateCache } from "@/editor/session.js";
+  import ConnectionBar from "@/lib/ConnectionBar.svelte";
+  import { dropBackup, saveWaiting } from "@/editor/backups.js";
   import Confirm from "@/lib/Confirm.svelte";
   import BrowserDialog from "@/browser/BrowserDialog.svelte";
   import { afterState, shownState } from "@/agents/reports.js";
@@ -100,6 +102,8 @@
   let resizeMode = $state(false);
   let passthrough = $state(false);
   let notice = $state("");
+  // How the page is connected with capy-web: null if well.
+  let connection = $state(null);
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
@@ -1173,6 +1177,18 @@
     showNextConfirm();
   }
 
+  /** To sign in again, or after capy-web restarted. What was written without a connection may be only here. */
+  async function reloadPage() {
+    if (connection === "stale" && (await saveWaiting())) return location.reload();
+    if (!W.unsavedPanels(ws, dirtyPanels).length) return location.reload();
+    askConfirm({
+      message: t("Hay cambios sin guardar"),
+      detail: t("Al recargar se pierde lo que escribiste sin conexión. Si tienes que iniciar sesión, puedes hacerlo en otra pestaña y volver a esta."),
+      action: t("Recargar"),
+      run: () => location.reload(),
+    });
+  }
+
   function askConfirm(request) {
     confirmQueue.push({
       message: request.message,
@@ -1244,7 +1260,7 @@
     }
     if (p.kind !== "editor") return;
     editorRefs[p.id]?.discard();
-    invoke("backup_delete", { key: p.id });
+    dropBackup(p.id);
     stateCache.drop(p.id);
     const { [p.id]: _, ...rest } = dirtyPanels;
     dirtyPanels = rest;
@@ -2345,6 +2361,8 @@
   });
 
   onMount(async () => {
+    onConnectionBack(saveWaiting);
+    onConnection((state) => (connection = state));
     let told = null;
     onNotLinked((why) => {
       if (why) notice = told = t("Este navegador no quedó vinculado: {why}", { why });
@@ -2947,6 +2965,7 @@
       onToggleSide={() => commands.run("sidebar.pinned.toggle")}
     />
     {@render panelSwitcher(mainTab)}
+    <ConnectionBar state={connection} onReload={reloadPage} />
     <div class="body">
     {#if explorerVisible}
       <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>

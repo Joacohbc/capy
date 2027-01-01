@@ -168,6 +168,16 @@ El navegador se queda con algunos atajos y la página nunca los recibe: `Ctrl+W`
 
 Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que hay que comprobar en un teléfono está en [testing.md §2](testing.md#2-seams-y-cómo-se-prueban).
 
+### App instalada y cortes de conexión (D76)
+
+- **Instalable:** `app/public/manifest.webmanifest` y los íconos de `app/public/pwa/`, que dibuja `app/scripts/pwa-icons.mjs` a partir de `favicon.svg`. El manifiesto se pide con credenciales, porque detrás de Cloudflare Access necesita su cookie. Exige HTTPS o `127.0.0.1`.
+- **`app/public/sw.js`:** solo interviene al abrir una página. Guarda únicamente `offline.html`, que se muestra sin red o cuando el proxy contesta que no hay servidor detrás (502, 504, 521–524, 530), y esa página entra sola cuando capy responde. Solo la guarda si la contestó `capy-web` (`X-Capy-Web`), nunca el login que tenga delante. `capy-web` sirve `index.html`, `offline.html`, `sw.js` y el manifiesto con `no-cache`, así que una versión nueva se ve en la siguiente carga. Se registra solo en la versión compilada; el escritorio nunca lo usa.
+- **Con la página abierta:** si el WebSocket se corta más de 1,5 s, `ConnectionBar.svelte` lo avisa (`app/src/lib/connection.js`). Al volver la red o la app al frente, el transporte conecta enseguida, sin esperar su turno, y descarta una conexión que murió mientras el teléfono dormía (`wake()`).
+- **Sesión de Access vencida:** tras varios intentos fallidos la página pide `/` sin seguir redirecciones. Si Access contesta con una, la barra ofrece **Iniciar sesión**, que recarga y antes confirma si hay cambios sin guardar.
+- **Lo escrito sin conexión:** la copia de un archivo sin guardar, o su borrado, espera en la página si no se pudo hacer (`app/src/editor/backups.js`) y se hace al volver. Cada página numera las suyas, y `capy-web` ignora la que llega después de otra más nueva (por una conexión que ya se había cortado). Si `capy-web` se reinició, la página se recarga solo cuando todo quedó escrito; si algo no se pudo copiar (más de 15 MiB tal como viaja), no se recarga sola y la barra lo avisa. Siguen valiendo los topes de las copias: 50 archivos y 20 MiB en total.
+- **Instalar detrás de Access:** en Android el paquete de la app se arma fuera del teléfono y puede necesitar los íconos. Si la instalación falla, agrega en Access una aplicación con la política **Bypass** solo para `/pwa/*` y `/manifest.webmanifest`; no contienen secretos. No hagas lo mismo con `/` ni con `/ws`.
+- **iPhone:** la app instalada guarda sus datos aparte de Safari, así que hay que vincularla una vez desde ella.
+
 ## 8. Archivos
 
 | Qué | Dónde |
@@ -182,6 +192,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 | Configuración de Cloudflare en el llavero (Secret Service) | `app/src-tauri/src/secrets.rs` |
 | Modos de acceso, guía y mensajes; QR | `app/src/lib/{web-access,qr}.js` |
 | Transporte del navegador | `app/src/lib/{ipc,web-transport,platform,links,clipboard,window}.js` |
+| App instalada, aviso sin conexión | `app/public/{sw.js,offline.html,manifest.webmanifest}`, `app/src/lib/{pwa,connection}.js`, `app/src/lib/ConnectionBar.svelte`, `app/src/editor/backups.js` |
 | Área visible y vista compacta | `app/src/lib/viewport.js`, `app/src/layout/PanelSwitcher.svelte`, `app/src/App.svelte` |
 | Entrada táctil de la terminal | `app/src/terminal/{ime,touch}.js`, `app/src/terminal/TouchKeys.svelte` |
-| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,web-login,platform,web-access,qr,viewport}.test.js`, `app/src/settings/LinkedDevices.test.js`, `app/src/terminal/{ime,touch}.test.js`, `app/src/commands/availability.test.js` |
+| Tests | `crates/capy-web/tests/integration.rs`, `app/src/lib/{web-transport,web-login,pwa,connection,platform,web-access,qr,viewport}.test.js`, `app/src/editor/backups.test.js`, `app/src/settings/LinkedDevices.test.js`, `app/src/terminal/{ime,touch}.test.js`, `app/src/commands/availability.test.js` |

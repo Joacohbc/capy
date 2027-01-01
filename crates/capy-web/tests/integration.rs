@@ -580,6 +580,24 @@ fn revoking_puts_out_that_browser_alone_from_any_process() {
     srv.stop();
 }
 
+#[test]
+fn the_backups_of_a_connection_that_was_cut_never_go_over_newer_ones() {
+    let tmp = TempDir::new("capy-web-backups");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut cut, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let old = "o".repeat(6 * 1024 * 1024);
+    for id in 20..28 {
+        cut.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "backup_write", "args": { "key": "p1", "json": old, "turn": { "page": "a", "number": id } } }).to_string())).unwrap();
+    }
+    let (mut ws, _) = enter(&srv, json!({ "deviceToken": hello["device"]["token"] }));
+    assert!(call(&mut ws, "backup_write", json!({ "key": "p1", "json": "new", "turn": { "page": "a", "number": 30 } })).get("error").is_none());
+    drop(cut);
+    std::thread::sleep(Duration::from_millis(800));
+    let read = call(&mut ws, "backup_read", json!({ "key": "p1" })).to_string();
+    assert!(read.len() < 200 && read.contains("new"), "{} bytes", read.len());
+    srv.stop();
+}
+
 /// Uploads say 403 to a key that is not of this run, before they read anything.
 fn srv_has_key(srv: &RunningServer, key: &str) -> bool {
     let mut stream = TcpStream::connect(srv.addr).unwrap();
@@ -690,6 +708,30 @@ fn a_browser_that_does_not_read_is_put_out_too() {
     assert!(create("early"), "it is still connected");
     capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
     assert!(!create("late"), "what it sends after is not run");
+    srv.stop();
+}
+
+/// What is always asked for again, so that a new version is seen.
+#[test]
+fn the_files_of_the_installed_app_are_never_kept() {
+    let tmp = TempDir::new("capy-web-pwa");
+    let srv = start_at_home(tmp.path(), RUN);
+    let dist = fs::read_dir(tmp.path()).unwrap().flatten().map(|entry| entry.path()).find(|path| path.join("index.html").is_file()).unwrap();
+    for name in ["sw.js", "offline.html", "manifest.webmanifest", "other.js"] {
+        fs::write(dist.join(name), "x").unwrap();
+    }
+    let head = |path: &str| {
+        let mut stream = TcpStream::connect(srv.addr).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: capy.example.com\r\nConnection: close\r\n\r\n").unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        text
+    };
+    for path in ["/", "/sw.js", "/offline.html", "/manifest.webmanifest"] {
+        assert!(head(path).contains("Cache-Control: no-cache"), "{path}");
+    }
+    assert!(head("/manifest.webmanifest").contains("Content-Type: application/manifest+json"));
+    assert!(head("/other.js").contains("max-age=3600"));
     srv.stop();
 }
 
