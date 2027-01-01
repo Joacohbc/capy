@@ -55,6 +55,16 @@ it("sends with Enter, once, and keeps the text when it fails", async () => {
   await vi.waitFor(() => expect(area.value).toBe(""));
 });
 
+it("tells in a topic that the answer went to the direct conversation, and takes the user there", () => {
+  const onSelect = vi.fn();
+  const topic = { ...roomOf("topic:api", [said(1, { from: "user", agent: null, isUser: true, channel: "topic" })]), kind: "topic", title: "#api", room: { topic: "api" } };
+  const { target } = show([topic, roomOf("backend", [said(2)], { unread: 1 })], { onSelect });
+  const told = target.querySelector("footer [role=status] button");
+  expect(told.textContent).toContain("backend te escribió en su conversación directa");
+  told.click();
+  expect(onSelect).toHaveBeenCalledWith("backend");
+});
+
 it("attaches a path, not the file", async () => {
   const { target, press } = show([roomOf("b", [])]);
   target.querySelector('[aria-label="Adjuntar la ruta de un archivo"]').click();

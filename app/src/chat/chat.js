@@ -93,11 +93,28 @@ export const orchestratorRoom = (rooms, spaceId) => (spaceId == null ? null : (r
 /** The conversation of a message, by its number. */
 export const conversationOf = (rooms, number) => (number == null ? null : (rooms.find((room) => room.messages.some((m) => m.number === number))?.key ?? null));
 
+const isOnlyForUser = (room) => room.kind === "direct" && room.members.length === 1;
+
 /** What agents wrote only to the user, who has not seen it: how many, and the first one. */
 export function unreadForUser(rooms) {
-  const own = rooms.filter((room) => room.kind === "direct" && room.members.length === 1);
+  const own = rooms.filter(isOnlyForUser);
   const first = own.find((room) => room.unread)?.last ?? null;
   return { count: own.reduce((sum, room) => sum + room.unread, 0), first };
+}
+
+/**
+ * The conversations where an agent wrote only to the user after they wrote in `room`: its answer
+ * may be there, and who waits for it in `room` would not see it. Only who could read that.
+ */
+export function answersElsewhere(rooms, room) {
+  const asked = room && !isOnlyForUser(room) ? room.messages.find((message) => message.isUser)?.number : null;
+  if (asked == null) return [];
+  const couldRead = (one, message) => {
+    if (room.kind === "direct") return room.members.some((member) => member.key === one.members[0].key);
+    return room.kind !== "space" || room.key === `space:${message.space?.id}`;
+  };
+  const unreadOf = (one) => (one.unread ? one.messages.filter((message) => !message.isUser).slice(-one.unread) : []);
+  return rooms.filter((one) => isOnlyForUser(one) && unreadOf(one).some((message) => message.number > asked && couldRead(one, message)));
 }
 
 /** Whether a message goes under the name of the one before it. */
