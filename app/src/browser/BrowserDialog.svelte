@@ -128,6 +128,7 @@
   }
 
   function openWindow() {
+    if (!desktop) return open();
     // The name is hidden there, and it is not saved.
     if (place === "browser") return launch(true);
     place = "window";
@@ -214,7 +215,7 @@
       {/if}
       <button class="primary" disabled={!canOpen} onclick={open}>{current ? t("Aplicar") : editing !== null ? t("Guardar") : place !== "browser" && name.trim() ? t("Guardar y abrir") : t("Abrir")}</button>
     </div>
-    {#if !current && editing === null}<p class="keys"><kbd>Enter</kbd> {t("abrir")} · <kbd>Ctrl+Enter</kbd> {t("en una ventana")} · <kbd>Esc</kbd> {t("cerrar")}</p>{/if}
+    {#if !current && editing === null}<p class="keys"><kbd>Enter</kbd> {t("abrir")} {#if desktop}· <kbd>Ctrl+Enter</kbd> {t("en una ventana")} {/if}· <kbd>Esc</kbd> {t("cerrar")}</p>{/if}
     {#if !current && savedPanels.length}
       <p class="label">{t("Paneles web guardados")}</p>
       <ul>

@@ -137,6 +137,7 @@
   function openHere() {
     openedHere.add(panelId);
     away = false;
+    if (saved.held) onState({ held: undefined });
     open();
   }
 
@@ -399,7 +400,7 @@
     const signedIn = listen("browser-signed-in", ({ payload }) => {
       if (!away && status !== "open" && status !== "held" && payload.browser === saved.browser && payload.profile === saved.profile) open();
     });
-    const back = listen("connection-back", () => !away && shown && open(current ?? saved.url));
+    const back = listen("connection-back", () => !away && shown && open((!cut && panelUrl(current ?? "")) || saved.url));
     if (saved.held) status = "held";
     else if (!away) open();
     refit = later;

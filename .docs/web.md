@@ -203,6 +203,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 - **Cada navegador tiene sus páginas.** `capy-web` maneja su propio Chromium (`HostState.browsers`) sobre la misma carpeta de perfiles, y el `id` de un panel allí es `<cliente>/<panel>`: la página del teléfono no es la del escritorio, aunque el panel sea el mismo, y un cliente no alcanza la de otro. Lo que pasa en ella no cambia la dirección guardada del panel; la que escribe el usuario, sí.
 - **Nada se carga solo:** el panel muestra su dirección y **Abrir aquí**, porque la página se pide desde la máquina, con la sesión de su perfil. Ese clic vale hasta recargar capy.
 - **Perfil en uso:** los perfiles tienen un bloqueo entre procesos. Si el escritorio lo usa, el panel ofrece una sesión limpia. El de un agente abre siempre limpio; su página es la del escritorio.
+- **Orden:** lo que el usuario escribe y toca va en su propia cola por navegador; abrir, cerrar e ir atrás, que pueden tardar segundos (`ordered_async`), en otra, para no frenarlo.
 - **Al desconectarse** sus páginas se ocultan y se descargan a los 5 minutos. Al volver, la página se carga de nuevo donde estaba (`connection-back` del transporte), porque el cliente ya es otro. Al detener `capy-web` termina su Chromium.
 - **Con el dedo:** arrastrar desplaza y tocar es un clic, que abre el teclado. Una página que pide un archivo no recibe ninguno.
 

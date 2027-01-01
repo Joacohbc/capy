@@ -59,17 +59,21 @@ export function keyInput(down, e) {
 export function textInput(e) {
   if (!e || e.isComposing) return null;
   const value = String(e.target?.value ?? "").replaceAll(PAD_CHAR, "");
-  const key = (down, name, code, keyCode, text = null) => ({ type: "key", down, key: name, code, keyCode, text, modifiers: 0, repeat: false });
+  const press = (name, keyCode, text = null, modifiers = 0) => [true, false].map((down) => ({ type: "key", down, key: name, code: name, keyCode, text: down ? text : null, modifiers, repeat: false }));
+  const enter = () => press("Enter", 13, "\r");
+  const deletion = /^delete(Content|Word|SoftLine|HardLine)(Backward|Forward)$/.exec(e.inputType ?? "");
+  // By word with Ctrl, as on a keyboard; a whole line has no key that does it everywhere.
+  if (deletion) return press(...(deletion[2] === "Forward" ? ["Delete", 46] : ["Backspace", 8]), null, deletion[1] === "Word" ? 2 : 0);
   switch (e.inputType) {
     case "insertText":
     case "insertCompositionText": {
       const text = value || (typeof e.data === "string" ? e.data : "");
+      if (text === "\n") return enter();
       return text ? { type: "text", text } : null;
     }
-    case "deleteContentBackward":
-      return [key(true, "Backspace", "Backspace", 8), key(false, "Backspace", "Backspace", 8)];
     case "insertLineBreak":
-      return [key(true, "Enter", "Enter", 13, "\r"), key(false, "Enter", "Enter", 13)];
+    case "insertParagraph":
+      return enter();
     default:
       return null;
   }

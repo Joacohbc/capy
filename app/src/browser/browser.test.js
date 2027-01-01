@@ -64,7 +64,11 @@ describe("browser panel input", () => {
       ["key", true, "Enter", "Enter", 13, "\r"],
       ["key", false, "Enter", "Enter", 13, null],
     ]);
-    for (const other of [typed("deleteContentForward"), typed("insertFromPaste", "x"), typed(undefined)]) {
+    expect(keys(textInput(typed("insertText", "\n")))[0]).toEqual(["key", true, "Enter", "Enter", 13, "\r"]);
+    const pressed = (inputType) => textInput(typed(inputType)).map((k) => [k.down, k.key, k.modifiers]);
+    expect(pressed("deleteWordBackward")).toEqual([[true, "Backspace", 2], [false, "Backspace", 2]]);
+    expect(pressed("deleteContentForward")).toEqual([[true, "Delete", 0], [false, "Delete", 0]]);
+    for (const other of [typed("deleteByDrag"), typed("insertFromPaste", "x"), typed(undefined)]) {
       expect(textInput(other)).toBeNull();
     }
   });

@@ -18,6 +18,8 @@ pub struct CommandInfo {
     pub name: &'static str,
     /// Each client's calls to it must run in the order they were sent (terminal input).
     pub ordered: bool,
+    /// `ordered`, but it may take seconds: it must not hold the others.
+    pub waits: bool,
     pub bytes: bool,
     /// Takes a [`Channel`] argument the UI passes under this name.
     pub stream: Option<&'static str>,
@@ -40,6 +42,7 @@ pub const DESKTOP_ONLY: &[&str] = &[
 macro_rules! is_kind {
     (ordered, ordered) => { true };
     (ordered_async, ordered) => { true };
+    (ordered_async, waits) => { true };
     (bytes, bytes) => { true };
     ($kind:ident, $want:ident) => { false };
 }
@@ -58,7 +61,7 @@ macro_rules! registry {
     ($( $kind:ident fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $(stream $ch:ident)? -> $ok:ty, $err:ty; )*) => {
         /// Every shared command.
         pub const REGISTRY: &[CommandInfo] = &[
-            $( CommandInfo { name: stringify!($name), ordered: is_kind!($kind, ordered), bytes: is_kind!($kind, bytes), stream: stream_name!($($ch)?) }, )*
+            $( CommandInfo { name: stringify!($name), ordered: is_kind!($kind, ordered), waits: is_kind!($kind, waits), bytes: is_kind!($kind, bytes), stream: stream_name!($($ch)?) }, )*
         ];
 
         /// One argument struct per command, named after it (`args::fs_list::Args`).

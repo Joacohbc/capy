@@ -515,9 +515,32 @@ fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
     out
 }
 
-/// Commands whose calls from one browser must run in the order sent (D42 `ordered`).
-fn is_ordered_cmd(cmd: &str) -> bool {
-    capy_host::REGISTRY.iter().any(|c| c.name == cmd && c.ordered)
+/// Where a call waits for its turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Turn {
+    /// In the order sent (D42 `ordered`).
+    Ordered,
+    /// The same for the browser panels, whose pipe may be full: a terminal does not wait for it.
+    Panels,
+    /// What may take seconds, like opening a browser, which must not hold what the user types.
+    Waiting,
+    Any,
+}
+
+fn turn_of(cmd: &str) -> Turn {
+    match capy_host::REGISTRY.iter().find(|c| c.name == cmd) {
+        Some(c) if c.waits => Turn::Waiting,
+        Some(c) if c.ordered && cmd.starts_with("browser_") => Turn::Panels,
+        Some(c) if c.ordered => Turn::Ordered,
+        _ => Turn::Any,
+    }
+}
+
+/// The queues of one browser, each with its thread.
+struct Turns {
+    ordered: SyncSender<InvokeJob>,
+    panels: SyncSender<InvokeJob>,
+    waiting: SyncSender<InvokeJob>,
 }
 
 /// Runs one client's `ordered` calls in order. Joining the handle after dropping the sender
@@ -582,7 +605,12 @@ fn handle_websocket(
     let backlog = Arc::new(AtomicUsize::new(0));
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
-    let (browser_tx, browser_worker) = start_ordered_worker(client_id, run_invoke)?;
+    // Nobody is there to see the page that a queued call would open.
+    let gone = Arc::new(AtomicBool::new(false));
+    let run_if_there = |gone: Arc<AtomicBool>| move |job: InvokeJob| if !gone.load(Ordering::SeqCst) { run_invoke(job) };
+    let (panels_tx, panels_worker) = start_ordered_worker(client_id, run_if_there(gone.clone()))?;
+    let (waiting_tx, waiting_worker) = start_ordered_worker(client_id, run_if_there(gone.clone()))?;
+    let turns = Turns { ordered: ordered_tx, panels: panels_tx, waiting: waiting_tx };
 
     let host = cfg.state.connect(client_id, tx.clone(), &signed);
     let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
@@ -684,7 +712,7 @@ fn handle_websocket(
                         used = Instant::now();
                         let _ = cfg.state.sessions().devices.touch(device);
                     }
-                    route_invoke(text, &tx, &ordered_tx, &browser_tx, &pool, &host, &leaving);
+                    route_invoke(text, &tx, &turns, &pool, &host, &leaving);
                 }
                 Ok(Message::Ping(_)) => {
                     // tungstenite automatically queues the Pong frame; flush it on next iteration.
@@ -734,10 +762,11 @@ fn handle_websocket(
         }
     }
 
-    drop(ordered_tx);
-    drop(browser_tx);
-    let _ = ordered_worker.join();
-    let _ = browser_worker.join();
+    gone.store(true, Ordering::SeqCst);
+    drop(turns);
+    for worker in [ordered_worker, panels_worker, waiting_worker] {
+        let _ = worker.join();
+    }
     cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
@@ -747,31 +776,36 @@ fn is_would_block(err: &WsError) -> bool {
     matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, browser_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
+fn route_invoke(text: String, tx: &Sender<WsOut>, turns: &Turns, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
     let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
         return;
     };
     if req.kind != "invoke" {
         return;
     }
-    let ordered = is_ordered_cmd(&req.cmd);
-    let browser = req.cmd.starts_with("browser_");
+    let turn = turn_of(&req.cmd);
     let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host), leaving: leaving.clone() };
-    if ordered {
-        let queue = if browser { browser_tx } else { ordered_tx };
-        if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = queue.try_send(job) {
-            let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
-            let _ = job.tx.send(WsOut::Text(msg));
-        }
-    } else {
-        pool.submit(job);
+    let queue = match turn {
+        Turn::Ordered => &turns.ordered,
+        Turn::Panels => &turns.panels,
+        Turn::Waiting => &turns.waiting,
+        Turn::Any => return pool.submit(job),
+    };
+    if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = queue.try_send(job) {
+        let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
+        let _ = job.tx.send(WsOut::Text(msg));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_takes_seconds_does_not_hold_what_the_user_types() {
+        assert_eq!(["term_input", "browser_input", "browser_navigate", "browser_open", "browser_go", "browser_frame", "fs_list", "nothing"].map(turn_of),
+            [Turn::Ordered, Turn::Panels, Turn::Panels, Turn::Waiting, Turn::Waiting, Turn::Any, Turn::Any, Turn::Any]);
+    }
 
     #[test]
     fn the_ordered_worker_finishes_queued_calls_before_its_client_is_let_go() {

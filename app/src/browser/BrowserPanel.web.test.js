@@ -197,6 +197,16 @@ describe("BrowserPanel in a browser", () => {
     mocks.heard["connection-back"]();
     await settle();
     expect(invokeCalls("browser_open").map(([, args]) => args.url)).toEqual([SAVED.url, "https://b.b/"]);
+    mocks.channels.at(-1).onmessage({ kind: "page", url: "blob:https://b.b/1", title: "", saveable: false, back: true, forward: false });
+    mocks.heard["connection-back"]();
+    await settle();
+    expect(invokeCalls("browser_open").at(-1)[1].url, "an address that a panel cannot open").toBe(SAVED.url);
+  });
+
+  it("does not ask twice for a page that came from the server", async () => {
+    const view = show({ state: { ...SAVED, held: true } });
+    await openHere();
+    expect(view.onState).toHaveBeenCalledWith({ held: undefined });
   });
 
   it("does not offer a clean session when the panel is already clean", async () => {

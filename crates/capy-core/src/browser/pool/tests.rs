@@ -392,6 +392,29 @@ fn a_clean_session_outlives_its_unloaded_page() {
 }
 
 #[test]
+fn the_clean_session_of_a_client_that_left_ends() {
+    let (root, fake) = (Root::new("left"), fake());
+    let pool = Pool::new(root.0.clone());
+    let clean: Key = ("chrome".into(), CLEAN.into());
+    lock(&pool.state).browsers.insert(clean.clone(), fake.browser.clone());
+    let show = |panel: &str| open(&pool, panel, "chrome", CLEAN, "https://a.b/", viewer("v1", sink().0)).unwrap();
+    let is_open = || lock(&pool.state).browsers.contains_key(&clean);
+    show("1/resting");
+    pool.hide("1/resting", None);
+    pool.sweep(Duration::ZERO);
+    show("1/hidden");
+    show("2/p");
+    pool.leave("1/");
+    pool.sweep(Duration::ZERO);
+    assert!(is_open(), "the other client is still there");
+    assert!(lock(&pool.state).resting.is_empty() && pool.tab("1/hidden").is_err());
+    pool.leave("2/");
+    assert!(is_open(), "it can come back for a while");
+    pool.sweep(Duration::ZERO);
+    assert!(!is_open() && lock(&pool.state).current.is_empty());
+}
+
+#[test]
 fn a_failed_open_keeps_the_clean_session() {
     let (root, fake) = (Root::new("full"), fake());
     let pool = Pool::new(root.0.clone());

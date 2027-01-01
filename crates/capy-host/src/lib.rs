@@ -53,8 +53,8 @@ pub mod re {
 /// `kind` is `json` (the result travels as JSON), `bytes` (a `Vec<u8>` sent as a raw binary
 /// response, never base64), `ordered` (JSON, but each client's calls must run in the order sent:
 /// watch sets, backups, config edits, terminal input. Keep them quick: they run in place) or
-/// `ordered_async` (JSON, ordered per client like `ordered`, but its work may wait off the event
-/// loop: opening or closing a browser).
+/// `ordered_async` (for what waits, like opening a browser: in `capy-web` in the order sent among
+/// themselves, without holding the `ordered` ones; the desktop runs them off its main thread).
 /// The body is `capy_host::cmd::<name>(&HostState, args…)`; a mismatch does not compile.
 /// The error type must implement `From<String>` (a transport failure becomes one).
 #[macro_export]
@@ -177,15 +177,15 @@ macro_rules! host_commands {
             ordered fn browser_hide(panel: String, viewer: String) -> (), String;
             ordered fn browser_hide_all() -> (), String;
             ordered_async fn browser_close(panel: String) -> (), String;
-            json fn browser_resize(panel: String, size: $crate::re::BrowserSize) -> (), String;
+            ordered fn browser_resize(panel: String, size: $crate::re::BrowserSize) -> (), String;
             ordered fn browser_input(panel: String, input: $crate::re::BrowserInput) -> (), String;
             bytes fn browser_frame(panel: String) -> Vec<u8>, String;
-            json fn browser_navigate(panel: String, url: String) -> (), String;
-            json fn browser_reload(panel: String) -> (), String;
-            json fn browser_go(panel: String, step: i64) -> (), String;
+            ordered fn browser_navigate(panel: String, url: String) -> (), String;
+            ordered fn browser_reload(panel: String) -> (), String;
+            ordered_async fn browser_go(panel: String, step: i64) -> (), String;
             json fn browser_copy(panel: String) -> String, String;
             json fn browser_files(panel: String, request: u64, paths: Vec<String>) -> (), String;
-            json fn browser_dialog(panel: String, accept: bool) -> (), String;
+            ordered fn browser_dialog(panel: String, accept: bool) -> (), String;
         }
     };
 }

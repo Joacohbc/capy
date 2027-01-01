@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), readText: vi.fn() }));
 vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isTauriRuntime: () => true, isWebMode: () => false }));
 vi.mock("@/lib/clipboard.js", () => ({ readText: mocks.readText }));
 
+import { featuresFromHello, setFeatures } from "@/lib/platform.js";
 import BrowserDialog from "@/browser/BrowserDialog.svelte";
 
 const BROWSERS = [{ id: "chrome", name: "Chrome", profiles: ["default"] }];
@@ -304,5 +305,22 @@ describe("BrowserDialog", () => {
     expect(view.onLaunch).not.toHaveBeenCalled();
     type(view.input(), "https://a.b");
     expect(view.primary().disabled).toBe(false);
+  });
+
+  it("has no windows in a browser: Ctrl+Enter opens the panel", async () => {
+    setFeatures(featuresFromHello({ features: { webPanels: true } }));
+    try {
+      const view = show();
+      await loaded();
+      expect(view.target.querySelector(".keys").textContent).not.toContain("Ctrl+Enter");
+      type(view.input(), "https://a.b");
+      await vi.waitFor(() => expect(view.primary().disabled).toBe(false));
+      view.input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+      flushSync();
+      expect(view.onLaunch).not.toHaveBeenCalled();
+      expect(view.onOpen).toHaveBeenCalledWith(expect.objectContaining({ url: "https://a.b/" }));
+    } finally {
+      setFeatures(featuresFromHello({ features: { desktopApps: true, webPanels: true } }));
+    }
   });
 });

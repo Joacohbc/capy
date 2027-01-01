@@ -427,7 +427,23 @@ impl Pool {
         self.hide_of("");
     }
 
-    /// Hides the panels whose id starts with `prefix`: a client that left, say.
+    /// Hides the panels whose id starts with `prefix`, of a client that does not come back with
+    /// them: a clean session lasts no longer than the last of its pages.
+    pub fn leave(&self, prefix: &str) {
+        let had_resting = {
+            let mut st = lock(&self.state);
+            st.current.retain(|panel, _| !panel.starts_with(prefix));
+            let before = st.resting.len();
+            st.resting.retain(|panel, _| !panel.starts_with(prefix));
+            st.resting.len() != before
+        };
+        self.hide_of(prefix);
+        if had_resting {
+            self.sweep_later();
+        }
+    }
+
+    /// Hides the panels whose id starts with `prefix`.
     pub fn hide_of(&self, prefix: &str) {
         let panels: Vec<String> = lock(&self.state).panels.keys().filter(|panel| panel.starts_with(prefix)).cloned().collect();
         for panel in panels {
@@ -486,8 +502,9 @@ impl Pool {
         for (panel, _) in hidden.iter().filter(|(_, age)| *age >= limit) {
             let key = lock(&self.state).panels.get(panel).map(|(key, _)| key.clone());
             self.drop_panel(panel);
-            if let Some(key) = key.filter(|(_, profile)| is_temporary(profile)) {
-                lock(&self.state).resting.insert(panel.clone(), key);
+            let mut st = lock(&self.state);
+            if let Some(key) = key.filter(|(_, profile)| is_temporary(profile) && st.current.contains_key(panel)) {
+                st.resting.insert(panel.clone(), key);
             }
         }
         self.stop_unused();

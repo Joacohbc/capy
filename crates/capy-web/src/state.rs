@@ -171,7 +171,7 @@ impl WebState {
         host.repo_watcher.forget(&host.client);
         host.polls.forget(&host.workspaces, &host.client);
         self.screens.forget(&host.client);
-        host.browsers.hide_of(&format!("{}/", host.client));
+        host.browsers.leave(&format!("{}/", host.client));
     }
 
     pub fn sessions(&self) -> &Sessions {
