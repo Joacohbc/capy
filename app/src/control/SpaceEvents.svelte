@@ -102,10 +102,10 @@
 
 <style>
   .activity-events { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; }
-  .chip { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--fg-muted); font: inherit; font-size: 11px; cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; padding: 4px 8px; }
+  .chip { height: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-chip); background: none; color: var(--fg-muted); font: inherit; font-size: 11px; cursor: pointer; }
   .chip:hover { color: var(--fg); }
-  .chip.on { background: var(--bg-selected); border-color: var(--line-focus); color: var(--fg); }
+  .chip.on { background: var(--bg-selected); color: var(--fg); }
   .events { flex: 1; min-height: 0; overflow-y: auto; font-size: 11px; color: var(--fg-muted); }
   .row, .event { display: flex; flex-direction: column; width: 100%; padding: 4px 12px; border: 0; border-left: 2px solid transparent; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .event { padding-left: 24px; }
@@ -117,7 +117,8 @@
   .what { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
   h3 { margin: 12px 12px 4px; font-size: 1em; font-weight: 600; color: var(--fg-faint); }
   .empty { margin: 0; padding: 8px 12px; color: var(--fg-faint); }
-  .all { display: block; width: 100%; padding: 6px 12px; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+  /* In sight when the section is shorter than its rows. */
+  .all { position: sticky; bottom: 0; display: block; width: 100%; padding: 5px 12px; border: 0; background: var(--bg-app); color: var(--accent); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
   .all:hover { background: var(--bg-hover); }
   :global(html.web-touch) .row, :global(html.web-touch) .event { min-height: 36px; justify-content: center; }
   :global(html.web-touch) .chip { min-height: 32px; }
