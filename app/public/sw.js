@@ -15,24 +15,27 @@ async function keepPage() {
 }
 
 /** Of this cache: another program may have used this address before. */
-const keptPage = () => caches.match(PAGE, { cacheName: CACHE });
+const keptPage = () => caches.match(PAGE, { cacheName: CACHE }).catch(() => null);
 
 const isOfCapy = (answer) => answer.headers.get("X-Capy-Web") === "1";
 
 async function open(event) {
+  let answer;
   try {
     // As it came, with `redirect: "manual"`: the browser itself follows the sign-in of Cloudflare Access.
-    const answer = await fetch(event.request);
-    if (!NO_SERVER.has(answer.status)) {
-      if (answer.ok && isOfCapy(answer)) event.waitUntil(keepPage().catch(() => {}));
-      return answer;
-    }
-    return (await keptPage()) ?? answer;
+    answer = await fetch(event.request);
   } catch (error) {
     const page = await keptPage();
     if (page) return page;
     throw error;
   }
+  if (NO_SERVER.has(answer.status)) return (await keptPage()) ?? answer;
+  try {
+    if (answer.ok && isOfCapy(answer)) event.waitUntil(keepPage().catch(() => {}));
+  } catch {
+    // So slow that the browser no longer waits for the worker: the page is good all the same.
+  }
+  return answer;
 }
 
 self.addEventListener("install", (event) => event.waitUntil(keepPage().then(() => self.skipWaiting())));

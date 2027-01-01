@@ -13,6 +13,10 @@ const sending = new Map();
 /** Of each open editor: writes now what it was going to write in a moment. */
 const flushes = new Set();
 
+/** The server ignores a change that arrives after a newer one of this page. */
+const page = globalThis.crypto?.getRandomValues ? Array.from(crypto.getRandomValues(new Uint32Array(2))).join("-") : String(Math.random());
+let number = 0;
+
 /** As it travels: a text inside of a JSON, where each character takes up to 6 bytes. */
 const isTooBig = (json) => json.length > MAX_WEB_BYTES / 6 && isWebMode() && new Blob([JSON.stringify(json)]).size > MAX_WEB_BYTES;
 
@@ -22,7 +26,8 @@ function send(key) {
   if (!wanted.has(key)) return Promise.resolve(true);
   const json = wanted.get(key);
   if (json !== null && isTooBig(json)) return Promise.resolve(false);
-  const call = (json === null ? invoke("backup_delete", { key }) : invoke("backup_write", { key, json })).then(
+  const turn = { page, number: ++number };
+  const call = (json === null ? invoke("backup_delete", { key, turn }) : invoke("backup_write", { key, json, turn })).then(
     () => null,
     (error) => error,
   );

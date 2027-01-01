@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use capy_core::backups::Turn;
 use capy_core::agent_files::AgentFile;
 use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
 use capy_core::fs::Listing;
@@ -113,16 +114,16 @@ pub fn file_bytes(st: &HostState, path: String, host: Option<String>) -> Result<
     st.workspaces.run(host, move |w| w.file_bytes(path))
 }
 
-pub fn backup_write(st: &HostState, key: String, json: String) -> Result<(), String> {
-    st.backups.write(&key, &json)
+pub fn backup_write(st: &HostState, key: String, json: String, turn: Option<Turn>) -> Result<(), String> {
+    st.backups.write(&key, &json, turn)
 }
 
 pub fn backup_read(st: &HostState, key: String) -> Result<Option<String>, String> {
     st.backups.read(&key)
 }
 
-pub fn backup_delete(st: &HostState, key: String) -> Result<(), String> {
-    st.backups.delete(&key)
+pub fn backup_delete(st: &HostState, key: String, turn: Option<Turn>) -> Result<(), String> {
+    st.backups.delete(&key, turn)
 }
 
 pub fn backup_keys(st: &HostState) -> Result<Vec<String>, String> {

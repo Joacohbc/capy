@@ -1178,7 +1178,8 @@
   }
 
   /** To sign in again, or after capy-web restarted. What was written without a connection may be only here. */
-  function reloadPage() {
+  async function reloadPage() {
+    if (connection === "stale" && (await saveWaiting())) return location.reload();
     if (!W.unsavedPanels(ws, dirtyPanels).length) return location.reload();
     askConfirm({
       message: t("Hay cambios sin guardar"),

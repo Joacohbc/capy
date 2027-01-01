@@ -21,6 +21,7 @@ pub use state::{HostState, HostWorkspaces, RemoteHosts, RepoWatcher, SharedWatch
 
 /// Types named in [`host_commands!`], reachable from any crate that expands it.
 pub mod re {
+    pub use capy_core::backups::Turn;
     pub use capy_core::agent_files::AgentFile;
     pub use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
     pub use capy_core::fs::Listing;
@@ -71,9 +72,9 @@ macro_rules! host_commands {
             json fn file_version(path: String, host: Option<String>) -> Option<$crate::re::Version>, String;
             ordered fn file_watch(paths: Vec<String>, host: Option<String>) -> (), String;
             bytes fn file_bytes(path: String, host: Option<String>) -> Vec<u8>, String;
-            ordered fn backup_write(key: String, json: String) -> (), String;
+            ordered fn backup_write(key: String, json: String, turn: Option<$crate::re::Turn>) -> (), String;
             json fn backup_read(key: String) -> Option<String>, String;
-            ordered fn backup_delete(key: String) -> (), String;
+            ordered fn backup_delete(key: String, turn: Option<$crate::re::Turn>) -> (), String;
             json fn backup_keys() -> Vec<String>, String;
             json fn index_search(root: String, query: String, host: Option<String>) -> $crate::re::IndexResults, String;
             json fn index_invalidate(host: Option<String>) -> (), String;

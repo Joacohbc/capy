@@ -71,7 +71,6 @@ export const UNREACHABLE_AFTER = 3;
 export const HELLO_TIMEOUT_MS = 10_000;
 /** How long a connection that was asleep has to say anything. */
 export const PROBE_TIMEOUT_MS = 10_000;
-const STALE_ATTEMPT_MS = 3000;
 
 export function createWebTransport({
   url = defaultWsUrl,
@@ -105,7 +104,6 @@ export function createWebTransport({
   // Connections in a row that ended without a hello, since the last one that had it.
   let failures = 0;
   let probeTimer = null;
-  let openedAt = 0;
   const replay = new Map();
 
   /** Done with it now: the browser may take long to tell that it closed. */
@@ -122,7 +120,6 @@ export function createWebTransport({
     const socket = createSocket(typeof url === "function" ? url() : url);
     socket.binaryType = "arraybuffer";
     ws = socket;
-    openedAt = Date.now();
     let helloTimer = setTimeout(() => {
       helloTimer = null;
       if (ws !== socket) return;
@@ -356,8 +353,8 @@ export function createWebTransport({
     if (disposed || denied) return;
     if (ws?.readyState === 1) return probe(ws);
     if (ws) {
-      // It began with another network or before the phone slept, and could wait for long.
-      if (!isOtherNetwork && Date.now() - openedAt < STALE_ATTEMPT_MS) return;
+      // One that began with another network could wait for long; any other ends by its own time.
+      if (!isOtherNetwork) return;
       drop(ws);
     }
     clearTimeout(reconnectTimer);

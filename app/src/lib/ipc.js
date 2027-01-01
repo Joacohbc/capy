@@ -183,11 +183,11 @@ export function transportReady() {
   if (isTauriRuntime()) return Promise.resolve();
   const transport = getWebTransport();
   transport.connect();
-  const wake = () => transport.wake();
-  globalThis.addEventListener?.("online", () => {
+  const wake = (isOtherNetwork) => {
     connection.refresh();
-    transport.wake(true);
-  });
+    transport.wake(isOtherNetwork);
+  };
+  globalThis.addEventListener?.("online", () => wake(true));
   globalThis.addEventListener?.("offline", connection.refresh);
   globalThis.addEventListener?.("pageshow", (event) => event.persisted && wake());
   globalThis.document?.addEventListener("visibilitychange", () => globalThis.document.visibilityState === "visible" && wake());

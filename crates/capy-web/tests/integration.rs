@@ -580,6 +580,24 @@ fn revoking_puts_out_that_browser_alone_from_any_process() {
     srv.stop();
 }
 
+#[test]
+fn the_backups_of_a_connection_that_was_cut_never_go_over_newer_ones() {
+    let tmp = TempDir::new("capy-web-backups");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut cut, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let old = "o".repeat(6 * 1024 * 1024);
+    for id in 20..28 {
+        cut.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "backup_write", "args": { "key": "p1", "json": old, "turn": { "page": "a", "number": id } } }).to_string())).unwrap();
+    }
+    let (mut ws, _) = enter(&srv, json!({ "deviceToken": hello["device"]["token"] }));
+    assert!(call(&mut ws, "backup_write", json!({ "key": "p1", "json": "new", "turn": { "page": "a", "number": 30 } })).get("error").is_none());
+    drop(cut);
+    std::thread::sleep(Duration::from_millis(800));
+    let read = call(&mut ws, "backup_read", json!({ "key": "p1" })).to_string();
+    assert!(read.len() < 200 && read.contains("new"), "{} bytes", read.len());
+    srv.stop();
+}
+
 /// Uploads say 403 to a key that is not of this run, before they read anything.
 fn srv_has_key(srv: &RunningServer, key: &str) -> bool {
     let mut stream = TcpStream::connect(srv.addr).unwrap();

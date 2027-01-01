@@ -579,9 +579,10 @@ describe("authentication and lifecycle", () => {
     expect(sockets).toHaveLength(2);
     transport.wake(true);
     expect(sockets).toHaveLength(3);
-    vi.advanceTimersByTime(3500);
+    // A slow one gets its time, however many times the page is seen.
+    vi.advanceTimersByTime(4000);
     transport.wake();
-    expect(sockets).toHaveLength(4);
+    expect(sockets).toHaveLength(3);
     transport.dispose();
     vi.useRealTimers();
   });

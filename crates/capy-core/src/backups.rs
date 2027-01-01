@@ -1,12 +1,27 @@
 //! Hot-exit backups of unsaved buffers, bounded by count and total size (oldest dropped first).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use serde::Deserialize;
 
 pub const MAX_FILES: usize = 50;
 pub const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_TURNS: usize = 1000;
+
+/// The place of a change among those of its page. In a browser, one that was sent through a
+/// connection that was cut can arrive after a newer one that came through the next.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub page: String,
+    pub number: u64,
+}
 
 pub struct Backups {
     dir: PathBuf,
+    /// The last change of each key.
+    turns: Mutex<HashMap<String, Turn>>,
 }
 
 fn valid_key(key: &str) -> bool {
@@ -15,7 +30,7 @@ fn valid_key(key: &str) -> bool {
 
 impl Backups {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { dir, turns: Mutex::default() }
     }
 
     fn path(&self, key: &str) -> Result<PathBuf, String> {
@@ -26,12 +41,29 @@ impl Backups {
         }
     }
 
-    pub fn write(&self, key: &str, json: &str) -> Result<(), String> {
+    /// None: a newer change of the same page is already done. Held until this one is done too.
+    fn take_turn(&self, key: &str, turn: Option<Turn>) -> Option<MutexGuard<'_, HashMap<String, Turn>>> {
+        let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(turn) = turn {
+            if turns.get(key).is_some_and(|last| last.page == turn.page && last.number > turn.number) {
+                return None;
+            }
+            if turns.len() >= MAX_TURNS {
+                turns.clear();
+            }
+            turns.insert(key.into(), turn);
+        }
+        Some(turns)
+    }
+
+    pub fn write(&self, key: &str, json: &str, turn: Option<Turn>) -> Result<(), String> {
         if json.len() as u64 > MAX_TOTAL_BYTES {
             return Err("buffer demasiado grande para el backup".into());
         }
+        let path = self.path(key)?;
+        let Some(_turn) = self.take_turn(key, turn) else { return Ok(()) };
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        crate::state::write_atomic(&self.path(key)?, json.as_bytes()).map_err(|e| e.to_string())?;
+        crate::state::write_atomic(&path, json.as_bytes()).map_err(|e| e.to_string())?;
         self.enforce_limits();
         Ok(())
     }
@@ -44,8 +76,10 @@ impl Backups {
         }
     }
 
-    pub fn delete(&self, key: &str) -> Result<(), String> {
-        match std::fs::remove_file(self.path(key)?) {
+    pub fn delete(&self, key: &str, turn: Option<Turn>) -> Result<(), String> {
+        let path = self.path(key)?;
+        let Some(_turn) = self.take_turn(key, turn) else { return Ok(()) };
+        match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         }
@@ -90,15 +124,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("capy-backups-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let b = Backups::new(dir.clone());
-        b.write("p-1", "{}").unwrap();
+        b.write("p-1", "{}", None).unwrap();
         assert_eq!(b.read("p-1").unwrap().as_deref(), Some("{}"));
-        assert!(b.write("../x", "{}").is_err());
+        assert!(b.write("../x", "{}", None).is_err());
         for i in 0..MAX_FILES + 5 {
-            b.write(&format!("k{i}"), "{}").unwrap();
+            b.write(&format!("k{i}"), "{}", None).unwrap();
         }
         assert!(b.keys().len() <= MAX_FILES);
-        b.delete("k0").unwrap();
-        b.delete("missing").unwrap();
+        b.delete("k0", None).unwrap();
+        b.delete("missing", None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_that_arrives_late_does_not_go_over_a_newer_one() {
+        let dir = std::env::temp_dir().join(format!("capy-backups-turns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let b = Backups::new(dir.clone());
+        let turn = |page: &str, number| Some(Turn { page: page.into(), number });
+        b.write("p", "2", turn("a", 2)).unwrap();
+        b.write("p", "1", turn("a", 1)).unwrap();
+        assert_eq!(b.read("p").unwrap().as_deref(), Some("2"));
+        b.delete("p", turn("a", 3)).unwrap();
+        b.write("p", "2", turn("a", 2)).unwrap();
+        assert_eq!(b.read("p").unwrap(), None, "a file that was saved does not get its backup again");
+        b.write("p", "again", turn("b", 1)).unwrap();
+        assert_eq!(b.read("p").unwrap().as_deref(), Some("again"), "a page that loaded again counts from one");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
