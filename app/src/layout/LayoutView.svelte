@@ -7,7 +7,7 @@
 
   // Floating panels stay in the tree (so every lookup still finds them) and `floats` holds their
   // box; the tiled layout is computed from the tree without them.
-  let { tree, focus, zoom = false, floats = {}, onRatio = () => {}, onFloatBox = () => {}, onMovePanel = () => {}, panel } = $props();
+  let { tree, focus, hasKeyboard = true, zoom = false, floats = {}, onRatio = () => {}, onFloatBox = () => {}, onMovePanel = () => {}, panel } = $props();
 
   let host;
   let dropZone = $state(null);
@@ -134,10 +134,17 @@
 
   /** Drop target under the pointer: a docked panel (and the side), a tab, the new-tab button or a space. */
   function dropTarget(ev, id) {
-    const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.("[data-drop-tab], [data-drop-newtab], [data-drop-space]");
+    const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.("[data-drop-tab], [data-drop-newtab], [data-drop-space], [data-drop-pinned]");
+    // The place this layout is in: here the panel under the pointer counts.
+    if (el?.contains(host)) return panelTarget(ev, id);
+    if (el && "dropPinned" in el.dataset) return { kind: "pinned", el };
     if (el?.dataset.dropTab) return { kind: "tab", tabId: el.dataset.dropTab, el };
     if (el && "dropNewtab" in el.dataset) return { kind: "newTab", spaceId: el.dataset.dropNewtab || null, el };
     if (el?.dataset.dropSpace) return { kind: "space", spaceId: el.dataset.dropSpace, el };
+    return panelTarget(ev, id);
+  }
+
+  function panelTarget(ev, id) {
     const rect = host.getBoundingClientRect();
     const px = (ev.clientX - rect.left) / rect.width;
     const py = (ev.clientY - rect.top) / rect.height;
@@ -220,7 +227,7 @@
   {#each visible as p (p.id)}
     {@const floating = isFloating(p.id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="slot" class:focused={p.id === focus} class:floating class:dragging={dragPanel?.id === p.id} style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : (e) => startPanelDrag(e, p.id)}>
+    <div class="slot" class:focused={hasKeyboard && p.id === focus} class:floating class:dragging={dragPanel?.id === p.id} style={panelStyle(boxes.get(p.id), floating)} onmousedowncapture={floating ? (e) => startFloat(e, p.id, "move") : (e) => startPanelDrag(e, p.id)}>
       {@render panel(p)}
       {#if floating}<div class="grip" title={t("Redimensionar")} onmousedown={(e) => { e.stopPropagation(); startFloat(e, p.id, "resize"); }}></div>{/if}
     </div>

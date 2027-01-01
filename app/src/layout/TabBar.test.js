@@ -58,3 +58,22 @@ it("shows the chat icon and the state dot of the agent in the same tab", () => {
   expect(item.querySelector(".state"), "dot of the agent state").not.toBeNull();
   expect(item.querySelector(".waiting"), "state of the agent").not.toBeNull();
 });
+
+function showBar(props) {
+  target = document.body.appendChild(document.createElement("div"));
+  shown = mount(TabBar, { target, props: { tabs: [], activeTab: null, showLogo: false, labelFor: () => "", iconOf: () => null, agentOf: () => null, ...props } });
+  flushSync();
+  return target.querySelector(".pinned");
+}
+
+it("has the button of the side bar only when something is pinned", () => {
+  expect(showBar({ sideOpen: null })).toBeNull();
+  unmount(shown);
+  target.remove();
+  const onToggleSide = vi.fn();
+  const button = showBar({ sideOpen: false, onToggleSide });
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  expect("dropPinned" in button.dataset).toBe(true);
+  button.click();
+  expect(onToggleSide).toHaveBeenCalledOnce();
+});

@@ -239,7 +239,8 @@ select:focus { border-color: var(--accent); }
 select option { background: var(--bg-elevated, var(--bg)); color: var(--fg); }
 
 /* Drop targets while dragging a panel by its header (LayoutView). */
-body.dragging-panel [data-drop-tab],
+body.dragging-panel .tab[data-drop-tab],
+body.dragging-panel button[data-drop-pinned],
 body.dragging-panel [data-drop-newtab],
 body.dragging-panel [data-drop-space] {
   outline: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);

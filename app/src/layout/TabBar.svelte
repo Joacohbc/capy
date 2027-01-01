@@ -10,7 +10,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, onWebServe = null, webServing = false, compact = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, sideOpen = null, onToggleSide = () => {}, onWebServe = null, webServing = false, compact = false } = $props();
 
   // The tabs scroll sideways on a phone: keep the active one in sight.
   $effect(() => {
@@ -228,6 +228,11 @@
   {#if !editorMode}
     <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} aria-label={t("Archivos")} onclick={onToggleFiles}>
       <Icon name="files" size={compact ? 18 : 14} />{#if !compact}{t("Archivos")}{/if}
+    </button>
+  {/if}
+  {#if sideOpen !== null}
+    <button class="tool pinned" class:on={sideOpen} data-drop-pinned="" title={t("Mostrar u ocultar los paneles fijados de este espacio")} aria-label={t("Fijado")} aria-pressed={sideOpen} onclick={onToggleSide}>
+      <Icon name="pin" size={compact ? 18 : 14} />{#if !compact}{t("Fijado")}{/if}
     </button>
   {/if}
   {#if hasRepo || gitCount}

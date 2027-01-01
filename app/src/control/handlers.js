@@ -68,7 +68,7 @@ export function resolveCaller(ws, { session = null, space = null, cwd = null }) 
 /** Who marks, progress and tabs belong to: a terminal, or a folder when it is unknown. */
 const ownerOf = ({ session, cwd }) => session ?? `folder:${cwd ?? ""}`;
 
-const isShown = (ws, tab) => W.activeTab(ws)?.id === tab.id;
+const isShown = (ws, tab) => W.isTabShown(ws, tab.id);
 
 /**
  * Shows `panel` in a tab of the caller's Space without selecting it. The tab the same caller got
@@ -268,12 +268,13 @@ function spaces(context) {
       id: tab.id,
       title: labelFor(tab),
       active: tab.id === space.activeTab,
+      ...(tab.pinned ? { pinned: true } : {}),
       panels: panels(tab.tree).map((panel) => describePanel(panel, context, space.host ?? null)),
     })),
   });
   const data = { spaces: ws.spaces.filter((s) => !s.archived).map(describe) };
   const line = (space) => `${space.active ? "* " : "  "}${space.name}  ${space.machine ? `${space.machine}:` : ""}${space.folder}`;
-  const tabLine = (tab) => `    ${tab.active ? "* " : "  "}${tab.title}  [${tab.panels.map((p) => p.agent ?? p.kind).join(", ")}]`;
+  const tabLine = (tab) => `    ${tab.active ? "* " : "  "}${tab.title}  [${tab.panels.map((p) => p.agent ?? p.kind).join(", ")}]${tab.pinned ? " (side bar)" : ""}`;
   return ok(data.spaces.map((space) => [line(space), ...space.tabs.map(tabLine)].join("\n")).join("\n"), data);
 }
 
@@ -393,9 +394,9 @@ function withAgents(context) {
 
 /** What to tell the user about something of an agent: it would only cover a panel they already see. */
 function noticeUnlessSeen(ws, tabId, { id }, args, notice) {
-  const tab = W.activeTab(ws);
+  const tab = W.activeSpace(ws).tabs.find((t) => t.id === tabId && isShown(ws, t));
   // With one panel over the whole tab, the others are not in view.
-  const isInView = tab?.id === tabId && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === id);
+  const isInView = tab && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === id);
   return isInView && !args.focus ? null : { ...notice, tabId };
 }
 

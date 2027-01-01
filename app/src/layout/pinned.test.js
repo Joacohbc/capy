@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { findPanel, panel, panels, split } from "@/layout/model.js";
 import {
   activeSpace, activeTab, barTabs, closePanel, closeTab, currentTab, cycleMru, deserialize,
-  emptyWorkspace, focusPanel, gotoTab, mergeSpace, movePanel, moveTab, newSpace, pinnedTab,
+  emptyWorkspace, focusPanel, gotoTab, isTabShown, mergeSpace, movePanel, moveTab, newSpace, pinnedTab,
   reopenTab, selectTab, serialize, spaceUi, updateSpaceUi,
 } from "@/layout/workspace.js";
+import { handleControl } from "@/control/handlers.js";
 import { switchEntries } from "@/palette/sources.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -719,5 +720,26 @@ describe("reopening tabs", () => {
     expect(staleTab.pinned).not.toBe(true);
     expect(staleSpace.tabs.filter((t) => t.pinned === true)).toHaveLength(1);
     expect(pinnedTab(staleSpace).id).toBe(bar.id);
+  });
+});
+
+describe("the bar for an agent", () => {
+  const ask = (ws, command, args) => handleControl({ ws, request: { command, args, session: null, cwd: "/home/u" }, now: 0, agentEntries: [], agentOf: () => null, labelFor: (t) => t.id });
+
+  it("is in view only while it is open", () => {
+    const { ws, t2, bar } = threeWithBar();
+    const hidden = updateSpaceUi(ws, ws.activeSpace, { sideOpen: false });
+    expect([t2.id, bar.id].map((id) => isTabShown(ws, id))).toEqual([true, true]);
+    expect([t2.id, bar.id].map((id) => isTabShown(hidden, id))).toEqual([true, false]);
+  });
+
+  it("is opened by focus, and told as the side bar", () => {
+    const { ws, t2, bar } = threeWithBar();
+    const hidden = updateSpaceUi(ws, ws.activeSpace, { sideOpen: false });
+    const result = ask(hidden, "focus", { tab: bar.id });
+    expect(currentTab(result.ws).id).toBe(bar.id);
+    expect(activeTab(result.ws).id).toBe(t2.id);
+    const told = ask(ws, "spaces", {}).reply.data.spaces[0].tabs;
+    expect(told.filter((t) => t.pinned).map((t) => t.id)).toEqual([bar.id]);
   });
 });

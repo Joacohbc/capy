@@ -166,6 +166,13 @@ export const currentTab = (ws) => {
   return bar ?? activeTab(ws);
 };
 
+/** Whether a tab is on the screen: the active one, or the side bar while it is open. */
+export function isTabShown(ws, tabId) {
+  const space = activeSpace(ws);
+  const bar = spaceUi(space).sideOpen ? pinnedTab(space) : null;
+  return Boolean(tabId) && (activeTab(ws).id === tabId || bar?.id === tabId);
+}
+
 const panelTab = (space, panelId) => space.tabs.find((t) => findPanel(t.tree, panelId)) ?? null;
 
 function withoutPin({ pinned: _, ...tab }) {
