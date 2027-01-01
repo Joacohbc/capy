@@ -11,7 +11,7 @@ const HISTORY = 30;
 const SHELL = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
 
 export function mount(_section, el, capy) {
-  const { row, empty, fmtBytes, icon, railBox, toneFor, line, muted, strong, h, button, sparkline, meter, render: put } = capy.kit;
+  const { row, empty, fmtBytes, icon, glyph, railBox, toneFor, line, muted, strong, h, button, sparkline, meter, render: put } = capy.kit;
   let onlyRunning = capy.storage.get("onlyRunning", true);
   let expanded = new Set(capy.storage.get("expanded", []));
   let selected = null;
@@ -103,14 +103,14 @@ export function mount(_section, el, capy) {
     if (!groups) return put(el, mode === "rail" ? railBox({ icon: icon("docker", 16), lines: ["…"] }) : empty(L("Consultando docker…", "Querying docker…")));
     const t = totals();
     capy.section.setBadge(`(${t.running}/${t.all})`);
-    if (mode === "rail") return put(el, railBox({ icon: icon("docker", 16), title: `${t.running}/${t.all} ${L("contenedores", "containers")} · CPU ${pct(t.cpu)} · RAM ${fmtBytes(t.mem)}`, lines: [["▶", `${t.running}`], ["C", pct(t.cpu), toneFor(t.cpu / 100)], ["R", fmtBytes(t.mem)]] }));
+    if (mode === "rail") return put(el, railBox({ icon: icon("docker", 16), title: `${t.running}/${t.all} ${L("contenedores", "containers")} · CPU ${pct(t.cpu)} · RAM ${fmtBytes(t.mem)}`, lines: [[glyph("play", 11), `${t.running}`], ["C", pct(t.cpu), toneFor(t.cpu / 100)], ["R", fmtBytes(t.mem)]] }));
     if (mode === "compact") return put(el, line(icon("docker", 14), muted("CPU"), strong(pct(t.cpu)), muted("·"), muted("RAM"), strong(fmtBytes(t.mem))));
     const shown = groups.filter((g) => !onlyRunning || g.running);
     if (!shown.length) return put(el, empty(onlyRunning ? L("Ningún contenedor corriendo.", "No running container.") : L("No hay contenedores.", "No containers.")));
     const rows = [];
     for (const g of shown) {
       const open = expanded.has(g.project);
-      rows.push(row({ label: `${open ? "▾" : "▸"} ${g.project === NO_PROJECT ? L("sin proyecto", "no project") : g.project} (${g.running}/${g.containers.length})`, cells: [{ text: usage(g.cpu, g.mem), strong: true }], onClick: () => toggle(g.project) }));
+      rows.push(row({ icon: glyph(open ? "chevronDown" : "chevronRight", 12), label: `${g.project === NO_PROJECT ? L("sin proyecto", "no project") : g.project} (${g.running}/${g.containers.length})`, cells: [{ text: usage(g.cpu, g.mem), strong: true }], onClick: () => toggle(g.project) }));
       if (!open) continue;
       for (const c of g.containers.filter((c) => !onlyRunning || c.running)) {
         const isSelected = selected === c.name;

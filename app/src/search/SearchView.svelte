@@ -120,7 +120,7 @@
         {@const top = (start + i) * ROW_HEIGHT}
         {#if row.kind === "file"}
           <button class="row file" style="top:{top}px" onclick={() => toggleFile(row.file.path)} title={row.file.path}>
-            <span class="chevron">{row.open ? "▾" : "▸"}</span>
+            <span class="chevron"><Icon name={row.open ? "chevronDown" : "chevronRight"} size={12} /></span>
             {#if iconsReady}<img src={iconUrl(row.file.relative.split("/").pop())} alt="" width="16" height="16" />{/if}
             <span class="name">{row.file.relative.split("/").pop()}</span>
             <span class="dir">{row.file.relative.split("/").slice(0, -1).join("/")}</span>
@@ -156,7 +156,7 @@
   .spacer { position: relative; }
   .row { position: absolute; left: 6px; right: 6px; height: var(--list-row, 26px); border-radius: var(--radius-ctl); color: inherit; font: inherit; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: none; border: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
   .row:hover { background: var(--bg-hover); }
-  .chevron { width: 10px; font-size: 10px; color: var(--fg-muted); }
+  .chevron { width: 12px; flex: none; display: grid; place-items: center; color: var(--fg-muted); }
   .name { flex-shrink: 0; }
   .dir { color: var(--fg-faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
   .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-selected); font-variant-numeric: tabular-nums; }

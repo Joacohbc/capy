@@ -131,6 +131,16 @@ describe("frameTables", () => {
     expect(frame.querySelector(".md-table-toolbar button.md-wrap-btn")).not.toBeNull();
     expect(frame.querySelector(".md-table-toolbar button.md-expand-btn")).not.toBeNull();
   });
+
+  it("draws the expand button as an icon with no text and keeps its labels", () => {
+    const root = mount(renderMarkdown(TABLE_MD));
+    frameTables(root, { title: "Expand table" });
+    const btn = root.querySelector("button.md-expand-btn");
+    expect(btn.querySelector("svg")).not.toBeNull();
+    expect(btn.textContent.trim()).toBe("");
+    expect(btn.title).toBe("Expand table");
+    expect(btn.getAttribute("aria-label")).toBe("Expand table");
+  });
 });
 
 describe("click timing and focus trap", () => {

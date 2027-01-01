@@ -215,6 +215,9 @@ body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) va
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; }
 
+/* Icons of the catalog, drawn by Icon.svelte or by svgIcon(). */
+svg.icon { display: block; flex-shrink: 0; }
+
 /* Native GTK selects ignore the theme (light popup button); draw them like the rest of the UI. */
 select {
   appearance: none;

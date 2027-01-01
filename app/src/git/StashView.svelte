@@ -68,7 +68,7 @@
         <span class="tools">
           <button disabled={busy} title={t("Aplicar (conservar)")} onclick={() => apply(s, "apply")}>{t("Aplicar")}</button>
           <button disabled={busy} title={t("Aplicar y borrar")} onclick={() => apply(s, "pop")}>Pop</button>
-          <button class="danger" disabled={busy} title={t("Borrar")} onclick={() => drop(s)}>✕</button>
+          <button class="danger" disabled={busy} title={t("Borrar")} aria-label={t("Borrar")} onclick={() => drop(s)}><Icon name="trash" size={13} /></button>
         </span>
       </div>
     {:else}

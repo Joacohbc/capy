@@ -4,6 +4,7 @@
   import { invoke } from "@/lib/ipc.js";
   import { writeText } from "@/lib/clipboard.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import { MAX_JSON_ROWS, expandedTo, flatten, formatJson, initialExpanded, parseJson, scalarText } from "@/viewers/json.js";
   import { t } from "@/lib/i18n.js";
   import { expandedToSave, normalizeScrollView, restoreScrollTop, viewToSave } from "@/viewers/scrollAnchor.js";
@@ -108,7 +109,7 @@
             onclick={() => toggle(row)}
             onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle(row))}
           >
-            <span class="twisty">{row.size ? (row.open ? "▾" : "▸") : ""}</span>
+            <span class="twisty">{#if row.size}<Icon name={row.open ? "chevronDown" : "chevronRight"} size={12} />{/if}</span>
             {#if row.key !== null}<span class="key">{keyText(row)}</span><span class="colon">:</span>{/if}
             {#if row.size !== undefined}
               <span class="summary">{summary(row)}</span>
@@ -129,7 +130,7 @@
   .row.branch { cursor: pointer; }
   .row:hover { background: var(--bg-hover); }
   .row:focus-visible { outline: 1px solid var(--line-focus); outline-offset: -1px; }
-  .twisty { width: 12px; flex: none; color: var(--fg-muted); font-size: 11px; user-select: none; -webkit-user-select: none; }
+  .twisty { width: 12px; flex: none; display: grid; place-items: center; color: var(--fg-muted); user-select: none; -webkit-user-select: none; }
   .key { color: var(--accent-text); }
   .colon, .summary { color: var(--fg-muted); }
   .value { overflow: hidden; text-overflow: ellipsis; }

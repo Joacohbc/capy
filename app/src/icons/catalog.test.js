@@ -43,7 +43,7 @@ function sourceFiles(dir) {
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 const relative = (file) => file.slice(ROOT.length + 1);
 // Files whose `icon:` is the name of an icon; elsewhere it can be a url or an element.
-const WITH_ICON_KEYS = /^(app\/src\/(App|layout\/PanelControls|chat\/ChatPanel)\.svelte|app\/src\/terminal\/touch\.js|plugins\/.*)$/;
+const WITH_ICON_KEYS = /^(app\/src\/(App|layout\/PanelControls|chat\/ChatPanel)\.svelte|app\/src\/terminal\/touch\.js|app\/src\/palette\/.*|plugins\/.*)$/;
 
 const SOURCES = [join(APP, "src"), join(ROOT, "plugins")].flatMap(sourceFiles).map((file) => ({ file: relative(file), text: readFileSync(file, "utf8") }));
 

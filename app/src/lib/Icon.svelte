@@ -13,7 +13,3 @@
   {#if title}<title>{title}</title>{/if}
   <path d={d} />
 </svg>
-
-<style>
-  .icon { display: block; flex-shrink: 0; }
-</style>

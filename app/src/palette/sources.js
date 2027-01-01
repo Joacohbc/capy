@@ -34,8 +34,8 @@ export function linkIn(query) {
 
 /** Where a link can open, first what Enter does. `hasPanels`: this window shows browser panels. */
 export function linkEntries(link, hasPanels) {
-  const outside = { key: "link:browser", where: "browser", label: hasPanels ? t("Abrir en tu navegador…") : t("Abrir en navegador"), detail: link, icon: "↗" };
-  return hasPanels && panelUrl(link) ? [{ key: "link:panel", where: "panel", label: t("Abrir en un panel"), detail: link, icon: "▣" }, outside] : [outside];
+  const outside = { key: "link:browser", where: "browser", label: hasPanels ? t("Abrir en tu navegador…") : t("Abrir en navegador"), detail: link, icon: "external" };
+  return hasPanels && panelUrl(link) ? [{ key: "link:panel", where: "panel", label: t("Abrir en un panel"), detail: link, icon: "globe" }, outside] : [outside];
 }
 
 export function touch(list, value, max) {

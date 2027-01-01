@@ -72,6 +72,10 @@ import svgRotateClockwise from "@tabler/icons/outline/rotate-clockwise.svg?raw";
 import svgZoomOut from "@tabler/icons/outline/zoom-out.svg?raw";
 import svgZoomIn from "@tabler/icons/outline/zoom-in.svg?raw";
 import svgChevronUp from "@tabler/icons/outline/chevron-up.svg?raw";
+import svgCheck from "@tabler/icons/outline/check.svg?raw";
+import svgCircleDot from "@tabler/icons/outline/circle-dot.svg?raw";
+import svgCircleMinus from "@tabler/icons/outline/circle-minus.svg?raw";
+import svgCircle from "@tabler/icons/outline/circle.svg?raw";
 
 const BACKGROUND = "M0 0h24v24H0z";
 
@@ -160,6 +164,10 @@ export const ICONS = {
   zoomOut: entry("zoom-out", svgZoomOut),
   zoomIn: entry("zoom-in", svgZoomIn),
   chevronUp: entry("chevron-up", svgChevronUp),
+  check: entry("check", svgCheck),
+  pending: entry("circle-dot", svgCircleDot),
+  skipped: entry("circle-minus", svgCircleMinus),
+  neutral: entry("circle", svgCircle),
 };
 
 export const KIT_GLYPHS = {
