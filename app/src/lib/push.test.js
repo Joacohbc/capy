@@ -70,12 +70,11 @@ describe("notices on a phone", () => {
     expect([current, isToldByPush()]).toEqual([null, false]);
   });
 
-  it("goes on after a change that failed", async () => {
-    devices = [{ isThis: true, notices: true, agentNotices: false }];
+  it("does what waits behind a change that failed", async () => {
     mocks.invoke.mockRejectedValueOnce(new Error("offline"));
-    await expect(renewPush(where)).rejects.toThrow("offline");
-    await renewPush(where);
-    expect(told()).toHaveLength(1);
+    const [renewed, disabled] = await Promise.allSettled([renewPush(where), disablePush(where)]);
+    expect([renewed.status, disabled.status]).toEqual(["rejected", "fulfilled"]);
+    expect(told()).toEqual([null]);
   });
 
   it("asks nothing of capy without permission, or without the worker", async () => {

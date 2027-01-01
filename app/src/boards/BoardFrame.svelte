@@ -1,7 +1,7 @@
 <script>
   // The live part of a board in a browser. It runs only after a click, also when the page loads
   // again: one that hangs the page cannot do it twice.
-  import { createInbox, framedDocument, wasTouched } from "@/boards/frame.js";
+  import { createInbox, createTouchWatch, framedDocument } from "@/boards/frame.js";
   import { t } from "@/lib/i18n.js";
 
   let { title, read, zoom = 1, onOpen = () => {}, onFocusRequest = () => {} } = $props();
@@ -12,6 +12,7 @@
   let why = $state("");
   let error = $state("");
   let receive = null;
+  const touch = createTouchWatch();
 
   async function run() {
     if (isLoading) return;
@@ -19,7 +20,7 @@
     why = error = "";
     receive = createInbox({
       onOpen,
-      isTouched: () => Boolean(frame) && wasTouched(frame),
+      isTouched: () => touch.isTouched(frame),
       onError: (text) => (error ||= text),
       onFlood: () => {
         content = null;
@@ -39,10 +40,10 @@
   const onBlur = () => frame && document.activeElement === frame && onFocusRequest();
 </script>
 
-<svelte:window onmessage={hear} onblur={onBlur} />
+<svelte:window onmessage={hear} onblur={onBlur} onpointerdowncapture={touch.elsewhere} onpointerupcapture={touch.elsewhere} onkeydowncapture={touch.elsewhere} />
 
 {#if content}
-  <iframe bind:this={frame} {title} sandbox="allow-scripts" allow="focus-without-user-activation 'none'" referrerpolicy="no-referrer" srcdoc={content} style:zoom></iframe>
+  <iframe bind:this={frame} {title} sandbox="allow-scripts" onpointerenter={touch.enter} referrerpolicy="no-referrer" srcdoc={content} style:zoom></iframe>
   {#if error}<p class="error" role="status">{t("El tablero tiene un error: {error}", { error })}</p>{/if}
 {:else}
   <div class="start">
