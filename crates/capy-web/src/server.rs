@@ -608,6 +608,10 @@ fn handle_websocket(
         if backlog.load(Ordering::Relaxed) > MAX_BACKLOG || cfg.state.origin_generation() != generation {
             break;
         }
+        // First: what came while it was full was already told, and nothing would tell it again.
+        if need_flush && !flush(&mut ws, &mut need_flush) {
+            break;
+        }
         // 1. Drain outgoing messages; tungstenite buffers frames internally, so WouldBlock during
         //    write/flush means we just wait for POLLOUT and retry flush().
         if !need_flush {
@@ -647,12 +651,8 @@ fn handle_websocket(
             break;
         }
         // Before the heartbeat: what it took at once is not something still to take.
-        if need_flush {
-            match ws.flush() {
-                Ok(()) => need_flush = false,
-                Err(e) if is_would_block(&e) => {}
-                Err(_) => break,
-            }
+        if need_flush && !flush(&mut ws, &mut need_flush) {
+            break;
         }
         let quiet = match heart.beat(Instant::now(), need_flush) {
             Beat::Gone => break,
@@ -744,6 +744,16 @@ fn handle_websocket(
     cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
+}
+
+/// Sends what is waiting, as far as it is taken. False: the connection is broken.
+fn flush<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, need_flush: &mut bool) -> bool {
+    match ws.flush() {
+        Ok(()) => *need_flush = false,
+        Err(e) if is_would_block(&e) => {}
+        Err(_) => return false,
+    }
+    true
 }
 
 fn is_would_block(err: &WsError) -> bool {
