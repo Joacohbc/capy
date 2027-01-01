@@ -181,6 +181,8 @@ pub struct HostState {
     pub web_device: Option<Arc<str>>,
     /// The screens of the browsers of this process. None on the desktop.
     pub screens: Option<Arc<capy_core::screens::Screens>>,
+    /// The browser panels of this process, by panel id.
+    pub browsers: Arc<capy_core::browser::Pool>,
 }
 
 #[cfg(test)]

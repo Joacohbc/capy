@@ -301,6 +301,8 @@ pub(super) struct State {
     /// Sessions of agents that the user lets use the web.
     pub(super) allowed: HashSet<String>,
     sweeping: bool,
+    /// capy is closing: an [`open`](Pool::open) still waiting its turn must not start a browser.
+    closed: bool,
 }
 
 /// Every browser panel of this capy window, by panel id.
@@ -316,6 +318,11 @@ impl Pool {
     /// `root` holds capy's own browser profiles: `<root>/<browser>/<profile>`.
     pub fn new(root: PathBuf) -> Arc<Pool> {
         Arc::new_cyclic(|me| Pool { root, state: Mutex::default(), lifecycle: Mutex::default(), me: me.clone() })
+    }
+
+    /// Whether `profile` is the session of an agent, never one of the user's profiles.
+    pub fn is_agent_profile(profile: &str) -> bool {
+        is_agent(profile)
     }
 
     /// capy's profiles for a browser, by name.
@@ -344,6 +351,9 @@ impl Pool {
         if lock(&self.state).current.get(panel) != Some(&viewer.id) {
             return Ok(());
         }
+        if lock(&self.state).closed {
+            return Err("capy se está cerrando".into());
+        }
         if lock(&self.state).signing_in.contains(&key) {
             (viewer.sink)(json!({ "kind": "closed", "reason": "signIn" }));
             return Ok(());
@@ -354,12 +364,11 @@ impl Pool {
         }
         let resting = lock(&self.state).resting.get(panel) == Some(&key);
         let opened = self.open_page(panel, &key, url, viewer);
-        if opened.is_err() {
-            if resting {
-                lock(&self.state).resting.insert(panel.into(), key);
-            }
-            self.stop_unused();
+        if opened.is_err() && resting {
+            lock(&self.state).resting.insert(panel.into(), key);
         }
+        // Also if it opened: it may have taken the last page of another browser.
+        self.stop_unused();
         opened
     }
 
@@ -373,6 +382,9 @@ impl Pool {
             return Err("solo se abren direcciones https o http locales".into());
         }
         self.drop_panel(panel);
+        if lock(&self.state).panels.len() >= MAX_PANELS {
+            self.drop_left();
+        }
         if lock(&self.state).panels.len() >= MAX_PANELS {
             return Err(format!("hay demasiados paneles web abiertos (máximo {MAX_PANELS})"));
         }
@@ -419,7 +431,28 @@ impl Pool {
 
     /// Hides every panel: the window reloaded and will show again the ones it still has.
     pub fn hide_all(&self) {
-        let panels: Vec<String> = lock(&self.state).panels.keys().cloned().collect();
+        self.hide_of("");
+    }
+
+    /// Hides the panels whose id starts with `prefix`, of a client that does not come back with
+    /// them: a clean session lasts no longer than the last of its pages.
+    pub fn leave(&self, prefix: &str) {
+        let had_resting = {
+            let mut st = lock(&self.state);
+            st.current.retain(|panel, _| !panel.starts_with(prefix));
+            let before = st.resting.len();
+            st.resting.retain(|panel, _| !panel.starts_with(prefix));
+            st.resting.len() != before
+        };
+        self.hide_of(prefix);
+        if had_resting {
+            self.sweep_later();
+        }
+    }
+
+    /// Hides the panels whose id starts with `prefix`.
+    pub fn hide_of(&self, prefix: &str) {
+        let panels: Vec<String> = lock(&self.state).panels.keys().filter(|panel| panel.starts_with(prefix)).cloned().collect();
         for panel in panels {
             self.hide(&panel, None);
         }
@@ -427,8 +460,23 @@ impl Pool {
 
     pub fn close(&self, panel: &str) {
         let _guard = lock(&self.lifecycle);
+        // Opened again meanwhile, by a later turn of the user.
+        if lock(&self.state).current.contains_key(panel) {
+            return;
+        }
         self.drop_panel(panel);
         self.stop_unused();
+    }
+
+    /// Unloads now the panels of who left: nobody can come back to them.
+    fn drop_left(&self) {
+        let left: Vec<String> = {
+            let st = lock(&self.state);
+            st.panels.keys().filter(|panel| !st.current.contains_key(*panel)).cloned().collect()
+        };
+        for panel in left {
+            self.drop_panel(&panel);
+        }
     }
 
     fn drop_panel(&self, panel: &str) {
@@ -476,8 +524,9 @@ impl Pool {
         for (panel, _) in hidden.iter().filter(|(_, age)| *age >= limit) {
             let key = lock(&self.state).panels.get(panel).map(|(key, _)| key.clone());
             self.drop_panel(panel);
-            if let Some(key) = key.filter(|(_, profile)| is_temporary(profile)) {
-                lock(&self.state).resting.insert(panel.clone(), key);
+            let mut st = lock(&self.state);
+            if let Some(key) = key.filter(|(_, profile)| is_temporary(profile) && st.current.contains_key(panel)) {
+                st.resting.insert(panel.clone(), key);
             }
         }
         self.stop_unused();
@@ -543,6 +592,7 @@ impl Pool {
         let _guard = lock(&self.lifecycle);
         {
             let mut st = lock(&self.state);
+            st.closed = true;
             st.panels.clear();
             st.resting.clear();
         }

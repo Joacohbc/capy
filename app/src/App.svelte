@@ -801,7 +801,8 @@
     const list = parseWebPanels(settings["webPanels.list"]);
     untrack(() => {
       for (const drop of webPanelCommands) drop();
-      webPanelCommands = hasFeature("desktopApps") ? list.map((panel) => commands.register(`webPanel.${panel.name}`, t("Panel web: {name}", { name: panel.window ? `${panel.name} ↗` : panel.name }), () => openWebPanel(panel))) : [];
+      const panels = hasFeature("desktopApps") ? list : list.filter((panel) => !panel.window);
+      webPanelCommands = hasFeature("webPanels") ? panels.map((panel) => commands.register(`webPanel.${panel.name}`, t("Panel web: {name}", { name: panel.window ? `${panel.name} ↗` : panel.name }), () => openWebPanel(panel))) : [];
     });
   });
 
@@ -1294,7 +1295,7 @@
 
   function forgetEditor(p, host = null, closing = null) {
     if (p.kind === "diff") compareTexts.delete(p.id);
-    if (p.kind === "browser" && hasFeature("desktopApps")) invoke("browser_close", { panel: p.id }).catch(() => {});
+    if (p.kind === "browser" && hasFeature("webPanels")) invoke("browser_close", { panel: p.id }).catch(() => {});
     if (p.kind === "note") {
       const ref = editorRefs[p.id];
       if (ref) {
@@ -1905,7 +1906,7 @@
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
     openWebLauncher: (url) => (browserDialog = { url }),
     openWebPanel: (url) => {
-      if (!hasFeature("desktopApps")) return false;
+      if (!hasFeature("webPanels")) return false;
       openWebPanel({ url });
       return true;
     },
@@ -2450,7 +2451,7 @@
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
-    if (hasFeature("desktopApps")) await invoke("browser_hide_all").catch(() => {});
+    if (hasFeature("webPanels")) await invoke("browser_hide_all").catch(() => {});
     setWs(initial);
     try {
       const parsed = JSON.parse((await invoke("state_load", { name: "space-sync" }).catch(() => null)) ?? "{}");

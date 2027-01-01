@@ -5,7 +5,8 @@
 
 // `agentPanels`: answering the questions of agents and showing their boards.
 // `desktopApps`: opening files and folders in local apps (VS Code, file manager, browsers).
-const DESKTOP = Object.freeze({ ssh: true, notes: true, updates: true, window: true, plugins: true, desktopNotifications: true, desktopApps: true, agentPanels: true });
+// `webPanels`: browser panels, in the desktop app and in capy-web.
+const DESKTOP = Object.freeze({ ssh: true, notes: true, updates: true, window: true, plugins: true, desktopNotifications: true, desktopApps: true, agentPanels: true, webPanels: true });
 
 let current = DESKTOP;
 

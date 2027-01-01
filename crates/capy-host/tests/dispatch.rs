@@ -53,6 +53,7 @@ fn host_with_samples(name: &str) -> (HostState, Dir, Samples) {
         web_devices: Arc::new(capy_core::web_devices::Devices::new(&dir.join("state"))),
         web_device: None,
         screens: None,
+        browsers: capy_core::browser::Pool::new(dir.join("browser")),
     };
     (st, Dir(dir), samples)
 }

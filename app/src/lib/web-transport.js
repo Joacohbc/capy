@@ -177,7 +177,11 @@ export function createWebTransport({
         isRetrying = false;
         failures = 0;
         onHello(msg);
-        if (connectedOnce) resubscribe();
+        if (connectedOnce) {
+          resubscribe();
+          // For what the server forgot with the last connection, and only its panel can ask for again.
+          for (const fn of [...(listeners.get("connection-back") ?? [])]) fn({ event: "connection-back" });
+        }
         connectedOnce = true;
         return;
       }

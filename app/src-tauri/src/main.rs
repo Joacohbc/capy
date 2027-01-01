@@ -224,6 +224,7 @@ fn main() {
             let polls = std::sync::Arc::new(capy_host::plugins::Polls::new(workspaces.0.local.clone(), plugins::sink(app.handle().clone())));
             let notices = std::sync::Arc::new(capy_core::notices::Notices::new(&state_dir()));
             let web_devices = std::sync::Arc::new(capy_core::web_devices::Devices::new(&state_dir()));
+            let browsers = capy_core::browser::Pool::new(state_dir().join("browser"));
             app.manage(notices::Bell::start(notices.clone(), web_devices.clone()));
             app.manage(std::sync::Arc::new(capy_host::HostState {
                 workspaces: workspaces.0.clone(),
@@ -244,6 +245,7 @@ fn main() {
                 web_devices: web_devices.clone(),
                 web_device: None,
                 screens: None,
+                browsers: browsers.clone(),
             }));
             app.manage(workspaces);
             app.manage(remotes);
@@ -252,7 +254,7 @@ fn main() {
             app.manage(portexpose::PortTunnels::default());
             std::thread::spawn(webtunnel::sweep_stale_configs);
             app.manage(daemons);
-            app.manage(capy_core::browser::Pool::new(state_dir().join("browser")));
+            app.manage(browsers);
             let _ = app_icon::apply_initial(app.handle());
             Ok(())
         })
@@ -297,20 +299,6 @@ fn main() {
             git::open_url,
             git::open_in_vscode,
             browser::browser_agent_allow,
-            browser::browser_list,
-            browser::browser_open,
-            browser::browser_hide,
-            browser::browser_hide_all,
-            browser::browser_close,
-            browser::browser_resize,
-            browser::browser_input,
-            browser::browser_frame,
-            browser::browser_navigate,
-            browser::browser_reload,
-            browser::browser_go,
-            browser::browser_copy,
-            browser::browser_files,
-            browser::browser_dialog,
             browser::browser_sign_in,
             web::web_browsers,
             web::web_launch,

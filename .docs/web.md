@@ -46,7 +46,8 @@ flowchart LR
 | `updates` | no | Búsqueda e instalación de actualizaciones |
 | `window` | no | Controles y bordes de ventana, ícono de la app |
 | `agentPanels` | sí | Preguntas (D68) y tableros (D69) de los agentes, también en un teléfono (D77). Una `capy-web` anterior no la tiene, y el panel dice «Ábrelo en capy de escritorio» |
-| `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, diálogo «Abrir una página», paneles de navegador (los enlaces se abren en otra pestaña del navegador; un panel abierto en el escritorio muestra un aviso), fuentes del sistema |
+| `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, abrir en una ventana o en el navegador del usuario, iniciar sesión en un perfil (los enlaces se abren en otra pestaña del navegador), fuentes del sistema |
+| `webPanels` | sí | Paneles de navegador y paneles web guardados |
 | `desktopNotifications` | no | Notificaciones de agentes |
 | `plugins` | sí | Módulos laterales y mascotas. Los muestreos (`capy.watch`) son por pestaña: cada una recibe su `plugin-poll` y al cerrarse se cancelan los suyos |
 
@@ -196,6 +197,15 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 - **Responder una pregunta** es el mismo comando que en el escritorio (`question_answer`, en `capy-host`), con las mismas comprobaciones: [domain-model.md §7](domain-model.md#7-control-desde-la-consola-y-por-mcp).
 - **La parte viva de un tablero** corre en el navegador, aislada en un marco sin red ([security.md §3](security.md#3-contenido-no-confiable)). Siempre hace falta pulsar **Ver la parte interactiva**, también al recargar la página, y se descarga al dejar de ver el panel. Su primer error se muestra debajo: `board-log` solo conoce los tableros del escritorio.
 - **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo, salvo al ocultarse, que lo dice en el acto. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>-<inicio>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
+
+### Paneles de navegador (D61)
+
+- **Cada navegador tiene sus páginas.** `capy-web` maneja su propio Chromium (`HostState.browsers`) sobre la misma carpeta de perfiles, y el `id` de un panel allí es `<cliente>/<panel>`: la página del teléfono no es la del escritorio, aunque el panel sea el mismo, y un cliente no alcanza la de otro. Lo que pasa en ella no cambia la dirección guardada del panel; la que escribe el usuario, sí.
+- **Nada se carga solo:** el panel muestra su dirección y **Abrir aquí**, porque la página se pide desde la máquina, con la sesión de su perfil. Ese clic vale hasta recargar capy.
+- **Perfil en uso:** los perfiles tienen un bloqueo entre procesos. Si el escritorio lo usa, el panel ofrece una sesión limpia. El de un agente abre siempre limpio; su página es la del escritorio.
+- **Orden:** lo que el usuario escribe y toca va en su propia cola por navegador; abrir, cerrar e ir atrás, que pueden tardar segundos (`ordered_async`), en otra, para no frenarlo.
+- **Al desconectarse** sus páginas se ocultan y se descargan a los 5 minutos. Al volver, la página se carga de nuevo donde estaba (`connection-back` del transporte), porque el cliente ya es otro. Al detener `capy-web` termina su Chromium.
+- **Con el dedo:** arrastrar desplaza y tocar es un clic, que abre el teclado. Una página que pide un archivo no recibe ninguno.
 
 ## 8. Archivos
 

@@ -18,6 +18,8 @@ pub struct CommandInfo {
     pub name: &'static str,
     /// Each client's calls to it must run in the order they were sent (terminal input).
     pub ordered: bool,
+    /// `ordered`, but it may take seconds: it must not hold the others.
+    pub waits: bool,
     pub bytes: bool,
     /// Takes a [`Channel`] argument the UI passes under this name.
     pub stream: Option<&'static str>,
@@ -28,7 +30,7 @@ pub struct CommandInfo {
 /// the desktop clipboard (`term_paste_image`).
 pub const DESKTOP_ONLY: &[&str] = &[
     "app_icon_apply", "app_restart", "bench_config", "bench_mark", "board_close", "board_open", "board_ping", "board_place", "board_theme",
-    "browser_agent_allow", "browser_close", "browser_copy", "browser_dialog", "browser_files", "browser_frame", "browser_go", "browser_hide", "browser_hide_all", "browser_input", "browser_list", "browser_navigate", "browser_open", "browser_reload", "browser_resize", "browser_sign_in",
+    "browser_agent_allow", "browser_sign_in",
     "font_list", "notice_add", "notify_desktop",
     "note_archive_bytes", "note_asset_bytes", "note_checkpoint", "note_clear_staging_draft", "note_close", "note_create", "note_discard_cached", "note_discard_staged", "note_draft", "note_draft_asset_read", "note_draft_asset_save", "note_draft_read", "note_export_prompt", "note_gc",
     "note_history", "note_inspect", "note_jump", "note_media_bytes", "note_open", "note_save", "note_stage_bytes", "note_stage_file",
@@ -39,6 +41,8 @@ pub const DESKTOP_ONLY: &[&str] = &[
 
 macro_rules! is_kind {
     (ordered, ordered) => { true };
+    (ordered_async, ordered) => { true };
+    (ordered_async, waits) => { true };
     (bytes, bytes) => { true };
     ($kind:ident, $want:ident) => { false };
 }
@@ -57,7 +61,7 @@ macro_rules! registry {
     ($( $kind:ident fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $(stream $ch:ident)? -> $ok:ty, $err:ty; )*) => {
         /// Every shared command.
         pub const REGISTRY: &[CommandInfo] = &[
-            $( CommandInfo { name: stringify!($name), ordered: is_kind!($kind, ordered), bytes: is_kind!($kind, bytes), stream: stream_name!($($ch)?) }, )*
+            $( CommandInfo { name: stringify!($name), ordered: is_kind!($kind, ordered), waits: is_kind!($kind, waits), bytes: is_kind!($kind, bytes), stream: stream_name!($($ch)?) }, )*
         ];
 
         /// One argument struct per command, named after it (`args::fs_list::Args`).

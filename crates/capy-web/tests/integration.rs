@@ -891,3 +891,66 @@ fn a_browser_tells_its_screen_and_leaves_when_it_disconnects() {
     }
     srv.stop();
 }
+
+#[test]
+fn a_browser_lists_panels_and_cannot_sign_in_or_allow_agents() {
+    let tmp = TempDir::new("capy-web-browser-list");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    let listed = call(&mut ws, "browser_list", json!({}));
+    assert!(listed["value"].is_array(), "{listed}");
+    for (cmd, args) in [
+        ("browser_sign_in", json!({ "browser": "chrome", "profile": "default", "url": "https://a.b/" })),
+        ("browser_agent_allow", json!({ "profile": "agent.1", "allowed": true })),
+    ] {
+        let reply = call(&mut ws, cmd, args);
+        let error = reply["error"].as_str().unwrap_or_else(|| panic!("{cmd}: {reply}"));
+        assert!(error.contains("desconocido"), "{cmd}: {reply}");
+    }
+    srv.stop();
+}
+
+#[test]
+fn a_browser_refuses_addresses_panels_and_files_it_cannot_use() {
+    let tmp = TempDir::new("capy-web-browser-refuse");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    ws.send(Message::Text(
+        json!({
+            "type": "invoke",
+            "id": 7,
+            "cmd": "browser_open",
+            "args": {
+                "panel": "p1",
+                "browser": "chrome",
+                "profile": "default",
+                "url": "file:///etc/passwd",
+                "viewer": "v1",
+                "size": { "width": 800, "height": 600, "scale": 1 }
+            },
+            "channels": { "events": 100 }
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    let opened = loop {
+        let answer = read_json(&mut ws).expect("still connected");
+        if answer["id"] == 7 {
+            break answer;
+        }
+    };
+    let error = opened["error"].as_str().unwrap_or_else(|| panic!("{opened}"));
+    assert!(error.contains("https"), "{opened}");
+
+    let navigated = call(&mut ws, "browser_navigate", json!({ "panel": "missing", "url": "https://a.b/" }));
+    let error = navigated["error"].as_str().unwrap_or_else(|| panic!("{navigated}"));
+    assert!(error.contains("no está abierto"), "{navigated}");
+
+    let files = call(&mut ws, "browser_files", json!({ "panel": "p1", "request": 1, "paths": ["/etc/passwd"] }));
+    assert!(files.get("error").is_none(), "{files}");
+    assert!(!files.to_string().contains("/etc/passwd"), "{files}");
+    assert!(!files.to_string().contains("no está abierto"), "{files}");
+    srv.stop();
+}
