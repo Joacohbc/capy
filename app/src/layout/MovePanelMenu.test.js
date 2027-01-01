@@ -141,12 +141,13 @@ it("closes with Escape without picking and keeps the event from reaching window"
   expect(onWindowKey).not.toHaveBeenCalled();
 });
 
-it("gives the focus back with Escape to what had it", () => {
+it.each(["Escape", "Tab"])("gives the focus back with %s to what had it", (key) => {
   const note = document.body.appendChild(document.createElement("input"));
   note.focus();
-  const { items } = show();
+  const { items, onClose } = show();
   expect(document.activeElement).toBe(items[0]);
-  press(items[0], "Escape");
+  press(items[0], key);
+  expect(onClose).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(note);
   note.remove();
 });

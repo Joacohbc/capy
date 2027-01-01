@@ -225,6 +225,8 @@
     // The side bar is out of view in the compact window: the keyboard cannot stay in it.
     if (view.compact && drawer !== "side" && isSideFocused) untrack(() => setWs(W.selectTab(latestWs, mainTab.id)));
   });
+  /** Something opens in a panel. The drawer of the side bar stays while its panel has the keyboard. */
+  const closeDrawer = () => (drawer = isSideFocused ? "side" : null);
   if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
 
   /** What the files sidebar shows, "explorer" or "search". */
@@ -479,7 +481,7 @@
    * the editor; `split` keeps the current panel (side-by-side preview).
    */
   function openFile(path, position = null, { as = null, split = false, newTab: inNewTab = newTab.take() } = {}) {
-    drawer = null;
+    closeDrawer();
     const kind = as ?? (position ? "editor" : viewerFor(path) ?? "editor");
     if (inNewTab) return openInNewTab(makePanel(kind, kind === "editor" ? { path, goto: position } : { path }));
     const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === kind && p.state.path === path);
@@ -544,7 +546,7 @@
 
   /** Shows the chat of this Space, in the conversation of a message if there is one. */
   function openChat(number = null) {
-    drawer = null;
+    closeDrawer();
     const conversation = conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
     const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "chat");
     if (!open) return openInNewTab(makePanel("chat", conversation ? { conversation } : {}));
@@ -699,7 +701,7 @@
 
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
   function openDiff(state) {
-    drawer = null;
+    closeDrawer();
     if (newTab.take()) {
       const panel = makePanel("diff", state);
       openInNewTab(panel);

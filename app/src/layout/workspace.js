@@ -167,13 +167,13 @@ export const currentTab = (ws) => {
 };
 
 /**
- * Whether a tab is on the screen: the active one, or the side bar while it is open. In the compact
- * view the bar is a drawer, open only while it has the keyboard.
+ * Whether a tab is on the screen: the active one, or the side bar while it is open. The compact view
+ * shows only one: the bar is a drawer over the tab, open while it has the keyboard.
  */
 export function isTabShown(ws, tabId, isCompact = false) {
   const space = activeSpace(ws);
-  const isOpen = spaceUi(space).sideOpen && (!isCompact || space.isSideFocused);
-  const bar = isOpen ? pinnedTab(space) : null;
+  if (isCompact) return currentTab(ws).id === tabId;
+  const bar = spaceUi(space).sideOpen ? pinnedTab(space) : null;
   return Boolean(tabId) && (activeTab(ws).id === tabId || bar?.id === tabId);
 }
 

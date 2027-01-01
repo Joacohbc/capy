@@ -763,6 +763,7 @@ describe("the bar for an agent", () => {
     const { ws, t2, bar } = threeWithBar();
     const open = selectTab(ws, bar.id);
     expect([ws, open].map((w) => isTabShown(selectTab(w, w === ws ? t2.id : bar.id), bar.id, true))).toEqual([false, true]);
+    expect(isTabShown(open, t2.id, true)).toBe(false);
     const away = selectTab(ws, t2.id);
     const go = (isCompact) => handleControl({ ws: away, isCompact, request: { command: "focus", args: { tab: bar.id }, session: null, cwd: "/home/u" }, now: 0, agentEntries: [], agentOf: () => null, labelFor: (t) => t.id });
     expect(go(true).ws && currentTab(go(true).ws).id).toBe(bar.id);

@@ -47,7 +47,7 @@
       e.preventDefault();
       e.stopPropagation();
       onPick(targets[index].target);
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
       e.stopPropagation();
       // A note or a viewer does not ask for the focus again by itself.

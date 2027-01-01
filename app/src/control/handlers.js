@@ -396,7 +396,7 @@ function withAgents(context) {
 function noticeUnlessSeen(context, ws, tabId, { id }, args, notice) {
   const tab = W.activeSpace(ws).tabs.find((t) => t.id === tabId && isShown(context, ws, t));
   // With one panel over the whole tab, the others are not in view.
-  const isInView = tab && (!tab.zoom || findPanel(tab.tree, tab.focus)?.state.id === id);
+  const isInView = tab && (!(tab.zoom || context.isCompact) || findPanel(tab.tree, tab.focus)?.state.id === id);
   return isInView && !args.focus ? null : { ...notice, tabId };
 }
 
