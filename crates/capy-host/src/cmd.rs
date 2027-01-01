@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::state::{remote_host, HostState};
 
 mod app;
+mod browser;
 mod git;
 mod handoff;
 mod plugins;
@@ -25,6 +26,7 @@ mod search;
 mod terminal;
 
 pub use app::*;
+pub use browser::*;
 pub use git::*;
 pub use handoff::*;
 pub use plugins::*;

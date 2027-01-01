@@ -365,12 +365,16 @@ describe("replay after reconnect", () => {
     transport.invoke("fs_watch", { dirs: ["/a"] }).catch(() => {});
     transport.invoke("fs_watch", { dirs: ["/b"] }).catch(() => {});
     transport.invoke("git_watch", { roots: ["/r"], host: null }).catch(() => {});
+    const back = vi.fn();
+    transport.listen("connection-back", back);
     sockets[0].emitOpen();
     sockets[0].emitText(hello);
+    expect(back).not.toHaveBeenCalled();
     sockets[0].close();
     vi.advanceTimersByTime(300);
     sockets[1].emitOpen();
     sockets[1].emitText(hello);
+    expect(back).toHaveBeenCalledTimes(1);
     const sent = sockets[1].sent.map((m) => JSON.parse(m));
     expect(sent.map((m) => [m.cmd, m.args])).toEqual([
       ["fs_watch", { dirs: ["/b"] }],

@@ -2,9 +2,10 @@
   // Opens a page: in a panel, with an installed browser and a capy profile (or a clean session), or
   // in the user's own browser, as a window or with its tabs (also without an address).
   // With a name it is also saved as a web panel; the saved ones are opened, edited and deleted here.
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import { readText } from "@/lib/clipboard.js";
+  import { hasFeature } from "@/lib/platform.js";
   import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
   import Combo from "@/lib/Combo.svelte";
   import Icon from "@/lib/Icon.svelte";
@@ -13,6 +14,7 @@
 
   let { url: initialUrl = "", place: initialPlace = "panel", current = null, last = null, webPanels = [], onOpen, onLaunch, onWebPanel, onSave, onDelete, onClose } = $props();
 
+  const desktop = hasFeature("desktopApps");
   let url = $state(initialUrl);
   let browsers = $state(null);
   let browserId = $state("");
@@ -20,7 +22,7 @@
   let newProfile = $state("");
   let name = $state("");
   /** Where it opens: "panel", or the user's own browser as a "window" of the page or with its tabs ("browser"). */
-  let place = $state(initialPlace);
+  let place = $state(untrack(() => (desktop ? initialPlace : "panel")));
   let fromClipboard = $state(false);
   let ports = $state([]);
   /** null until they are known. */
@@ -38,6 +40,7 @@
   const opensAlone = $derived(place === "browser" && userBrowsers?.length !== 0);
   const canOpen = $derived(inPanel ? browser && url.trim() : opensAlone || url.trim());
   const profiles = $derived(profileChoices(browser, profile));
+  const savedPanels = $derived(desktop ? webPanels : webPanels.filter((panel) => !panel.window));
 
   onMount(async () => {
     input?.focus();
@@ -48,7 +51,8 @@
         .then((list) => (ports = list.filter((p) => p.http && p.pid).sort((a, b) => a.port - b.port)))
         .catch(() => {});
     }
-    invoke("web_browsers").then((list) => (userBrowsers = list)).catch(() => (userBrowsers = []));
+    if (desktop) invoke("web_browsers").then((list) => (userBrowsers = list)).catch(() => (userBrowsers = []));
+    else userBrowsers = [];
     browsers = await invoke("browser_list").catch((e) => { error = String(e); return []; });
     choose(current);
   });
@@ -85,7 +89,7 @@
 
   function edit(panel) {
     ({ url, name } = panel ?? { url: "", name: "" });
-    place = panel?.window ? "window" : "panel";
+    place = panel?.window && desktop ? "window" : "panel";
     fromClipboard = false;
     editing = panel?.name ?? null;
     own = panel?.window ? { browser: panel.browser, profile: panel.profile } : { browser: null, profile: null };
@@ -168,8 +172,10 @@
       <p class="label">{t("Dónde se abre")}</p>
       <div class="chips">
         <button class="chip" class:on={inPanel} onclick={() => setPlace("panel")}>{t("En un panel")}</button>
+        {#if desktop}
         <button class="chip" class:on={place === "window"} title={t("Abre el link en una ventana propia, sin pestañas ni barra de direcciones")} onclick={() => setPlace("window")}>{t("En una ventana")}</button>
         {#if editing === null}<button class="chip" class:on={place === "browser"} onclick={() => setPlace("browser")}>{t("En tu navegador")}</button>{/if}
+        {/if}
       </div>
       {#if place !== "browser"}<input bind:value={name} spellcheck="false" maxlength="60" aria-label={t("Nombre")} placeholder={editing !== null ? t("Nombre") : t("Nombre (opcional): lo guarda en la paleta")} oninput={() => (error = "")} />{/if}
     {/if}
@@ -209,10 +215,10 @@
       <button class="primary" disabled={!canOpen} onclick={open}>{current ? t("Aplicar") : editing !== null ? t("Guardar") : place !== "browser" && name.trim() ? t("Guardar y abrir") : t("Abrir")}</button>
     </div>
     {#if !current && editing === null}<p class="keys"><kbd>Enter</kbd> {t("abrir")} · <kbd>Ctrl+Enter</kbd> {t("en una ventana")} · <kbd>Esc</kbd> {t("cerrar")}</p>{/if}
-    {#if !current && webPanels.length}
+    {#if !current && savedPanels.length}
       <p class="label">{t("Paneles web guardados")}</p>
       <ul>
-        {#each webPanels as panel (panel.name)}
+        {#each savedPanels as panel (panel.name)}
           <li class:on={panel.name === editing}>
             <button class="saved" title={t("Abrir")} onclick={() => onWebPanel(panel)}><span class="name">{panel.name}</span>{#if panel.window}<Icon name="external" size={12} />{/if}<code>{panel.url}</code></button>
             <button class="edit" onclick={() => edit(panel)}>{t("Editar")}</button>

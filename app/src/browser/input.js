@@ -1,6 +1,9 @@
 // DOM events on a browser panel → what `browser_input` takes. Coordinates become CSS pixels of the
 // page, which differ from the panel's when it is zoomed.
 
+import { PAD } from "@/terminal/ime.js";
+
+const PAD_CHAR = PAD[0];
 const LINE_PIXELS = 40;
 const BUTTONS = ["left", "middle", "right", "back", "forward"];
 
@@ -50,6 +53,26 @@ function textOf(e) {
 export function keyInput(down, e) {
   const altGr = e.getModifierState?.("AltGraph") ?? false;
   return { type: "key", down, key: e.key, code: e.code, keyCode: e.keyCode, text: down ? textOf(e) : null, modifiers: modifiersOf(e) & (altGr ? ~3 : ~0), repeat: down && e.repeat };
+}
+
+/** Text and edits from the phone keyboard, which often sends no key event (`keyCode` 229). */
+export function textInput(e) {
+  if (!e || e.isComposing) return null;
+  const value = String(e.target?.value ?? "").replaceAll(PAD_CHAR, "");
+  const key = (down, name, code, keyCode, text = null) => ({ type: "key", down, key: name, code, keyCode, text, modifiers: 0, repeat: false });
+  switch (e.inputType) {
+    case "insertText":
+    case "insertCompositionText": {
+      const text = value || (typeof e.data === "string" ? e.data : "");
+      return text ? { type: "text", text } : null;
+    }
+    case "deleteContentBackward":
+      return [key(true, "Backspace", "Backspace", 8), key(false, "Backspace", "Backspace", 8)];
+    case "insertLineBreak":
+      return [key(true, "Enter", "Enter", 13, "\r"), key(false, "Enter", "Enter", 13)];
+    default:
+      return null;
+  }
 }
 
 /** Clipboard shortcuts, which need the system clipboard: "copy", "cut", "paste" or null. */

@@ -318,6 +318,11 @@ impl Pool {
         Arc::new_cyclic(|me| Pool { root, state: Mutex::default(), lifecycle: Mutex::default(), me: me.clone() })
     }
 
+    /// Whether `profile` is the session of an agent, never one of the user's profiles.
+    pub fn is_agent_profile(profile: &str) -> bool {
+        is_agent(profile)
+    }
+
     /// capy's profiles for a browser, by name.
     pub fn profiles(&self, browser: &str) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(self.root.join(browser)) else { return Vec::new() };
@@ -419,7 +424,12 @@ impl Pool {
 
     /// Hides every panel: the window reloaded and will show again the ones it still has.
     pub fn hide_all(&self) {
-        let panels: Vec<String> = lock(&self.state).panels.keys().cloned().collect();
+        self.hide_of("");
+    }
+
+    /// Hides the panels whose id starts with `prefix`: a client that left, say.
+    pub fn hide_of(&self, prefix: &str) {
+        let panels: Vec<String> = lock(&self.state).panels.keys().filter(|panel| panel.starts_with(prefix)).cloned().collect();
         for panel in panels {
             self.hide(&panel, None);
         }

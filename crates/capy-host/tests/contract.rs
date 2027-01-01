@@ -74,6 +74,21 @@ fn the_desktop_serves_exactly_the_commands_not_shared() {
 }
 
 #[test]
+fn browser_panels_are_shared_and_windows_stay_desktop_only() {
+    for name in [
+        "browser_list", "browser_open", "browser_hide", "browser_hide_all", "browser_close", "browser_resize", "browser_input",
+        "browser_frame", "browser_navigate", "browser_reload", "browser_go", "browser_copy", "browser_files", "browser_dialog",
+    ] {
+        assert!(REGISTRY.iter().any(|c| c.name == name), "{name} must be shared with capy-web");
+        assert!(!DESKTOP_ONLY.contains(&name), "{name} must not be desktop-only");
+    }
+    for name in ["browser_sign_in", "browser_agent_allow"] {
+        assert!(DESKTOP_ONLY.contains(&name), "{name} stays desktop-only");
+        assert!(!REGISTRY.iter().any(|c| c.name == name), "{name} must not be shared");
+    }
+}
+
+#[test]
 fn commands_whose_calls_must_not_overtake_each_other_are_ordered() {
     for name in ["fs_watch", "file_watch", "backup_write", "backup_delete", "config_set_key", "state_load", "state_save", "term_input", "term_resize", "term_scroll", "term_select", "term_detach", "term_kill", "search_start", "search_cancel", "git_watch", "agents_listen", "agents_set", "plugin_watch", "plugin_unwatch"] {
         assert!(REGISTRY.iter().any(|c| c.name == name && c.ordered), "{name} must be `ordered`");

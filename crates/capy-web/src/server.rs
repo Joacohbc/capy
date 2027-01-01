@@ -582,6 +582,7 @@ fn handle_websocket(
     let backlog = Arc::new(AtomicUsize::new(0));
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
+    let (browser_tx, browser_worker) = start_ordered_worker(client_id, run_invoke)?;
 
     let host = cfg.state.connect(client_id, tx.clone(), &signed);
     let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
@@ -683,7 +684,7 @@ fn handle_websocket(
                         used = Instant::now();
                         let _ = cfg.state.sessions().devices.touch(device);
                     }
-                    route_invoke(text, &tx, &ordered_tx, &pool, &host, &leaving);
+                    route_invoke(text, &tx, &ordered_tx, &browser_tx, &pool, &host, &leaving);
                 }
                 Ok(Message::Ping(_)) => {
                     // tungstenite automatically queues the Pong frame; flush it on next iteration.
@@ -734,7 +735,9 @@ fn handle_websocket(
     }
 
     drop(ordered_tx);
+    drop(browser_tx);
     let _ = ordered_worker.join();
+    let _ = browser_worker.join();
     cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
@@ -744,7 +747,8 @@ fn is_would_block(err: &WsError) -> bool {
     matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
-fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
+#[allow(clippy::too_many_arguments)]
+fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, browser_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
     let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
         return;
     };
@@ -752,9 +756,11 @@ fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<Invoke
         return;
     }
     let ordered = is_ordered_cmd(&req.cmd);
+    let browser = req.cmd.starts_with("browser_");
     let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host), leaving: leaving.clone() };
     if ordered {
-        if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = ordered_tx.try_send(job) {
+        let queue = if browser { browser_tx } else { ordered_tx };
+        if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = queue.try_send(job) {
             let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
             let _ = job.tx.send(WsOut::Text(msg));
         }

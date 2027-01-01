@@ -7,6 +7,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use capy_core::backups::Backups;
+use capy_core::browser::Pool;
 use capy_core::config::ConfigStore;
 use capy_core::fs::DirWatcher;
 use capy_core::state::StateStore;
@@ -136,6 +137,7 @@ impl WebState {
             web_devices: sessions.devices.clone(),
             web_device: None,
             screens: Some(screens.clone()),
+            browsers: Pool::new(capy_dir.join("browser")),
         };
         Arc::new(Self { host, socket, clients, sessions, web_dir: state_dir.clone(), screens, uploads: Mutex::default(), otks: Mutex::default(), origin: Mutex::default(), origin_generation: Default::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
     }
@@ -169,6 +171,7 @@ impl WebState {
         host.repo_watcher.forget(&host.client);
         host.polls.forget(&host.workspaces, &host.client);
         self.screens.forget(&host.client);
+        host.browsers.hide_of(&format!("{}/", host.client));
     }
 
     pub fn sessions(&self) -> &Sessions {
@@ -269,6 +272,7 @@ impl WebState {
     /// uploads go. The Spaces and terminals are the machine's and stay. Returns the backups kept.
     pub fn cleanup(&self) -> usize {
         self.screens.close();
+        self.host.browsers.shutdown();
         for dir in lock(&self.uploads).drain(..) {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -313,7 +317,7 @@ impl WebState {
         json!({
             "type": "hello",
             "webProtocolVersion": WEB_PROTOCOL_VERSION,
-            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false, "agentPanels": true },
+            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false, "agentPanels": true, "webPanels": true },
             "pluginBase": format!("/capy-plugin/{key}"),
             "uploadUrl": format!("/capy-upload/{key}"),
         })

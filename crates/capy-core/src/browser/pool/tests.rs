@@ -341,6 +341,16 @@ fn a_late_goodbye_does_not_hide_the_panel_that_came_back() {
 }
 
 #[test]
+fn hiding_a_prefix_hides_only_those_panels() {
+    let (root, fake) = (Root::new("hide-of"), fake());
+    let (pool, _events) = pool(&root, &fake, &["a/p", "a/q", "b/p"]);
+    pool.hide_of("a/");
+    assert!(pool.tab("a/p").unwrap().hidden_since().is_some());
+    assert!(pool.tab("a/q").unwrap().hidden_since().is_some());
+    assert!(pool.tab("b/p").unwrap().hidden_since().is_none(), "another client's panel stays visible");
+}
+
+#[test]
 fn what_a_hidden_page_asks_waits_for_the_panel() {
     let (root, fake) = (Root::new("ask"), fake());
     let (pool, old) = pool(&root, &fake, &["p1"]);

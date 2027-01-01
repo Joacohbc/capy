@@ -32,13 +32,14 @@ pub mod re {
     pub use capy_core::space_memory::{Chat, Near, Room, Space as MemorySpace, Texts as MemoryTexts};
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
     pub use capy_core::push::Subscription;
+    pub use capy_core::browser::{Input as BrowserInput, Size as BrowserSize};
     pub use capy_core::screens::Screen;
     pub use capy_core::web_devices::Device as WebDevice;
     pub use capy_proto::{AgentReport, AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
     pub use capy_core::sysinfo::{Port, Snapshot};
-    pub use crate::cmd::{Asker, Delivery, NoticeList, OpenedMemory, SpaceEvents};
+    pub use crate::cmd::{Asker, Delivery, NoticeList, OpenedMemory, PanelBrowser, SpaceEvents};
     pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
 }
@@ -50,8 +51,10 @@ pub mod re {
 /// (terminal output, search results); the UI passes it under that name.
 ///
 /// `kind` is `json` (the result travels as JSON), `bytes` (a `Vec<u8>` sent as a raw binary
-/// response, never base64) or `ordered` (JSON, but each client's calls must run in the order sent:
-/// watch sets, backups, config edits, terminal input. Keep them quick: they run in place).
+/// response, never base64), `ordered` (JSON, but each client's calls must run in the order sent:
+/// watch sets, backups, config edits, terminal input. Keep them quick: they run in place) or
+/// `ordered_async` (JSON, ordered per client like `ordered`, but its work may wait off the event
+/// loop: opening or closing a browser).
 /// The body is `capy_host::cmd::<name>(&HostState, args…)`; a mismatch does not compile.
 /// The error type must implement `From<String>` (a transport failure becomes one).
 #[macro_export]
@@ -168,6 +171,21 @@ macro_rules! host_commands {
             json fn handoff_summary(host: Option<String>, cwd: String) -> $crate::re::HandoffSummary, String;
             json fn programs_installed(host: Option<String>, names: Vec<String>) -> Vec<String>, String;
             json fn agent_files(root: String, host: Option<String>) -> Vec<$crate::re::AgentFile>, String;
+            // Browser panels
+            json fn browser_list() -> Vec<$crate::re::PanelBrowser>, String;
+            ordered_async fn browser_open(panel: String, browser: String, profile: String, url: String, viewer: String, size: $crate::re::BrowserSize) stream events -> (), String;
+            ordered fn browser_hide(panel: String, viewer: String) -> (), String;
+            ordered fn browser_hide_all() -> (), String;
+            ordered_async fn browser_close(panel: String) -> (), String;
+            json fn browser_resize(panel: String, size: $crate::re::BrowserSize) -> (), String;
+            ordered fn browser_input(panel: String, input: $crate::re::BrowserInput) -> (), String;
+            bytes fn browser_frame(panel: String) -> Vec<u8>, String;
+            json fn browser_navigate(panel: String, url: String) -> (), String;
+            json fn browser_reload(panel: String) -> (), String;
+            json fn browser_go(panel: String, step: i64) -> (), String;
+            json fn browser_copy(panel: String) -> String, String;
+            json fn browser_files(panel: String, request: u64, paths: Vec<String>) -> (), String;
+            json fn browser_dialog(panel: String, accept: bool) -> (), String;
         }
     };
 }
