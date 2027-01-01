@@ -237,7 +237,7 @@
     },
     {
       "name": "peers",
-      "description": "Who is connected to the message bus, in any Space, with their topics, and the other agents of this Space.",
+      "description": "Who is connected to the message bus, in any Space, with their topics, and the other agents of this Space. It marks the orchestrator of this Space, also when it is not connected.",
       "readOnly": true,
       "ownSpace": true,
       "args": []
@@ -248,7 +248,7 @@
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "to", "type": "text", "positional": true, "max": 60, "description": "One agent: the name it connected with, user for the user, or an agent of this Space by its name or the number of its terminal. Without it, and without topic or global: every agent of this Space." },
+        { "name": "to", "type": "text", "positional": true, "max": 60, "description": "One agent: its connected name, user for the user, orchestrator for this Space's, or an agent of this Space by name or terminal. Without it, and without topic or global: every agent of this Space." },
         { "name": "text", "type": "lines", "required": true, "maxBytes": 4000, "description": "What to tell them, in Markdown, up to 4000 bytes. The user sees it in a chat, with its mermaid diagrams drawn. Longer things go in a file or the memory." },
         { "name": "files", "type": "file", "many": true, "maxItems": 10, "description": "Files to point at, like a plan in Markdown. Only their paths are sent." },
         { "name": "topic", "type": "text", "max": 60, "description": "Send it to those who connected to this topic, in any Space." },

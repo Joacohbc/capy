@@ -954,3 +954,60 @@ fn a_browser_refuses_addresses_panels_and_files_it_cannot_use() {
     assert!(!files.to_string().contains("no está abierto"), "{files}");
     srv.stop();
 }
+
+#[test]
+fn a_browser_chooses_and_reads_the_orchestrator_of_a_space() {
+    let tmp = TempDir::new("capy-web-chat-lead");
+    std::env::set_var("XDG_STATE_HOME", tmp.path().join("state-home"));
+    let daemon = TestDaemon::start(tmp.path());
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(daemon.socket.clone(), tmp.path().join("config"), tmp.path().join("state"));
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state, patience: Default::default() }).unwrap();
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN }));
+    assert_eq!(hello["type"], "hello");
+
+    ws.send(Message::Text(
+        json!({
+            "type": "invoke",
+            "id": 30,
+            "cmd": "term_spawn",
+            "args": { "cols": 80, "rows": 24, "argv": ["/bin/sh", "-c", "sleep 10"] },
+            "channels": { "events": 100 }
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    let spawned = loop {
+        let answer = read_json(&mut ws).expect("still connected");
+        if answer["id"] == 30 && answer["type"] != "chan" {
+            break answer;
+        }
+    };
+    assert_eq!(spawned["type"], "ok", "{spawned}");
+    let sid = spawned["value"]["id"].as_u64().unwrap();
+
+    let read = call(&mut ws, "chat_read", json!({}));
+    assert_eq!(read["type"], "ok", "{read}");
+    let open = read["value"]["open"].as_array().unwrap();
+    let pair = open.iter().find(|pair| pair[0].as_u64() == Some(sid)).unwrap_or_else(|| panic!("terminal {sid} is not open: {read}"));
+    let started = pair[1].as_u64().unwrap();
+
+    let lead = call(&mut ws, "chat_lead", json!({ "space": "s1", "who": [sid, started] }));
+    assert_eq!(lead["type"], "ok", "{lead}");
+    let read = call(&mut ws, "chat_read", json!({}));
+    assert_eq!(read["value"]["orchestrators"]["s1"], json!(format!("{sid}:{started}")), "{read}");
+    let wrong = call(&mut ws, "chat_lead", json!({ "space": "s1", "who": [sid, started + 1] }));
+    assert_ne!(wrong["type"], "ok", "{wrong}");
+    assert!(wrong["error"].as_str().unwrap().contains("no está abierto"), "{wrong}");
+    let remove = call(&mut ws, "chat_lead", json!({ "space": "s1", "who": null }));
+    assert_eq!(remove["type"], "ok", "{remove}");
+    let read = call(&mut ws, "chat_read", json!({}));
+    assert!(read["value"]["orchestrators"].get("s1").is_none(), "{read}");
+
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 31, "cmd": "term_kill", "args": { "id": sid } }).to_string())).unwrap();
+    let _ = ws.close(None);
+    srv.stop();
+}

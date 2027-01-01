@@ -9,7 +9,7 @@ use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
-use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Room, Space, Texts};
+use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Open, Room, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -193,6 +193,13 @@ pub fn chat_say(st: &HostState, room: Room, text: String, files: Vec<String>, na
 
 pub fn chat_see(_st: &HostState, conversation: String, number: u64) -> Result<(), String> {
     lounge().see(&conversation, number).map_err(|e| chat_error(&e))
+}
+
+pub fn chat_lead(st: &HostState, space: String, who: Option<Open>) -> Result<(), String> {
+    if !capy_core::space_state::valid_id(&space) {
+        return Err("el espacio no es válido".into());
+    }
+    lounge().lead(&space, who, &super::open_terminals(st)?).map_err(|e| chat_error(&e))
 }
 
 fn lounge() -> Lounge {

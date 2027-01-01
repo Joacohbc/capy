@@ -198,6 +198,10 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 - **La parte viva de un tablero** corre en el navegador, aislada en un marco sin red ([security.md §3](security.md#3-contenido-no-confiable)). Siempre hace falta pulsar **Ver la parte interactiva**, también al recargar la página, y se descarga al dejar de ver el panel. Su primer error se muestra debajo: `board-log` solo conoce los tableros del escritorio.
 - **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo, salvo al ocultarse, que lo dice en el acto. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>-<inicio>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
 
+### Chat y orquestador (D78)
+
+El chat de los agentes es el mismo que en el escritorio (`chat_read`, `chat_say`, `chat_see`, `chat_lead`), también para elegir el orquestador de un Space. En un teléfono se abre directo en su conversación, si hay uno.
+
 ### Paneles de navegador (D61)
 
 - **Cada navegador tiene sus páginas.** `capy-web` maneja su propio Chromium (`HostState.browsers`) sobre la misma carpeta de perfiles, y el `id` de un panel allí es `<cliente>/<panel>`: la página del teléfono no es la del escritorio, aunque el panel sea el mismo, y un cliente no alcanza la de otro. Lo que pasa en ella no cambia la dirección guardada del panel; la que escribe el usuario, sí.
