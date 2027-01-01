@@ -3,13 +3,19 @@
   import { linkFollower, panelOpener } from "@/browser/followLink.js";
   import { newTabIntent } from "@/layout/newTabIntent.js";
   import { onLink, openUrl } from "@/lib/links.js";
+  import NoticeBell from "@/notices/NoticeBell.svelte";
+  import { placeOf, readSeen, saveSeen, takeNoticeFromUrl, unseenNotices } from "@/notices/notices.js";
+  import { isToldByPush, onNoticePressed } from "@/lib/push.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { Channel, invoke } from "@/lib/ipc.js";
+  import { Channel, invoke, onConnection, onConnectionBack, onNotLinked } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
   import { getCurrentWindow } from "@/lib/window.js";
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
   import LayoutView from "@/layout/LayoutView.svelte";
+  import PinnedBar from "@/layout/PinnedBar.svelte";
+  import MovePanelMenu from "@/layout/MovePanelMenu.svelte";
+  import { moveTargets } from "@/layout/moveTargets.js";
   import TabBar from "@/layout/TabBar.svelte";
   import StatusBar from "@/layout/StatusBar.svelte";
   import ResizeEdges from "@/layout/ResizeEdges.svelte";
@@ -21,6 +27,7 @@
   import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
   import PanelSwitcher from "@/layout/PanelSwitcher.svelte";
   import { DESKTOP_VIEW, watchViewport } from "@/lib/viewport.js";
+  import { watchScreen } from "@/lib/screen.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -38,17 +45,21 @@
   import { memoryOf } from "@/control/memory.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
   import { boards, hearBoards } from "@/boards/boards.js";
+  import { boardTime, boardsOf, neighbours, showBoard } from "@/boards/history.js";
   import { hasOpenQuestion, questionOf, stillAsked, takesPatch } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
   import PanelFrame from "@/layout/PanelFrame.svelte";
+  import { panelIcon, tabIcon } from "@/layout/panelIcon.js";
   import PanelControls from "@/layout/PanelControls.svelte";
   import Explorer from "@/explorer/Explorer.svelte";
-  import { iconUrl, loadIcons, setLightIcons } from "@/icons/icons.js";
+  import { loadIcons, setLightIcons } from "@/icons/icons.js";
   import { iconNames } from "@/layout/spaceBadge.js";
   import { applyThemeVars, themeToCss } from "@/lib/vscode-theme.js";
   import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "@/lib/settings.js";
-  import { fileName, stateCache } from "@/editor/session.js";
+  import { fileName, tabName, stateCache } from "@/editor/session.js";
+  import ConnectionBar from "@/lib/ConnectionBar.svelte";
+  import { dropBackup, saveWaiting } from "@/editor/backups.js";
   import Confirm from "@/lib/Confirm.svelte";
   import BrowserDialog from "@/browser/BrowserDialog.svelte";
   import { afterState, shownState } from "@/agents/reports.js";
@@ -56,12 +67,13 @@
   import { fileSource } from "@/palette/files.js";
   import { explorerRoot, relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
+  import SkillsView from "@/skills/SkillsView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, createGitModel, fileDecorations, fileDiffState, dateTimeAgo, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import SpaceEvents from "@/control/SpaceEvents.svelte";
-  import { conversationOf, conversations, unreadForUser } from "@/chat/chat.js";
+  import { conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
   import { unseenCount } from "@/control/spaceEvents.js";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
@@ -94,9 +106,12 @@
   let resizeMode = $state(false);
   let passthrough = $state(false);
   let notice = $state("");
+  // How the page is connected with capy-web: null if well.
+  let connection = $state(null);
   /** Handoff of the focused terminal's agent to another Space (D44): `{ spaceId, host, cwd, agent, sessionId }`. */
   let handoff = $state(null);
   let webServeOpen = $state(false);
+  let webServePhone = $state(false);
   // A dev port from the Ports section, exposed through the same dialog ({ port, bind, addr, name }).
   let exposeTarget = $state(null);
   // Whether this desktop's capy-web is running (lights the globe in the tab bar).
@@ -107,12 +122,18 @@
   // In a browser tab the browser keeps some chords (Ctrl+W, Ctrl+T…): leave them unbound there.
   const reservedChords = () => (hasFeature("window") ? null : BROWSER_RESERVED);
   let keymap = new Keymap(undefined, [], reservedChords());
-  let layout = $state();
   let saveTimer;
   let mruCycling = false;
   let stopConfigWatch;
   let stopGitWatch;
   let palette = $state(null);
+  /** The open «Mover a…» menu: `{ panelId, at: { right, top } }`. */
+  let moveMenu = $state(null);
+  const moves = $derived(moveMenu && space ? moveTargets(space, moveMenu.panelId) : []);
+  // Its panel is gone, or another Space is in view.
+  $effect(() => {
+    if (moveMenu && !moves.length) moveMenu = null;
+  });
   let paletteState = $state({ commandMru: [], recentRuns: [] });
   let aliases = $state([]);
   let focusTick = $state(0);
@@ -128,6 +149,7 @@
   let agentStates = $state({});
   let lastNotified = {};
   let searchView = $state();
+  let skillsView = $state();
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
   let explorer = $state();
@@ -142,6 +164,7 @@
   const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
   let editorRefs = {};
   let viewerRefs = {};
+  let boardRefs = {};
   let confirmDialog = $state(null);
   let confirmQueue = [];
   /** The dialog to open a page: `{ url, place, panel }`, with `panel` to change an open one. */
@@ -174,6 +197,8 @@
   const loadQuestion = () => (questionModule ??= import("@/questions/QuestionPanel.svelte"));
   let chatModule = null;
   const loadChatPanel = () => (chatModule ??= import("@/chat/ChatPanel.svelte"));
+  let activityModule = null;
+  const loadActivityPanel = () => (activityModule ??= import("@/control/ActivityPanel.svelte"));
   let boardModule = null;
   const loadBoard = () => (boardModule ??= import("@/boards/BoardPanel.svelte"));
   const loadBrowser = () => (browserModule ??= import("@/browser/BrowserPanel.svelte"));
@@ -181,39 +206,67 @@
   const loadNote = () => (noteModule ??= import("@/notes/CapyNotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
-  const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
+  const nameOf = (p) => (p.state.path ? tabName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
   const unsaved = (p) => (p.kind === "editor" || p.kind === "note") && Boolean(dirtyPanels[p.id] || (p.kind === "editor" && stateCache.isDirty(p.id)));
 
   const commands = new CommandRegistry();
   const space = $derived(ws && W.activeSpace(ws));
-  const tab = $derived(ws && W.activeTab(ws));
+  /** The tab with the keyboard: what the commands of a panel act on. It can be the side bar (D74). */
+  const tab = $derived(ws && W.currentTab(ws));
+  /** The tab in view of the tab bar: where files and new panels open. */
+  const mainTab = $derived(ws && W.activeTab(ws));
+  const sideTab = $derived(W.pinnedTab(space));
+  const isSideFocused = $derived(!!tab?.pinned);
   const spUi = $derived(W.spaceUi(space, ui));
   /** capy-web on a small or touch screen (D55): a local view, never written to the shared layout. */
   let view = $state.raw(DESKTOP_VIEW);
-  /** Compact view: the one sidebar open over the panel ("nav", "files", "search" or "git"), or null. */
+  /** Compact view: the one sidebar open over the panel ("nav", "files", "search", "skills" or "git"), or null. */
   let drawer = $state(null);
   const navVisible = $derived(view.compact ? drawer === "nav" : ui.nav.open);
   // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
-  const explorerVisible = $derived(view.compact ? drawer === "files" || drawer === "search" : spUi.mode === "editor" || spUi.filesOpen);
+  const explorerVisible = $derived(view.compact ? drawer === "files" || drawer === "search" || drawer === "skills" : spUi.mode === "editor" || spUi.filesOpen);
   const gitVisible = $derived(view.compact ? drawer === "git" : spUi.gitOpen);
+  const sideVisible = $derived(!!sideTab && (view.compact ? drawer === "side" : spUi.sideOpen));
   const shownTab = $derived(tab ? `${tab.id}\n${tab.focus}` : null);
+  let wasSideFocused = false;
   $effect(() => {
     void shownTab;
-    drawer = null;
+    // The keyboard left the side bar because another drawer replaced it: that one stays.
+    const isReplaced = wasSideFocused && !isSideFocused && untrack(() => drawer) !== "side";
+    wasSideFocused = isSideFocused;
+    if (!isReplaced) drawer = isSideFocused ? "side" : null;
   });
-  if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
-
-  /** What the files sidebar shows, "explorer" or "search". */
-  const leftView = $derived(view.compact ? (drawer === "search" ? "search" : "explorer") : spUi.leftView);
-
-  function setLeftView(next) {
-    if (view.compact) drawer = next === "search" ? "search" : "files";
-    else setSpaceUi({ leftView: next });
+  $effect(() => {
+    // The side bar is out of view in the compact window: the keyboard cannot stay in it.
+    if (view.compact && drawer !== "side" && isSideFocused) untrack(() => setWs(W.selectTab(latestWs, mainTab.id)));
+  });
+  /** Something opens in a panel. The drawer of the side bar stays while its panel has the keyboard. */
+  const closeDrawer = () => (drawer = isSideFocused ? "side" : null);
+  if (!hasFeature("window")) {
+    onDestroy(watchViewport((next) => (view = next)));
+    onDestroy(watchScreen((screen) => invoke("screen_tell", { screen }).catch(() => {})));
   }
 
-  function showFiles(next) {
-    if (view.compact) setLeftView(next);
-    else setSpaceUi({ filesOpen: true, leftView: next });
+  /** What the files sidebar shows, "explorer", "search" or "skills". */
+  const leftView = $derived(view.compact ? (drawer === "search" || drawer === "skills" ? drawer : "explorer") : spUi.leftView);
+
+  function showLeftView(next) {
+    if (view.compact) drawer = next === "explorer" ? "files" : next;
+    else setSpaceUi(explorerVisible ? { leftView: next } : { filesOpen: true, leftView: next });
+  }
+
+  function showSkills() {
+    showLeftView("skills");
+    // On a phone the focus opens the keyboard over the list.
+    if (!view.touch) setTimeout(() => skillsView?.focus(), 0);
+  }
+
+  /** Editor mode always has the side bar: there, a view gives its place back to the explorer. */
+  function toggleSkills() {
+    if (!explorerVisible || leftView !== "skills") return showSkills();
+    if (view.compact) drawer = null;
+    else setSpaceUi(spUi.mode === "editor" ? { leftView: "explorer" } : { filesOpen: false });
+    focusTick++;
   }
 
   function showGit() {
@@ -348,7 +401,35 @@
     for (const space of hostedSpaces(latestWs ?? { spaces: [] })) queueSpaceSync(() => pullSpace(space.id));
   }
 
-  const setTab = (fn) => setWs(W.updateTab(latestWs, fn));
+  const setTab = (fn, tabId = W.currentTab(latestWs).id) => setWs(W.updateTabById(latestWs, tabId, fn));
+  const tabOf = (panelId) => W.activeSpace(latestWs).tabs.find((tb) => findPanel(tb.tree, panelId)) ?? null;
+  const panelOf = (panelId) => {
+    const owner = tabOf(panelId);
+    return owner && findPanel(owner.tree, panelId);
+  };
+  const swapPanel = (oldId, next) => setTab((tb) => ({ ...tb, tree: replacePanel(tb.tree, oldId, next), focus: next.id }), tabOf(oldId)?.id);
+
+  /** The LayoutView of each place: `main` and `side`. */
+  const layouts = {};
+  const autoDirIn = (tb) => autoDir(layouts[tb.pinned ? "side" : "main"].panelRect(tb.focus));
+  /** Opens a panel beside the focused one of the tab in view, never in the side bar. */
+  const openBeside = (p, dir = autoDirIn(mainTab)) => setWs(W.splitFocused(W.selectTab(latestWs, mainTab.id), p, dir));
+
+  function goToPanel(tabId, panelId) {
+    setWs(W.focusPanel(latestWs, tabId, panelId));
+    focusTick++;
+  }
+
+  /** The user clicked a panel: unlike `goToPanel`, a zoomed tab stays zoomed. */
+  function takeKeyboard(p, tb) {
+    if (tb.id !== tab.id || tb.focus !== p.id) setWs(W.updateTabById(W.selectTab(latestWs, tb.id), tb.id, (x) => ({ ...x, focus: p.id })));
+  }
+  const hasKeyboard = (p, tb) => p.id === tb.focus && tb.id === tab.id && !keyboardHeld && !moves.length;
+
+  function isPanelInView(tb, panelId) {
+    const isShown = tb.pinned ? sideVisible && tb.id === sideTab.id : tb.id === mainTab?.id;
+    return isShown && (!(tb.zoom || view.compact) || tb.focus === panelId);
+  }
   const killPanels = (tree, host = null) => {
     for (const p of panels(tree)) if (p.kind === "terminal" && p.state.sessionId != null) invoke("term_kill", { host, id: p.state.sessionId });
   };
@@ -408,7 +489,7 @@
   }
 
   async function openTerminal(cwd) {
-    setWs(W.splitFocused(ws, W.terminalPanel(cwd), autoDir(layout.panelRect(tab.focus))));
+    setWs(W.splitFocused(ws, W.terminalPanel(cwd), autoDirIn(tab)));
   }
 
   function allPanels() {
@@ -427,25 +508,24 @@
    * the editor; `split` keeps the current panel (side-by-side preview).
    */
   function openFile(path, position = null, { as = null, split = false, newTab: inNewTab = newTab.take() } = {}) {
-    drawer = null;
+    closeDrawer();
     const kind = as ?? (position ? "editor" : viewerFor(path) ?? "editor");
     if (inNewTab) return openInNewTab(makePanel(kind, kind === "editor" ? { path, goto: position } : { path }));
     const inSpace = allPanels().find(({ space: s, panel: p }) => s.id === space.id && p.kind === kind && p.state.path === path);
     if (inSpace) {
-      const next = W.selectTab(ws, inSpace.tab.id);
-      setWs(W.updateTab(next, (t) => ({ ...t, focus: inSpace.panel.id, zoom: false })));
-      focusTick++;
+      goToPanel(inSpace.tab.id, inSpace.panel.id);
       if (position) setTimeout(() => editorRefs[inSpace.panel.id]?.gotoPosition(position.line, position.col), 0);
       return;
     }
     const editor = makePanel(kind, kind === "editor" ? { path, goto: position } : { path });
-    const reusable = !split && panels(tab.tree).find((p) => (p.kind === "editor" && !dirtyPanels[p.id]) || VIEWER_KINDS.includes(p.kind));
+    const reusable = !split && panels(mainTab.tree).find((p) => (p.kind === "editor" && !dirtyPanels[p.id]) || VIEWER_KINDS.includes(p.kind));
     if (reusable) {
       stateCache.drop(reusable.id);
-      setTab((t) => ({ ...t, tree: replacePanel(t.tree, reusable.id, editor), focus: editor.id }));
+      setWs(W.selectTab(latestWs, mainTab.id));
+      swapPanel(reusable.id, editor);
       return;
     }
-    setWs(W.splitFocused(ws, editor, autoDir(layout.panelRect(tab.focus))));
+    openBeside(editor);
   }
 
   async function openMemory() {
@@ -480,26 +560,213 @@
 
   /** What the agents of this machine and the user write to each other. */
   let chat = $state.raw(null);
+  let chatNow = $state(Date.now() / 1000);
   const localAgents = $derived(agentListEntries.filter((entry) => !entry.host));
-  const rooms = $derived(chat && ws ? conversations(chat, { spaces: ws.spaces.filter((s) => !s.host), agents: localAgents, currentSpace: space?.host ? null : space?.id }) : []);
+  const rooms = $derived(chat && ws ? conversations(chat, { spaces: ws.spaces.filter((s) => !s.host), agents: localAgents, currentSpace: space?.host ? null : space?.id }, chatNow) : []);
   const unreadChat = $derived(unreadForUser(rooms));
   let chatSeq = 0;
+  let chatShown = 0;
   let chatTimer;
   async function loadChat() {
     const seq = ++chatSeq;
     const loaded = await invoke("chat_read").catch((e) => void console.error("chat_read", e));
-    if (loaded && seq === chatSeq) chat = loaded;
+    if (!loaded || seq < chatShown) return;
+    chatShown = seq;
+    chat = loaded;
+    chatNow = Date.now() / 1000;
+  }
+  $effect(() => {
+    void chatNow;
+    const now = Date.now() / 1000;
+    const next = Object.values(chat?.listening ?? {})
+      .map(Number)
+      .filter((until) => until > now)
+      .sort((a, b) => a - b)[0];
+    if (next == null) return;
+    const timer = setTimeout(() => {
+      chatNow = Date.now() / 1000;
+    }, Math.max(0, (next - now) * 1000) + 20);
+    return () => clearTimeout(timer);
+  });
+
+  /** The last notices of the agents, the same in every window and browser (D76). */
+  let notices = $state.raw({ signal: null, notices: [] });
+  let seenNotice = $state(readSeen());
+  let noticesTimer;
+  let noticesSeq = 0;
+  let noticesShown = 0;
+  async function loadNotices() {
+    const seq = ++noticesSeq;
+    const loaded = await invoke("notices_list").catch((e) => void console.error("notices_list", e));
+    if (!loaded || seq < noticesShown) return;
+    noticesShown = seq;
+    notices = loaded;
   }
 
-  /** Shows the chat of this Space, in the conversation of a message if there is one. */
-  function openChat(number = null) {
-    drawer = null;
-    const conversation = conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
-    const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "chat");
-    if (!open) return openInNewTab(makePanel("chat", conversation ? { conversation } : {}));
-    setWs(W.updateTab(W.selectTab(latestWs, open.tb.id), (tb) => ({ ...tb, focus: open.panel.id, zoom: false })));
-    if (conversation) patchPanelState(open.panel.id, { conversation });
+  function markNoticesSeen() {
+    const newest = notices.notices[0]?.id;
+    if (newest) saveSeen((seenNotice = newest));
+  }
+
+  /** Only the desktop window hears the agents, so it is the one that tells. */
+  function tellNotice(notice) {
+    if (!hasFeature("desktopApps")) return;
+    invoke("notice_add", { notice }).then(loadNotices, (e) => console.error("notice_add", e));
+  }
+
+  const tellQuestion = (text, tab) => tellNotice({ kind: "question", title: t("Un agente te pregunta"), text, tab });
+
+  async function openNotice(notice) {
+    if (!notice || !placeOf(latestWs, notice, labelFor)) return noticeBell?.open();
+    closeDrawer();
+    setWs(W.selectTab(latestWs, notice.tab));
     focusTick++;
+  }
+
+  async function openNoticeById(id) {
+    await loadNotices();
+    const notice = notices.notices.find((one) => one.id === id);
+    // Its tab may be one that the desktop opened after this browser looked.
+    if (notice && !placeOf(latestWs, notice, labelFor)) await queueSpaceSync(() => syncHost(null));
+    openNotice(notice);
+  }
+  let noticeBell = $state();
+
+  /** A message to scroll to and mark when the chat panel opens or is already open. */
+  let chatTarget = $state(null);
+  let chatTargetTick = 0;
+
+  /** Shows the chat of this Space, in the conversation of a message if there is one. */
+  let chatOpening = 0;
+  async function openChat(number = null, { conversation: chosen = null } = {}) {
+    const turn = ++chatOpening;
+    closeDrawer();
+    if (number != null && !conversationOf(rooms, number)) {
+      const { id } = space;
+      await loadChat();
+      if (space?.id !== id || turn !== chatOpening) return;
+    }
+    const conversation = chosen ?? conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
+    const target = number == null && !chosen ? null : { number, tick: ++chatTargetTick };
+    const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "chat");
+    if (!open) {
+      const panel = makePanel("chat", conversation ? { conversation } : {});
+      chatTarget = target ? { panelId: panel.id, ...target } : null;
+      return openInNewTab(panel);
+    }
+    goToPanel(open.tb.id, open.panel.id);
+    if (conversation) patchPanelState(open.panel.id, { conversation });
+    chatTarget = target ? { panelId: open.panel.id, ...target } : null;
+  }
+
+  /** A notice that leaves by itself: a board hides under what covers it. */
+  function hint(text) {
+    notice = text;
+    setTimeout(() => notice === text && (notice = ""), 6000);
+  }
+
+  async function openOrchestratorChat() {
+    if (!chat) await loadChat();
+    const key = space?.id ? orchestratorRoom(rooms, space.id) : null;
+    if (!key) {
+      hint(t("Este espacio no tiene orquestador: abre la conversación de un agente y elígelo"));
+      return openChat();
+    }
+    return openChat(null, { conversation: key });
+  }
+
+  async function leadOrchestrator(spaceId, who) {
+    try {
+      await invoke("chat_lead", { space: spaceId, who });
+      await loadChat();
+    } catch (e) {
+      notice = String(e);
+    }
+  }
+
+  function openActivity() {
+    closeDrawer();
+    const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "activity");
+    if (open) return goToPanel(open.tb.id, open.panel.id);
+    openInNewTab(makePanel("activity", {}));
+  }
+
+  function markEventsSeen() {
+    const first = spaceEvents.events[0];
+    if (first && spaceEvents.id) seenEvents = { ...seenEvents, [spaceEvents.id]: first.id };
+  }
+
+  async function openActivityEvent(event) {
+    if (event.kind === "message") return openChat(Number(event.id.slice(1)));
+    if (event.kind === "topic" || event.kind === "decision" || event.kind === "task") {
+      const { host, id } = space ?? {};
+      if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
+      const path = await invoke("space_memory_file", { ...memoryOf(space), kind: event.kind, what: event.what }).catch((e) => void (notice = String(e)));
+      if (!path || space?.id !== id) return;
+      openFile(path);
+      return;
+    }
+    return openMemory();
+  }
+
+  /** The titles of the board in each panel, `{ [panelId]: { id, titles } }`, `id` being its board. */
+  let boardTitles = $state({});
+
+  /** Shows an earlier board in the panel of its agent, or in a new tab, and takes the user there. */
+  function openBoard(board, spaceId = space.id) {
+    closeDrawer();
+    const { ws: next, tabId, panelId } = showBoard(W.selectSpace(latestWs, spaceId), spaceId, board);
+    if (tabId) {
+      setWs(next);
+      return goToPanel(tabId, panelId);
+    }
+    const { agent: _, ...state } = board;
+    const panel = makePanel("board", state);
+    setWs(W.addTab(next, { ...W.newTab(space.cwd, board.title), tree: panel, focus: panel.id }));
+    focusTick++;
+  }
+
+  /** `capyd` can repeat the number of a terminal: `started` tells, once the chat is read. */
+  function boardsOfAgent({ spaceId, sessionId }) {
+    const started = chat?.open.find(([terminal]) => terminal === sessionId)?.[1];
+    return boardsOf(ws.spaces.find((s) => s.id === spaceId)).filter((board) => board.terminal === sessionId && (started == null || board.started === started));
+  }
+
+  function pickBoard(list = boardsOf(space), spaceId = space.id) {
+    if (!list.length) return (notice = t("Ningún agente mostró un tablero en este espacio"));
+    const shown = new Set(panels(tab.tree).map((p) => p.state.id));
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Tableros de este espacio"),
+        items: list.map((board) => ({ key: board.id, label: board.title, detail: [board.agent, dateTimeAgo(boardTime(board.id))].filter(Boolean).join(" · "), icon: "board", active: shown.has(board.id) })),
+        onPick: ({ key }) => openBoard(list.find((board) => board.id === key), spaceId),
+      },
+    };
+  }
+
+  function pickBoardSection(panel, titles) {
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("Secciones"),
+        items: titles.map(({ text, level }, i) => ({ key: String(i), label: "\u2003".repeat(level - 1) + text, icon: "lines" })),
+        onPick: ({ key }) => boardRefs[panel.id]?.goToTitle(Number(key)),
+      },
+    };
+  }
+
+  function boardControls(p) {
+    const { previous, next } = neighbours(space, p.state);
+    const titles = boardTitles[p.id]?.id === p.state.id ? boardTitles[p.id].titles : [];
+    return [
+      ...(previous || next ? [
+        { label: t("Tablero anterior"), icon: "chevronLeft", disabled: !previous, run: () => openBoard(previous) },
+        { label: t("Tablero siguiente"), icon: "chevronRight", disabled: !next, run: () => openBoard(next) },
+      ] : []),
+      ...(titles.length >= 3 ? [{ label: t("Secciones"), icon: "lines", run: () => pickBoardSection(p, titles) }] : []),
+      { label: t("Tableros de este espacio"), icon: "board", run: () => pickBoard() },
+    ];
   }
 
   /** The chat is of this machine, also while the user is in a Space of another. */
@@ -512,7 +779,7 @@
   function newNote() {
     const panel = makePanel("note", { path: "" });
     if (newTab.take()) return openInNewTab(panel);
-    setWs(W.splitFocused(ws, panel, autoDir(layout.panelRect(tab.focus))));
+    openBeside(panel);
   }
 
   const BROWSER_PANEL_KEY = "capy.browser.last";
@@ -523,7 +790,7 @@
     try { localStorage.setItem(BROWSER_PANEL_KEY, JSON.stringify({ browser: choice.browser, profile: choice.profile })); } catch {}
     const next = makePanel("browser", { url: choice.url, browser: choice.browser, profile: choice.profile, title: choice.name ?? "" });
     if (newTab.take()) return openInNewTab(next);
-    setWs(W.splitFocused(latestWs, next, autoDir(layout.panelRect(tab.focus))));
+    openBeside(next);
     focusTick++;
   }
 
@@ -556,10 +823,7 @@
     intent: newTab,
     browsers: () => invoke("browser_list"),
     panels: () => allPanels().filter((p) => p.space.id === space.id),
-    focus: ({ tab: shown, panel }) => {
-      setWs(W.updateTab(W.selectTab(latestWs, shown.id), (tb) => ({ ...tb, focus: panel.id, zoom: false })));
-      focusTick++;
-    },
+    focus: ({ tab: shown, panel }) => goToPanel(shown.id, panel.id),
     open: (url, browsers) => openWebPanel({ url }, { found: browsers, isLink: true }),
     ask: (url) => (browserDialog = { url, place: "browser" }),
   }));
@@ -568,7 +832,7 @@
     // The page stays in the old browser: a new panel id loads it in the new one.
     const next = makePanel("browser", { ...p.state, ...choice, title: "", held: undefined });
     invoke("browser_close", { panel: p.id }).catch(() => {});
-    setTab((x) => ({ ...x, tree: replacePanel(x.tree, p.id, next), focus: next.id }));
+    swapPanel(p.id, next);
   }
 
   // One palette command per saved web panel, kept in step with settings.json.
@@ -577,7 +841,8 @@
     const list = parseWebPanels(settings["webPanels.list"]);
     untrack(() => {
       for (const drop of webPanelCommands) drop();
-      webPanelCommands = hasFeature("desktopApps") ? list.map((panel) => commands.register(`webPanel.${panel.name}`, t("Panel web: {name}", { name: panel.window ? `${panel.name} ↗` : panel.name }), () => openWebPanel(panel))) : [];
+      const panels = hasFeature("desktopApps") ? list : list.filter((panel) => !panel.window);
+      webPanelCommands = hasFeature("webPanels") ? panels.map((panel) => commands.register(`webPanel.${panel.name}`, t("Panel web: {name}", { name: panel.window ? `${panel.name} ↗` : panel.name }), () => openWebPanel(panel))) : [];
     });
   });
 
@@ -652,24 +917,25 @@
 
   /** Opens a diff, reusing a diff panel of the same tab so browsing changes does not pile up splits. */
   function openDiff(state) {
-    drawer = null;
+    closeDrawer();
     if (newTab.take()) {
       const panel = makePanel("diff", state);
       openInNewTab(panel);
       return panel.id;
     }
-    const existing = panels(tab.tree).find((p) => sameDiffPanel(p, state));
+    const existing = panels(mainTab.tree).find((p) => sameDiffPanel(p, state));
     if (existing) {
-      setTab((t) => ({ ...t, focus: existing.id, zoom: false }));
+      setWs(W.focusPanel(latestWs, mainTab.id, existing.id));
       return existing.id;
     }
     const diff = makePanel("diff", state);
-    const reusable = !state.compare && panels(tab.tree).find((p) => p.kind === "diff" && !p.state.compare);
+    const reusable = !state.compare && panels(mainTab.tree).find((p) => p.kind === "diff" && !p.state.compare);
     if (reusable) {
-      setTab((t) => ({ ...t, tree: replacePanel(t.tree, reusable.id, diff), focus: diff.id }));
+      setWs(W.selectTab(latestWs, mainTab.id));
+      swapPanel(reusable.id, diff);
       return diff.id;
     }
-    setWs(W.splitFocused(ws, diff, autoDir(layout.panelRect(tab.focus))));
+    openBeside(diff);
     return diff.id;
   }
 
@@ -689,28 +955,29 @@
     return allPanels().find(({ space: s, panel: p }) => (s.host ?? null) === (host ?? null) && p.kind === "terminal" && p.state.sessionId === sessionId) ?? null;
   }
 
-  /** Icon of a tab in the switcher: its focused panel's agent, file type or kind. */
-  function tabIconUrl(t) {
-    const p = findPanel(t.tree, t.focus) ?? panels(t.tree)[0];
-    if (!p) return null;
-    if (p.kind === "terminal") return agentOfPanel(p) ? agentIcon(agentOfPanel(p).agent) : "/icons/console.svg";
-    if (p.kind === "settings") return "/icons/settings.svg";
-    if (p.kind === "browser") return "/icons/http.svg";
-    if (p.kind === "question") return agentIcon(p.state.agent);
-    if (p.kind === "board") return "/icons/html.svg";
-    if (p.kind === "chat") return "/icons/console.svg";
-    // Reading iconsReady makes the tab bar ask again once the manifest loads (after a restart the
-    // tabs render before it, and file tabs stayed without an icon).
-    if (!iconsReady) return null;
-    if (p.kind === "note" && !p.state.path) return iconUrl("sin-titulo.carpi");
-    return p.state.path ? iconUrl(p.state.path.split("/").pop()) : null;
+  const agentView = (a) => (a ? { ...a, name: a.agent, icon: agentIcon(a.agent) } : null);
+
+  /** Whether icons of files can be drawn; read again with the theme, which has light variants. */
+  function areFileIconsReady() {
+    void themeTick;
+    return iconsReady;
   }
+
+  /** The most urgent agent of a tab of the active Space. */
+  function tabAgent(t) {
+    const found = panels(t.tree).map((p) => agentView(agentOfPanel(p))).filter(Boolean);
+    const state = mostUrgent(found.map((a) => a.state));
+    return found.find((a) => a.state === state) ?? null;
+  }
+
+  /** The icon of a tab, looking for its agents on the machine of its Space. */
+  const iconOfTab = (t, host = space.host ?? null) => tabIcon(t, { agentOf: (p) => agentView(agentOfPanel(p, host)), iconsReady: areFileIconsReady() });
 
   function switchIcon(item) {
     const s = latestWs?.spaces.find((sp) => sp.id === item.spaceId);
     if (item.kind === "space") return s ? { badge: s } : {};
     const tb = s?.tabs.find((tb) => tb.id === item.id);
-    return tb ? { iconUrl: tabIconUrl(tb) } : {};
+    return tb ? { icon: iconOfTab(tb, s.host ?? null) } : {};
   }
 
   async function pickSpaceIcon(spaceId) {
@@ -730,7 +997,7 @@
   function sendToAgent(markdown) {
     const candidates = allPanels().filter(({ space: s, panel: p }) => agentOfPanel(p, s.host ?? null));
     if (!candidates.length) return (notice = t("No hay ninguna terminal con un agente"));
-    const target = candidates.find(({ tab: t }) => t.id === tab.id) ?? candidates.find(({ space: s }) => s.id === space.id) ?? candidates[0];
+    const target = candidates.find(({ tab: t }) => t.id === mainTab.id) ?? candidates.find(({ space: s }) => s.id === space.id) ?? candidates[0];
     const agent = agentOfPanel(target.panel, target.space.host ?? null).agent;
     askConfirm({
       message: t("¿Enviar el prompt a {agent}?", { agent }),
@@ -771,15 +1038,16 @@
     if (event.agent && agentStates[key]?.agent !== event.agent) noteAgentUse(host, event.agent);
     agentStates = { ...agentStates, [key]: { agent: event.agent, state } };
     const where = latestWs && locateSession(host, event.id);
-    const activeTab = latestWs && W.activeTab(latestWs);
-    const visible = !!where && where.tab.id === activeTab?.id && (!(activeTab.zoom || view.compact) || activeTab.focus === where.panel.id);
+    const visible = !!where && isPanelInView(where.tab, where.panel.id);
     const now = Date.now();
     if (!event.agent || !shouldNotify({ prev, next, visible, focused: document.hasFocus(), lastAt: lastNotified[key] ?? 0, now })) return;
     lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
     const title = next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent });
+    // Its question is already in the bell.
+    if (host || !hasOpenQuestion(latestWs, event.id, event.agent)) tellNotice({ kind: "agent", title, text: place, tab: where?.tab.id ?? "" });
     if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title, body: place });
-    else notifyBrowser(title, place, key);
+    else if (!isToldByPush()) notifyBrowser(title, place, key);
   }
 
   let agentConfig = $state.raw(DEFAULT_AGENTS);
@@ -813,6 +1081,7 @@
     runInTerminal({ kind: "agent", command: launchCommand(agent), name: agent.name, place: "tab", keepOpen: true });
   }
   const agentIcon = (name) => agentIconUrl(agentConfig, name);
+  const configuredAgentIcon = (name) => (agentConfig.some((a) => a.name === name) ? agentIcon(name) : null);
 
   async function loadAgents() {
     let next = DEFAULT_AGENTS;
@@ -915,9 +1184,14 @@
 
   function selectAgent(entry) {
     if (entry.detached) return openSession(entry.spaceId, entry.sessionId);
-    const next = W.selectTab(W.selectSpace(ws, entry.spaceId), entry.tabId);
-    setWs(W.updateTab(next, (t) => ({ ...t, focus: entry.panelId, zoom: false })));
-    focusTick++;
+    goToPanel(entry.tabId, entry.panelId);
+  }
+
+  function goToAgentTerminal(sessionId) {
+    const entry = agentListEntries.find((one) => one.sessionId === sessionId && !one.host);
+    if (entry) return selectAgent(entry);
+    const found = locateSession(null, sessionId);
+    if (found) return goToPanel(found.tab.id, found.panel.id);
   }
 
   /** Looks for a newer release; in "auto" mode installs it right away (it applies on restart). */
@@ -1004,6 +1278,18 @@
     showNextConfirm();
   }
 
+  /** To sign in again, or after capy-web restarted. What was written without a connection may be only here. */
+  async function reloadPage() {
+    if (connection === "stale" && (await saveWaiting())) return location.reload();
+    if (!W.unsavedPanels(ws, dirtyPanels).length) return location.reload();
+    askConfirm({
+      message: t("Hay cambios sin guardar"),
+      detail: t("Al recargar se pierde lo que escribiste sin conexión. Si tienes que iniciar sesión, puedes hacerlo en otra pestaña y volver a esta."),
+      action: t("Recargar"),
+      run: () => location.reload(),
+    });
+  }
+
   function askConfirm(request) {
     confirmQueue.push({
       message: request.message,
@@ -1018,12 +1304,12 @@
 
   /** Swaps a file panel for another view of the same file (viewer ↔ editor). */
   function reopenAs(panelId, kind) {
-    const p = findPanel(tab.tree, panelId);
+    const p = panelOf(panelId);
     if (!p) return;
     // Leaving a viewer for the text on purpose: the editor must not send a large JSON straight back.
     const next = makePanel(kind, kind === "editor" && p.kind !== "editor" ? { path: p.state.path, asText: true } : { path: p.state.path });
     if (p.kind === "editor") stateCache.drop(p.id);
-    setTab((t) => ({ ...t, tree: replacePanel(t.tree, panelId, next), focus: next.id }));
+    swapPanel(panelId, next);
   }
 
   /** Splits next to a panel with a new terminal in that panel's folder. */
@@ -1036,13 +1322,12 @@
       const docked = panels(t.tree).filter((x) => !floats[x.id]);
       if (!docked.length) return t;
       return { ...t, floats, focus: p.id, zoom: false };
-    });
+    }, tabOf(p.id)?.id);
   }
 
   function splitBeside(p, dir) {
     const cwd = p.kind === "terminal" ? (p.state.cwd ?? space.cwd) : p.state.path ? p.state.path.slice(0, p.state.path.lastIndexOf("/")) || space.cwd : space.cwd;
-    const focused = W.updateTab(latestWs, (t) => ({ ...t, focus: p.id, zoom: false }));
-    setWs(W.splitFocused(focused, W.terminalPanel(cwd), dir));
+    setWs(W.splitFocused(W.focusPanel(latestWs, tabOf(p.id).id, p.id), W.terminalPanel(cwd), dir));
   }
 
   async function previewInPlace(p) {
@@ -1057,7 +1342,7 @@
 
   function forgetEditor(p, host = null, closing = null) {
     if (p.kind === "diff") compareTexts.delete(p.id);
-    if (p.kind === "browser" && hasFeature("desktopApps")) invoke("browser_close", { panel: p.id }).catch(() => {});
+    if (p.kind === "browser" && hasFeature("webPanels")) invoke("browser_close", { panel: p.id }).catch(() => {});
     if (p.kind === "note") {
       const ref = editorRefs[p.id];
       if (ref) {
@@ -1076,7 +1361,7 @@
     }
     if (p.kind !== "editor") return;
     editorRefs[p.id]?.discard();
-    invoke("backup_delete", { key: p.id });
+    dropBackup(p.id);
     stateCache.drop(p.id);
     const { [p.id]: _, ...rest } = dirtyPanels;
     dirtyPanels = rest;
@@ -1101,7 +1386,7 @@
   }
 
   function closePanel(panelId, force = false) {
-    const p = findPanel(tab.tree, panelId);
+    const p = panelOf(panelId);
     if (!p) return;
     if (!force && unsaved(p) && dirtyPanels[p.id]) {
       confirmDiscard([p], () => closePanel(panelId, true), async () => {
@@ -1113,7 +1398,7 @@
     if (!force) return confirmAgents(p, () => closePanel(panelId, true));
     killPanels(p, space.host ?? null);
     forgetEditor(p, space.host ?? null, new Set([p.id]));
-    setWs(W.closePanel(ws, panelId).ws);
+    setWs(W.closePanel(latestWs, panelId).ws);
   }
 
   function closeTab(tabId, force = false) {
@@ -1352,6 +1637,8 @@
   };
 
   function showControlNotice(next) {
+    if (next.kind === "message") tellNotice({ kind: "message", title: next.from, text: next.text, tab: next.tabId });
+    if (next.kind === "question") tellQuestion(next.text, next.tabId);
     clearTimeout(controlNoticeTimer);
     controlNotice = next;
     controlNoticeTimer = setTimeout(() => (controlNotice = null), CONTROL_NOTICE_MS);
@@ -1405,12 +1692,13 @@
     if (request.command === "board-components") request.components = (await import("@/boards/document.js")).componentsText();
     const result = latestWs
       ? handleControl({
-          ws: latestWs, request, now: Date.now(),
+          ws: latestWs, isCompact: view.compact, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
-          busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff),
+          screen: { width: innerWidth, height: innerHeight, scale: devicePixelRatio, visible: document.visibilityState === "visible" },
+          busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff || moves.length),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
     if (result.replaced) stateCache.drop(result.replaced);
@@ -1422,6 +1710,7 @@
     if (result.progress) controlProgress = result.progress;
     if (result.reports) controlReports = result.reports;
     if (result.board) boards.allow(result.board);
+    if (result.asked && result.notice?.kind !== "question" && !document.hasFocus()) tellQuestion(request.args.question, result.reply.data?.tab);
     if (result.asked) controlAsked = { ...controlAsked, [result.asked.terminal]: result.asked.id };
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
@@ -1432,9 +1721,9 @@
     if (result.ws) setWs(result.ws);
     if (result.reveal) editorRefs[result.reveal.panelId]?.gotoPosition(result.reveal.line, result.reveal.col, { focus: false, end: result.reveal.end });
     if (result.runCommand) commands.run(result.runCommand, { keepFocus: true });
-    if (result.load && W.activeTab(latestWs)?.id !== result.load.tabId) loadBehind(result.load);
+    if (result.load && !W.isTabShown(latestWs, result.load.tabId, view.compact)) loadBehind(result.load);
     // Who pressed a file in a board sees it open.
-    if (result.notice && !(request.from && result.notice.tabId === W.activeTab(latestWs)?.id)) showControlNotice(result.notice);
+    if (result.notice && !(request.from && W.isTabShown(latestWs, result.notice.tabId, view.compact))) showControlNotice(result.notice);
     if (id !== null) invoke("ui_control_reply", { id, reply: result.reply }).catch(() => {});
     return result.reply.ok;
   }
@@ -1445,11 +1734,12 @@
     palette = null;
     // When the board gives the keyboard back, what the user types must not go on to a terminal.
     document.activeElement?.blur();
-    if (tab.focus !== panelId && findPanel(tab.tree, panelId)) setTab((t) => ({ ...t, focus: panelId }));
+    const owner = tabOf(panelId);
+    if (owner) takeKeyboard({ id: panelId }, owner);
   }
 
   function zoomBoard(panelId, steps) {
-    const panel = findPanel(tab.tree, panelId);
+    const panel = panelOf(panelId);
     if (panel) zoomPanel(panel, steps);
   }
 
@@ -1461,9 +1751,7 @@
     const args = await invoke("board_file", { path, line, end, folder: place.space.cwd }).catch((e) => void boards.note(panelId, `capy-file: ${e?.message ?? e}`));
     const isOpen = args && (await onUiControl({ id: null, request: { command: "open", from: panelId, args, session: place.panel.state.terminal, space: place.space.id, cwd: place.space.cwd } }));
     if (isOpen) return;
-    // It leaves by itself: a board hides under what covers it.
-    const text = (notice = t("El tablero pidió un archivo que no se puede abrir"));
-    setTimeout(() => notice === text && (notice = ""), 6000);
+    hint(t("El tablero pidió un archivo que no se puede abrir"));
   }
 
   /** Loads the page of an agent whose panel is not in view: the panel takes it over when it is shown. */
@@ -1663,7 +1951,7 @@
     openTerminal: ({ command, cwd, name }) => runInTerminal({ kind: "alias", command, name, place: "split", keepOpen: true, cwd }),
     openWebLauncher: (url) => (browserDialog = { url }),
     openWebPanel: (url) => {
-      if (!hasFeature("desktopApps")) return false;
+      if (!hasFeature("webPanels")) return false;
       openWebPanel({ url });
       return true;
     },
@@ -1710,8 +1998,7 @@
       setWs(W.addTab(ws, { ...W.newTab(space.cwd), tree: p, focus: p.id, title: entry.name }));
       return;
     }
-    const dir = entry.place === "right" ? "row" : entry.place === "down" ? "column" : autoDir(layout.panelRect(tab.focus));
-    setWs(W.splitFocused(ws, p, dir));
+    openBeside(p, { right: "row", down: "column" }[entry.place]);
   }
 
   function switchTo(entry) {
@@ -1729,9 +2016,29 @@
     setWs(W.updateSpaceUi(latestWs, space.id, patch, ui));
   }
 
+  /** Shows or hides the side bar; hidden, its terminals go on and the keyboard returns to the tab. */
+  function toggleSide({ keepFocus = false } = {}) {
+    if (!sideTab) return (notice = t("No hay nada fijado. Para fijar un panel, usa «Mover a…» en su menú."));
+    if (!sideVisible) {
+      if (view.compact) setWs(W.selectTab(latestWs, sideTab.id));
+      else setSpaceUi({ sideOpen: true });
+    } else {
+      if (!view.compact) setSpaceUi({ sideOpen: false });
+      setWs(W.selectTab(latestWs, mainTab.id));
+    }
+    if (!keepFocus) focusTick++;
+  }
+
+  /** At the edge of a tab, moving the focus goes on to the side bar, and back. */
+  function focusAcross(dir) {
+    if (!sideVisible || view.compact) return;
+    if (dir === "right" && !isSideFocused) setWs(W.selectTab(latestWs, sideTab.id));
+    if (dir === "left" && isSideFocused) setWs(W.selectTab(latestWs, mainTab.id));
+  }
+
   function openTerminalAt(dir) {
     const p = W.terminalPanel(dir);
-    setWs(W.splitFocused(ws, p, autoDir(layout.panelRect(tab.focus))));
+    openBeside(p);
   }
 
   async function applyTheme() {
@@ -1812,7 +2119,7 @@
   function openSettings() {
     for (const tb of space.tabs) {
       const found = panels(tb.tree).find((p) => p.kind === "settings");
-      if (found) return setWs(W.updateTab(W.selectTab(latestWs, tb.id), (x) => ({ ...x, focus: found.id })));
+      if (found) return goToPanel(tb.id, found.id);
     }
     const p = makePanel("settings", {});
     setWs(W.addTab(latestWs, { ...W.newTab(space.cwd), tree: p, focus: p.id }));
@@ -1827,7 +2134,7 @@
     const path = `${dir}/${name}.json`;
     if (!fromPanelId) return openFile(path, null, { as: "editor" });
     const next = makePanel("editor", { path });
-    setTab((x) => ({ ...x, tree: replacePanel(x.tree, fromPanelId, next), focus: next.id, title: x.title === "Ajustes" || x.title === t("Ajustes") ? null : x.title }));
+    setTab((x) => ({ ...x, tree: replacePanel(x.tree, fromPanelId, next), focus: next.id, title: x.title === "Ajustes" || x.title === t("Ajustes") ? null : x.title }), tabOf(fromPanelId)?.id);
   }
 
   async function pickFont(key, monospace) {
@@ -1863,7 +2170,7 @@
     commands.register("sidebar.left.toggle", t("Explorador: mostrar/ocultar"), () => {
       if (view.compact) {
         if (drawer === "files") return (drawer = null);
-        return showFiles("explorer");
+        return showLeftView("explorer");
       }
       if (spUi.mode === "editor") {
         if (spUi.leftView !== "explorer") setSpaceUi({ leftView: "explorer" });
@@ -1887,12 +2194,14 @@
       if (nextOpen) refreshGit(0);
       else if (!keepFocus) focusTick++;
     });
+    commands.register("sidebar.pinned.toggle", t("Espacio: mostrar u ocultar la barra fijada"), toggleSide);
     commands.register("git.refresh", t("Git: actualizar"), () => refreshGit(0));
     commands.register("git.openInVSCode", t("Git: abrir en VS Code"), () => openInCode(gitStatus?.root ?? space.cwd));
     commands.register("space.openInVSCode", t("Espacio: abrir en VS Code"), () => openInCode(space.cwd));
     commands.register("browser.open", t("Panel web: abrir una página…"), () => (browserDialog = { url: "" }));
     commands.register("browser.edit", t("Panel web: editar o borrar…"), () => (browserDialog = { url: "" }));
-    commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => (webServeOpen = true));
+    commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => { webServePhone = false; webServeOpen = true; });
+    commands.register("web.phone", t("capy-web: conectar un teléfono…"), () => { webServePhone = true; webServeOpen = true; });
     commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; showGit(); });
     commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; showGit(); });
     commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; showGit(); });
@@ -1928,9 +2237,10 @@
       selectAgent(waiting[(i + 1) % waiting.length]);
     });
     commands.register("search.open", t("Buscar en el espacio"), () => {
-      showFiles("search");
+      showLeftView("search");
       setTimeout(() => searchView?.focus(), 0);
     });
+    commands.register("skills.open", t("Skills y agentes: mostrar"), showSkills);
     commands.register("note.new", t("Nueva nota"), newNote);
     commands.register("table.resizeColumn", t("Tabla: redimensionar columna"), () => {
       const panel = tableResizePanel(tab.tree, tab.focus);
@@ -1939,7 +2249,7 @@
       component?.focusColumnResize?.();
     });
     commands.register("explorer.newFile", t("Explorador: nuevo archivo"), async () => {
-      if (!explorerVisible) showFiles("explorer");
+      if (!explorerVisible || leftView !== "explorer") showLeftView("explorer");
       await tick();
       explorer?.newFile();
     });
@@ -1958,6 +2268,9 @@
     commands.register("font.editor", t("Fuente: elegir fuente del editor"), () => pickFont("editor.fontFamily", true));
     commands.register("font.ui", t("Fuente: elegir fuente de la interfaz"), () => pickFont("ui.fontFamily", false));
     commands.register("chat.open", t("Agentes: abrir el chat"), () => openChat());
+    commands.register("chat.orchestrator", t("Agentes: hablar con el orquestador"), openOrchestratorChat);
+    commands.register("activity.open", t("Actividad: ver todo"), openActivity);
+    commands.register("board.list", t("Tableros: ver los anteriores"), () => pickBoard());
     commands.register("space.memory", t("Espacio: abrir su memoria"), openMemory);
     commands.register("space.setRoot", t("Espacio: usar la carpeta de la terminal como raíz"), async () => {
       const cwd = await focusedCwd();
@@ -1971,6 +2284,7 @@
       commands.register(`pane.focus.${dir}`, t("Panel: enfocar {dir}", { dir: t(DIR_LABEL[dir]) }), () => {
         const id = neighbor(tab.tree, tab.focus, dir);
         if (id) setTab((t) => ({ ...t, focus: id, zoom: false }));
+        else focusAcross(dir);
       });
       commands.register(`pane.swap.${dir}`, t("Panel: intercambiar {dir}", { dir: t(DIR_LABEL[dir]) }), () => {
         const id = neighbor(tab.tree, tab.focus, dir);
@@ -1981,20 +2295,24 @@
     commands.register("pane.newTerminal", t("Panel: nueva terminal"), () => openTerminal(space.cwd));
     commands.register("pane.duplicate", t("Panel: duplicar"), async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", t("Panel: cerrar"), () => closePanel(tab.focus));
+    commands.register("pane.move", t("Panel: mover a…"), () => {
+      const corner = layouts[tab.pinned ? "side" : "main"]?.panelCorner(tab.focus);
+      if (corner) moveMenu = { panelId: tab.focus, at: { right: window.innerWidth - corner.right + 8, top: corner.top + 32 } };
+    });
     commands.register("pane.zoom", t("Panel: zoom"), () => {
       // The compact view already shows one panel; the zoom is shared with the other clients (D45).
       if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
     });
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board", "chat"].includes(p.kind)) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board", "chat", "activity"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
     commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
     commands.register("pane.resizeMode", t("Panel: modo resize"), () => (resizeMode = true));
     commands.register("pane.resizeMode.exit", t("Panel: salir del modo resize"), () => (resizeMode = false));
     commands.register("tab.new", t("Pestaña: nueva"), () => setWs(W.addTab(ws, W.newTab(space.cwd))));
-    commands.register("tab.close", t("Pestaña: cerrar"), () => closeTab(tab.id));
+    commands.register("tab.close", t("Pestaña: cerrar"), () => closeTab(mainTab.id));
     commands.register("tab.reopen", t("Pestaña: reabrir cerrada"), () => setWs(W.reopenTab(ws)));
-    commands.register("tab.rename", t("Pestaña: renombrar"), () => requestAnimationFrame(() => tabBar?.startRename(tab.id)));
+    commands.register("tab.rename", t("Pestaña: renombrar"), () => requestAnimationFrame(() => tabBar?.startRename(mainTab.id)));
     commands.register("tab.mruNext", t("Pestaña: siguiente reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, 1)); });
     commands.register("tab.mruPrevious", t("Pestaña: anterior reciente"), () => { mruCycling = true; setWs(W.cycleMru(ws, -1)); });
     for (let n = 1; n <= 9; n++) commands.register(`tab.goto.${n}`, t("Pestaña: ir a {n}", { n }), () => setWs(W.gotoTab(ws, n)));
@@ -2042,7 +2360,7 @@
   }
 
   function onKeyDown(e) {
-    if (e.isComposing || confirmDialog) return;
+    if (e.isComposing || confirmDialog || moves.length) return;
     const command = keymap.resolve(chordFromEvent(e), keyContext());
     if (palette && !command?.startsWith("palette.")) return;
     if (command && commands.run(command)) {
@@ -2084,8 +2402,8 @@
     }
   }
 
-  /** Name of one panel of the active tab: what the tab would show with it focused. */
-  const panelLabel = (p) => labelFor({ ...tab, title: null, focus: p.id });
+  /** Name of one panel: what its tab would show with it focused. */
+  const panelLabel = (p) => labelFor({ tree: p, title: null, focus: p.id });
 
   function labelFor(tb) {
     const focused = findPanel(tb.tree, tb.focus);
@@ -2094,12 +2412,13 @@
       return dirty ? `${tb.title} ●` : tb.title;
     }
     if (focused?.kind === "editor" || focused?.kind === "note") return `${nameOf(focused)}${dirtyPanels[focused.id] ? " ●" : ""}`;
-    if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
+    if (focused && VIEWER_KINDS.includes(focused.kind)) return tabName(focused.state.path);
     if (focused?.kind === "browser") return panelTitle(focused.state);
     if (focused?.kind === "settings") return t("Ajustes");
     if (focused?.kind === "question") return focused.state.question;
     if (focused?.kind === "board") return focused.state.title;
     if (focused?.kind === "chat") return t("Chat de agentes");
+    if (focused?.kind === "activity") return t("Actividad");
     if (focused?.kind === "diff") {
       const s = focused.state;
       const tag = s.prNumber != null ? `PR #${s.prNumber}` : s.baseRef && s.headRef ? compareLabel(s.baseRef, s.headRef, s.threeDot ?? true) : s.short || "diff";
@@ -2118,7 +2437,9 @@
       : "",
   );
   $effect(() => {
-    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : [])])], host: space?.host ?? null });
+    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : []), ...(notices.signal && !space?.host ? [notices.signal] : [])])], host: space?.host ?? null });
+    // The bell is always of this machine.
+    if (space?.host && notices.signal) invoke("file_watch", { paths: [notices.signal], host: null });
   });
 
   const chatSignal = $derived(chat?.signal ?? null);
@@ -2130,7 +2451,7 @@
   });
   const eventsSpaceKey = $derived(space ? `${space.id}\0${space.host ?? ""}` : null);
   $effect(() => {
-    if (eventsSpaceKey) untrack(() => { loadSpaceEvents(); loadChat(); });
+    if (eventsSpaceKey) untrack(() => { loadSpaceEvents(); loadChat(); loadNotices(); });
   });
 
   const spaceGitKey = $derived(space ? `${space.id}\0${space.cwd}\0${space.host ?? ""}` : null);
@@ -2147,6 +2468,13 @@
   });
 
   onMount(async () => {
+    onConnectionBack(saveWaiting);
+    onConnection((state) => (connection = state));
+    let told = null;
+    onNotLinked((why) => {
+      if (why) notice = told = t("Este navegador no quedó vinculado: {why}", { why });
+      else if (notice === told) notice = "";
+    });
     registerCommands();
     const [info, saved, bench, savedPalette] = await Promise.all([
       invoke("app_info"),
@@ -2169,7 +2497,7 @@
     for (let i = 1; i < (bench.terminals ?? 1); i++) {
       initial = W.splitFocused(initial, W.terminalPanel(home), i % 2 ? "row" : "column");
     }
-    if (hasFeature("desktopApps")) await invoke("browser_hide_all").catch(() => {});
+    if (hasFeature("webPanels")) await invoke("browser_hide_all").catch(() => {});
     setWs(initial);
     try {
       const parsed = JSON.parse((await invoke("state_load", { name: "space-sync" }).catch(() => null)) ?? "{}");
@@ -2248,10 +2576,17 @@
         clearTimeout(chatTimer);
         chatTimer = setTimeout(loadChat, 100);
       }
+      if (ev.payload === notices.signal) {
+        clearTimeout(noticesTimer);
+        noticesTimer = setTimeout(loadNotices, 100);
+      }
       if (!eventsSignals.split("\n").includes(ev.payload)) return;
       clearTimeout(eventsTimer);
       eventsTimer = setTimeout(loadSpaceEvents, 100);
     });
+    const noticeFromUrl = takeNoticeFromUrl();
+    if (noticeFromUrl) openNoticeById(noticeFromUrl);
+    const stopNotices = onNoticePressed(openNoticeById);
     const stopPetControl = await listen("pet-control", (ev) => onPetControl(ev.payload));
     const stopBoards = await hearBoards({ onFocus: focusBoard, onOpen: openFromBoard, onZoom: zoomBoard });
     const stopUiControl = await listen("ui-control", (ev) => onUiControl(ev.payload));
@@ -2262,7 +2597,7 @@
       countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); stopNotices(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -2275,22 +2610,387 @@
     mark("ready");
   });
 
-  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); });
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); clearTimeout(noticesTimer); });
 </script>
 
 <svelte:window onkeydowncapture={(e) => { newTab.record(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); newTab.record(e); }} onclickcapture={newTab.record} />
 
-{#snippet paneControls(p)}
+{#snippet panelSwitcher(tb)}
+  {#if view.compact && panels(tb.tree).length > 1}
+    <PanelSwitcher panels={panels(tb.tree)} focus={tb.focus} labelOf={panelLabel} onSelect={(id) => takeKeyboard({ id }, tb)} />
+  {/if}
+{/snippet}
+
+{#snippet tabLayout(tb, place)}
+  {#key tb.id}
+    <LayoutView
+      bind:this={layouts[place]}
+      tree={tb.tree}
+      focus={tb.focus}
+      hasKeyboard={tb.id === tab.id}
+      zoom={tb.zoom || view.compact}
+      floats={tb.floats ?? {}}
+      onRatio={(tree) => setTab((x) => ({ ...x, tree }), tb.id)}
+      onFloatBox={(id, box) => setTab((x) => ({ ...x, floats: { ...(x.floats ?? {}), [id]: box } }), tb.id)}
+      onMovePanel={(id, target) => setWs(W.movePanel(latestWs, id, target.kind === "newTab" && !target.spaceId ? { ...target, spaceId: space.id } : target))}
+    >
+      {#snippet panel(p)}{@render panelBody(p, tb)}{/snippet}
+    </LayoutView>
+  {/key}
+{/snippet}
+
+{#snippet panelBody(p, tb)}
+  {#if p.kind === "terminal"}
+    {@const a = agentOfPanel(p)}
+    <PanelFrame
+      title={a ? a.agent : (titles[p.id] ?? "").replace(/^[^@\s]+@[^:\s]+:\s*/, "") || "terminal"}
+      subtitle={homeShort(p.state.cwd ?? space.cwd)}
+      icon={panelIcon(p, { agent: agentView(a), iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    <TerminalPanel
+      sessionId={p.state.sessionId ?? null}
+      remoteHost={space.host ?? null}
+      cwd={p.state.cwd ?? space.cwd}
+      run={p.state.run ?? null}
+      keepOpen={p.state.keepOpen ?? true}
+      attach={attachRequest.panelId === p.id ? attachRequest.n : 0}
+      draft={p.state.draft ?? null}
+      closeOnExit={!p.state.run && !p.state.ran}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      {themeTick}
+      restoreScrollback={settings["terminal.restoreScrollback"]}
+      zoom={p.state.zoom ?? 1}
+      passthrough={passthrough}
+      touch={view.touch}
+      keyboardOpen={view.keyboard}
+      onExitPassthrough={() => (passthrough = false)}
+      agent={agentOfPanel(p)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, draft: undefined, ran: p.state.ran || !!p.state.run })}
+      onTitle={(title) => (titles = { ...titles, [p.id]: title })}
+      onClosed={() => closePanel(p.id, true)}
+      onOpenFile={(path) => openFile(path)}
+      onNotice={(text) => (notice = text)}
+    />
+    </PanelFrame>
+  {:else if p.kind === "editor"}
+    <PanelFrame
+      title="{fileName(p.state.path)}{dirtyPanels[p.id] ? ' ●' : ''}"
+      subtitle={dirOf(p.state.path)}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadEditor() then { default: EditorPanel }}
+    <EditorPanel
+      bind:this={editorRefs[p.id]}
+      panelId={p.id}
+      onNotice={(text) => (notice = text)}
+      path={p.state.path}
+      remoteHost={space.host ?? null}
+      relativePath={relativeTo(space.cwd, p.state.path)}
+      viewState={p.state.view ?? null}
+      goto={p.state.goto ?? null}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      {themeTick}
+      {tokenColors}
+      {settings}
+      gitStatus={statusForFile(gitStatuses, p.state.path)}
+      onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
+      onViewState={(v) => patchPanelState(p.id, { view: v, goto: null })}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
+      onCompare={compareEditor}
+      onPreview={previewFor(p.state.path) ? () => openFile(p.state.path, null, { split: true, as: previewFor(p.state.path) }) : null}
+      onPreferViewer={previewFor(p.state.path) === "json" && !p.state.asText ? () => reopenAs(p.id, "json") : null}
+      wrap={p.state.wrap ?? null}
+      zoom={p.state.zoom ?? 1}
+      onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
+      onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
+    />
+    {/await}
+    </PanelFrame>
+  {:else if VIEWER_KINDS.includes(p.kind)}
+    {#await loadViewer(p.kind) then { default: Viewer }}
+    <Viewer
+      bind:this={viewerRefs[p.id]}
+      path={p.state.path}
+      remoteHost={space.host ?? null}
+      relativePath={relativeTo(space.cwd, p.state.path)}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.kind === "markdown" ? (p.state.zoom ?? 1) : null}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      {themeTick}
+      {tokenColors}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      viewState={p.state.view ?? null}
+      onViewState={(view) => patchPanelState(p.id, { view: view ?? undefined })}
+      tableCells={settings["markdown.tableCells"]}
+      tableState={p.state.tables ?? null}
+      onTableState={(tables) => patchPanelState(p.id, { tables: tables && Object.keys(tables).length ? tables : undefined })}
+      onOpenText={() => reopenAs(p.id, "editor")}
+      onOpenPath={(path) => openFile(path)}
+      onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
+      onNotice={(text) => (notice = text)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    </Viewer>
+    {/await}
+  {:else if p.kind === "diff" && p.state.multi}
+    {#await loadMultiDiff() then { default: MultiDiffPanel }}
+    <MultiDiffPanel
+      root={p.state.root ?? ""}
+      remoteHost={space.host ?? null}
+      baseRef={p.state.baseRef ?? null}
+      headRef={p.state.headRef ?? null}
+      threeDot={p.state.threeDot ?? true}
+      prNumber={p.state.prNumber ?? null}
+      prTitle={p.state.prTitle ?? ""}
+      prUrl={p.state.prUrl ?? ""}
+      inline={p.state.inline ?? false}
+      {themeTick}
+      {tokenColors}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onOpenFile={(path) => openFile(path)}
+      onOpenFileDiff={(file) => openDiffInNewTab(fileDiffState(p.state, file))}
+      onInline={(inline) => patchPanelState(p.id, { inline })}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    </MultiDiffPanel>
+    {/await}
+  {:else if p.kind === "diff"}
+    {#await loadDiff() then { default: DiffPanel }}
+    {#key p.state.inline ?? false}
+    <DiffPanel
+      panelId={p.id}
+      root={p.state.root ?? ""}
+      remoteHost={space.host ?? null}
+      path={p.state.path}
+      orig={p.state.orig ?? null}
+      staged={p.state.staged ?? false}
+      compare={p.state.compare ?? false}
+      commit={p.state.commit ?? null}
+      short={p.state.short ?? ""}
+      baseRef={p.state.baseRef ?? null}
+      headRef={p.state.headRef ?? null}
+      threeDot={p.state.threeDot ?? true}
+      prNumber={p.state.prNumber ?? null}
+      prUrl={p.state.prUrl ?? ""}
+      inline={p.state.inline ?? false}
+      {gitTick}
+      {themeTick}
+      {tokenColors}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onOpenFile={(path) => openFile(path)}
+      onConfirm={askConfirm}
+      onNotice={(text) => (notice = text)}
+      onInline={(inline) => patchPanelState(p.id, { inline })}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    </DiffPanel>
+    {/key}
+    {/await}
+  {:else if p.kind === "note"}
+    {#await loadNote() then { default: CapyNotePanel }}
+    <CapyNotePanel
+      bind:this={editorRefs[p.id]}
+      panelId={p.id}
+      path={p.state.path}
+      remoteHost={space.host ?? null}
+      relativePath={p.state.path ? relativeTo(space.cwd, p.state.path) : ""}
+      zoom={p.state.zoom ?? 1}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
+      onNotice={(text) => (notice = text)}
+      onConfirm={askConfirm}
+      onPath={(path) => patchPanelState(p.id, { path })}
+      onSendToAgent={(markdown) => sendToAgent(markdown)}
+      defaultDir={space.cwd}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    </CapyNotePanel>
+    {/await}
+  {:else if p.kind === "question"}
+    <PanelFrame
+      title={t("Pregunta de {agent}", { agent: p.state.agent })}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      secondaryIcon={configuredAgentIcon(p.state.agent)}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadQuestion() then { default: QuestionPanel }}
+    {#key p.state.id}
+    <QuestionPanel
+      state={p.state}
+      isLocal={!space.host}
+      isLast={questionOf(ws, p.state.terminal)?.panel.id === p.id}
+      agent={agentStates[sessionKey(null, p.state.terminal)]?.agent ? agentStates[sessionKey(null, p.state.terminal)] : null}
+      isKnown={controlAsked[p.state.terminal] === p.state.id}
+      focused={hasKeyboard(p, tb)}
+      {themeTick}
+      {tokenColors}
+      zoom={p.state.zoom ?? 1}
+      onState={(patch, id) => patchQuestion(p.id, id, patch)}
+      onNotice={(text) => (notice = text)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onOpenPath={(path) => openFile(path)}
+    />
+    {/key}
+    {/await}
+    </PanelFrame>
+  {:else if p.kind === "chat"}
+    <PanelFrame
+      title={t("Chat de agentes")}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadChatPanel() then { default: ChatPanel }}
+    <ChatPanel
+      {rooms}
+      agents={localAgents}
+      selected={p.state.conversation ?? null}
+      currentSpace={space?.host ? null : space?.id}
+      spaces={ws?.spaces.filter((s) => !s.host) ?? []}
+      target={chatTarget?.panelId === p.id ? chatTarget : null}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      zoom={p.state.zoom ?? 1}
+      {themeTick}
+      {tokenColors}
+      {agentIcon}
+      onTarget={() => (chatTarget = null)}
+      onSelect={(conversation) => patchPanelState(p.id, { conversation })}
+      onChanged={loadChat}
+      onNotice={(text) => (notice = text)}
+      onLead={leadOrchestrator}
+      onTerminal={goToAgentTerminal}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onOpenPath={openFromChat}
+    />
+    {/await}
+    </PanelFrame>
+  {:else if p.kind === "activity"}
+    <PanelFrame
+      title={t("Actividad")}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadActivityPanel() then { default: ActivityPanel }}
+    <ActivityPanel
+      events={spaceEvents.id === space.id ? spaceEvents.events : []}
+      unseen={unseenEvents}
+      filter={spUi.activityFilter}
+      isLocal={!space.host}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      zoom={p.state.zoom ?? 1}
+      onFilter={(activityFilter) => setSpaceUi({ activityFilter })}
+      onSeen={markEventsSeen}
+      onOpen={openActivityEvent}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    />
+    {/await}
+    </PanelFrame>
+  {:else if p.kind === "board"}
+    <PanelFrame
+      title={p.state.title}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadBoard() then { default: BoardPanel }}
+    {#key p.state.id}
+    <BoardPanel
+      bind:this={boardRefs[p.id]}
+      panelId={p.id}
+      state={p.state}
+      isLocal={!space.host}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      {themeTick}
+      {tokenColors}
+      zoom={p.state.zoom ?? 1}
+      onNotice={(text) => (notice = text)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onOpenPath={(path) => openFile(path)}
+      onOpenFile={(file) => openFromBoard(p.id, file)}
+      onTitles={(titles) => (boardTitles = { ...boardTitles, [p.id]: { id: p.state.id, titles } })}
+    />
+    {/key}
+    {/await}
+    </PanelFrame>
+  {:else if p.kind === "browser"}
+    {#await loadBrowser() then { default: BrowserPanel }}
+    <BrowserPanel
+      panelId={p.id}
+      state={p.state}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+      onState={(patch) => patchPanelState(p.id, patch)}
+      onPopup={(url) => { newTab.drop(); openBrowserPanel({ url, browser: p.state.browser, profile: p.state.profile }); }}
+      onChangeBrowser={() => (browserDialog = { url: p.state.url, panel: p })}
+      onOpenWindow={(url, choice) => launchPage(choice ? { url, ...choice, remember: true } : { url, app: true })}
+      onNotice={(text) => (notice = text)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    </BrowserPanel>
+    {/await}
+  {:else if p.kind === "settings"}
+    <PanelFrame title={t("Ajustes")} icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })} focused={hasKeyboard(p, tb)} onFocusRequest={() => takeKeyboard(p, tb)}>
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadSettingsPanel() then { default: SettingsPanel }}
+    <SettingsPanel
+      {settings}
+      onSet={setSetting}
+      onOpenJson={(name) => openConfigJson(name, p.id)}
+      onConfirm={askConfirm}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    />
+    {/await}
+    </PanelFrame>
+  {/if}
+{/snippet}
+
+{#snippet paneControls(p, tb)}
   <PanelControls
     compact={view.compact}
+    before={p.kind === "board" ? boardControls(p) : []}
     preview={p.kind === "editor" && previewFor(p.state.path) ? () => previewInPlace(p) : null}
     raw={hasRaw(p) ? () => reopenAs(p.id, "editor") : null}
     wrap={p.kind === "editor" ? { on: p.state.wrap ?? settings["editor.wordWrap"], toggle: () => patchPanelState(p.id, { wrap: !(p.state.wrap ?? settings["editor.wordWrap"]) }) } : null}
     attach={p.kind === "terminal" && uploadUrl() ? () => requestAttach(p.id) : null}
-    zoomed={tab.zoom && tab.focus === p.id}
-    floating={!!tab.floats?.[p.id]}
+    zoomed={tb.zoom && tb.focus === p.id}
+    floating={!!tb.floats?.[p.id]}
     onFloat={() => toggleFloat(p)}
-    onZoom={() => setTab((t) => ({ ...t, focus: p.id, zoom: !(t.zoom && t.focus === p.id) }))}
+    onMove={(at) => (moveMenu = { panelId: p.id, at })}
+    onZoom={() => { takeKeyboard(p, tb); setTab((x) => ({ ...x, zoom: !(tb.zoom && tb.focus === p.id) }), tb.id); }}
     onSplitRight={() => splitBeside(p, "row")}
     onSplitDown={() => splitBeside(p, "column")}
     onClose={() => closePanel(p.id)}
@@ -2334,9 +3034,9 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
           {:else if section.key === "activity"}
-            {#if mode !== "rail"}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} onSeen={() => (seenEvents = { ...seenEvents, [spaceEvents.id]: spaceEvents.events[0].id })} onOpen={(event) => { drawer = null; if (event.kind === "message") openChat(Number(event.id.slice(1))); else openMemory(); }} />{/if}
+            {#if mode !== "rail"}{#key space?.id}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} filter={spUi.activityFilter} limit={5} onFilter={(activityFilter) => setSpaceUi({ activityFilter })} onSeen={markEventsSeen} onOpen={(event) => { drawer = null; openActivityEvent(event); }} onAll={() => { drawer = null; openActivity(); }} />{/key}{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
@@ -2346,23 +3046,23 @@
       </NavSidebar>
     {/if}
     <div class="column">
+    {#snippet bellButton()}
+      <NoticeBell bind:this={noticeBell} notices={notices.notices} unseen={unseenNotices(notices.notices, seenNotice)} placeOf={(notice) => placeOf(ws, notice, labelFor)} onOpen={openNotice} onSeen={markNoticesSeen} onClear={() => invoke("notices_clear").then(loadNotices, (e) => (notice = String(e)))} compact={view.compact} />
+    {/snippet}
     <TabBar
       bind:this={tabBar}
       onOpenSessions={detachedCount ? pickSession : null}
-      onWebServe={hasFeature("desktopApps") ? () => (webServeOpen = true) : null}
+      bell={bellButton}
+      onWebServe={hasFeature("desktopApps") ? () => { webServePhone = false; webServeOpen = true; } : null}
+      onWebPhone={hasFeature("desktopApps") && settings["web.access"] ? () => { webServePhone = true; webServeOpen = true; } : null}
       {webServing}
       detachedCount={detachedCount}
-      tabs={space.tabs}
-      activeTab={tab.id}
+      tabs={W.barTabs(space)}
+      activeTab={mainTab.id}
       testing={testingBuild}
       {labelFor}
-      iconOf={tabIconUrl}
-      agentOf={(t) => {
-        const found = panels(t.tree).map((p) => agentOfPanel(p)).filter(Boolean);
-        const state = mostUrgent(found.map((a) => a.state));
-        const top = found.find((a) => a.state === state);
-        return top ? { state, name: top.agent, icon: agentIcon(top.agent) } : null;
-      }}
+      iconOf={(t) => iconOfTab(t)}
+      agentOf={tabAgent}
       onSelectTab={(id) => setWs(W.selectTab(ws, id))}
       onCloseTab={closeTab}
       onNewTab={() => commands.run("tab.new")}
@@ -2381,17 +3081,21 @@
       showLogo={!navVisible || view.compact}
       onShowNav={() => commands.run("nav.toggle")}
       editorMode={spUi.mode === "editor" && !view.compact}
-      filesOpen={explorerVisible}
+      filesOpen={explorerVisible && leftView !== "skills"}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
+      skillsOpen={explorerVisible && leftView === "skills"}
+      onToggleSkills={toggleSkills}
+      sideOpen={sideTab ? sideVisible : null}
+      onToggleSide={() => commands.run("sidebar.pinned.toggle")}
     />
-    {#if view.compact && panels(tab.tree).length > 1}
-      <PanelSwitcher panels={panels(tab.tree)} focus={tab.focus} labelOf={panelLabel} onSelect={(id) => setTab((t) => ({ ...t, focus: id }))} />
-    {/if}
+    {@render panelSwitcher(mainTab)}
+    <ConnectionBar state={connection} onReload={reloadPage} />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={filesFollowing && leftView !== "search" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? setLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
+          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? showLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
+          <button title={leftView === "skills" ? t("Volver al explorador") : t("Skills y agentes")} aria-pressed={leftView === "skills"} class:on={leftView === "skills"} onclick={() => (leftView === "skills" ? showLeftView("explorer") : commands.run("skills.open"))}><Icon name="skills" /></button>
           {#if leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
@@ -2405,11 +3109,13 @@
           {/if}
           {#if spUi.mode !== "editor" || view.compact}
             <span class="sep"></span>
-            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => (view.compact ? (drawer = null) : setSpaceUi({ filesOpen: false }))}><Icon name="close" /></button>
+            <button title={t("Cerrar (Ctrl+Shift+E)")} onclick={() => { if (view.compact) drawer = null; else setSpaceUi({ filesOpen: false }); focusTick++; }}><Icon name="close" /></button>
           {/if}
         {/snippet}
         {#if leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
+        {:else if leftView === "skills"}
+          <SkillsView bind:this={skillsView} root={space.cwd} remoteHost={space.host ?? null} onOpen={(path) => openFile(path)} />
         {:else}
         {#key `${space.id}\n${filesRoot}`}
           <!-- Following the terminal, Files is rooted at its folder; the Space's own open folders stay untouched. -->
@@ -2434,311 +3140,9 @@
         {/if}
       </Sidebar>
     {/if}
-    <main bind:this={mainEl}>
-      {#key tab.id}
-        <LayoutView bind:this={layout} tree={tab.tree} focus={tab.focus} zoom={tab.zoom || view.compact} floats={tab.floats ?? {}} onRatio={(tree) => setTab((t) => ({ ...t, tree }))} onFloatBox={(id, box) => setTab((t) => ({ ...t, floats: { ...(t.floats ?? {}), [id]: box } }))} onMovePanel={(id, target) => setWs(W.movePanel(ws, id, target.kind === "newTab" && !target.spaceId ? { ...target, spaceId: space.id } : target))}>
-          {#snippet panel(p)}
-            {#if p.kind === "terminal"}
-              {@const a = agentOfPanel(p)}
-              <PanelFrame
-                title={a ? a.agent : (titles[p.id] ?? "").replace(/^[^@\s]+@[^:\s]+:\s*/, "") || "terminal"}
-                subtitle={homeShort(p.state.cwd ?? space.cwd)}
-                iconName={a ? null : "terminal"}
-                agentIcon={a ? agentIcon(a.agent) : null}
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.state.zoom ?? 1}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              <TerminalPanel
-                sessionId={p.state.sessionId ?? null}
-                remoteHost={space.host ?? null}
-                cwd={p.state.cwd ?? space.cwd}
-                run={p.state.run ?? null}
-                keepOpen={p.state.keepOpen ?? true}
-                attach={attachRequest.panelId === p.id ? attachRequest.n : 0}
-                draft={p.state.draft ?? null}
-                closeOnExit={!p.state.run && !p.state.ran}
-                focused={p.id === tab.focus && !keyboardHeld}
-                {focusTick}
-                {themeTick}
-                restoreScrollback={settings["terminal.restoreScrollback"]}
-                zoom={p.state.zoom ?? 1}
-                passthrough={passthrough}
-                touch={view.touch}
-                keyboardOpen={view.keyboard}
-                onExitPassthrough={() => (passthrough = false)}
-                agent={agentOfPanel(p)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onSession={(info) => patchPanelState(p.id, { sessionId: info.id, cwd: info.cwd ?? p.state.cwd, run: null, draft: undefined, ran: p.state.ran || !!p.state.run })}
-                onTitle={(title) => (titles = { ...titles, [p.id]: title })}
-                onClosed={() => closePanel(p.id, true)}
-                onOpenFile={(path) => openFile(path)}
-                onNotice={(text) => (notice = text)}
-              />
-              </PanelFrame>
-            {:else if p.kind === "editor"}
-              <PanelFrame
-                title="{fileName(p.state.path)}{dirtyPanels[p.id] ? ' ●' : ''}"
-                subtitle={dirOf(p.state.path)}
-                iconFile={fileName(p.state.path)}
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.state.zoom ?? 1}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              {#await loadEditor() then { default: EditorPanel }}
-              <EditorPanel
-                bind:this={editorRefs[p.id]}
-                panelId={p.id}
-                onNotice={(text) => (notice = text)}
-                path={p.state.path}
-                remoteHost={space.host ?? null}
-                relativePath={relativeTo(space.cwd, p.state.path)}
-                viewState={p.state.view ?? null}
-                goto={p.state.goto ?? null}
-                focused={p.id === tab.focus && !keyboardHeld}
-                {focusTick}
-                {themeTick}
-                {tokenColors}
-                {settings}
-                gitStatus={statusForFile(gitStatuses, p.state.path)}
-                onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
-                onViewState={(v) => patchPanelState(p.id, { view: v, goto: null })}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onOpenInTerminal={(command) => runInTerminal({ kind: "alias", command, name: "less", place: "split", keepOpen: false })}
-                onCompare={compareEditor}
-                onPreview={previewFor(p.state.path) ? () => openFile(p.state.path, null, { split: true, as: previewFor(p.state.path) }) : null}
-                onPreferViewer={previewFor(p.state.path) === "json" && !p.state.asText ? () => reopenAs(p.id, "json") : null}
-                wrap={p.state.wrap ?? null}
-                zoom={p.state.zoom ?? 1}
-                onOpenViewer={binaryViewer(p.state.path) ? () => reopenAs(p.id, binaryViewer(p.state.path)) : null}
-                onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
-              />
-              {/await}
-              </PanelFrame>
-            {:else if VIEWER_KINDS.includes(p.kind)}
-              {#await loadViewer(p.kind) then { default: Viewer }}
-              <Viewer
-                bind:this={viewerRefs[p.id]}
-                path={p.state.path}
-                remoteHost={space.host ?? null}
-                relativePath={relativeTo(space.cwd, p.state.path)}
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.kind === "markdown" ? (p.state.zoom ?? 1) : null}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                {themeTick}
-                {tokenColors}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                viewState={p.state.view ?? null}
-                onViewState={(view) => patchPanelState(p.id, { view: view ?? undefined })}
-                tableCells={settings["markdown.tableCells"]}
-                tableState={p.state.tables ?? null}
-                onTableState={(tables) => patchPanelState(p.id, { tables: tables && Object.keys(tables).length ? tables : undefined })}
-                onOpenText={() => reopenAs(p.id, "editor")}
-                onOpenPath={(path) => openFile(path)}
-                onOpenExternal={(path) => invoke("open_path", { path }).catch((e) => (notice = String(e)))}
-                onNotice={(text) => (notice = text)}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </Viewer>
-              {/await}
-            {:else if p.kind === "diff" && p.state.multi}
-              {#await loadMultiDiff() then { default: MultiDiffPanel }}
-              <MultiDiffPanel
-                root={p.state.root ?? ""}
-                remoteHost={space.host ?? null}
-                baseRef={p.state.baseRef ?? null}
-                headRef={p.state.headRef ?? null}
-                threeDot={p.state.threeDot ?? true}
-                prNumber={p.state.prNumber ?? null}
-                prTitle={p.state.prTitle ?? ""}
-                prUrl={p.state.prUrl ?? ""}
-                inline={p.state.inline ?? false}
-                {themeTick}
-                {tokenColors}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onOpenFile={(path) => openFile(path)}
-                onOpenFileDiff={(file) => openDiffInNewTab(fileDiffState(p.state, file))}
-                onInline={(inline) => patchPanelState(p.id, { inline })}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </MultiDiffPanel>
-              {/await}
-            {:else if p.kind === "diff"}
-              {#await loadDiff() then { default: DiffPanel }}
-              {#key p.state.inline ?? false}
-              <DiffPanel
-                panelId={p.id}
-                root={p.state.root ?? ""}
-                remoteHost={space.host ?? null}
-                path={p.state.path}
-                orig={p.state.orig ?? null}
-                staged={p.state.staged ?? false}
-                compare={p.state.compare ?? false}
-                commit={p.state.commit ?? null}
-                short={p.state.short ?? ""}
-                baseRef={p.state.baseRef ?? null}
-                headRef={p.state.headRef ?? null}
-                threeDot={p.state.threeDot ?? true}
-                prNumber={p.state.prNumber ?? null}
-                prUrl={p.state.prUrl ?? ""}
-                inline={p.state.inline ?? false}
-                {gitTick}
-                {themeTick}
-                {tokenColors}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onOpenFile={(path) => openFile(path)}
-                onConfirm={askConfirm}
-                onNotice={(text) => (notice = text)}
-                onInline={(inline) => patchPanelState(p.id, { inline })}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </DiffPanel>
-              {/key}
-              {/await}
-            {:else if p.kind === "note"}
-              {#await loadNote() then { default: CapyNotePanel }}
-              <CapyNotePanel
-                bind:this={editorRefs[p.id]}
-                panelId={p.id}
-                path={p.state.path}
-                remoteHost={space.host ?? null}
-                relativePath={p.state.path ? relativeTo(space.cwd, p.state.path) : ""}
-                zoom={p.state.zoom ?? 1}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onDirty={(d) => (dirtyPanels = { ...dirtyPanels, [p.id]: d })}
-                onNotice={(text) => (notice = text)}
-                onConfirm={askConfirm}
-                onPath={(path) => patchPanelState(p.id, { path })}
-                onSendToAgent={(markdown) => sendToAgent(markdown)}
-                defaultDir={space.cwd}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </CapyNotePanel>
-              {/await}
-            {:else if p.kind === "question"}
-              <PanelFrame
-                title={t("Pregunta de {agent}", { agent: p.state.agent })}
-                agentIcon={agentIcon(p.state.agent)}
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.state.zoom ?? 1}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              {#await loadQuestion() then { default: QuestionPanel }}
-              {#key p.state.id}
-              <QuestionPanel
-                state={p.state}
-                isLocal={!space.host}
-                isLast={questionOf(ws, p.state.terminal)?.panel.id === p.id}
-                agent={agentStates[sessionKey(null, p.state.terminal)]?.agent ? agentStates[sessionKey(null, p.state.terminal)] : null}
-                isKnown={controlAsked[p.state.terminal] === p.state.id}
-                focused={p.id === tab.focus && !keyboardHeld}
-                {themeTick}
-                {tokenColors}
-                zoom={p.state.zoom ?? 1}
-                onState={(patch, id) => patchQuestion(p.id, id, patch)}
-                onNotice={(text) => (notice = text)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onOpenPath={(path) => openFile(path)}
-              />
-              {/key}
-              {/await}
-              </PanelFrame>
-            {:else if p.kind === "chat"}
-              <PanelFrame
-                title={t("Chat de agentes")}
-                iconName="chat"
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.state.zoom ?? 1}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              {#await loadChatPanel() then { default: ChatPanel }}
-              <ChatPanel
-                {rooms}
-                agents={localAgents}
-                selected={p.state.conversation ?? null}
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.state.zoom ?? 1}
-                {themeTick}
-                {tokenColors}
-                {agentIcon}
-                onSelect={(conversation) => patchPanelState(p.id, { conversation })}
-                onChanged={loadChat}
-                onNotice={(text) => (notice = text)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onOpenPath={openFromChat}
-              />
-              {/await}
-              </PanelFrame>
-            {:else if p.kind === "board"}
-              <PanelFrame
-                title={p.state.title}
-                iconName="panel"
-                focused={p.id === tab.focus && !keyboardHeld}
-                zoom={p.state.zoom ?? 1}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              {#await loadBoard() then { default: BoardPanel }}
-              {#key p.state.id}
-              <BoardPanel
-                panelId={p.id}
-                state={p.state}
-                isLocal={!space.host}
-                focused={p.id === tab.focus && !keyboardHeld}
-                {themeTick}
-                {tokenColors}
-                zoom={p.state.zoom ?? 1}
-                onNotice={(text) => (notice = text)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onOpenPath={(path) => openFile(path)}
-              />
-              {/key}
-              {/await}
-              </PanelFrame>
-            {:else if p.kind === "browser"}
-              {#await loadBrowser() then { default: BrowserPanel }}
-              <BrowserPanel
-                panelId={p.id}
-                state={p.state}
-                focused={p.id === tab.focus && !keyboardHeld}
-                {focusTick}
-                zoom={p.state.zoom ?? 1}
-                onZoom={(steps) => zoomPanel(p, steps)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-                onState={(patch) => patchPanelState(p.id, patch)}
-                onPopup={(url) => { newTab.drop(); openBrowserPanel({ url, browser: p.state.browser, profile: p.state.profile }); }}
-                onChangeBrowser={() => (browserDialog = { url: p.state.url, panel: p })}
-                onOpenWindow={(url, choice) => launchPage(choice ? { url, ...choice, remember: true } : { url, app: true })}
-                onNotice={(text) => (notice = text)}
-              >
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              </BrowserPanel>
-              {/await}
-            {:else if p.kind === "settings"}
-              <PanelFrame title={t("Ajustes")} iconName="settings" focused={p.id === tab.focus && !keyboardHeld} onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}>
-                {#snippet controls()}{@render paneControls(p)}{/snippet}
-              {#await loadSettingsPanel() then { default: SettingsPanel }}
-              <SettingsPanel
-                {settings}
-                onSet={setSetting}
-                onOpenJson={(name) => openConfigJson(name, p.id)}
-                onFocusRequest={() => p.id !== tab.focus && setTab((t) => ({ ...t, focus: p.id }))}
-              />
-              {/await}
-              </PanelFrame>
-            {/if}
-          {/snippet}
-        </LayoutView>
-      {/key}
+    <div class="work">
+    <main bind:this={mainEl} data-drop-tab={mainTab.id}>
+      {@render tabLayout(mainTab, "main")}
       {#if petting}
         <div class="mode">{t("Acariciar: pasa el mouse de un lado a otro sobre una mascota")} · <kbd>Esc</kbd> {t("salir")}</div>
       {/if}
@@ -2780,6 +3184,20 @@
           />
         {/key}
       {/if}
+      {#if moves.length}
+        <MovePanelMenu
+          targets={moves}
+          at={moveMenu.at}
+          {labelFor}
+          iconOf={iconOfTab}
+          onPick={(target) => {
+            setWs(W.movePanel(latestWs, moveMenu.panelId, target));
+            moveMenu = null;
+            focusTick++;
+          }}
+          onClose={() => { moveMenu = null; focusTick++; }}
+        />
+      {/if}
       {#if confirmDialog}
         <Confirm
           message={confirmDialog.message}
@@ -2811,7 +3229,7 @@
         {/key}
       {/if}
       {#if webServeOpen}
-        <WebServeModal {settings} onSetSetting={setSetting} onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; focusTick++; }} />
+        <WebServeModal {settings} isPhone={webServePhone} onSetSetting={setSetting} onChange={(on) => (webServing = on)} onClose={() => { webServeOpen = false; webServePhone = false; focusTick++; }} />
       {/if}
       {#if handoff}
         <HandoffModal
@@ -2858,6 +3276,13 @@
         <button class="notice" onclick={() => (notice = "")}>{notice}</button>
       {/if}
     </main>
+    {#if sideVisible}
+      <PinnedBar width={spUi.sideWidth} onResize={(sideWidth) => setSpaceUi({ sideWidth })}>
+        {@render panelSwitcher(sideTab)}
+        {@render tabLayout(sideTab, "side")}
+      </PinnedBar>
+    {/if}
+    </div>
     {#if gitVisible && gitModel}
       <Sidebar side="right" width={ui.right.width} title="Git" subtitle={gitStatus?.root ?? space.cwd} onResize={(width) => saveUi({ ...ui, right: { ...ui.right, width } })}>
         {#snippet actions()}
@@ -2954,8 +3379,10 @@
   .window.compact :global(aside.nav), .window.compact :global(aside.sidebar) { position: absolute; top: 0; bottom: 0; z-index: 40; width: min(88%, 380px) !important; border-radius: 0; box-shadow: var(--shadow-pop); }
   .window.compact :global(aside.nav), .window.compact :global(aside.left) { left: 0; }
   .window.compact :global(aside.right) { right: 0; }
+  .window.compact :global(aside.pinned) { margin: 0; background: var(--bg-app); }
   .window.compact :global(aside > .grip) { display: none; }
   /* Layout cards inset themselves by half a gap; the negative margin keeps outer edges one gap from the sidebars. */
+  .work { flex: 1; min-width: 0; min-height: 0; display: flex; gap: var(--gap); }
   main { flex: 1; min-width: 0; position: relative; min-height: 0; margin: calc(var(--gap) / -2); }
   .mode { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; padding: 4px 12px; border-radius: var(--radius-ctl); background: var(--accent); color: var(--accent-fg); z-index: 5; pointer-events: none; }
   .notice { position: absolute; right: 12px; bottom: 12px; max-width: 480px; padding: 8px 12px; border-radius: var(--radius-ctl); box-shadow: var(--shadow-pop); background: var(--bg-raised); border: 1px solid var(--warning); color: var(--fg); text-align: left; cursor: pointer; z-index: 5; }

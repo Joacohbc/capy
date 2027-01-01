@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findPanel, panel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addTerminalTab, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, DEFAULT_SPACE_UI, deserialize, emptyWorkspace,
-  gotoTab, lastPanelOf, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, movePanel, movePanelToTab, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
+  gotoTab, lastPanelOf, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, mergeSpace, movePanel, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -147,7 +147,7 @@ describe("panels", () => {
     ws = addTab(ws, newTab("/y"));
     const target = activeTab(ws).id;
     ws = selectTab(ws, source);
-    ws = movePanelToTab(ws, p.id, target);
+    ws = movePanel(ws, p.id, { kind: "tab", tabId: target });
     expect(activeTab(ws).id).toBe(target);
     expect(panels(activeTab(ws).tree).map((x) => x.id)).toContain(p.id);
     expect(panels(activeSpace(ws).tabs.find((t) => t.id === source).tree)).toHaveLength(1);
@@ -389,6 +389,8 @@ describe("space git repos", () => {
 });
 
 describe("per-space UI state", () => {
+  const SIDE = { activityFilter: "all", sideOpen: true, sideWidth: 0.35 };
+
   it("isolates Files, Editor mode and Git Changes per space and survives serialize/deserialize", () => {
     let ws = addSpace(base(), "other", "/other");
     const [first, second] = ws.spaces;
@@ -396,7 +398,7 @@ describe("per-space UI state", () => {
     expect(spaceUi(second)).toEqual(DEFAULT_SPACE_UI);
 
     ws = updateSpaceUi(ws, first.id, { mode: "editor", filesOpen: false, gitOpen: true, leftView: "search" });
-    expect(spaceUi(ws.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true, gitFollow: "space" });
+    expect(spaceUi(ws.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true, gitFollow: "space", ...SIDE });
     expect(spaceUi(ws.spaces[1])).toEqual(DEFAULT_SPACE_UI);
 
     // No-op update returns the same workspace reference; invalid patch fields are ignored.
@@ -408,10 +410,11 @@ describe("per-space UI state", () => {
       leftView: "search",
       gitOpen: false,
       gitFollow: "space",
+      ...SIDE,
     });
 
     const restored = deserialize(serialize(ws), "/home/u");
-    expect(spaceUi(restored.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true, gitFollow: "space" });
+    expect(spaceUi(restored.spaces[0])).toEqual({ mode: "editor", filesOpen: false, leftView: "search", gitOpen: true, gitFollow: "space", ...SIDE });
     expect(spaceUi(restored.spaces[1])).toEqual(DEFAULT_SPACE_UI);
   });
 
@@ -426,11 +429,43 @@ describe("per-space UI state", () => {
       leftView: "search",
       gitOpen: true,
       gitFollow: "space",
+      ...SIDE,
     });
 
     raw.spaces[0].ui = { mode: "bogus", filesOpen: "yes", leftView: "agents", gitOpen: true, gitFollow: "elsewhere" };
     const sanitized = deserialize(JSON.stringify(raw), "/home/u");
     expect(sanitized.spaces[0].ui).toEqual({ gitOpen: true });
+  });
+
+  it("keeps leftView skills through spaceUi and a save, and falls back to explorer for unknown values", () => {
+    let ws = addSpace(base(), "other", "/other");
+    const [first, second] = ws.spaces;
+    ws = updateSpaceUi(ws, first.id, { leftView: "skills" });
+    expect(spaceUi(ws.spaces[0]).leftView).toBe("skills");
+    expect(spaceUi(ws.spaces[1]).leftView).toBe("explorer");
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(spaceUi(restored.spaces[0]).leftView).toBe("skills");
+    expect(spaceUi(restored.spaces[1]).leftView).toBe("explorer");
+
+    const raw = JSON.parse(serialize(base()));
+    raw.spaces[0].ui = { leftView: "unknown" };
+    expect(spaceUi(deserialize(JSON.stringify(raw), "/home/u").spaces[0]).leftView).toBe("explorer");
+  });
+
+  it("keeps the activity filter per space through a save and falls back to all for unknown values", () => {
+    let ws = addSpace(base(), "other", "/other");
+    const [first, second] = ws.spaces;
+    ws = updateSpaceUi(ws, first.id, { activityFilter: "messages" });
+    expect(spaceUi(ws.spaces[0]).activityFilter).toBe("messages");
+    expect(spaceUi(ws.spaces[1]).activityFilter).toBe("all");
+
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(spaceUi(restored.spaces[0]).activityFilter).toBe("messages");
+    expect(spaceUi(restored.spaces[1]).activityFilter).toBe("all");
+
+    const raw = JSON.parse(serialize(base()));
+    raw.spaces[0].ui = { activityFilter: "unknown" };
+    expect(spaceUi(deserialize(JSON.stringify(raw), "/home/u").spaces[0]).activityFilter).toBe("all");
   });
 
   it("keeps whether Changes follows the focused terminal per space, through a save", () => {
@@ -441,6 +476,75 @@ describe("per-space UI state", () => {
     expect(spaceUi(ws.spaces[1]).gitFollow).toBe("space");
     expect(updateSpaceUi(ws, first.id, { gitFollow: "terminal" })).toBe(ws);
     expect(spaceUi(deserialize(serialize(ws), "/home/u").spaces[0]).gitFollow).toBe("terminal");
+  });
+});
+
+describe("boards", () => {
+  const T = 1767225600000;
+  const board = (ms, n = 1, more = {}) => ({
+    id: `${ms}-00000000-${n}`,
+    title: `Board ${n}`,
+    agent: "claude",
+    terminal: 7,
+    started: 9,
+    text: `/s/b${n}.md`,
+    html: `/s/b${n}.html`,
+    ...more,
+  });
+  const withBoards = (ws, boards, spaceId = ws.spaces[0].id) => ({
+    ...ws,
+    spaces: ws.spaces.map((s) => (s.id === spaceId ? { ...s, boards } : s)),
+  });
+
+  it("keeps the boards of a local Space through a save", () => {
+    const boards = [board(T + 2000, 2), board(T + 1000, 1)];
+    const ws = withBoards(base(), boards);
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(restored.spaces[0].boards).toEqual(boards);
+  });
+
+  it("keeps boards of a local Space but leaves out those of a Space on another machine", () => {
+    const remote = addSpace(base(), "prod", "/srv", "prod");
+    const localBoards = [board(T + 1000, 1)];
+    const ws = withBoards(withBoards(remote, localBoards, remote.spaces[0].id), [board(T + 2000, 2)], remote.spaces[1].id);
+    const restored = deserialize(serialize(ws), "/home/u");
+    expect(restored.spaces[0].boards).toEqual(localBoards);
+    const space = restored.spaces.find((s) => s.id === remote.spaces[1].id);
+    expect(space.boards).toBeUndefined();
+  });
+
+  it("drops invalid boards and keeps 30, with a title that is not text set to empty", () => {
+    const many = Array.from({ length: 40 }, (_, i) => board(T + (39 - i) * 1000, 39 - i));
+    many[0] = { ...many[0], title: 42 };
+    many[1] = { ...many[1], title: null };
+    const { id: _id, ...withoutId } = many[2];
+    many[2] = withoutId;
+    many[3] = { ...many[3], text: 7 };
+    many[4] = { ...many[4], text: "relative.md" };
+    many[5] = { ...many[5], html: 7 };
+    many[6] = { ...many[6], html: "relative.html" };
+    const ws = withBoards(base(), many);
+    const cleaned = deserialize(serialize(ws), "/home/u").spaces[0].boards;
+    expect(cleaned).toHaveLength(30);
+    expect(cleaned[0]).toMatchObject({ id: many[0].id, title: "" });
+    expect(cleaned[1]).toMatchObject({ id: many[1].id, title: "" });
+    expect(cleaned.every((b) => typeof b.id === "string" && b.id && typeof b.title === "string")).toBe(true);
+    for (const bad of many.slice(2, 7)) {
+      if (bad.id) expect(cleaned.some((b) => b.id === bad.id), bad.id).toBe(false);
+    }
+  });
+
+  it("merges the boards of two windows by id, newest first", () => {
+    const a = board(T + 3000, 3, { title: "A" });
+    const b = board(T + 2000, 2, { title: "B" });
+    const c = board(T + 1000, 1, { title: "C" });
+    const original = base();
+    const local = withBoards(original, [a, b]);
+    const remote = withBoards(structuredClone(original), [b, c]);
+    const merged = mergeSpace(local.spaces[0], remote.spaces[0]);
+    expect(merged.boards.map((x) => x.id)).toEqual([a.id, b.id, c.id]);
+    expect(merged.boards.map((x) => x.title)).toEqual(["A", "B", "C"]);
+    expect(merged.boards).toHaveLength(3);
   });
 });
 

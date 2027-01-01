@@ -14,8 +14,8 @@
   let own = $state([]);
   let user = $state([]);
   onMount(async () => {
-    if (!hasFeature("desktopApps")) return;
-    [own, user] = await Promise.all(["browser_list", "web_browsers"].map((command) => invoke(command).catch(() => [])));
+    const list = (command, feature) => (hasFeature(feature) ? invoke(command).catch(() => []) : []);
+    [own, user] = await Promise.all([list("browser_list", "webPanels"), list("web_browsers", "desktopApps")]);
   });
 
   /** The list these rows show, to notice a change made elsewhere. */
@@ -50,7 +50,7 @@
     <div class="panel">
       <input class="name" bind:value={row.name} onchange={save} spellcheck="false" maxlength="60" placeholder={t("Nombre")} aria-label={t("Nombre")} class:invalid={checked.errors[i] === "name"} />
       <input class="url" bind:value={row.url} onchange={save} spellcheck="false" placeholder={t("https://… o localhost:3000")} aria-label={t("Dirección")} class:invalid={checked.errors[i] === "url"} />
-      <div class="where"><Combo id="web-panel-where-{i}" wide value={row.window ? "window" : ""} options={[{ value: "", label: t("Panel") }, { value: "window", label: t("Ventana") }]} onChange={(v) => { Object.assign(row, { window: v === "window", browser: null, profile: null }); save(); }} /></div>
+      <div class="where"><Combo id="web-panel-where-{i}" wide value={row.window ? "window" : ""} options={[{ value: "", label: t("Panel") }, ...(row.window || hasFeature("desktopApps") ? [{ value: "window", label: t("Ventana") }] : [])]} onChange={(v) => { Object.assign(row, { window: v === "window", browser: null, profile: null }); save(); }} /></div>
       <div class="where"><Combo id="web-panel-profile-{i}" wide allowCustom={!row.window} customHint={t("perfil nuevo")} searchPlaceholder={row.window ? t("Buscar…") : t("Elige o escribe uno nuevo…")} value={profileKey(row.browser, row.profile)} options={profileOptions(row, own, user, t)} onChange={(v) => { Object.assign(row, profileFrom(v, row.browser)); save(); }} /></div>
       <button class="remove" title={t("Borrar")} aria-label={t("Borrar")} onclick={() => remove(i)}><Icon name="trash" size={14} /></button>
       {#if checked.errors[i] && (row.name || row.url)}

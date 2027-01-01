@@ -31,7 +31,7 @@ const RESUBSCRIBE = {
 };
 
 /** State the server keeps per connection or loses on restart: the last call is sent again. */
-const REPLAY = new Set(["fs_watch", "file_watch", "git_watch", "agents_set"]);
+const REPLAY = new Set(["fs_watch", "file_watch", "git_watch", "agents_set", "screen_tell"]);
 const MAX_BACKOFF_MS = 5000;
 
 export class WebChannel {
@@ -69,6 +69,8 @@ export const UNREACHABLE_AFTER = 3;
  * Cloudflare quick tunnel) can leave the WebSocket pending forever instead of refusing it.
  */
 export const HELLO_TIMEOUT_MS = 10_000;
+/** How long a connection that was asleep has to say anything. */
+export const PROBE_TIMEOUT_MS = 10_000;
 
 export function createWebTransport({
   url = defaultWsUrl,
@@ -77,6 +79,7 @@ export function createWebTransport({
   token = () => null,
   onDenied = () => {},
   onUnreachable = () => {},
+  onLost = () => {},
 } = {}) {
   let ws = null;
   let nextReqId = 1;
@@ -96,23 +99,33 @@ export function createWebTransport({
   // Connections that closed before any hello: past UNREACHABLE_AFTER the page says so instead
   // of staying blank (a proxy in front refusing the WebSocket, capy-web gone).
   let closedBeforeHello = 0;
+  // The user waits for an answer: also told when the page had been connected before.
+  let isRetrying = false;
+  // The user left the page: it does not connect, whatever it asks for.
+  let isResting = false;
+  // Connections in a row that ended without a hello, since the last one that had it.
+  let failures = 0;
+  let probeTimer = null;
   const replay = new Map();
+
+  /** Done with it now: the browser may take long to tell that it closed. */
+  function drop(socket) {
+    try {
+      socket.close();
+    } catch {}
+    socket.onclose?.();
+  }
 
   function ensureConnected() {
     // While a reconnect is scheduled, calls only queue: the backoff must hold.
-    if (disposed || denied || ws || reconnectTimer) return;
+    if (disposed || denied || isResting || ws || reconnectTimer) return;
     const socket = createSocket(typeof url === "function" ? url() : url);
     socket.binaryType = "arraybuffer";
     ws = socket;
     let helloTimer = setTimeout(() => {
       helloTimer = null;
       if (ws !== socket) return;
-      try {
-        socket.close();
-      } catch {}
-      // Browsers report the close later (or never, for a socket still connecting through a
-      // stuck proxy): handle it now.
-      socket.onclose?.();
+      drop(socket);
     }, HELLO_TIMEOUT_MS);
     const helloSeen = () => {
       clearTimeout(helloTimer);
@@ -132,6 +145,8 @@ export function createWebTransport({
 
     socket.onmessage = (event) => {
       if (ws !== socket) return;
+      clearTimeout(probeTimer);
+      probeTimer = null;
       if (event.data instanceof ArrayBuffer) {
         const decoded = decodeBinaryReply(event.data);
         if (!decoded) return;
@@ -152,14 +167,21 @@ export function createWebTransport({
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "denied") {
         denied = true;
-        onDenied();
+        drop(socket);
+        onDenied(msg.reason);
         return;
       }
       if (msg.type === "hello") {
         helloSeen();
         closedBeforeHello = 0;
+        isRetrying = false;
+        failures = 0;
         onHello(msg);
-        if (connectedOnce) resubscribe();
+        if (connectedOnce) {
+          resubscribe();
+          // For what the server forgot with the last connection, and only its panel can ask for again.
+          for (const fn of [...(listeners.get("connection-back") ?? [])]) fn({ event: "connection-back" });
+        }
         connectedOnce = true;
         return;
       }
@@ -192,7 +214,10 @@ export function createWebTransport({
       helloSeen();
       if (ws !== socket) return;
       ws = null;
-      if (!connectedOnce && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
+      clearTimeout(probeTimer);
+      probeTimer = null;
+      if ((!connectedOnce || isRetrying) && !denied && ++closedBeforeHello === UNREACHABLE_AFTER) onUnreachable();
+      if (connectedOnce && !denied && !disposed) onLost(failures++);
       queue.length = 0;
       channels.clear();
       for (const [channel, [cmd]] of subscriptions) if (announces(cmd)) channel.onmessage?.({ kind: "disconnected" });
@@ -200,7 +225,7 @@ export function createWebTransport({
         pending.delete(id);
         entry.reject(new TransportClosedError(t("Conexión cerrada con capy-web")));
       }
-      if (!disposed && !denied) {
+      if (!disposed && !denied && !isResting) {
         clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
@@ -294,6 +319,7 @@ export function createWebTransport({
 
   function dispose() {
     disposed = true;
+    clearTimeout(probeTimer);
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -313,9 +339,55 @@ export function createWebTransport({
 
   /** After a `denied`, tries again with what `token()` gives now (a token the user pasted). */
   function retry() {
+    // One that still waits was opened with what the page had before.
+    denied = true;
+    if (ws) drop(ws);
     denied = false;
+    isRetrying = true;
+    isResting = false;
+    closedBeforeHello = 0;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    backoffMs = INITIAL_BACKOFF_MS;
     ensureConnected();
   }
 
-  return { invoke, listen, dispose, connect: ensureConnected, retry };
+  /**
+   * The network is back or the page is seen again: connects now instead of when its turn comes. A
+   * connection that was open may have died while the phone slept, without the browser knowing.
+   */
+  function wake(isOtherNetwork = false) {
+    isResting = false;
+    if (disposed || denied) return;
+    if (ws?.readyState === 1) return probe(ws);
+    if (ws) {
+      // One that began with another network could wait for long; any other ends by its own time.
+      const isClosing = ws.readyState > 1;
+      if (!isOtherNetwork && !isClosing) return;
+      drop(ws);
+    }
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    backoffMs = INITIAL_BACKOFF_MS;
+    ensureConnected();
+  }
+
+  /** The user left the page, which the browser may keep connected for minutes. `wake` comes back. */
+  function rest() {
+    isResting = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    ws?.close();
+  }
+
+  function probe(socket) {
+    if (probeTimer) return;
+    invoke("app_info").catch(() => {});
+    probeTimer = setTimeout(() => {
+      probeTimer = null;
+      if (ws === socket) drop(socket);
+    }, PROBE_TIMEOUT_MS);
+  }
+
+  return { invoke, listen, dispose, connect: ensureConnected, retry, wake, rest };
 }

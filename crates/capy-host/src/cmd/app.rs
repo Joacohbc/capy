@@ -1,7 +1,15 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
-use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Room, Space, Texts};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use capy_core::notices::{Kind, Notice};
+use capy_core::push::{self, Subscription};
+use capy_core::screens::Screen;
+use capy_core::web_devices::Device;
+use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Open, Room, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -60,18 +68,114 @@ pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<
     Ok(OpenedMemory { path: path.to_string_lossy().into_owned(), notice })
 }
 
+/// The file behind an event of the memory: its topic, its task or its decision.
+pub fn space_memory_file(_st: &HostState, space: Space, texts: Texts, kind: String, what: String) -> Result<String, String> {
+    let folder = space_memory::root().join(&space.id);
+    let path = Memory::new(&space_memory::root(), space, texts)
+        .and_then(|memory| memory.file_of(&kind, &what))
+        .map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The browsers that may open this machine with `capy-web` (D75), the last used first.
+pub fn web_devices_list(st: &HostState) -> Result<Vec<Device>, String> {
+    st.web_devices.list(st.web_device.as_deref())
+}
+
+/// Every `capy-web` watches the list, and closes what that browser has open.
+pub fn web_device_revoke(st: &HostState, id: String) -> Result<(), String> {
+    st.web_devices.revoke(&id)
+}
+
+/// The browser that calls: only a linked one gets notices, because they end when it is revoked.
+fn this_device(st: &HostState) -> Result<&str, String> {
+    st.web_device.as_deref().ok_or_else(|| "solo un navegador vinculado puede recibir avisos".into())
+}
+
+/// The key that a browser needs to subscribe (D76).
+pub fn web_push_key(st: &HostState) -> Result<String, String> {
+    this_device(st)?;
+    st.web_devices.push_key()
+}
+
+/// Where the notices of the browser that calls go. None: it wants no more.
+pub fn web_push_subscribe(st: &HostState, subscription: Option<Subscription>) -> Result<(), String> {
+    st.web_devices.subscribe(this_device(st)?, subscription)
+}
+
+const TEST_EVERY: Duration = Duration::from_secs(3);
+
+/// A notice only for the browser that calls, which is not kept.
+pub fn web_push_test(st: &HostState, title: String) -> Result<(), String> {
+    let notice = Notice { id: "test".into(), at: 0, kind: Kind::Message, title: title.chars().take(100).collect(), text: String::new(), tab: String::new() };
+    let device = this_device(st)?;
+    // Each one holds a worker of capy-web while the service answers.
+    static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.retain(|_, at| at.elapsed() < TEST_EVERY);
+    if last.contains_key(device) {
+        return Err("espera unos segundos antes de probar otra vez".into());
+    }
+    last.insert(device.into(), Instant::now());
+    drop(last);
+    if push::send_to(&st.web_devices, device, &notice)? { Ok(()) } else { Err("este navegador ya no está suscrito: activa los avisos otra vez".into()) }
+}
+
+/// The size and visibility of the screen of the browser that calls; the desktop has none.
+pub fn screen_tell(st: &HostState, mut screen: Screen) -> Result<(), String> {
+    let screens = st.screens.as_ref().ok_or("solo un navegador puede decir el tamaño de su pantalla")?;
+    let device = st
+        .web_device
+        .as_deref()
+        .and_then(|id| st.web_devices.list(Some(id)).ok())
+        .and_then(|devices| devices.into_iter().find(|device| device.is_this).map(|device| device.name))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "browser".into());
+    screen.device = device;
+    screens.set(&st.client, screen)
+}
+
+/// The last notices, the newest first. `signal` changes with each new one: `file_watch` tells when.
+#[derive(serde::Serialize)]
+pub struct NoticeList {
+    signal: String,
+    notices: Vec<Notice>,
+}
+
+pub fn notices_list(st: &HostState) -> Result<NoticeList, String> {
+    Ok(NoticeList { signal: st.notices.signal()?.to_string_lossy().into_owned(), notices: st.notices.list()? })
+}
+
+pub fn notices_clear(st: &HostState) -> Result<(), String> {
+    st.notices.clear()
+}
+
+/// The file a board asks to open, with the same checks as `capy ui open`.
+pub fn board_file(_: &HostState, path: String, line: Option<u32>, end: Option<u32>, folder: String) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let open = capy_core::control::find("open").ok_or("no existe el comando open")?;
+    let args = serde_json::json!({ "path": path, "line": line, "end": end });
+    capy_core::control::validate(open, args.as_object().cloned().unwrap_or_default(), std::path::Path::new(&folder))
+}
+
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes
 /// with each new one: `file_watch` tells when.
 #[derive(serde::Serialize)]
 pub struct SpaceEvents {
     signals: [String; 2],
-    events: Vec<Event>,
+    events: Vec<WindowEvent>,
+}
+
+#[derive(serde::Serialize)]
+struct WindowEvent {
+    #[serde(flatten)]
+    event: Event,
+    terminal: Option<u64>,
 }
 
 pub fn space_events(_st: &HostState, space: Space) -> Result<SpaceEvents, String> {
     let folder = space_memory::root().join(&space.id);
     let (events, signals) = Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| memory.events()).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
-    Ok(SpaceEvents { signals, events })
+    Ok(SpaceEvents { signals, events: events.into_iter().map(|event| WindowEvent { terminal: event.terminal(), event }).collect() })
 }
 
 /// The bus of the agents as a chat, for the user to read and to write in it (D71).
@@ -91,6 +195,10 @@ pub fn chat_see(_st: &HostState, conversation: String, number: u64) -> Result<()
     lounge().see(&conversation, number).map_err(|e| chat_error(&e))
 }
 
+pub fn chat_lead(st: &HostState, space: String, who: Option<Open>) -> Result<(), String> {
+    lounge().lead(&space, who, &super::open_terminals(st)?).map_err(|e| chat_error(&e))
+}
+
 fn lounge() -> Lounge {
     Lounge::new(&space_memory::root())
 }
@@ -104,6 +212,9 @@ fn chat_error(e: &str) -> String {
 
 /// What an agent is told in English, for the user.
 fn in_spanish(e: &str, folder: &str) -> String {
+    if e.contains(space_memory::NOT_THERE) {
+        return "Ya no está en la memoria".into();
+    }
     let known = [
         (space_memory::NO_GIT, "git no está instalado, y la memoria del espacio lo necesita"),
         (space_memory::BUSY, "hay una operación de git a medias; termínala o cancélala (por ejemplo, con git revert --abort), y hasta entonces los agentes no pueden guardar nada"),

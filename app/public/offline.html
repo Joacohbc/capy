@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111113" />
+    <title>capy</title>
+    <!-- The service worker keeps only this file, so it brings all it needs and cannot use theme.css or t(). -->
+    <style>
+      body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; background: #111113; color: #e4e4e7; font: 15px/1.45 system-ui, sans-serif; text-align: center; }
+      h1 { margin: 0; font-size: 18px; font-weight: 600; }
+      p { margin: 0; max-width: 34ch; color: #a1a1aa; }
+      button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 6px; background: #7aa2f7; color: #0b0d12; font: inherit; font-weight: 600; cursor: pointer; }
+      button:focus-visible { outline: 2px solid #e4e4e7; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="title"></h1>
+    <p id="why" role="status"></p>
+    <button id="again" type="button"></button>
+    <script>
+      const isSpanish = (navigator.language || "").toLowerCase().startsWith("es");
+      const say = (es, en) => (isSpanish ? es : en);
+      const byId = (id) => document.getElementById(id);
+      document.documentElement.lang = isSpanish ? "es" : "en";
+
+      function tell() {
+        byId("title").textContent = navigator.onLine ? say("capy no responde", "capy does not answer") : say("Sin conexión", "No connection");
+        byId("why").textContent = navigator.onLine
+          ? say("Puede que la máquina esté apagada o que capy-web esté detenido. Entraré en cuanto responda.", "The machine may be off, or capy-web stopped. This page opens as soon as it answers.")
+          : say("Este dispositivo no tiene red. Entraré en cuanto vuelva.", "This device has no network. This page opens as soon as it is back.");
+      }
+
+      /** With its fragment, which can bring a token. This page can also be opened by its own address. */
+      let notice = null;
+      navigator.serviceWorker?.addEventListener("message", (event) => event.data?.type === "notice" && (notice = event.data.id));
+      const enter = () => (notice ? location.replace("/?notice=" + encodeURIComponent(notice) + location.hash) : location.pathname === "/offline.html" ? location.replace("/" + location.hash) : location.reload());
+
+      /** Loads only when something answers, so the page does not blink while it waits. */
+      let trying = null;
+      async function attempt() {
+        if (trying || document.visibilityState !== "visible") return;
+        const mine = (trying = new AbortController());
+        const timer = setTimeout(() => mine.abort(), 8000);
+        try {
+          const answer = await fetch("/", { redirect: "manual", cache: "no-store", signal: mine.signal });
+          // An opaque redirect is the sign-in of Cloudflare Access.
+          if (answer.ok || answer.type === "opaqueredirect") enter();
+        } catch {}
+        clearTimeout(timer);
+        if (trying === mine) trying = null;
+      }
+
+      byId("again").textContent = say("Reintentar", "Retry");
+      byId("again").addEventListener("click", enter);
+      /** One that began with the other network, or before sleeping, may never end. */
+      function attemptNow() {
+        tell();
+        trying?.abort();
+        trying = null;
+        attempt();
+      }
+      addEventListener("online", attemptNow);
+      addEventListener("offline", tell);
+      document.addEventListener("visibilitychange", attemptNow);
+      setInterval(attempt, 10_000);
+      tell();
+    </script>
+  </body>
+</html>

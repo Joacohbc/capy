@@ -1,6 +1,7 @@
 // Click-to-expand for tables and rendered diagrams in MarkdownViewer.
 // Pure click decisions plus DOM helpers that only move or clone nodes that are already in the
 // sanitized document: nothing here parses HTML (.docs/security.md §3).
+import { svgIcon } from "@/icons/catalog.js";
 
 /** Pointer travel (px) between mousedown and click above which the click was a drag/selection/pan. */
 export const CLICK_MOVE_TOLERANCE = 4;
@@ -148,7 +149,7 @@ export function frameTables(root, { title = "", doc = root?.ownerDocument } = {}
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "md-expand-btn";
-    btn.textContent = "⛶";
+    btn.append(svgIcon("maximize", 14));
     btn.title = title;
     btn.setAttribute("aria-label", title);
     bar.append(wrapBtn, btn);

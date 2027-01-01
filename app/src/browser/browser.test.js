@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { clipboardAction, isComposing, keyInput, mouseInput, wheelInput } from "@/browser/input.js";
+import { clipboardAction, isComposing, keyInput, mouseInput, textInput, wheelInput } from "@/browser/input.js";
+import { PAD } from "@/terminal/ime.js";
 import { panel, panels } from "@/layout/model.js";
 import { reconcile, missingSpaces, layoutChanged, spaceJson } from "@/layout/space-sync.js";
 import { newSpace, serialize } from "@/layout/workspace.js";
@@ -46,6 +47,30 @@ describe("browser panel input", () => {
     expect(clipboardAction(event({ ctrlKey: true, shiftKey: true, code: "KeyV" }))).toBe("paste");
     expect(clipboardAction(event({ code: "KeyV" }))).toBeNull();
     expect(clipboardAction(event({ ctrlKey: true, altKey: true, code: "KeyV" }))).toBeNull();
+  });
+
+  it("reads what a phone keyboard sent without a key", () => {
+    const typed = (inputType, data = null, value = PAD + (data ?? ""), extra = {}) => ({ inputType, data, isComposing: false, target: { value }, ...extra });
+    expect(textInput(typed("insertText", "ñ"))).toEqual({ type: "text", text: "ñ" });
+    expect(textInput(typed("insertCompositionText", "hola"))).toEqual({ type: "text", text: "hola" });
+    expect(textInput(typed("insertCompositionText", "ho", PAD + "ho", { isComposing: true }))).toBeNull();
+
+    const keys = (result) => result.map((k) => [k.type, k.down, k.key, k.code, k.keyCode, k.text]);
+    expect(keys(textInput(typed("deleteContentBackward", null, PAD.slice(1))))).toEqual([
+      ["key", true, "Backspace", "Backspace", 8, null],
+      ["key", false, "Backspace", "Backspace", 8, null],
+    ]);
+    expect(keys(textInput(typed("insertLineBreak", null, `${PAD}\n`)))).toEqual([
+      ["key", true, "Enter", "Enter", 13, "\r"],
+      ["key", false, "Enter", "Enter", 13, null],
+    ]);
+    expect(keys(textInput(typed("insertText", "\n")))[0]).toEqual(["key", true, "Enter", "Enter", 13, "\r"]);
+    const pressed = (inputType) => textInput(typed(inputType)).map((k) => [k.down, k.key, k.modifiers]);
+    expect(pressed("deleteWordBackward")).toEqual([[true, "Backspace", 2], [false, "Backspace", 2]]);
+    expect(pressed("deleteContentForward")).toEqual([[true, "Delete", 0], [false, "Delete", 0]]);
+    for (const other of [typed("deleteByDrag"), typed("insertFromPaste", "x"), typed(undefined)]) {
+      expect(textInput(other)).toBeNull();
+    }
   });
 });
 

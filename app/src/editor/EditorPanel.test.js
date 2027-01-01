@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { mount, tick, unmount } from "svelte";
+import { flushSync, mount, tick, unmount } from "svelte";
+import { fromStore, writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -226,4 +227,26 @@ describe("an editor shown again after being hidden", () => {
     stateCache.sweep(Date.now() + 3_600_000);
     expect((await show()).content.textContent).toBe("xone");
   });
+});
+
+it("does not take the focus back when what its focus handler read changes", async () => {
+  mocks.invoke.mockImplementation(async (cmd) => (cmd === "file_read" ? { text: "one", version, size: 3, read_only: false, highlight: true, lossy: false } : null));
+  const [asks, layout] = [writable(0), writable(0)];
+  const [asked, workspace] = [fromStore(asks), fromStore(layout)];
+  const target = document.body.appendChild(document.createElement("div"));
+  const palette = document.body.appendChild(document.createElement("input"));
+  const onFocusRequest = vi.fn(() => workspace.current);
+  const panel = mount(EditorPanel, { target, props: { panelId: `p${++panels}`, path: "/a.txt", relativePath: "a.txt", settings: DEFAULT_SETTINGS, tokenColors: [], focused: true, get focusTick() { return asked.current; }, onDirty: () => {}, onViewState: () => {}, onFocusRequest } });
+  mounted = { panel, target };
+  await vi.waitFor(() => expect(target.querySelector(".cm-content")?.textContent).toBeTruthy());
+  palette.focus();
+  asks.set(1);
+  flushSync();
+  expect(target.contains(document.activeElement)).toBe(true);
+  expect(onFocusRequest).toHaveBeenCalled();
+  palette.focus();
+  layout.set(1);
+  flushSync();
+  expect(document.activeElement).toBe(palette);
+  palette.remove();
 });

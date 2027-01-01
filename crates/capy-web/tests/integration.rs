@@ -101,6 +101,7 @@ fn start_server(tmp: &Path, socket: PathBuf, token: &str) -> RunningServer {
     let dist = tmp.join("dist");
     fs::create_dir_all(&dist).unwrap();
     fs::write(dist.join("index.html"), "<!doctype html><title>capy</title>").unwrap();
+    fs::write(dist.join("diagram.html"), "diagram").unwrap();
     let state = WebState::new(socket, tmp.join("config"), tmp.join("state"));
     server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state }).unwrap()
 }
@@ -149,7 +150,11 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     assert!(r.starts_with("HTTP/1.1 200"), "expected 200, got: {r}");
     assert!(r.contains("<title>capy</title>"));
     assert!(!r.contains("Set-Cookie"), "no cookie: browsers share 127.0.0.1 cookies across ports: {r}");
-    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'; frame-src 'self'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+
+    // Only capy puts the page that draws its diagrams in a frame.
+    let r = http_raw(srv.addr, &format!("GET /diagram.html HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    assert!(r.contains("X-Frame-Options: SAMEORIGIN") && r.contains("frame-ancestors 'self'; frame-src 'none'") && !r.contains("DENY"), "{r}");
 
     // Path traversal blocked
     let r = http_raw(srv.addr, &format!("GET /../etc/passwd HTTP/1.1\r\nHost: {host}\r\n\r\n"));
@@ -175,6 +180,7 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     let hello = next_json(&mut ws);
     assert_eq!(hello["type"], "hello");
     assert_eq!(hello["features"]["plugins"], true);
+    assert_eq!(hello["features"]["agentPanels"], true);
     let base = hello["pluginBase"].as_str().unwrap().to_owned();
 
     // Plugin files only under this run's key, and never outside the plugin's folder.
@@ -355,7 +361,7 @@ fn concurrent_first_calls_share_one_daemon_connection() {
 }
 
 #[test]
-fn a_one_time_code_signs_in_once_and_hands_the_page_the_token() {
+fn a_one_time_code_signs_in_once_and_always_links_who_brings_it() {
     let tmp = TempDir::new("capy-web-otk");
     let token = "otk-secret-token-00000000";
     let dist = tmp.path().join("dist");
@@ -372,7 +378,9 @@ fn a_one_time_code_signs_in_once_and_hands_the_page_the_token() {
         next_json(&mut ws)
     };
     let hello = otk_ws();
-    assert_eq!((hello["type"].as_str(), hello["token"].as_str()), (Some("hello"), Some(token)));
+    assert_eq!(hello["type"], "hello");
+    assert!(hello["device"]["token"].is_string() && hello.get("token").is_none(), "it never gets the token that opens everything: {hello}");
+    assert_eq!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().len(), 1, "also if it does not say what it is");
     assert_eq!(otk_ws()["type"], "denied", "a code works only once");
     let mut plain = connect_ws(srv.addr, token);
     assert!(next_json(&mut plain).get("token").is_none(), "a page that already has the token is not sent it");
@@ -430,7 +438,9 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
 
     // A tunnel comes up: the loopback page and its open connection are gone, only the tunnel's
     // origin is served (as cloudflared forwards it: Host and Origin of the public hostname).
+    state.add_otk("0123456789abcdef0123456789abcdef");
     assert!(state.pin_origin("https://abc.trycloudflare.com/#token=x"));
+    assert!(!state.take_otk("0123456789abcdef0123456789abcdef"), "a code of the address of before");
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = local.get_mut() {
         tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     }
@@ -457,5 +467,503 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
     assert!(upgrade(&format!("http://{host}"), &host).starts_with("HTTP/1.1 421"));
     assert!(upgrade("http://abc.trycloudflare.com", "abc.trycloudflare.com").starts_with("HTTP/1.1 403"), "scheme counts");
     assert!(upgrade("https://abc.trycloudflare.com", "abc.trycloudflare.com").starts_with("HTTP/1.1 101"));
+    srv.stop();
+}
+
+const HOME: &str = "https://capy.example.com";
+
+/// A `capy-web` behind the user's own domain, over the same state each time.
+fn start_at_home(tmp: &Path, run_token: &str) -> RunningServer {
+    let dist = tmp.join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.join("unused.sock"), tmp.join("config"), tmp.join("state"));
+    assert!(state.pin_origin(HOME));
+    server::start("127.0.0.1:0", ServerConfig { token: run_token.into(), dist_dir: dist, state }).unwrap()
+}
+
+type Ws = tungstenite::WebSocket<TcpStream>;
+
+/// Enters with what the page would send, and gives the first answer.
+fn enter(srv: &RunningServer, auth: Value) -> (Ws, Value) {
+    let stream = TcpStream::connect(srv.addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = Request::builder()
+        .uri("ws://capy.example.com/ws")
+        .header("Host", "capy.example.com")
+        .header("Origin", HOME)
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(())
+        .unwrap();
+    let (mut ws, _) = tungstenite::client(req, stream).unwrap();
+    let mut first = auth;
+    first["type"] = json!("auth");
+    ws.send(Message::Text(first.to_string())).unwrap();
+    let answer = read_json(&mut ws).unwrap();
+    (ws, answer)
+}
+
+fn read_json(ws: &mut Ws) -> Option<Value> {
+    loop {
+        match ws.read() {
+            Ok(Message::Text(text)) => return serde_json::from_str(&text).ok(),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+fn call(ws: &mut Ws, cmd: &str, args: Value) -> Value {
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 7, "cmd": cmd, "args": args }).to_string())).unwrap();
+    loop {
+        let answer = read_json(ws).expect("it is still connected");
+        assert_ne!(answer["type"], "denied", "{answer}");
+        if answer["id"] == 7 {
+            return answer;
+        }
+    }
+}
+
+/// What a page is told when it is put out, past any event.
+fn put_out(ws: &mut Ws) -> Value {
+    loop {
+        let said = read_json(ws).expect("it says why before closing");
+        if said["type"] == "denied" {
+            return said["reason"].clone();
+        }
+    }
+}
+
+fn http_status(srv: &RunningServer, path: &str) -> String {
+    let mut stream = TcpStream::connect(srv.addr).unwrap();
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: capy.example.com\r\nConnection: close\r\n\r\n").unwrap();
+    let mut text = Vec::new();
+    stream.read_to_end(&mut text).unwrap();
+    String::from_utf8_lossy(&text).lines().next().unwrap_or_default().to_owned()
+}
+
+const RUN: &str = "first-run-token-00000000";
+
+#[test]
+fn a_linked_browser_enters_after_a_restart_without_the_new_token() {
+    let tmp = TempDir::new("capy-web-linked");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (_ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    let token = hello["device"]["token"].as_str().unwrap().to_owned();
+    assert!(hello.get("token").is_none());
+    srv.stop();
+
+    let srv = start_at_home(tmp.path(), "second-run-token-0000000");
+    assert_eq!(enter(&srv, json!({ "token": RUN })).1, json!({ "type": "denied", "reason": "token" }));
+    let (mut ws, hello) = enter(&srv, json!({ "deviceToken": token, "device": { "name": "x" } }));
+    assert_eq!(hello["type"], "hello");
+    assert!(hello["device"]["id"].is_string() && hello["device"].get("token").is_none(), "it is not linked twice");
+    let listed = call(&mut ws, "web_devices_list", json!({}));
+    let devices = listed["value"].as_array().or(listed["result"].as_array()).unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(devices.len(), 1);
+    assert_eq!((devices[0]["name"].as_str(), devices[0]["isThis"].as_bool()), (Some("Chrome · Android"), Some(true)));
+    assert!(devices[0].get("hash").is_none());
+    srv.stop();
+}
+
+#[test]
+fn revoking_puts_out_that_browser_alone_from_any_process() {
+    let tmp = TempDir::new("capy-web-revoke");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut lost, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "lost" } }));
+    let (mut kept, kept_hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "kept" } }));
+    let key = |hello: &Value| hello["pluginBase"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    assert_ne!(key(&hello), key(&kept_hello));
+    let (_again, same) = enter(&srv, json!({ "deviceToken": kept_hello["device"]["token"] }));
+    assert_eq!(key(&same), key(&kept_hello), "a page that comes back does not have to load again");
+
+    let start = std::time::Instant::now();
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(put_out(&mut lost), "revoked");
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"] })).1["reason"], "revoked");
+    assert!(!srv_has_key(&srv, &key(&hello)) && srv_has_key(&srv, &key(&kept_hello)));
+    assert!(call(&mut kept, "web_devices_list", json!({})).get("error").is_none());
+    srv.stop();
+}
+
+#[test]
+fn the_backups_of_a_connection_that_was_cut_never_go_over_newer_ones() {
+    let tmp = TempDir::new("capy-web-backups");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut cut, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let old = "o".repeat(6 * 1024 * 1024);
+    for id in 20..28 {
+        cut.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "backup_write", "args": { "key": "p1", "json": old, "turn": { "page": "a", "number": id } } }).to_string())).unwrap();
+    }
+    let (mut ws, _) = enter(&srv, json!({ "deviceToken": hello["device"]["token"] }));
+    assert!(call(&mut ws, "backup_write", json!({ "key": "p1", "json": "new", "turn": { "page": "a", "number": 30 } })).get("error").is_none());
+    drop(cut);
+    std::thread::sleep(Duration::from_millis(800));
+    let read = call(&mut ws, "backup_read", json!({ "key": "p1" })).to_string();
+    assert!(read.len() < 200 && read.contains("new"), "{} bytes", read.len());
+    srv.stop();
+}
+
+#[test]
+fn a_linked_browser_asks_for_notices_and_loses_them_when_revoked() {
+    let tmp = TempDir::new("capy-web-notices");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "phone" } }));
+    let id = hello["device"]["id"].as_str().unwrap();
+    assert!(call(&mut ws, "web_push_key", json!({})).to_string().len() > 87);
+    let to = |endpoint: &str| json!({ "subscription": { "endpoint": endpoint, "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg", "agents": false } });
+    assert!(call(&mut ws, "web_push_subscribe", to("https://127.0.0.1/inside")).get("error").is_some());
+    assert!(call(&mut ws, "web_push_subscribe", to("https://fcm.googleapis.com/fcm/send/a")).get("error").is_none());
+    assert!(call(&mut ws, "web_devices_list", json!({})).to_string().contains("\"notices\":true"));
+
+    let state = tmp.path().join("state");
+    let notices = capy_core::notices::Notices::new(&state);
+    notices.add(serde_json::from_value(json!({ "kind": "message", "title": "claude", "text": "Listo", "tab": "t1" })).unwrap()).unwrap();
+    let listed = call(&mut ws, "notices_list", json!({})).to_string();
+    assert!(listed.contains("Listo") && listed.contains("notices.json"), "{listed}");
+    assert!(call(&mut ws, "notice_add", json!({ "notice": {} })).get("error").is_some(), "only the window tells");
+
+    let devices = capy_core::web_devices::Devices::new(&state);
+    assert!(devices.subscription(id).unwrap().is_some());
+    devices.revoke(id).unwrap();
+    assert!(devices.subscription(id).unwrap().is_none());
+    srv.stop();
+}
+
+/// Uploads say 403 to a key that is not of this run, before they read anything.
+fn srv_has_key(srv: &RunningServer, key: &str) -> bool {
+    let mut stream = TcpStream::connect(srv.addr).unwrap();
+    write!(stream, "POST /capy-upload/{key}?name=a.txt HTTP/1.1\r\nHost: capy.example.com\r\nOrigin: {HOME}\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx").unwrap();
+    let mut text = Vec::new();
+    let _ = stream.read_to_end(&mut text);
+    String::from_utf8_lossy(&text).starts_with("HTTP/1.1 200")
+}
+
+#[test]
+fn what_a_browser_left_in_the_queue_is_not_run_after_it_is_revoked() {
+    let tmp = TempDir::new("capy-web-queue");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    // It is the browser that asks for it, so what follows is already sent when it is revoked.
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 1, "cmd": "web_device_revoke", "args": { "id": hello["device"]["id"] } }).to_string())).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for id in 2..40 {
+        let args = json!({ "parent": tmp.path(), "relative": format!("late-{id}"), "dir": true, "host": null });
+        let _ = ws.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "fs_create", "args": args }).to_string()));
+    }
+    assert_eq!(put_out(&mut ws), "revoked");
+    assert!(read_json(&mut ws).is_none(), "and it is closed");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!fs::read_dir(tmp.path()).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("late")));
+    srv.stop();
+}
+
+/// With the folder in another place, what watches it tells nothing.
+#[test]
+fn a_change_that_was_not_noticed_counts_at_the_next_thing_it_does() {
+    let tmp = TempDir::new("capy-web-moved");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    let folder = tmp.path().join("state/web-devices");
+    let aside = tmp.path().join("aside");
+    fs::create_dir(&aside).unwrap();
+    for entry in fs::read_dir(&folder).unwrap().flatten() {
+        fs::copy(entry.path(), aside.join(entry.file_name())).unwrap();
+    }
+    // At once, so the list is never missing.
+    let (from, to) = (std::ffi::CString::new(aside.to_str().unwrap()).unwrap(), std::ffi::CString::new(folder.to_str().unwrap()).unwrap());
+    // SAFETY: two valid paths.
+    assert_eq!(unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_EXCHANGE) }, 0);
+    assert!(call(&mut ws, "web_devices_list", json!({})).get("error").is_none(), "nothing changed for it");
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    let _ = ws.send(Message::Text(json!({ "type": "invoke", "id": 9, "cmd": "fs_create", "args": { "parent": tmp.path(), "relative": "late", "dir": true, "host": null } }).to_string()));
+    assert_eq!(put_out(&mut ws), "revoked");
+    assert!(!tmp.path().join("late").exists());
+    srv.stop();
+}
+
+#[test]
+fn a_revoked_browser_that_brings_a_wrong_token_is_told_about_that_one() {
+    let tmp = TempDir::new("capy-web-wrong");
+    let srv = start_at_home(tmp.path(), RUN);
+    let old = "0".repeat(64);
+    assert_eq!(enter(&srv, json!({ "deviceToken": old })).1["reason"], "revoked");
+    assert_eq!(enter(&srv, json!({ "deviceToken": old, "token": "not-the-token" })).1["reason"], "token");
+    assert!(enter(&srv, json!({ "deviceToken": old, "token": RUN, "device": { "name": "x" } })).1["device"]["token"].is_string());
+    srv.stop();
+}
+
+/// The same, for what does not pass through the socket.
+#[test]
+fn a_key_ends_with_its_device_also_when_nothing_was_noticed() {
+    let tmp = TempDir::new("capy-web-key");
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let sent = serde_json::from_value(json!({ "type": "auth", "token": RUN, "device": { "name": "x" } })).unwrap();
+    let device = capy_web::sessions::sign_in(&state, RUN, "https://capy.example.com", sent).ok().unwrap().device.unwrap();
+    let key = state.sessions().key(Some(&device));
+    assert!(state.sessions().is_key(&key));
+    let folder = tmp.path().join("state/web-devices");
+    fs::rename(&folder, tmp.path().join("aside")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(!state.sessions().is_key(&key));
+}
+
+#[test]
+fn a_quick_tunnel_links_nobody_however_it_is_written() {
+    let tmp = TempDir::new("capy-web-quick");
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    for origin in ["https://abc-def.trycloudflare.com", "https://ABC-def.trycloudflare.com/", "https://abc-def.trycloudflare.com:443", "https://abc-def.trycloudflare.com."] {
+        let sent = serde_json::from_value(json!({ "type": "auth", "token": RUN, "device": { "name": "x" } })).unwrap();
+        let signed = capy_web::sessions::sign_in(&state, RUN, origin, sent).ok().unwrap();
+        assert!(signed.device.is_none(), "{origin}");
+    }
+}
+
+/// Two answers that fill the socket and stay under the limit that would close it anyway.
+#[test]
+fn a_browser_that_does_not_read_is_put_out_too() {
+    let tmp = TempDir::new("capy-web-deaf");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut deaf, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "deaf" } }));
+    let big = tmp.path().join("big.txt");
+    fs::write(&big, "x".repeat(4 * 1024 * 1024)).unwrap();
+    for id in 0..2 {
+        deaf.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "file_read", "args": { "path": big, "host": null } }).to_string())).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let mut create = |name: &str| {
+        let args = json!({ "parent": tmp.path(), "relative": name, "dir": true, "host": null });
+        let _ = deaf.send(Message::Text(json!({ "type": "invoke", "id": 99, "cmd": "fs_create", "args": args }).to_string()));
+        std::thread::sleep(Duration::from_millis(500));
+        tmp.path().join(name).exists()
+    };
+    assert!(create("early"), "it is still connected");
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    assert!(!create("late"), "what it sends after is not run");
+    srv.stop();
+}
+
+/// What is always asked for again, so that a new version is seen.
+#[test]
+fn the_files_of_the_installed_app_are_never_kept() {
+    let tmp = TempDir::new("capy-web-pwa");
+    let srv = start_at_home(tmp.path(), RUN);
+    let dist = fs::read_dir(tmp.path()).unwrap().flatten().map(|entry| entry.path()).find(|path| path.join("index.html").is_file()).unwrap();
+    for name in ["sw.js", "offline.html", "manifest.webmanifest", "other.js"] {
+        fs::write(dist.join(name), "x").unwrap();
+    }
+    let head = |path: &str| {
+        let mut stream = TcpStream::connect(srv.addr).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: capy.example.com\r\nConnection: close\r\n\r\n").unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        text
+    };
+    for path in ["/", "/sw.js", "/offline.html", "/manifest.webmanifest"] {
+        assert!(head(path).contains("Cache-Control: no-cache"), "{path}");
+    }
+    assert!(head("/manifest.webmanifest").contains("Content-Type: application/manifest+json"));
+    assert!(head("/other.js").contains("max-age=3600"));
+    srv.stop();
+}
+
+#[test]
+fn a_broken_list_lets_in_only_the_token_of_the_run() {
+    let tmp = TempDir::new("capy-web-broken");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    fs::write(tmp.path().join("state/web-devices/devices.json"), "{ broken").unwrap();
+    assert_eq!(put_out(&mut ws), "unreadable", "it is not told that it was revoked");
+    assert_eq!(enter(&srv, json!({ "deviceToken": hello["device"]["token"] })).1["reason"], "unreadable");
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "x" } }));
+    assert!(hello["deviceError"].as_str().unwrap().contains("devices.json"));
+    assert!(call(&mut ws, "web_devices_list", json!({}))["error"].as_str().unwrap().contains("devices.json"));
+    srv.stop();
+}
+
+#[test]
+fn a_revoked_browser_that_brings_an_old_code_is_told_about_the_code() {
+    let tmp = TempDir::new("capy-web-old-code");
+    let srv = start_at_home(tmp.path(), RUN);
+    let sent = json!({ "deviceToken": "r".repeat(64), "otk": "u".repeat(32), "device": { "name": "x" } });
+    assert_eq!(enter(&srv, sent).1["reason"], "token");
+    assert_eq!(enter(&srv, json!({ "deviceToken": "r".repeat(64) })).1["reason"], "revoked");
+    srv.stop();
+}
+
+#[test]
+fn a_page_of_before_enters_without_being_linked() {
+    let tmp = TempDir::new("capy-web-before");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (_ws, hello) = enter(&srv, json!({ "token": RUN }));
+    assert!(hello["type"] == "hello" && hello.get("device").is_none());
+    assert!(http_status(&srv, "/").contains("200"));
+    assert!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().is_empty());
+    srv.stop();
+}
+
+#[test]
+fn a_browser_tells_its_screen_and_leaves_when_it_disconnects() {
+    let tmp = TempDir::new("capy-web-screens");
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let screens_dir = state.screens_dir().to_path_buf();
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state }).unwrap();
+
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    let reply = call(&mut ws, "screen_tell", json!({ "screen": { "width": 390, "height": 800, "scale": 3, "touch": true, "visible": true } }));
+    assert!(reply.get("error").is_none(), "{reply}");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let found = loop {
+        let found = capy_core::screens::all(&screens_dir);
+        if !found.is_empty() || Instant::now() >= deadline {
+            break found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].device, "Chrome · Android");
+    assert_eq!((found[0].width, found[0].height, found[0].scale, found[0].touch, found[0].visible), (390, 800, 3.0, true, true));
+
+    let _ = ws.close(None);
+    drop(ws);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let found = capy_core::screens::all(&screens_dir);
+        if found.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the screen stayed after the browser left: {found:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    srv.stop();
+}
+
+#[test]
+fn a_browser_lists_panels_and_cannot_sign_in_or_allow_agents() {
+    let tmp = TempDir::new("capy-web-browser-list");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    let listed = call(&mut ws, "browser_list", json!({}));
+    assert!(listed["value"].is_array(), "{listed}");
+    for (cmd, args) in [
+        ("browser_sign_in", json!({ "browser": "chrome", "profile": "default", "url": "https://a.b/" })),
+        ("browser_agent_allow", json!({ "profile": "agent.1", "allowed": true })),
+    ] {
+        let reply = call(&mut ws, cmd, args);
+        let error = reply["error"].as_str().unwrap_or_else(|| panic!("{cmd}: {reply}"));
+        assert!(error.contains("desconocido"), "{cmd}: {reply}");
+    }
+    srv.stop();
+}
+
+#[test]
+fn a_browser_refuses_addresses_panels_and_files_it_cannot_use() {
+    let tmp = TempDir::new("capy-web-browser-refuse");
+    let srv = start_at_home(tmp.path(), RUN);
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    ws.send(Message::Text(
+        json!({
+            "type": "invoke",
+            "id": 7,
+            "cmd": "browser_open",
+            "args": {
+                "panel": "p1",
+                "browser": "chrome",
+                "profile": "default",
+                "url": "file:///etc/passwd",
+                "viewer": "v1",
+                "size": { "width": 800, "height": 600, "scale": 1 }
+            },
+            "channels": { "events": 100 }
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    let opened = loop {
+        let answer = read_json(&mut ws).expect("still connected");
+        if answer["id"] == 7 {
+            break answer;
+        }
+    };
+    let error = opened["error"].as_str().unwrap_or_else(|| panic!("{opened}"));
+    assert!(error.contains("https"), "{opened}");
+
+    let navigated = call(&mut ws, "browser_navigate", json!({ "panel": "missing", "url": "https://a.b/" }));
+    let error = navigated["error"].as_str().unwrap_or_else(|| panic!("{navigated}"));
+    assert!(error.contains("no está abierto"), "{navigated}");
+
+    let files = call(&mut ws, "browser_files", json!({ "panel": "p1", "request": 1, "paths": ["/etc/passwd"] }));
+    assert!(files.get("error").is_none(), "{files}");
+    assert!(!files.to_string().contains("/etc/passwd"), "{files}");
+    assert!(!files.to_string().contains("no está abierto"), "{files}");
+    srv.stop();
+}
+
+#[test]
+fn a_browser_chooses_and_reads_the_orchestrator_of_a_space() {
+    let tmp = TempDir::new("capy-web-chat-lead");
+    std::env::set_var("XDG_STATE_HOME", tmp.path().join("state-home"));
+    let daemon = TestDaemon::start(tmp.path());
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(daemon.socket.clone(), tmp.path().join("config"), tmp.path().join("state"));
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state }).unwrap();
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN }));
+    assert_eq!(hello["type"], "hello");
+
+    ws.send(Message::Text(
+        json!({
+            "type": "invoke",
+            "id": 30,
+            "cmd": "term_spawn",
+            "args": { "cols": 80, "rows": 24, "argv": ["/bin/sh", "-c", "sleep 10"] },
+            "channels": { "events": 100 }
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    let spawned = loop {
+        let answer = read_json(&mut ws).expect("still connected");
+        if answer["id"] == 30 && answer["type"] != "chan" {
+            break answer;
+        }
+    };
+    assert_eq!(spawned["type"], "ok", "{spawned}");
+    let sid = spawned["value"]["id"].as_u64().unwrap();
+
+    let read = call(&mut ws, "chat_read", json!({}));
+    assert_eq!(read["type"], "ok", "{read}");
+    let open = read["value"]["open"].as_array().unwrap();
+    let pair = open.iter().find(|pair| pair[0].as_u64() == Some(sid)).unwrap_or_else(|| panic!("terminal {sid} is not open: {read}"));
+    let started = pair[1].as_u64().unwrap();
+
+    let lead = call(&mut ws, "chat_lead", json!({ "space": "s1", "who": [sid, started] }));
+    assert_eq!(lead["type"], "ok", "{lead}");
+    let read = call(&mut ws, "chat_read", json!({}));
+    assert_eq!(read["value"]["orchestrators"]["s1"], json!(format!("{sid}:{started}")), "{read}");
+    let wrong = call(&mut ws, "chat_lead", json!({ "space": "s1", "who": [sid, started + 1] }));
+    assert_ne!(wrong["type"], "ok", "{wrong}");
+    assert!(wrong["error"].as_str().unwrap().contains("no está abierto"), "{wrong}");
+    let remove = call(&mut ws, "chat_lead", json!({ "space": "s1", "who": null }));
+    assert_eq!(remove["type"], "ok", "{remove}");
+    let read = call(&mut ws, "chat_read", json!({}));
+    assert!(read["value"]["orchestrators"].get("s1").is_none(), "{read}");
+
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 31, "cmd": "term_kill", "args": { "id": sid } }).to_string())).unwrap();
+    let _ = ws.close(None);
     srv.stop();
 }

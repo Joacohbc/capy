@@ -21,19 +21,25 @@ pub use state::{HostState, HostWorkspaces, RemoteHosts, RepoWatcher, SharedWatch
 
 /// Types named in [`host_commands!`], reachable from any crate that expands it.
 pub mod re {
+    pub use capy_core::backups::Turn;
+    pub use capy_core::agent_files::AgentFile;
     pub use capy_core::files::{ReadError, TextFile, Version, WriteOutcome};
     pub use capy_core::fs::Listing;
     pub use capy_core::index::Results as IndexResults;
     pub use capy_core::gh::{GithubMarkdown, PrInfo, PullRequest};
     pub use capy_core::git::{Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
     pub use capy_core::search::Options as SearchOptions;
-    pub use capy_core::space_memory::{Chat, Near, Room, Space as MemorySpace, Texts as MemoryTexts};
+    pub use capy_core::space_memory::{Chat, Near, Open, Room, Space as MemorySpace, Texts as MemoryTexts};
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
+    pub use capy_core::push::Subscription;
+    pub use capy_core::browser::{Input as BrowserInput, Size as BrowserSize};
+    pub use capy_core::screens::Screen;
+    pub use capy_core::web_devices::Device as WebDevice;
     pub use capy_proto::{AgentReport, AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
     pub use capy_core::sysinfo::{Port, Snapshot};
-    pub use crate::cmd::{OpenedMemory, SpaceEvents};
+    pub use crate::cmd::{Asker, Delivery, NoticeList, OpenedMemory, PanelBrowser, SpaceEvents};
     pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
 }
@@ -45,8 +51,10 @@ pub mod re {
 /// (terminal output, search results); the UI passes it under that name.
 ///
 /// `kind` is `json` (the result travels as JSON), `bytes` (a `Vec<u8>` sent as a raw binary
-/// response, never base64) or `ordered` (JSON, but each client's calls must run in the order sent:
-/// watch sets, backups, config edits, terminal input. Keep them quick: they run in place).
+/// response, never base64), `ordered` (JSON, but each client's calls must run in the order sent:
+/// watch sets, backups, config edits, terminal input. Keep them quick: they run in place) or
+/// `ordered_async` (for what waits, like opening a browser: in `capy-web` in the order sent among
+/// themselves, without holding the `ordered` ones; the desktop runs them off its main thread).
 /// The body is `capy_host::cmd::<name>(&HostState, args…)`; a mismatch does not compile.
 /// The error type must implement `From<String>` (a transport failure becomes one).
 #[macro_export]
@@ -69,9 +77,9 @@ macro_rules! host_commands {
             json fn file_version(path: String, host: Option<String>) -> Option<$crate::re::Version>, String;
             ordered fn file_watch(paths: Vec<String>, host: Option<String>) -> (), String;
             bytes fn file_bytes(path: String, host: Option<String>) -> Vec<u8>, String;
-            ordered fn backup_write(key: String, json: String) -> (), String;
+            ordered fn backup_write(key: String, json: String, turn: Option<$crate::re::Turn>) -> (), String;
             json fn backup_read(key: String) -> Option<String>, String;
-            ordered fn backup_delete(key: String) -> (), String;
+            ordered fn backup_delete(key: String, turn: Option<$crate::re::Turn>) -> (), String;
             json fn backup_keys() -> Vec<String>, String;
             json fn index_search(root: String, query: String, host: Option<String>) -> $crate::re::IndexResults, String;
             json fn index_invalidate(host: Option<String>) -> (), String;
@@ -86,10 +94,22 @@ macro_rules! host_commands {
             json fn space_state_save(id: String, base_rev: u64, json: String, host: Option<String>) -> $crate::re::SaveOutcome, String;
             json fn space_state_delete(id: String, host: Option<String>) -> (), String;
             json fn space_memory_open(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts) -> $crate::re::OpenedMemory, String;
+            json fn space_memory_file(space: $crate::re::MemorySpace, texts: $crate::re::MemoryTexts, kind: String, what: String) -> String, String;
             json fn space_events(space: $crate::re::MemorySpace) -> $crate::re::SpaceEvents, String;
+            json fn web_devices_list() -> Vec<$crate::re::WebDevice>, String;
+            json fn web_device_revoke(id: String) -> (), String;
+            json fn web_push_key() -> String, String;
+            json fn web_push_subscribe(subscription: Option<$crate::re::Subscription>) -> (), String;
+            json fn web_push_test(title: String) -> (), String;
+            ordered fn screen_tell(screen: $crate::re::Screen) -> (), String;
+            json fn question_answer(asker: $crate::re::Asker, text: String, enter: bool, again: bool) -> $crate::re::Delivery, String;
+            json fn notices_list() -> $crate::re::NoticeList, String;
+            json fn notices_clear() -> (), String;
+            json fn board_file(path: String, line: Option<u32>, end: Option<u32>, folder: String) -> serde_json::Map<String, serde_json::Value>, String;
             json fn chat_read() -> $crate::re::Chat, String;
             json fn chat_say(room: $crate::re::Room, text: String, files: Vec<String>, names: Vec<$crate::re::Near>) -> (), String;
             json fn chat_see(conversation: String, number: u64) -> (), String;
+            json fn chat_lead(space: String, who: Option<$crate::re::Open>) -> (), String;
             // Search
             ordered fn search_start(id: u64, root: String, query: String, options: $crate::re::SearchOptions, host: Option<String>) stream events -> (), String;
             ordered fn search_cancel(host: Option<String>) -> (), String;
@@ -151,6 +171,22 @@ macro_rules! host_commands {
             ordered fn plugin_unwatch(id: String, key: String, host: Option<String>) -> (), String;
             json fn handoff_summary(host: Option<String>, cwd: String) -> $crate::re::HandoffSummary, String;
             json fn programs_installed(host: Option<String>, names: Vec<String>) -> Vec<String>, String;
+            json fn agent_files(root: String, host: Option<String>) -> Vec<$crate::re::AgentFile>, String;
+            // Browser panels
+            json fn browser_list() -> Vec<$crate::re::PanelBrowser>, String;
+            ordered_async fn browser_open(panel: String, browser: String, profile: String, url: String, viewer: String, size: $crate::re::BrowserSize) stream events -> (), String;
+            ordered fn browser_hide(panel: String, viewer: String) -> (), String;
+            ordered fn browser_hide_all() -> (), String;
+            ordered_async fn browser_close(panel: String) -> (), String;
+            ordered fn browser_resize(panel: String, size: $crate::re::BrowserSize) -> (), String;
+            ordered fn browser_input(panel: String, input: $crate::re::BrowserInput) -> (), String;
+            bytes fn browser_frame(panel: String) -> Vec<u8>, String;
+            ordered fn browser_navigate(panel: String, url: String) -> (), String;
+            ordered fn browser_reload(panel: String) -> (), String;
+            ordered_async fn browser_go(panel: String, step: i64) -> (), String;
+            json fn browser_copy(panel: String) -> String, String;
+            json fn browser_files(panel: String, request: u64, paths: Vec<String>) -> (), String;
+            ordered fn browser_dialog(panel: String, accept: bool) -> (), String;
         }
     };
 }

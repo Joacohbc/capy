@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, isSavedTunnel, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+import * as webAccess from "@/lib/web-access.js";
 
 const TS = { running: true, dnsName: "pc.tail1234.ts.net", ipv4: "100.101.102.103", https: true };
 const CF = { loggedIn: true, tunnels: ["capy"] };
@@ -190,5 +191,47 @@ describe("tunnel messages", () => {
 
   it("only links to Tailscale's own site", () => {
     expect(tunnelMessage({ state: "needsEnable", url: "https://evil.example.com/" }, {}).link).toBe(null);
+  });
+});
+
+describe("the tunnel that was saved", () => {
+  it("is one that was connected before, of the same kind", () => {
+    const named = { tunnel: "capy", hostname: "capy.example.com", quick: false };
+    const asNamed = { tunnel: "capy", hostname: named.hostname };
+    const asQuick = { isQuick: true, mail: " a@example.com " };
+    const quick = { ...named, quick: true, allowedMail: "a@example.com" };
+    expect([isSavedTunnel(named, asNamed), isSavedTunnel(quick, asQuick), isSavedTunnel({ allowedMail: "a@example.com" }, { ...asQuick, isOnlyKind: true })]).toEqual([true, true, true]);
+    for (const [saved, form] of [
+      [null, asNamed], [{}, asNamed], [{ tunnel: "capy" }, asNamed], [named, asQuick], [quick, asNamed], [{ quick: true }, { isQuick: true }], [{ allowedMail: "a@example.com" }, asQuick],
+      // The form proposes another domain when the saved one is not in the account any more.
+      [named, { ...asNamed, hostname: "capy.other.com" }], [named, { ...asNamed, tunnel: "other" }], [quick, { isQuick: true, mail: "b@example.com" }],
+    ]) expect(isSavedTunnel(saved, form)).toBe(false);
+  });
+});
+
+describe("connecting a phone", () => {
+  it("shows the QR when a remote mode is already up", () => {
+    for (const mode of ["tailscale", "tailscale-ip", "cloudflare"]) {
+      expect(webAccess.phoneStep({ mode, isLive: true, isAvailable: false, isConfigured: false, isPublic: false }), mode).toBe("show");
+    }
+  });
+
+  it("connects Tailscale when it is available", () => {
+    expect(webAccess.phoneStep({ mode: "tailscale", isLive: false, isAvailable: true })).toBe("connect");
+    expect(webAccess.phoneStep({ mode: "tailscale-ip", isLive: false, isAvailable: true })).toBe("connect");
+  });
+
+  it("connects a configured Cloudflare that is not public", () => {
+    expect(webAccess.phoneStep({ mode: "cloudflare", isLive: false, isAvailable: true, isConfigured: true, isPublic: false })).toBe("connect");
+  });
+
+  it("asks before a public or unconfigured Cloudflare", () => {
+    expect(webAccess.phoneStep({ mode: "cloudflare", isLive: false, isAvailable: true, isConfigured: true, isPublic: true })).toBe("ask");
+    expect(webAccess.phoneStep({ mode: "cloudflare", isLive: false, isAvailable: true, isConfigured: false, isPublic: false })).toBe("ask");
+  });
+
+  it("asks when the saved mode is not available or there is none", () => {
+    expect(webAccess.phoneStep({ mode: "tailscale", isLive: false, isAvailable: false })).toBe("ask");
+    expect(webAccess.phoneStep({ mode: "local", isLive: false })).toBe("ask");
   });
 });

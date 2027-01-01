@@ -7,14 +7,20 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use capy_core::backups::Backups;
+use capy_core::browser::Pool;
 use capy_core::config::ConfigStore;
 use capy_core::fs::DirWatcher;
 use capy_core::state::StateStore;
+use capy_core::notices::Notices;
+use capy_core::screens::Screens;
+use capy_core::web_devices::Devices;
 use capy_host::daemon::DaemonPool;
 use capy_host::plugins::{Asset, Plugins, PollSink, Polls};
 use capy_host::{HostState, HostWorkspaces, RepoWatcher, SharedWatcher};
 use capy_rpc::local::LocalWorkspace;
 use serde_json::{json, Value};
+
+use crate::sessions::{Sessions, SignedIn};
 
 /// Bumped when the browser ↔ `capy-web` messages change; the UI reloads on a mismatch.
 pub const WEB_PROTOCOL_VERSION: u32 = 1;
@@ -23,7 +29,7 @@ pub type WsClientId = u64;
 
 const LOCK_FILE: &str = ".lock";
 const OTK_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-const MAX_OTKS: usize = 4;
+const MAX_OTKS: usize = 8;
 
 fn shared_lock(dir: &Path) -> Option<std::fs::File> {
     use std::os::fd::AsRawFd;
@@ -40,7 +46,7 @@ pub enum WsOut {
 
 type Clients = Arc<Mutex<HashMap<WsClientId, Sender<WsOut>>>>;
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -48,12 +54,15 @@ pub struct WebState {
     host: HostState,
     socket: PathBuf,
     clients: Clients,
-    /// Gate of `/capy-plugin/<key>/…`, handed out only in the `hello` (after the token): plugin
-    /// files are fetched by `<script>`/`<img>`, which cannot carry the token, and a cookie would
-    /// leak to every 127.0.0.1 port. Random per run.
-    asset_key: String,
+    /// The linked browsers (D75) and the keys of `/capy-plugin/<key>/…` and `/capy-upload/<key>`,
+    /// handed out only in the `hello` (after the token): plugin files are fetched by
+    /// `<script>`/`<img>`, which cannot carry the token, and a cookie would leak to every
+    /// 127.0.0.1 port. Random per run.
+    sessions: Sessions,
     /// This browser state's own folder (`state_dir/web`), wiped on shutdown.
     web_dir: PathBuf,
+    /// The screens of the browsers connected here (D77).
+    screens: Arc<Screens>,
     /// Folders this run uploaded for agents, deleted on shutdown.
     uploads: Mutex<Vec<PathBuf>>,
     /// One-time codes the desktop hands out to open a browser without the token on a command
@@ -73,7 +82,16 @@ impl WebState {
     /// `state_dir` is capy's; the browser keeps its layout and hot-exit backups in `web/` inside
     /// it, so a desktop window and a browser open at once never overwrite each other's (D43).
     pub fn new(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf) -> Arc<Self> {
-        let state_dir = state_dir.join("web");
+        let screens = state_dir.join("screens");
+        Self::with_screens(socket, config_dir, state_dir, screens)
+    }
+
+    /// Like [`Self::new`], with the screens of its browsers other processes must see.
+    pub fn with_screens(socket: PathBuf, config_dir: PathBuf, state_dir: PathBuf, screens_dir: PathBuf) -> Arc<Self> {
+        let screens = Arc::new(Screens::new(screens_dir));
+        let sessions = Sessions::new(Arc::new(Devices::new(&state_dir)));
+        let capy_dir = state_dir;
+        let state_dir = capy_dir.join("web");
         let clients: Clients = Arc::default();
         let plugins = Arc::new(Plugins::new(state_dir.join("plugins"), config_dir.join("plugins")));
         let config = ConfigStore::new(config_dir);
@@ -115,18 +133,22 @@ impl WebState {
             backups: Arc::new(Backups::new(state_dir.join("backups"))),
             config: Arc::new(config),
             home,
+            notices: Arc::new(Notices::new(&capy_dir)),
+            web_devices: sessions.devices.clone(),
+            web_device: None,
+            screens: Some(screens.clone()),
+            browsers: Pool::new(capy_dir.join("browser")),
         };
-        Arc::new(Self { host, socket, clients, asset_key: crate::auth::generate_token()[..32].to_owned(), web_dir: state_dir.clone(), uploads: Mutex::default(), otks: Mutex::default(), origin: Mutex::default(), origin_generation: Default::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
+        Arc::new(Self { host, socket, clients, sessions, web_dir: state_dir.clone(), screens, uploads: Mutex::default(), otks: Mutex::default(), origin: Mutex::default(), origin_generation: Default::default(), instance_lock: shared_lock(&state_dir), _config_watcher: config_watcher })
     }
 
     /// A browser connected (and sent the token): it gets the `hello` first, then app events. It
     /// has its own connection to `capyd` (so the daemon sees one client per browser, D40), its
     /// own searches and its own watch sets; the rest is shared.
-    /// `token`: given to a page that signed in with a one-time code, so it can reconnect.
-    pub fn connect(&self, id: WsClientId, tx: Sender<WsOut>, token: Option<&str>) -> Arc<HostState> {
-        let mut hello = self.hello();
-        if let Some(token) = token {
-            hello["token"] = json!(token);
+    pub fn connect(&self, id: WsClientId, tx: Sender<WsOut>, signed: &SignedIn) -> Arc<HostState> {
+        let mut hello = self.hello(signed.device.as_deref());
+        for (name, value) in signed.extra.as_object().into_iter().flatten() {
+            hello[name] = value.clone();
         }
         let _ = tx.send(WsOut::Text(hello.to_string()));
         lock(&self.clients).insert(id, tx);
@@ -134,6 +156,7 @@ impl WebState {
             daemons: DaemonPool::with_socket(self.socket.clone()),
             searches: Arc::default(),
             client: id.to_string().into(),
+            web_device: signed.device.as_deref().map(Into::into),
             ..self.host.clone()
         })
     }
@@ -147,6 +170,16 @@ impl WebState {
         host.open_files.forget(&host.client);
         host.repo_watcher.forget(&host.client);
         host.polls.forget(&host.workspaces, &host.client);
+        self.screens.forget(&host.client);
+        host.browsers.leave(&format!("{}/", host.client));
+    }
+
+    pub fn sessions(&self) -> &Sessions {
+        &self.sessions
+    }
+
+    pub fn screens_dir(&self) -> &Path {
+        self.screens.dir()
     }
 
     /// The pinned origin, if any.
@@ -168,6 +201,8 @@ impl WebState {
         }
         *current = Some(origin);
         drop(current);
+        // A code of the address of before, which was in a command line, is not for this one.
+        lock(&self.otks).clear();
         self.origin_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for tx in lock(&self.clients).values() {
             let _ = tx.send(WsOut::Text(json!({ "type": "bye" }).to_string()));
@@ -177,7 +212,7 @@ impl WebState {
 
     /// A plugin file or app icon (`/capy-plugin/<key>/<id>/<path>`), if `key` is this run's.
     pub fn plugin_asset(&self, key: &str, id: &str, path: &str, query: Option<&str>) -> Option<Asset> {
-        crate::auth::ct_eq(key, &self.asset_key).then(|| self.host.plugins.asset(id, path, query))
+        self.sessions.is_key(key).then(|| self.host.plugins.asset(id, path, query))
     }
 
     /// Accepts a one-time code (from the desktop, through stdin). Codes are long random tokens;
@@ -211,13 +246,13 @@ impl WebState {
     /// Whether `key` is this run's upload key: checked before reading any body, so a client
     /// without it cannot make capy-web hold 20 MiB per connection.
     pub fn upload_key_ok(&self, key: &str) -> bool {
-        crate::auth::ct_eq(key, &self.asset_key)
+        self.sessions.is_key(key)
     }
 
     /// A file a browser hands to an agent (`POST /capy-upload/<key>?name=…`), if `key` is this
     /// run's: written under /tmp/capy-prompts and answered with its path.
     pub fn upload(&self, key: &str, name: &str, bytes: Vec<u8>) -> Option<Result<String, String>> {
-        if !crate::auth::ct_eq(key, &self.asset_key) {
+        if !self.sessions.is_key(key) {
             return None;
         }
         let result = capy_host::upload::stage_upload(&self.host, None, name, bytes);
@@ -236,6 +271,8 @@ impl WebState {
     /// The state is shared with any other capy-web running for this user: while one is, only the
     /// uploads go. The Spaces and terminals are the machine's and stay. Returns the backups kept.
     pub fn cleanup(&self) -> usize {
+        self.screens.close();
+        self.host.browsers.shutdown();
         for dir in lock(&self.uploads).drain(..) {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -275,13 +312,14 @@ impl WebState {
     }
 
     /// What this server offers, so the UI hides the rest (SSH, notes, updates, window controls).
-    pub fn hello(&self) -> Value {
+    fn hello(&self, device: Option<&str>) -> Value {
+        let key = self.sessions.key(device);
         json!({
             "type": "hello",
             "webProtocolVersion": WEB_PROTOCOL_VERSION,
-            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false },
-            "pluginBase": format!("/capy-plugin/{}", self.asset_key),
-            "uploadUrl": format!("/capy-upload/{}", self.asset_key),
+            "features": { "ssh": false, "notes": false, "updates": false, "window": false, "plugins": true, "desktopNotifications": false, "agentPanels": true, "webPanels": true },
+            "pluginBase": format!("/capy-plugin/{key}"),
+            "uploadUrl": format!("/capy-upload/{key}"),
         })
     }
 }
@@ -318,7 +356,7 @@ mod tests {
         let state = WebState::new(root.join("none.sock"), root.join("config"), root.join("state"));
         let web = root.join("state/web");
         std::fs::write(web.join("workspace.json"), "{}").unwrap();
-        let path = state.upload(&state.asset_key.clone(), "a.png", b"x".to_vec()).unwrap().unwrap();
+        let path = state.upload(&state.sessions.key(None), "a.png", b"x".to_vec()).unwrap().unwrap();
         let upload_dir = Path::new(&path).parent().unwrap().parent().unwrap().to_path_buf();
         assert!(upload_dir.is_dir());
 

@@ -120,9 +120,10 @@
       // The editor may just have given its last edits.
       const reason = whyNot({ ...asked, isWriting: false });
       if (reason) throw reason;
-      const { terminal, started, agent: name } = asked;
+      const { terminal, started, agent: name, process } = asked;
       const { option = null, draft = "" } = asked;
-      const answered = await invoke("question_answer", { asker: { id, terminal, started, agent: name }, text: answerText(asked), enter: isKnown, again });
+      const asker = { id, terminal, started, agent: name, ...(process ? { process } : {}) };
+      const answered = await invoke("question_answer", { asker, text: answerText(asked), enter: isKnown || Boolean(process), again });
       // What changed while it was being sent did not reach the agent.
       change(answered === "taken" ? { answered } : { answered, option, draft });
       // The control that had the keyboard is gone.
@@ -216,7 +217,7 @@
       {#if !asked.answered || wasTaken}
         <footer>
           <span class="status" class:failed={Boolean(error) && !refusal} role="status">
-            {#if refusal}{wasTaken ? `${t("Ya se respondió")} · ` : ""}{refusal}{:else if error}{error}{:else if wasTaken}{t("Ya se respondió")}{:else if !isKnown}{t("Se escribirá en su terminal sin pulsar Enter")}{/if}
+            {#if refusal}{wasTaken ? `${t("Ya se respondió")} · ` : ""}{refusal}{:else if error}{error}{:else if wasTaken}{t("Ya se respondió")}{:else if !isKnown && !asked.process}{t("Se escribirá en su terminal sin pulsar Enter")}{/if}
           </span>
           <button class:primary={!wasTaken} aria-keyshortcuts={wasTaken ? undefined : "Control+Enter"} onclick={() => send({ again: wasTaken })} disabled={isSending || Boolean(refusal)}>{wasTaken ? t("Volver a enviar") : t("Enviar respuesta")}{#if !wasTaken}<kbd>Ctrl+Enter</kbd>{/if}</button>
         </footer>

@@ -50,7 +50,7 @@
 .ck-rail + .ck-rail { margin-top: 6px; }
 .ck-glyph { display: block; flex-shrink: 0; }
 .ck-rail-lines { display: flex; flex-direction: column; align-items: stretch; width: 100%; max-width: 48px; font-family: var(--font-mono); font-size: 10.5px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.ck-rail-line { display: flex; justify-content: space-between; gap: 2px; white-space: nowrap; }
+.ck-rail-line { display: flex; align-items: center; justify-content: space-between; gap: 2px; white-space: nowrap; }
 .ck-rail-line.single { justify-content: center; }
 .ck-rail-label { color: var(--fg-muted); }
 .ck-rail-value { color: var(--fg); font-weight: 600; }

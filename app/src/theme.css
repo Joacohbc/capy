@@ -34,6 +34,10 @@
   --danger: #ef6b73;
   --warning: #e8b964;
   --success: #7fc787;
+  --kind-chat: #4fd6c8;
+  --kind-activity: #f5a97f;
+  --kind-question: #c084fc;
+  --kind-board: #f78fc4;
   --radius-card: 8px;
   --radius-ctl: 6px;
   --radius-chip: 4px;
@@ -106,6 +110,10 @@
   --danger: #d14b55;
   --warning: #b7862a;
   --success: #3f9a4f;
+  --kind-chat: #0c736d;
+  --kind-activity: #b45309;
+  --kind-question: #7a3bc9;
+  --kind-board: #b32d7b;
   --shadow-pop: 0 8px 24px #0002;
   --gutter-modified: #005fb8;
   --bracket-1: #0431fa;
@@ -197,17 +205,32 @@ html.web-touch .controls > .pc-more { min-width: 40px; height: 36px; }
 ::-webkit-scrollbar-button { display: none; }
 body { background: var(--bg-app); color: var(--fg); font: var(--font-size-ui) var(--font-ui); overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
 /* capy-web turned the page away (lib/ipc.js): paste the URL or the token. */
-.token-gate { position: fixed; inset: 0; z-index: 2000; background: var(--bg-app); padding: 15vh max(16px, calc(50vw - 230px)) 16px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
+.token-gate { position: fixed; inset: 0; overflow-y: auto; z-index: 2000; background: var(--bg-app); padding: 15vh max(16px, calc(50vw - 230px)) 16px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
 .token-gate h1 { margin: 0; font-size: 16px; font-weight: 600; }
 .token-gate p { margin: 0; color: var(--fg-muted); line-height: 1.4; }
-.token-gate-row { display: flex; gap: 8px; }
-.token-gate input { flex: 1; min-width: 0; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 8px; font: inherit; outline: none; }
+.token-gate-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.token-gate input { flex: 1 1 180px; min-width: 0; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 8px; font: inherit; outline: none; }
 .token-gate input:focus { border-color: var(--accent); }
 .token-gate input::placeholder { color: var(--fg-faint); }
 .token-gate-go { background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: var(--radius-ctl); padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; }
 .token-gate .token-gate-error { color: var(--danger); }
+.token-gate .token-gate-scan { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.token-gate .token-gate-scan-btn { background: transparent; color: var(--fg-muted); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 12px; font: inherit; cursor: pointer; }
+.token-gate .token-gate-scan-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.token-gate .qr-scan { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; width: 100%; }
+.token-gate .qr-scan video { width: 100%; max-width: 320px; max-height: 40vh; border-radius: var(--radius-ctl); border: 1px solid var(--line); background: var(--bg-raised); object-fit: cover; }
+.token-gate .qr-scan canvas { display: none; }
+.token-gate .qr-scan button { background: transparent; color: var(--fg-muted); border: 1px solid var(--line); border-radius: var(--radius-ctl); padding: 6px 12px; font: inherit; cursor: pointer; }
+.token-gate .qr-scan button:hover { background: var(--bg-hover); color: var(--fg); }
+@media (pointer: coarse) {
+  .token-gate .token-gate-go, .token-gate .token-gate-scan-btn, .token-gate .qr-scan button { min-height: 40px; min-width: 40px; }
+  .token-gate input { min-height: 40px; }
+}
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; }
+
+/* Icons of the catalog, drawn by Icon.svelte or by svgIcon(). */
+svg.icon { display: block; flex-shrink: 0; }
 
 /* Native GTK selects ignore the theme (light popup button); draw them like the rest of the UI. */
 select {
@@ -230,7 +253,8 @@ select:focus { border-color: var(--accent); }
 select option { background: var(--bg-elevated, var(--bg)); color: var(--fg); }
 
 /* Drop targets while dragging a panel by its header (LayoutView). */
-body.dragging-panel [data-drop-tab],
+body.dragging-panel .tab[data-drop-tab],
+body.dragging-panel button[data-drop-pinned],
 body.dragging-panel [data-drop-newtab],
 body.dragging-panel [data-drop-space] {
   outline: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);

@@ -678,7 +678,7 @@
     // On a phone the focus opens the keyboard: only a tap on the terminal asks for it. With the
     // keyboard already writing to another terminal, it follows the focused one.
     if (touch && !document.activeElement?.matches("[data-terminal-input]")) return;
-    if (isFocused && input && document.activeElement !== input) input.focus({ preventScroll: true });
+    if (isFocused && input && document.activeElement !== input) untrack(() => input.focus({ preventScroll: true }));
   });
 
   /** Theme palette with this panel's zoom applied to the font size. */
@@ -792,7 +792,7 @@
   {/if}
 
   {#if scrollOffset > 0}
-    <button class="pill" onmousedown={(e) => e.stopPropagation()} onclick={scrollToBottom}>{t("↓ {n} líneas arriba", { n: scrollOffset })}</button>
+    <button class="pill" onmousedown={(e) => e.stopPropagation()} onclick={scrollToBottom}><Icon name="down" size={12} /> {t("{n} líneas arriba", { n: scrollOffset })}</button>
   {/if}
 
   {#if status === "exited"}
@@ -853,7 +853,7 @@
   .badge-close { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 2px; background: transparent; color: inherit; cursor: pointer; opacity: 0.7; transition: background var(--ease), opacity var(--ease); }
   .badge-close:hover { background: rgb(0 0 0 / 0.14); opacity: 1; }
   .badge-close:focus-visible { outline: 1px solid #000; outline-offset: 1px; }
-  .pill { position: absolute; right: 12px; bottom: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
+  .pill { position: absolute; right: 12px; bottom: 10px; display: inline-flex; align-items: center; gap: 4px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; color: var(--fg); cursor: pointer; }
   .banner { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 10px; background: var(--bg-elevated); border-top: 1px solid var(--border); color: var(--fg-muted); }
   .banner.recovery { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); flex-wrap: wrap; color: var(--fg); }
   .rec-id { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--fg-muted); margin-left: 4px; }

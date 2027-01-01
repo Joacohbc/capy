@@ -9,7 +9,7 @@ Plugins **de confianza** (solo propios, D5): módulos ES con un manifiesto cuyos
 - **Del usuario:** `~/.config/capy/plugins/<id>/`. Reemplazan a un incluido con el mismo id.
 - **Desactivar:** `"plugins.disabled": ["docker-monitor"]` en `settings.json`.
 - El id solo admite `[a-z0-9-]`, hasta 64 caracteres, y **debe coincidir con el nombre de la carpeta**; si no, el plugin se ignora.
-- Los archivos se sirven por `capy-plugin://<id>/<ruta>` en el escritorio y por `/capy-plugin/<clave>/<id>/<ruta>` en `capy-web` (la clave es aleatoria por arranque y llega solo en el `hello`, después del token). Ambos usan `Plugins::asset`: `..` (también codificado como `%2e%2e`), rutas absolutas y cualquier escape de la carpeta se rechazan (`inside()`). `_appicon/<programa>` sirve el ícono de escritorio de un programa. La UI arma las URLs con `pluginUrl()` (`app/src/plugins/url.js`); un plugin usa rutas relativas y funciona igual en los dos.
+- Los archivos se sirven por `capy-plugin://<id>/<ruta>` en el escritorio y por `/capy-plugin/<clave>/<id>/<ruta>` en `capy-web` (la clave es aleatoria, una por dispositivo y por arranque, y llega solo en el `hello`, después de entrar). Ambos usan `Plugins::asset`: `..` (también codificado como `%2e%2e`), rutas absolutas y cualquier escape de la carpeta se rechazan (`inside()`). `_appicon/<programa>` sirve el ícono de escritorio de un programa. La UI arma las URLs con `pluginUrl()` (`app/src/plugins/url.js`); un plugin usa rutas relativas y funciona igual en los dos.
 - En `capy-web` los incluidos se escriben en `$XDG_STATE_HOME/capy/web/plugins/`, aparte de los del escritorio, para que dos versiones distintas no se pisen; los del usuario son los mismos.
 
 ## 2. Manifiesto (`plugin.json`)
@@ -128,7 +128,7 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 | `storage.get/set` | `localStorage` con prefijo del plugin, máximo 64 KB por clave. |
 | `events.on/emit` | Bus compartido entre plugins. |
 | `section.setBadge`, `setActions`, `mode`, `onMode` | Encabezado de la sección y modo `full` / `compact` (plegada, una línea) / `rail` (sidebar de íconos). |
-| `kit` | ui-kit DOM (`h`, `render`, `row`, `meter`, `chip`, `tabs`, `sparkline`, `fmtBytes`…) con `kit.css` sobre los tokens de [design.md](design.md). `row({ actions: [{ glyph, title, run }] })` agrega botones sobre el final de la fila, visibles al pasar el mouse o con foco, cuyo clic no dispara el `onClick` de la fila; `tag(texto, tono)` admite los tonos `accent`, `ok` y `warn`; entre los glifos están `share` y `panel`. |
+| `kit` | ui-kit DOM (`h`, `render`, `row`, `meter`, `chip`, `tabs`, `sparkline`, `fmtBytes`…) con `kit.css` sobre los tokens de [design.md](design.md). `row({ actions: [{ glyph, title, run }] })` agrega botones sobre el final de la fila, visibles al pasar el mouse o con foco, cuyo clic no dispara el `onClick` de la fila; `tag(texto, tono)` admite los tonos `accent`, `ok` y `warn`; `glyph(nombre, tamaño)` dibuja un ícono de la interfaz: `cpu`, `gauge`, `clock`, `calendar`, `share`, `globe`, `panel`, `chevronDown`, `chevronRight`, `play` y `refresh` (`KIT_GLYPHS`, [design.md §5](design.md#5-íconos)). |
 
 ## 4. Reglas de recursos
 

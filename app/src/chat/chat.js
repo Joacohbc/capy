@@ -26,11 +26,13 @@ export const nameOf = (name) => ({ someone: t("Una terminal"), user: t("Tú") })
  * Space, the topics that someone hears and each open agent. `room` is where `chat_say` writes;
  * without it nobody is there any more.
  */
-export function conversations(chat, { spaces, agents, currentSpace }) {
+export function conversations(chat, { spaces, agents, currentSpace }, now = Date.now() / 1000) {
   const found = new Map();
   const open = new Map(chat.open.map(([terminal, started]) => [terminal, started]));
   const connected = new Map(chat.connected.map((peer) => [peerKey(peer), peer]));
   const guestKeys = new Set(chat.guests ?? []);
+  const orchestrators = chat.orchestrators ?? {};
+  const listening = chat.listening ?? {};
   const add = (key, about) => {
     if (!found.has(key)) found.set(key, { key, messages: [], ...about });
     return found.get(key);
@@ -44,18 +46,23 @@ export function conversations(chat, { spaces, agents, currentSpace }) {
       const entry = isOpen && !guest ? agents.find((one) => one.sessionId === terminal) : null;
       const peer = isOpen ? connected.get(id) : null;
       return {
+        key: id,
         terminal,
         started,
         guest,
         isOpen,
         name: nameOf(peer?.name ?? name),
         agent: guest ? null : (peer?.agent ?? entry?.agent ?? null),
-        space: guest ? (peer?.space?.name ?? "") : (entry?.space ?? ""),
+        space: entry?.space ?? peer?.space?.name ?? "",
+        spaceId: entry?.spaceId ?? peer?.space?.id ?? "",
       };
     });
     const title = all.map((one) => one.name).join(" · ");
     const room = all.every((one) => one.isOpen) ? { direct: all.map((one) => (one.guest ? [one.terminal, one.started, one.guest] : [one.terminal, one.started])) } : null;
-    return add(directKey(members), { kind: "direct", title, members: all, room });
+    const [only] = all;
+    const leads = all.length === 1 && only.isOpen && only.spaceId && orchestrators[only.spaceId] === only.key ? only.spaceId : null;
+    const listens = all.some((one) => one.isOpen && (listening[one.key] ?? 0) > now);
+    return add(directKey(members), { kind: "direct", title, members: all, room, leads, listens });
   };
 
   add("global", { kind: "global", title: t("Todos"), room: "global" });
@@ -75,8 +82,11 @@ export function conversations(chat, { spaces, agents, currentSpace }) {
   const lastOf = (one) => one.messages.at(-1)?.number ?? 0;
   return [...found.values()]
     .map((one) => ({ ...one, last: lastOf(one), unread: one.messages.filter((m) => !m.isUser && m.number > (chat.seen[one.key] ?? 0)).length }))
-    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.last - a.last || a.title.localeCompare(b.title));
+    .sort((a, b) => Number(b.leads === currentSpace && currentSpace != null) - Number(a.leads === currentSpace && currentSpace != null) || order.indexOf(a.kind) - order.indexOf(b.kind) || b.last - a.last || a.title.localeCompare(b.title));
 }
+
+/** The room with the conversation of the orchestrator of a Space, if there is one. */
+export const orchestratorRoom = (rooms, spaceId) => (spaceId == null ? null : (rooms.find((room) => room.leads === spaceId)?.key ?? null));
 
 /** The conversation of a message, by its number. */
 export const conversationOf = (rooms, number) => (number == null ? null : (rooms.find((room) => room.messages.some((m) => m.number === number))?.key ?? null));

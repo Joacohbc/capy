@@ -1,12 +1,13 @@
 // Copies Material Icon Theme SVGs into public/icons and writes a compact manifest that resolves
 // names exactly like the VS Code extension (file name → longest extension → language id).
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = join(app, "node_modules", "material-icon-theme");
-const out = join(app, "public", "icons");
+const tabler = join(app, "node_modules", "@tabler", "icons");
+const out = process.argv[2] ? resolve(process.argv[2]) : join(app, "public", "icons");
 const theme = JSON.parse(readFileSync(join(pkg, "dist", "material-icons.json"), "utf8"));
 
 // VS Code's built-in extension → language id associations for languages the theme maps by id.
@@ -62,4 +63,5 @@ for (const name of readdirSync(out)) if (!OWN.has(name)) rmSync(join(out, name),
 cpSync(join(pkg, "icons"), out, { recursive: true, filter: (src) => !OWN.has(basename(src)) });
 writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest));
 cpSync(join(pkg, "LICENSE"), join(out, "LICENSE"));
+cpSync(join(tabler, "LICENSE"), join(out, "TABLER-LICENSE"));
 console.log(`icons: ${Object.keys(theme.iconDefinitions).length} svgs, manifest ${(JSON.stringify(manifest).length / 1024).toFixed(0)} KB`);

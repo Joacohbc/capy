@@ -2,6 +2,7 @@
 
 import { t } from "@/lib/i18n.js";
 import { panelUrl } from "@/browser/webPanels.js";
+import { barTabs } from "@/layout/workspace.js";
 import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
 
 export const MAX_COMMAND_MRU = 50;
@@ -34,8 +35,8 @@ export function linkIn(query) {
 
 /** Where a link can open, first what Enter does. `hasPanels`: this window shows browser panels. */
 export function linkEntries(link, hasPanels) {
-  const outside = { key: "link:browser", where: "browser", label: hasPanels ? t("Abrir en tu navegador…") : t("Abrir en navegador"), detail: link, icon: "↗" };
-  return hasPanels && panelUrl(link) ? [{ key: "link:panel", where: "panel", label: t("Abrir en un panel"), detail: link, icon: "▣" }, outside] : [outside];
+  const outside = { key: "link:browser", where: "browser", label: hasPanels ? t("Abrir en tu navegador…") : t("Abrir en navegador"), detail: link, icon: "external" };
+  return hasPanels && panelUrl(link) ? [{ key: "link:panel", where: "panel", label: t("Abrir en un panel"), detail: link, icon: "globe" }, outside] : [outside];
 }
 
 export function touch(list, value, max) {
@@ -82,11 +83,12 @@ export function runEntries(aliases, recent, query) {
 export function switchEntries(ws, titleOf, filter = "all") {
   const out = [];
   for (const space of ws.spaces) {
-    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: t("{n} pestañas · {cwd}", { n: space.tabs.length, cwd: space.cwd ?? "" }), spaceId: space.id, active: space.id === ws.activeSpace });
+    const tabs = barTabs(space);
+    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: t("{n} pestañas · {cwd}", { n: tabs.length, cwd: space.cwd ?? "" }), spaceId: space.id, active: space.id === ws.activeSpace });
     if (filter === "spaces") continue;
-    const order = [...space.mru, ...space.tabs.map((t) => t.id)].filter((id, i, all) => all.indexOf(id) === i);
+    const order = [...space.mru, ...tabs.map((tab) => tab.id)].filter((id, i, all) => all.indexOf(id) === i);
     for (const tabId of order) {
-      const tab = space.tabs.find((t) => t.id === tabId);
+      const tab = tabs.find((t) => t.id === tabId);
       if (!tab) continue;
       out.push({ kind: "tab", id: tab.id, label: titleOf(tab), detail: space.name, spaceId: space.id, active: space.id === ws.activeSpace && tab.id === space.activeTab });
     }

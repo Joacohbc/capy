@@ -7,6 +7,7 @@
   import ViewerShell from "@/viewers/ViewerShell.svelte";
   import { LOAD } from "@/lib/freshness.js";
   import Icon from "@/lib/Icon.svelte";
+  import { svgIcon } from "@/icons/catalog.js";
   import {
     clampDiagramZoom,
     fitDiagramZoom,
@@ -81,6 +82,8 @@
     zoom = 1,
     /** Inside another panel, which has its own header. */
     isBare = false,
+    /** The titles of the document each time it is drawn: `{ text, level }`. */
+    onTitles = () => {},
     onZoom = () => {},
     themeTick = 0,
     tokenColors = null,
@@ -283,10 +286,14 @@
     svgEl.removeAttribute("height");
     svgEl.style.margin = "0 auto";
 
-    const mkBtn = (text, title, onClick) => {
+    const mkBtn = (content, title, onClick) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = text;
+      if (typeof content === "string") b.textContent = content;
+      else {
+        b.append(content);
+        b.setAttribute("aria-label", title);
+      }
       b.title = title;
       b.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(); });
       return b;
@@ -311,11 +318,11 @@
     const refit = () => scale === fitted.scale && isOtherWidth(fitted.width, block.clientWidth) && fit();
 
     bar.append(
-      mkBtn("−", t("Alejar"), () => setScale(step(-1))),
+      mkBtn(svgIcon("zoomOut", 14), t("Alejar"), () => setScale(step(-1))),
       pctBtn,
-      mkBtn("+", t("Acercar"), () => setScale(step(1))),
+      mkBtn(svgIcon("zoomIn", 14), t("Acercar"), () => setScale(step(1))),
       mkBtn(t("Ajustar"), t("Ajustar"), fit),
-      mkBtn("⛶", t("Expandir diagrama"), () => openDiagram(svgMarkup, natW, natH)),
+      mkBtn(svgIcon("maximize", 14), t("Expandir diagrama"), () => openDiagram(svgMarkup, natW, natH)),
     );
 
     viewport.addEventListener("wheel", (e) => {
@@ -868,12 +875,13 @@
         }
       } else {
         loading = false;
-        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver") });
+        html = renderMarkdown(text, { alertLabels: alertLabels(), backLabel: t("Volver"), hasProperties: !isBare });
         error = "";
       }
       await enhance();
       if (req !== loadGen) return LOAD.superseded;
       restorePosition();
+      onTitles(titles().map((title) => ({ text: title.textContent.trim(), level: Number(title.tagName[1]) })));
       return LOAD.ok;
     } catch (e) {
       if (req !== loadGen) return LOAD.superseded;
@@ -955,6 +963,10 @@
     const heading = [...article.querySelectorAll("h1,h2,h3,h4,h5,h6")].find((h) => slugifyHeading(h.textContent) === slug);
     heading?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
+
+  const titles = () => [...article.querySelectorAll("h1,h2,h3,h4,h5,h6")];
+  /** One of the titles of `onTitles`, by its place. */
+  export const goToTitle = (index) => titles()[index]?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   function onMouseDown(e) {
     if (startColumnDrag(e)) return;
@@ -1400,9 +1412,9 @@
     >
       <div class="md-expand-bar">
         {#if expanded.kind === "diagram"}
-          <button type="button" title={t("Alejar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, -1))}>−</button>
+          <button type="button" title={t("Alejar")} aria-label={t("Alejar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, -1))}><Icon name="zoomOut" size={14} /></button>
           <button type="button" class="mmd-pct" title={t("Tamaño real (100%)")} onclick={() => setExpandedScale(1)}>{Math.round(expanded.scale * 100)}%</button>
-          <button type="button" title={t("Acercar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, 1))}>+</button>
+          <button type="button" title={t("Acercar")} aria-label={t("Acercar")} onclick={() => setExpandedScale(stepDiagramZoom(expanded.scale, 1))}><Icon name="zoomIn" size={14} /></button>
           <button type="button" onclick={() => setExpandedScale(fitDiagramZoom(expanded.natW, Math.max(300, (lightboxHost?.clientWidth ?? 800) - 48)))}>{t("Ajustar")}</button>
         {:else}
           <span class="md-expand-title">{relativePath}</span>
@@ -1414,7 +1426,7 @@
           >{wrapLabel(effectiveWrap(expanded.index))}</button>
         {/if}
         <span class="mmd-spacer"></span>
-        <button type="button" bind:this={expandCloseBtn} title={t("Cerrar (Esc)")} aria-label={t("Cerrar (Esc)")} onclick={closeExpanded}>✕</button>
+        <button type="button" bind:this={expandCloseBtn} title={t("Cerrar (Esc)")} aria-label={t("Cerrar (Esc)")} onclick={closeExpanded}><Icon name="close" size={14} /></button>
       </div>
       {#if expanded.kind === "diagram"}
         <div class="md-expand-body diagram" bind:this={lightboxHost} onwheel={onLightboxWheel}></div>
@@ -1555,6 +1567,7 @@
     overflow-wrap: break-word;
   }
   .md :global(.code-block) { position: relative; margin: 0.9em 0; }
+  .md :global(.front-matter code) { white-space: pre-wrap; }
   .md :global(.code-toolbar) {
     position: absolute;
     top: 6px;
@@ -1769,7 +1782,7 @@
     cursor: pointer;
     transition: background var(--ease), color var(--ease), border-color var(--ease);
   }
-  .scroll :global(.md-expand-btn) { min-width: 22px; padding: 0 4px; font-size: 12px; }
+  .scroll :global(.md-expand-btn) { min-width: 22px; padding: 0 4px; }
   .scroll :global(.md-table-toolbar button:hover),
   .scroll :global(.md-table-toolbar button:focus-visible) { background: var(--bg-hover); color: var(--fg); }
   .scroll :global(.md-table-toolbar button:focus-visible) { border-color: var(--accent); outline: none; }

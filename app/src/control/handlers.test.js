@@ -353,6 +353,59 @@ describe("board", () => {
     expect(run("board-log", {}, { session: null, cwd: "/w/src" }).reply.ok).toBe(false);
   });
 
+  it("keeps both boards of a terminal in its Space, newest first, with the agent", () => {
+    const older = "1767225601000-00000000-1";
+    const newer = "1767225602000-00000000-2";
+    const first = show("One", older, { started: 5 });
+    const second = show("Two", newer, { started: 5 }, first.ws);
+    expect(second.ws.spaces[0].boards).toEqual([
+      { id: newer, title: "Two", agent: "claude", terminal: 7, started: 5, text: "/s/b.md", html: "/s/b.html" },
+      { id: older, title: "One", agent: "claude", terminal: 7, started: 5, text: "/s/b.md", html: "/s/b.html" },
+    ]);
+    const withoutAgent = show("Three", "1767225603000-00000000-3", { started: 5, agentOf: () => null }).ws;
+    expect(withoutAgent.spaces[0].boards[0].agent).toBeNull();
+  });
+
+  it("adds no board to the Space when it is refused", () => {
+    const older = "1767225601000-00000000-1";
+    const first = show("One", older, { started: 5 });
+    const full = {
+      ...first.ws,
+      spaces: first.ws.spaces.map((s, i) => (i ? s : {
+        ...s,
+        tabs: [
+          ...s.tabs.map((t) => (t.tree.kind === "board" ? { ...t, tree: { ...t.tree, state: { ...t.tree.state, started: 1 } } } : t)),
+          ...Array.from({ length: MAX_TABS }, (_, n) => tabOf(`x${n}`, terminal(`q${n}`, null))),
+        ],
+      })),
+    };
+    const refused = show("Two", "1767225602000-00000000-2", { started: 5 }, full);
+    expect(refused.reply.ok).toBe(false);
+    expect(refused.ws).toBeUndefined();
+    expect(full.spaces[0].boards.map((b) => b.id)).toEqual([older]);
+  });
+
+  it("says the user is looking at an earlier board and lists no errors", () => {
+    const older = "1767225601000-00000000-1";
+    const newer = "1767225602000-00000000-2";
+    const first = show("One", older, { started: 5 });
+    const second = show("Two", newer, { started: 5 }, first.ws);
+    const earlier = {
+      ...second.ws,
+      spaces: second.ws.spaces.map((s, i) => (i ? s : {
+        ...s,
+        tabs: s.tabs.map((t) => (t.tree.kind === "board"
+          ? { ...t, title: "One", tree: { ...t.tree, state: { ...t.tree.state, id: older, title: "One" } } }
+          : t)),
+      })),
+    };
+    const boardReportOf = () => ({ status: "live", errors: ["error of another board"] });
+    const result = run("board-log", {}, { boardReportOf, started: 5 }, earlier);
+    expect(result.reply.ok).toBe(true);
+    expect(result.reply.message).toContain("the user is looking at an earlier board");
+    expect(result.reply.message).not.toContain("error of another board");
+  });
+
   it("gives an agent the errors of its own board only, as data", () => {
     const { ws } = show("Flow", "b1");
     const panel = shown(ws)[0].id;
@@ -666,5 +719,40 @@ describe("palette commands", () => {
   it("allow only commands that exist", () => {
     const app = readFileSync(join(import.meta.dirname, "../App.svelte"), "utf8");
     for (const id of CONTROLLED_COMMANDS) expect(app).toContain(`commands.register("${id}"`);
+  });
+});
+
+describe("screens", () => {
+  const windowScreen = (patch = {}) => ({ width: 1400, height: 900, scale: 1, visible: false, ...patch });
+  const screens = (browsers, screen = windowScreen()) => handleControl({
+    ws: workspace(),
+    now: 0,
+    viewerFor,
+    previewFor,
+    agentEntries: AGENTS,
+    agentOf,
+    labelFor: (t) => t.title ?? t.id,
+    isUnsaved: () => false,
+    paletteCommands: PALETTE,
+    screen,
+    request: { command: "screens", args: {}, session: 7, version: "1.2.3", screens: browsers },
+  });
+
+  it("tells the window and the browsers with their size and visibility", () => {
+    const browser = { device: "Chrome · Android", width: 390, height: 800, scale: 3, touch: true, visible: true };
+    const { reply } = screens([browser]);
+    expect(reply.ok).toBe(true);
+    expect(reply.data.screens).toEqual([
+      { device: "capy desktop window", width: 1400, height: 900, scale: 1, touch: false, visible: false },
+      browser,
+    ]);
+    expect(reply.message).toBe("capy desktop window: 1400x900 at 1x, not visible now\nChrome · Android: 390x800 at 3x, touch, visible now");
+  });
+
+  it("tells only the window when no browser is connected", () => {
+    const { reply } = screens([], windowScreen({ visible: true }));
+    expect(reply.ok).toBe(true);
+    expect(reply.data.screens).toEqual([{ device: "capy desktop window", width: 1400, height: 900, scale: 1, touch: false, visible: true }]);
+    expect(reply.message).toBe("capy desktop window: 1400x900 at 1x, visible now");
   });
 });

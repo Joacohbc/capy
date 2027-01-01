@@ -12,14 +12,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
-use crate::auth::{content_type, ct_eq, host_pinned, origin_pinned, resolve_static_path};
+use crate::heartbeat::{Beat, Heartbeat};
+use crate::sessions::{sign_in, Credentials, Denied, Leaving, SignedIn};
+use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
 
 use crate::state::{WebState, WsClientId, WsOut};
@@ -46,6 +48,8 @@ impl Drop for UploadSlot {
 
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
+/// How often a browser that is in use is written down as seen.
+const SEEN_EVERY: Duration = Duration::from_secs(600);
 /// Time a new WebSocket has to send its token.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages waiting for a browser that stopped reading (a suspended tab, a frozen tunnel); past
@@ -53,16 +57,20 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKLOG: usize = 8192;
 const MAX_WRITE_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 /// On every HTTP response: the UI must not be framed by another page (another port of
-/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type.
+/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type. Without
+/// `frame-src`, the board of an agent would reach the network by taking its frame to another
+/// address; capy itself only lets the page that draws the diagrams be in a frame.
 const SECURITY_HEADERS: &[(&str, &str)] = &[
-    ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy", "frame-ancestors 'none'"),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
     // The desktop's tunnel check: a response with it reached capy-web with no login in front,
     // whatever its status (a 421 from a pinned origin included).
     ("X-Capy-Web", "1"),
 ];
+
+const NOT_FRAMED: [(&str, &str); 2] = [("X-Frame-Options", "DENY"), ("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'self'")];
+/// Of `diagram.html`, whose own policy blocks the network.
+const FRAMED_BY_CAPY: [(&str, &str); 2] = [("X-Frame-Options", "SAMEORIGIN"), ("Content-Security-Policy", "frame-ancestors 'self'; frame-src 'none'")];
 
 pub struct ServerConfig {
     pub token: String,
@@ -86,6 +94,12 @@ struct InvokeJob {
     req: IncomingInvoke,
     tx: Sender<WsOut>,
     host: Arc<HostState>,
+    /// Of a linked browser: what it left in a queue is not run after it is revoked.
+    leaving: Option<Leaving>,
+}
+
+fn has_to_leave(leaving: &Option<Leaving>) -> Option<Denied> {
+    leaving.as_ref().and_then(|leaving| leaving.get().copied())
 }
 
 /// A `stream` argument arrives as the id of a channel the browser opened (`channels` map); its
@@ -99,6 +113,9 @@ fn open_channel(tx: &Sender<WsOut>, id: &Value) -> Result<capy_host::Channel, St
 }
 
 fn run_invoke(job: InvokeJob) {
+    if has_to_leave(&job.leaving).is_some() {
+        return;
+    }
     let mut args = if job.req.args.is_null() { json!({}) } else { job.req.args };
     if let Value::Object(map) = &mut args {
         for (name, id) in job.req.channels {
@@ -274,8 +291,12 @@ fn read_http_request(stream: &mut TcpStream) -> io::Result<Option<ParsedRequest>
 }
 
 fn write_http_response(stream: &mut TcpStream, status: &str, extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+    write_framed_response(stream, status, NOT_FRAMED, extra_headers, body)
+}
+
+fn write_framed_response(stream: &mut TcpStream, status: &str, framing: [(&str, &str); 2], extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
     let mut resp = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
-    for (k, v) in SECURITY_HEADERS.iter().chain(extra_headers) {
+    for (k, v) in SECURITY_HEADERS.iter().chain(&framing).chain(extra_headers) {
         resp.push_str(&format!("{k}: {v}\r\n"));
     }
     resp.push_str("\r\n");
@@ -369,7 +390,8 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         if !origin_pinned(origin, host, cfg.state.origin().as_deref()) {
             return write_http_response(&mut stream, "403 Forbidden", &[("Content-Type", "text/plain")], b"forbidden origin");
         }
-        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation);
+        let origin = origin.unwrap_or_default().to_owned();
+        return handle_websocket(stream, req.raw, cfg, pool, client_id, generation, &origin);
     }
 
     if let Some(rest) = path_only.strip_prefix("/capy-plugin/") {
@@ -400,8 +422,11 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         Err(_) => return write_http_response(&mut stream, "404 Not Found", &[("Content-Type", "text/plain")], b"not found"),
     };
     let mime = content_type(&file_path);
-    let cache = if file_path.ends_with("index.html") { "no-cache" } else { "public, max-age=3600" };
-    write_http_response(&mut stream, "200 OK", &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
+    // The names of the others change with what they have.
+    let is_entry = ["index.html", "offline.html", "sw.js", "manifest.webmanifest"].iter().any(|name| file_path.ends_with(name));
+    let cache = if is_entry { "no-cache" } else { "public, max-age=3600" };
+    let framing = if file_path.ends_with("diagram.html") { FRAMED_BY_CAPY } else { NOT_FRAMED };
+    write_framed_response(&mut stream, "200 OK", framing, &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
 }
 
 #[derive(Deserialize)]
@@ -476,31 +501,11 @@ fn start_relay(raw_rx: Receiver<WsOut>, wake: Arc<Wakeup>, backlog: Arc<AtomicUs
     out_rx
 }
 
-/// How a WebSocket signed in.
-enum Auth {
-    Token,
-    /// With a one-time code from the desktop: the page is then given the token.
-    OneTime,
-}
-
-/// The first message must be `{ type: "auth", token }` with the server's token, or
-/// `{ type: "auth", otk }` with an unspent one-time code.
-fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, token: &str, state: &WebState) -> Option<Auth> {
-    #[derive(Deserialize)]
-    struct Msg {
-        #[serde(rename = "type")]
-        kind: String,
-        #[serde(default)]
-        token: Option<String>,
-        #[serde(default)]
-        otk: Option<String>,
-    }
-    let Ok(Message::Text(text)) = ws.read() else { return None };
-    let msg = serde_json::from_str::<Msg>(&text).ok().filter(|m| m.kind == "auth")?;
-    if msg.token.is_some_and(|t| ct_eq(&t, token)) {
-        return Some(Auth::Token);
-    }
-    msg.otk.filter(|code| state.take_otk(code)).map(|_| Auth::OneTime)
+/// The first message says who it is (see [`Credentials`]).
+fn authenticate<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, cfg: &ServerConfig, origin: &str) -> Result<SignedIn, Denied> {
+    let Ok(Message::Text(text)) = ws.read() else { return Err(Denied::Token) };
+    let sent = serde_json::from_str::<Credentials>(&text).ok().filter(|sent| sent.kind == "auth").ok_or(Denied::Token)?;
+    sign_in(&cfg.state, &cfg.token, origin, sent)
 }
 
 fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
@@ -510,9 +515,32 @@ fn encode_binary_reply(id: u32, payload: Vec<u8>) -> Vec<u8> {
     out
 }
 
-/// Commands whose calls from one browser must run in the order sent (D42 `ordered`).
-fn is_ordered_cmd(cmd: &str) -> bool {
-    capy_host::REGISTRY.iter().any(|c| c.name == cmd && c.ordered)
+/// Where a call waits for its turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Turn {
+    /// In the order sent (D42 `ordered`).
+    Ordered,
+    /// The same for the browser panels, whose pipe may be full: a terminal does not wait for it.
+    Panels,
+    /// What may take seconds, like opening a browser, which must not hold what the user types.
+    Waiting,
+    Any,
+}
+
+fn turn_of(cmd: &str) -> Turn {
+    match capy_host::REGISTRY.iter().find(|c| c.name == cmd) {
+        Some(c) if c.waits => Turn::Waiting,
+        Some(c) if c.ordered && cmd.starts_with("browser_") => Turn::Panels,
+        Some(c) if c.ordered => Turn::Ordered,
+        _ => Turn::Any,
+    }
+}
+
+/// The queues of one browser, each with its thread.
+struct Turns {
+    ordered: SyncSender<InvokeJob>,
+    panels: SyncSender<InvokeJob>,
+    waiting: SyncSender<InvokeJob>,
 }
 
 /// Runs one client's `ordered` calls in order. Joining the handle after dropping the sender
@@ -534,6 +562,7 @@ fn handle_websocket(
     pool: Arc<WorkerPool>,
     client_id: WsClientId,
     generation: u64,
+    origin: &str,
 ) -> io::Result<()> {
     let ws_fd = stream.as_raw_fd();
     let prefixed = PrefixedStream { prefix: Cursor::new(raw_header), inner: stream };
@@ -549,13 +578,20 @@ fn handle_websocket(
         Err(_) => return Ok(()),
     };
     let _ = ws.get_mut().inner.set_read_timeout(Some(AUTH_TIMEOUT));
-    let Some(auth) = authenticate(&mut ws, &cfg.token, &cfg.state) else {
-        let _ = ws.send(Message::Text(json!({ "type": "denied" }).to_string()));
-        let _ = ws.close(None);
-        let _ = ws.flush();
-        return Ok(());
+    let signed = match authenticate(&mut ws, &cfg, origin) {
+        Ok(signed) => signed,
+        Err(denied) => {
+            let _ = ws.send(Message::Text(denied.message()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            return Ok(());
+        }
     };
     if cfg.state.origin_generation() != generation {
+        // Its page never learns the token.
+        if let Some(device) = signed.device.as_deref().filter(|_| signed.is_new) {
+            let _ = cfg.state.sessions().devices.revoke(device);
+        }
         let _ = ws.close(None);
         let _ = ws.flush();
         return Ok(());
@@ -569,13 +605,34 @@ fn handle_websocket(
     let backlog = Arc::new(AtomicUsize::new(0));
     let rx = start_relay(raw_rx, Arc::clone(&wake), Arc::clone(&backlog));
     let (ordered_tx, ordered_worker) = start_ordered_worker(client_id, run_invoke)?;
+    // Nobody is there to see the page that a queued call would open.
+    let gone = Arc::new(AtomicBool::new(false));
+    let run_if_there = |gone: Arc<AtomicBool>| move |job: InvokeJob| if !gone.load(Ordering::SeqCst) { run_invoke(job) };
+    let (panels_tx, panels_worker) = start_ordered_worker(client_id, run_if_there(gone.clone()))?;
+    let (waiting_tx, waiting_worker) = start_ordered_worker(client_id, run_if_there(gone.clone()))?;
+    let turns = Turns { ordered: ordered_tx, panels: panels_tx, waiting: waiting_tx };
 
-    let host = cfg.state.connect(client_id, tx.clone(), matches!(auth, Auth::OneTime).then_some(cfg.token.as_str()));
+    let host = cfg.state.connect(client_id, tx.clone(), &signed);
+    let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
+    let mut checked = Instant::now();
+    let mut used = Instant::now();
+    let mut heart = Heartbeat::new(Instant::now());
 
     let mut alive = true;
     let mut need_flush = false;
 
     while alive {
+        // Before anything else, also if the browser does not read what it is sent.
+        if leaving.is_some() && checked.elapsed() >= cfg.state.sessions().check_every() {
+            checked = Instant::now();
+            cfg.state.sessions().check();
+        }
+        if let Some(why) = has_to_leave(&leaving) {
+            let _ = ws.write(Message::Text(why.message()));
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            break;
+        }
         if backlog.load(Ordering::Relaxed) > MAX_BACKLOG || cfg.state.origin_generation() != generation {
             break;
         }
@@ -617,6 +674,17 @@ fn handle_websocket(
         if !alive {
             break;
         }
+        let quiet = match heart.beat(Instant::now(), need_flush) {
+            Beat::Gone => break,
+            Beat::Ask => {
+                need_flush = true;
+                match ws.write(Message::Ping(vec![].into())) {
+                    Err(e) if !is_would_block(&e) => break,
+                    _ => continue,
+                }
+            }
+            Beat::Wait(left) => left,
+        };
         if need_flush {
             match ws.flush() {
                 Ok(()) => need_flush = false,
@@ -627,9 +695,24 @@ fn handle_websocket(
 
         // 2. Drain all incoming WebSocket messages without blocking.
         loop {
-            match ws.read() {
+            let read = ws.read();
+            // It may arrive after the last `poll`, which then does not tell it.
+            if read.is_ok() {
+                heart.hear(Instant::now());
+            }
+            if leaving.is_some() && read.is_ok() {
+                cfg.state.sessions().check();
+                if has_to_leave(&leaving).is_some() {
+                    break;
+                }
+            }
+            match read {
                 Ok(Message::Text(text)) => {
-                    route_invoke(text, &tx, &ordered_tx, &pool, &host);
+                    if let Some(device) = signed.device.as_deref().filter(|_| used.elapsed() > SEEN_EVERY) {
+                        used = Instant::now();
+                        let _ = cfg.state.sessions().devices.touch(device);
+                    }
+                    route_invoke(text, &tx, &turns, &pool, &host, &leaving);
                 }
                 Ok(Message::Ping(_)) => {
                     // tungstenite automatically queues the Pong frame; flush it on next iteration.
@@ -650,6 +733,10 @@ fn handle_websocket(
         if !alive {
             break;
         }
+        // Nothing else would wake the loop to say it and close.
+        if has_to_leave(&leaving).is_some() {
+            continue;
+        }
 
         // 3. Sleep until socket readable (or writable if flush is pending) or an outgoing message arrives.
         let ws_events = if need_flush { libc::POLLIN | libc::POLLOUT } else { libc::POLLIN };
@@ -657,20 +744,30 @@ fn handle_websocket(
             libc::pollfd { fd: ws_fd, events: ws_events, revents: 0 },
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
-        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        // One more, or it would wake just before the time and turn around for nothing.
+        let wait = if leaving.is_some() { quiet.min(cfg.state.sessions().check_every().saturating_sub(checked.elapsed())) } else { quiet };
+        let wait = wait.as_millis() as libc::c_int + 1;
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() != io::ErrorKind::Interrupted {
                 break;
             }
         }
+        if (fds[0].revents & libc::POLLIN) != 0 {
+            heart.hear(Instant::now());
+        }
         if (fds[1].revents & libc::POLLIN) != 0 {
             wake.drain();
         }
     }
 
-    drop(ordered_tx);
-    let _ = ordered_worker.join();
+    gone.store(true, Ordering::SeqCst);
+    drop(turns);
+    for worker in [ordered_worker, panels_worker, waiting_worker] {
+        let _ = worker.join();
+    }
+    cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
 }
@@ -679,28 +776,36 @@ fn is_would_block(err: &WsError) -> bool {
     matches!(err, WsError::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
-fn route_invoke(text: String, tx: &Sender<WsOut>, ordered_tx: &SyncSender<InvokeJob>, pool: &Arc<WorkerPool>, host: &Arc<HostState>) {
+fn route_invoke(text: String, tx: &Sender<WsOut>, turns: &Turns, pool: &Arc<WorkerPool>, host: &Arc<HostState>, leaving: &Option<Leaving>) {
     let Ok(req) = serde_json::from_str::<IncomingInvoke>(&text) else {
         return;
     };
     if req.kind != "invoke" {
         return;
     }
-    let ordered = is_ordered_cmd(&req.cmd);
-    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host) };
-    if ordered {
-        if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = ordered_tx.try_send(job) {
-            let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
-            let _ = job.tx.send(WsOut::Text(msg));
-        }
-    } else {
-        pool.submit(job);
+    let turn = turn_of(&req.cmd);
+    let job = InvokeJob { req, tx: tx.clone(), host: Arc::clone(host), leaving: leaving.clone() };
+    let queue = match turn {
+        Turn::Ordered => &turns.ordered,
+        Turn::Panels => &turns.panels,
+        Turn::Waiting => &turns.waiting,
+        Turn::Any => return pool.submit(job),
+    };
+    if let Err(TrySendError::Full(job)) | Err(TrySendError::Disconnected(job)) = queue.try_send(job) {
+        let msg = json!({ "type": "err", "id": job.req.id, "error": "cola de entrada saturada" }).to_string();
+        let _ = job.tx.send(WsOut::Text(msg));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_takes_seconds_does_not_hold_what_the_user_types() {
+        assert_eq!(["term_input", "browser_input", "browser_navigate", "browser_open", "browser_go", "browser_frame", "fs_list", "nothing"].map(turn_of),
+            [Turn::Ordered, Turn::Panels, Turn::Panels, Turn::Waiting, Turn::Waiting, Turn::Any, Turn::Any, Turn::Any]);
+    }
 
     #[test]
     fn the_ordered_worker_finishes_queued_calls_before_its_client_is_let_go() {

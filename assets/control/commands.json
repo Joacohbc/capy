@@ -9,6 +9,12 @@
       "args": []
     },
     {
+      "name": "screens",
+      "description": "Which screens show capy now: this window and each connected browser or phone, with their size and whether they are visible.",
+      "readOnly": true,
+      "args": []
+    },
+    {
       "name": "open",
       "description": "Show a file to the user in a tab of this Space. With line and end it scrolls to that part and highlights it; with focus it also takes the user there.",
       "readOnly": false,
@@ -242,7 +248,7 @@
     },
     {
       "name": "peers",
-      "description": "Who is connected to the message bus, in any Space, with their topics, and the other agents of this Space.",
+      "description": "Who is connected to the message bus, in any Space, with their topics, and the other agents of this Space. It marks the orchestrator of this Space, also when it is not connected.",
       "readOnly": true,
       "ownSpace": true,
       "args": []
@@ -253,7 +259,7 @@
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "to", "type": "text", "positional": true, "max": 60, "description": "One agent: the name it connected with, user for the user, or an agent of this Space by its name or the number of its terminal. Without it, and without topic or global: every agent of this Space." },
+        { "name": "to", "type": "text", "positional": true, "max": 60, "description": "One agent: its connected name, user for the user, orchestrator for this Space's, or an agent of this Space by name or terminal. Without it, and without topic or global: every agent of this Space." },
         { "name": "text", "type": "lines", "required": true, "maxBytes": 4000, "description": "What to tell them, in Markdown, up to 4000 bytes. The user sees it in a chat, with its mermaid diagrams drawn. Longer things go in a file or the memory." },
         { "name": "files", "type": "file", "many": true, "maxItems": 10, "description": "Files to point at, like a plan in Markdown. Only their paths are sent." },
         { "name": "topic", "type": "text", "max": 60, "description": "Send it to those who connected to this topic, in any Space." },
@@ -281,7 +287,7 @@
     },
     {
       "name": "board",
-      "description": "Show a board in a panel: Markdown with diagrams and a live HTML part (JavaScript, WebAssembly) without network. Call board-components first. It replaces your last board; for a real page use web-open.",
+      "description": "Show a board: Markdown, diagrams and live HTML, no network. Call board-components first. It replaces your last board; a page: web-open. If the user may be on a phone, see screens for its width.",
       "readOnly": false,
       "args": [
         { "name": "title", "type": "text", "positional": true, "required": true, "max": 80, "description": "Title of the board." },

@@ -1,5 +1,6 @@
 //! UI-side services that do not depend on Tauri.
 
+pub mod agent_files;
 pub mod appicons;
 pub mod backups;
 pub mod browser;
@@ -14,8 +15,12 @@ pub mod paste;
 pub mod git;
 pub mod fs;
 pub mod index;
+pub mod notices;
 pub mod petctl;
+pub mod private_file;
+pub mod push;
 pub mod recovery;
+pub mod screens;
 pub mod search;
 pub mod space_memory;
 pub mod space_state;
@@ -24,3 +29,4 @@ pub mod state;
 pub mod sysinfo;
 pub mod theme;
 pub mod tunnel;
+pub mod web_devices;

@@ -341,6 +341,16 @@ fn a_late_goodbye_does_not_hide_the_panel_that_came_back() {
 }
 
 #[test]
+fn hiding_a_prefix_hides_only_those_panels() {
+    let (root, fake) = (Root::new("hide-of"), fake());
+    let (pool, _events) = pool(&root, &fake, &["a/p", "a/q", "b/p"]);
+    pool.hide_of("a/");
+    assert!(pool.tab("a/p").unwrap().hidden_since().is_some());
+    assert!(pool.tab("a/q").unwrap().hidden_since().is_some());
+    assert!(pool.tab("b/p").unwrap().hidden_since().is_none(), "another client's panel stays visible");
+}
+
+#[test]
 fn what_a_hidden_page_asks_waits_for_the_panel() {
     let (root, fake) = (Root::new("ask"), fake());
     let (pool, old) = pool(&root, &fake, &["p1"]);
@@ -379,6 +389,29 @@ fn a_clean_session_outlives_its_unloaded_page() {
     pool.sweep(Duration::ZERO);
     close(&pool, "p1");
     assert!(lock(&pool.state).browsers.is_empty());
+}
+
+#[test]
+fn the_clean_session_of_a_client_that_left_ends() {
+    let (root, fake) = (Root::new("left"), fake());
+    let pool = Pool::new(root.0.clone());
+    let clean: Key = ("chrome".into(), CLEAN.into());
+    lock(&pool.state).browsers.insert(clean.clone(), fake.browser.clone());
+    let show = |panel: &str| open(&pool, panel, "chrome", CLEAN, "https://a.b/", viewer("v1", sink().0)).unwrap();
+    let is_open = || lock(&pool.state).browsers.contains_key(&clean);
+    show("1/resting");
+    pool.hide("1/resting", None);
+    pool.sweep(Duration::ZERO);
+    show("1/hidden");
+    show("2/p");
+    pool.leave("1/");
+    pool.sweep(Duration::ZERO);
+    assert!(is_open(), "the other client is still there");
+    assert!(lock(&pool.state).resting.is_empty() && pool.tab("1/hidden").is_err());
+    pool.leave("2/");
+    assert!(is_open(), "it can come back for a while");
+    pool.sweep(Duration::ZERO);
+    assert!(!is_open() && lock(&pool.state).current.is_empty());
 }
 
 #[test]

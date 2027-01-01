@@ -24,7 +24,7 @@ async function pathItems(raw, home, host = null) {
     key: e.path, label: e.is_dir ? `${e.name}/` : e.name, positions: [...Array(prefix.length).keys()], detail: dir,
     iconUrl: iconUrl(e.name, { dir: e.is_dir }), kind: e.is_dir ? "dir" : "file", path: e.path,
   }));
-  if (prefix && !exact && listing) items.unshift({ key: `create:${full}`, label: t("Crear {name}", { name: prefix }), positions: [], detail: dir, icon: "+", kind: "create", path: full });
+  if (prefix && !exact && listing) items.unshift({ key: `create:${full}`, label: t("Crear {name}", { name: prefix }), positions: [], detail: dir, icon: "plus", kind: "create", path: full });
   return items;
 }
 

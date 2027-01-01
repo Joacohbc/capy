@@ -10,11 +10,12 @@ describe("command availability", () => {
     expect(commandAvailable("space.connectSsh", () => false)).toBe(false);
   });
 
-  it("has no web.open and needs the desktop for browser.open", () => {
+  it("has no web.open, and opens web panels wherever there are", () => {
     expect("web.open" in COMMAND_FEATURES).toBe(false);
-    expect(COMMAND_FEATURES["browser.open"]).toBe("desktopApps");
-    expect(commandAvailable("browser.open", () => false)).toBe(false);
-    expect(commandAvailable("browser.open", () => true)).toBe(true);
+    for (const id of ["browser.open", "browser.edit"]) {
+      expect(commandAvailable(id, () => false)).toBe(false);
+      expect(commandAvailable(id, (f) => f === "webPanels")).toBe(true);
+    }
   });
 
   it("a web registry never lists desktop-only commands", () => {
