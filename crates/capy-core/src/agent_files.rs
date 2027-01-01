@@ -183,7 +183,7 @@ fn parse_front_matter(text: &str) -> (Option<String>, Option<String>) {
     let end = match lines.iter().skip(1).position(|line| line.trim_end() == "---") {
         Some(at) => at + 1,
         // Only the head of the file was read, and the end is further.
-        None if text.len() + 4 >= MAX_READ_BYTES as usize => lines.len(),
+        None if text.len() + 8 >= MAX_READ_BYTES as usize => lines.len(),
         None => return (None, None),
     };
     let body = &lines[1..end];
@@ -222,24 +222,36 @@ fn read_scalar(rest: &str, body: &[&str], next: usize) -> (String, usize) {
     if is_block_indicator(without_comment(rest)) {
         return (parts.join(" "), after);
     }
-    let value = [&[rest.to_owned()], parts.as_slice()].concat().join(" ");
+    let value = [&[without_comment(rest).to_owned()], parts.as_slice()].concat().join(" ");
     let value = without_comment(&value);
     (unquote_double(value).or_else(|| unquote_single(value)).unwrap_or_else(|| value.to_owned()), after)
+}
+
+/// Where the quotes that open `value` close.
+fn closing_quote(value: &str) -> Option<usize> {
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let mut chars = value.char_indices().skip(1).peekable();
+    while let Some((at, c)) = chars.next() {
+        let is_escaped = (c == '\\' && quote == '"') || (c == quote && quote == '\'' && chars.peek().is_some_and(|(_, next)| *next == quote));
+        if is_escaped {
+            chars.next();
+        } else if c == quote {
+            return Some(at);
+        }
+    }
+    None
 }
 
 /// A comment starts with ` # `, after the closing quote if the value has quotes. Stricter than YAML: many
 /// descriptions say things like `see #12`.
 fn without_comment(value: &str) -> &str {
     let value = value.trim();
-    let quoted = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-    if value.starts_with('#') {
+    if value.starts_with("# ") {
         return "";
     }
-    let end = match quoted {
-        Some(quote) => value.match_indices(" # ").map(|(at, _)| at).find(|at| *at > 1 && value[..*at].trim_end().ends_with(quote)),
-        None => value.find(" # "),
-    };
-    value[..end.unwrap_or(value.len())].trim_end()
+    let from = closing_quote(value).unwrap_or(0);
+    let end = value[from..].find(" # ").map_or(value.len(), |at| from + at);
+    value[..end].trim_end()
 }
 
 fn is_block_indicator(rest: &str) -> bool {
@@ -279,8 +291,13 @@ fn unquote_double(text: &str) -> Option<String> {
             Some('n' | 'r' | 't') => out.push(' '),
             Some(kind @ ('x' | 'u' | 'U')) => {
                 let digits = match kind { 'x' => 2, 'u' => 4, _ => 8 };
-                let code: String = chars.by_ref().take(digits).collect();
-                out.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                let code: String = chars.clone().take(digits).take_while(char::is_ascii_hexdigit).collect();
+                if code.len() == digits {
+                    chars.by_ref().take(digits).for_each(drop);
+                    out.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                } else {
+                    out.push(kind);
+                }
             }
             Some(other) => out.push(other),
             None => out.push('\\'),
@@ -303,8 +320,8 @@ fn unquote_single(text: &str) -> Option<String> {
 }
 
 fn one_line(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined.chars().filter(|c| !is_unsafe(*c) && !is_hidden(*c)).take(MAX_TEXT_CHARS).collect()
+    let shown: String = text.chars().filter(|c| c.is_whitespace() || !(is_unsafe(*c) || is_hidden(*c))).collect();
+    shown.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TEXT_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -324,12 +341,17 @@ mod tests {
             (" >- # folded\n  one\n  two", "one two"),
             (" \"\\u0041 #1\" # note", "A #1"),
             (" plain # note", "plain"),
+            (" \"say \\\" # hi\" # note", "say \" # hi"),
+            (" 'a '' # b'", "a ' # b"),
+            (" # note\n  text", "text"),
+            (" \"\\user\"", "user"),
             (" C# and #1", "C# and #1"),
             (" a\u{202e}b\u{1b}c", "abc"),
         ] {
             let text = format!("---\n\"description\":{written}\n---\n");
             assert_eq!(one_line(&parse_front_matter(&text).1.unwrap()), read, "{written:?}");
         }
+        assert_eq!(one_line("\u{200b} \u{200b}"), "");
         assert_eq!(one_line("bad\nx\u{202e}"), "bad x");
     }
 
