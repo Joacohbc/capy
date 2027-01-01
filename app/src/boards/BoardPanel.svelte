@@ -2,6 +2,7 @@
   // What an agent shows with `board`: Markdown with capy's viewer and, below, a live part that runs
   // in a native view with its own process, placed over the gap this measures.
   import { onMount, untrack } from "svelte";
+  import BoardFrame from "@/boards/BoardFrame.svelte";
   import MarkdownViewer from "@/viewers/MarkdownViewer.svelte";
   import { invoke } from "@/lib/ipc.js";
   import { hasFeature } from "@/lib/platform.js";
@@ -15,11 +16,13 @@
     state: board,
     /** The panel is in a Space of this machine; the layout of another may say anything. */
     isLocal = true,
-    focused = false, focusTick = 0, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {}, onTitles = () => {} } = $props();
+    focused = false, focusTick = 0, themeTick = 0, tokenColors = null, zoom = 1, onNotice = () => {}, onFocusRequest = () => {}, onOpenPath = () => {}, onOpenFile = () => {}, onTitles = () => {} } = $props();
 
   // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
   const isFocused = $derived(focused);
   const isHere = $derived(isLocal && hasFeature("agentPanels"));
+  // A browser has no native views: there it is a frame of the page.
+  const isNative = hasFeature("window");
   let gap = $state(null);
   let root = $state(null);
   let markdown = $state.raw(null);
@@ -35,20 +38,23 @@
   /** One of the titles of `onTitles`, by its place. */
   export const goToTitle = (index) => markdown?.goToTitle(index);
 
-  async function load() {
-    const html = await read(board.html).catch((e) => {
+  const readHtml = () =>
+    read(board.html).catch((e) => {
       isHtmlGone = e?.kind === "not_found";
       throw e?.message ?? t("No se pudo leer el tablero");
     });
+
+  async function load() {
+    const html = await readHtml();
     return { document: boardDocument(html, { theme: themeCss(), title: board.title }), fonts: fontFaces(html), families: String(fontFamilies()) };
   }
   const show = (options) => boards.show(panelId, board.id, load, options);
 
   onMount(() => {
     if (!isHere) return;
-    boards.take(panelId, board.id);
+    if (isNative) boards.take(panelId, board.id);
     if (board.text) read(board.text).catch(() => (isTextGone = true));
-    if (!board.html) return;
+    if (!board.html || !isNative) return;
     const update = () => ([status, why] = [boards.statusOf(panelId, board.id), boards.whyOf(panelId)]);
     const unwatch = watchBoards(update);
     let hasLeft = false;
@@ -62,11 +68,11 @@
   });
 
   $effect(() => {
-    if (!gap) return;
+    if (!gap || !isNative) return;
     const stop = followGap(gap, (next) => boards.place(panelId, (rect = next), untrack(() => zoom)));
     return stop;
   });
-  $effect(() => boards.place(panelId, rect, zoom));
+  $effect(() => isNative && boards.place(panelId, rect, zoom));
 
   // The keyboard goes from the native view to this panel, never to a terminal. After a click in the
   // view it stays there: taking it would undo the click.
@@ -94,7 +100,11 @@
         {:else}<MarkdownViewer bind:this={markdown} isBare {onTitles} path={board.text} relativePath="" {focused} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/if}
       </div>
     {/if}
-    {#if board.html}
+    {#if board.html && !isNative && !isHtmlGone}
+      <div class="live">
+        {#key board.id}<BoardFrame title={board.title} read={readHtml} {zoom} onOpen={(file) => onOpenFile(file)} {onFocusRequest} />{/key}
+      </div>
+    {:else if board.html}
       <div class="gap" bind:this={gap}>
         {#if notice}
           <p role="status">{notice.text}</p>
@@ -117,9 +127,10 @@
   .elsewhere { display: grid; place-items: center; height: 100%; margin: 0; padding: 16px; text-align: center; font-size: 12px; color: var(--fg-muted); }
   .board { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-card); outline: none; }
   .text { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-  .text:has(+ .gap) { flex: 0 1 auto; max-height: 50%; border-bottom: 1px solid var(--line); }
-  .text:has(+ .gap) :global(.md) { --md-col: calc(100cqw - 24px); max-width: none; padding: 12px; }
-  .text:has(+ .gap) :global(.md > :last-child) { margin-bottom: 0; }
+  .live { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .text:has(+ :is(.gap, .live)) { flex: 0 1 auto; max-height: 50%; border-bottom: 1px solid var(--line); }
+  .text:has(+ :is(.gap, .live)) :global(.md) { --md-col: calc(100cqw - 24px); max-width: none; padding: 12px; }
+  .text:has(+ :is(.gap, .live)) :global(.md > :last-child) { margin-bottom: 0; }
   .note { margin: 12px; font-size: 12px; color: var(--fg-muted); }
   /* The native view is a rectangle: it ends before the round corners of the card, and the grip of a floating panel. */
   .gap { margin-bottom: var(--radius-card); flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; font-size: 12px; color: var(--fg-muted); overflow: hidden; }

@@ -2,6 +2,7 @@
 //! the shared commands of `capy-host` (D42): no UI logic here or in `capyd`.
 
 pub mod auth;
+pub mod heartbeat;
 pub mod server;
 pub mod sessions;
 pub mod state;

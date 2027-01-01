@@ -243,6 +243,7 @@ fn main() {
                 notices: notices.clone(),
                 web_devices: web_devices.clone(),
                 web_device: None,
+                screens: None,
             }));
             app.manage(workspaces);
             app.manage(remotes);
@@ -258,12 +259,10 @@ fn main() {
         .invoke_handler(host::invoke_handler(tauri::generate_handler![
             focus::pet_control_reply,
             board::board_close,
-            board::board_file,
             board::board_open,
             board::board_ping,
             board::board_place,
             board::board_theme,
-            control::question_answer,
             control::ui_control_reply,
             bench_config,
             bench_mark,

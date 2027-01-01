@@ -1,8 +1,9 @@
 //! Files capy writes for agents in a folder of its own, like the context of a question. Only the
 //! newest ones are kept, and a mark next to a file lets one window act on it once.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -69,6 +70,17 @@ impl Shelf {
     /// Whether someone has the turn of `id`, without taking it.
     pub fn is_claimed(&self, id: &str) -> bool {
         self.file(id, MARK).is_ok_and(|mark| mark.exists())
+    }
+
+    /// Holds the taken turn of `id` while the file lives. None: someone is acting on it right now.
+    pub fn hold(&self, id: &str) -> io::Result<Option<File>> {
+        let mark = OpenOptions::new().write(true).open(self.file(id, MARK)?)?;
+        // SAFETY: flock on a descriptor we own.
+        if unsafe { libc::flock(mark.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(mark));
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == ErrorKind::WouldBlock { Ok(None) } else { Err(error) }
     }
 
     /// Gives the turn back.
@@ -170,6 +182,19 @@ mod tests {
         shelf.release(&id);
         assert!(!shelf.is_claimed(&id));
         assert_eq!(winners(), 1);
+    }
+
+    #[test]
+    fn a_turn_is_held_by_one_at_a_time() {
+        let folder = Folder::new("hold");
+        let shelf = folder.shelf(5);
+        let id = shelf.add(&["q"]).unwrap();
+        assert!(shelf.hold(&id).is_err(), "nobody took it");
+        shelf.claim(&id).unwrap();
+        let held = shelf.hold(&id).unwrap();
+        assert!(held.is_some() && folder.shelf(5).hold(&id).unwrap().is_none());
+        drop(held);
+        assert!(shelf.hold(&id).unwrap().is_some());
     }
 
     #[test]

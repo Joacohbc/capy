@@ -52,6 +52,7 @@ fn host_with_samples(name: &str) -> (HostState, Dir, Samples) {
         notices: Arc::new(capy_core::notices::Notices::new(&dir.join("state"))),
         web_devices: Arc::new(capy_core::web_devices::Devices::new(&dir.join("state"))),
         web_device: None,
+        screens: None,
     };
     (st, Dir(dir), samples)
 }

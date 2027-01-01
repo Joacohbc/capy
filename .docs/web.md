@@ -25,10 +25,11 @@ flowchart LR
 
 - Al abrir `/ws` (y entrar, §4) el servidor manda `{ type: "hello", webProtocolVersion, features, pluginBase, device?, deviceError?, token? }`; `pluginBase` es `/capy-plugin/<clave>`, la ruta de los archivos de plugins. `WEB_PROTOCOL_VERSION` (hoy 1) cambia cuando cambian estos mensajes; si no coincide con el de la UI, la página se recarga una vez para traer la UI del servidor.
 - La UI no se monta hasta recibir el `hello` (`transportReady()` en `app/src/main.js`).
+- Si un navegador no manda nada en 45 s, el servidor le pregunta (`Ping`) y cierra la conexión si no responde en 120 s (`capy-web/src/heartbeat.rs`): un teléfono que perdió la red no la cierra, y su pantalla seguiría figurando a la vista.
 - Si se corta el WebSocket, cada canal abierto recibe `{ kind: "disconnected" }` (la terminal muestra «Reconectando…») y el transporte reintenta con espera exponencial (250 ms → 5 s). Con el nuevo `hello`:
   - las terminales se vuelven a adjuntar (`term_attach` con el mismo canal) y reciben `reconnected` (o `gone` si la sesión ya no existe); el panel vuelve a anunciar su tamaño;
   - la lista de agentes se vuelve a suscribir;
-  - se reenvía la última llamada de `fs_watch`, `file_watch`, `git_watch` y `agents_set` de cada host, y cada `plugin_watch` vivo (sin su `plugin_unwatch`), porque el servidor los pierde al cerrar la conexión o reiniciarse;
+  - se reenvía la última llamada de `fs_watch`, `file_watch`, `git_watch`, `agents_set` y `screen_tell` de cada host, y cada `plugin_watch` vivo (sin su `plugin_unwatch`), porque el servidor los pierde al cerrar la conexión o reiniciarse;
   - si el servidor se reinició, la clave de `pluginBase` cambió y la página se recarga (el layout y los buffers sin guardar quedan en el servidor).
 - **Conexión sin `hello`:** una conexión que no recibe el `hello` en `HELLO_TIMEOUT_MS` (10 s) se cierra y cuenta como fallida, porque un proxy delante (un túnel rápido de Cloudflare) puede dejar el WebSocket pendiente sin rechazarlo. Si las primeras `UNREACHABLE_AFTER` (3) conexiones se cierran sin `hello` y sin `denied`, el transporte llama a `onUnreachable`: la página muestra **Abrir capy** con un aviso (la sesión de Cloudflare no llegó al WebSocket o venció, o `capy-web` ya no corre) y un botón **Recargar** (`showNotice` en `app/src/lib/ipc.js`, estilos `.token-gate`). El transporte sigue reintentando por detrás.
 - **Fallo al cargar:** si `start()` de `app/src/main.js` falla (un chunk que un proxy rechazó, un servidor que se fue), en `capy-web` la página muestra «No se pudo cargar capy:» con el error y **Recargar**, en vez de quedar en negro.
@@ -44,7 +45,7 @@ flowchart LR
 | `notes` | no | Crear notas; un `.carpi` no abre el visor de notas |
 | `updates` | no | Búsqueda e instalación de actualizaciones |
 | `window` | no | Controles y bordes de ventana, ícono de la app |
-| `agentPanels` | no | Leer y responder las preguntas de los agentes (D68) y ver sus tableros (D69); el panel dice «Ábrelo en capy de escritorio» |
+| `agentPanels` | sí | Preguntas (D68) y tableros (D69) de los agentes, también en un teléfono (D77). Una `capy-web` anterior no la tiene, y el panel dice «Ábrelo en capy de escritorio» |
 | `desktopApps` | no | «Abrir en VS Code», «Abrir con…», carpeta de config, diálogo «Abrir una página», paneles de navegador (los enlaces se abren en otra pestaña del navegador; un panel abierto en el escritorio muestra un aviso), fuentes del sistema |
 | `desktopNotifications` | no | Notificaciones de agentes |
 | `plugins` | sí | Módulos laterales y mascotas. Los muestreos (`capy.watch`) son por pestaña: cada una recibe su `plugin-poll` y al cerrarse se cancelan los suyos |
@@ -174,7 +175,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 
 - **Instalable:** `app/public/manifest.webmanifest` y los íconos de `app/public/pwa/`, que dibuja `app/scripts/pwa-icons.mjs` a partir de `favicon.svg`. El manifiesto se pide con credenciales, porque detrás de Cloudflare Access necesita su cookie. Exige HTTPS o `127.0.0.1`.
 - **`app/public/sw.js`:** solo interviene al abrir una página. Guarda únicamente `offline.html`, que se muestra sin red o cuando el proxy contesta que no hay servidor detrás (502, 504, 521–524, 530), y esa página entra sola cuando capy responde. Solo la guarda si la contestó `capy-web` (`X-Capy-Web`), nunca el login que tenga delante. `capy-web` sirve `index.html`, `offline.html`, `sw.js` y el manifiesto con `no-cache`, así que una versión nueva se ve en la siguiente carga. Se registra solo en la versión compilada; el escritorio nunca lo usa.
-- **Con la página abierta:** si el WebSocket se corta más de 1,5 s, `ConnectionBar.svelte` lo avisa (`app/src/lib/connection.js`). Al volver la red o la app al frente, el transporte conecta enseguida, sin esperar su turno, y descarta una conexión que murió mientras el teléfono dormía (`wake()`).
+- **Con la página abierta:** si el WebSocket se corta más de 1,5 s, `ConnectionBar.svelte` lo avisa (`app/src/lib/connection.js`). Al volver la red o la app al frente, el transporte conecta enseguida, sin esperar su turno, y descarta una conexión que murió mientras el teléfono dormía (`wake()`). Al salir de la página se desconecta (`rest()`): el navegador podría guardarla conectada varios minutos.
 - **Sesión de Access vencida:** tras varios intentos fallidos la página pide `/` sin seguir redirecciones. Si Access contesta con una, la barra ofrece **Iniciar sesión**, que recarga y antes confirma si hay cambios sin guardar.
 - **Lo escrito sin conexión:** la copia de un archivo sin guardar, o su borrado, espera en la página si no se pudo hacer (`app/src/editor/backups.js`) y se hace al volver. Cada página numera las suyas, y `capy-web` ignora la que llega después de otra más nueva (por una conexión que ya se había cortado). Si `capy-web` se reinició, la página se recarga solo cuando todo quedó escrito; si algo no se pudo copiar (más de 15 MiB tal como viaja), no se recarga sola y la barra lo avisa. Siguen valiendo los topes de las copias: 50 archivos y 20 MiB en total.
 - **Instalar detrás de Access:** en Android el paquete de la app se arma fuera del teléfono y puede necesitar los íconos. Si la instalación falla, agrega en Access una aplicación con la política **Bypass** solo para `/pwa/*` y `/manifest.webmanifest`; no contienen secretos. No hagas lo mismo con `/` ni con `/ws`.
@@ -189,6 +190,12 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 - **En `sw.js`:** `push` muestra siempre una notificación, también si no puede leer lo que llegó (los navegadores lo exigen). Al tocarla va a la ventana abierta, o abre `/?notice=<id>`; la página lleva a la pestaña de la que salió el aviso, o abre la campana si ya no está.
 - **Límites:** uno cada 10 s por terminal (`notify`), y 30 avisos cada 10 minutos que lleguen a algún dispositivo (`Limit`). Los que nadie pidió no cuentan, y los que sobran, o no caben en la cola de 32, quedan solo en la campana. **Probar**: uno cada 3 s.
 - **iPhone:** solo desde la app instalada en la pantalla de inicio (iOS 16.4 o posterior).
+
+### Preguntas, tableros y pantallas (D77)
+
+- **Responder una pregunta** es el mismo comando que en el escritorio (`question_answer`, en `capy-host`), con las mismas comprobaciones: [domain-model.md §7](domain-model.md#7-control-desde-la-consola-y-por-mcp).
+- **La parte viva de un tablero** corre en el navegador, aislada en un marco sin red ([security.md §3](security.md#3-contenido-no-confiable)). Siempre hace falta pulsar **Ver la parte interactiva**, también al recargar la página, y se descarga al dejar de ver el panel. Su primer error se muestra debajo: `board-log` solo conoce los tableros del escritorio.
+- **`screens`** le dice a un agente en qué pantallas se ve capy: la ventana y cada navegador conectado, con su tamaño, si es táctil y si está a la vista. Cada página avisa al conectarse y cuando cambia (`screen_tell`, `app/src/lib/screen.js`), como mucho una vez por segundo, salvo al ocultarse, que lo dice en el acto. `capy-web` lo guarda en `<runtime>/capy/screens/<pid>-<inicio>.json` (`capy_core::screens`) y borra a quien se desconecta. El nombre es el del dispositivo vinculado; la página no puede elegir otro.
 
 ## 8. Archivos
 

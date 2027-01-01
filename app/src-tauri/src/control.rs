@@ -3,13 +3,15 @@
 
 use crate::focus::{connect_own, Replies, Turn, MAX_WAITING, NO_ANSWER};
 use capy_core::browser::{self, Action, Outcome, Pool};
+use capy_core::control::asker::{in_front_of, Process};
 use capy_core::control::shelf::Shelf;
 use capy_core::control::{self, Parsed, Reply, Request};
 use capy_core::recovery::TerminalRecoveryStore;
+use capy_core::screens::Screen;
 use capy_core::space_memory::{self, Author, BusTarget, Memory, Near, Open, Target};
 use capy_host::cmd;
 use capy_host::HostState;
-use capy_proto::{AgentState, SessionInfo};
+use capy_proto::SessionInfo;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -50,12 +52,14 @@ struct Asked {
     board: Option<Board>,
     /// For `board` and `board-log`: when the caller's terminal started. Another one may get its number one day.
     started: Option<u64>,
+    /// For `screens`: the screens of the browsers connected to this machine.
+    screens: Option<Vec<Screen>>,
     version: &'static str,
 }
 
 impl Asked {
     fn new(request: Request, session: Option<u64>, repo: Option<PathBuf>) -> Self {
-        Self { request, session, repo, web: None, question: None, board: None, started: None, version: env!("CARGO_PKG_VERSION") }
+        Self { request, session, repo, web: None, question: None, board: None, started: None, screens: None, version: env!("CARGO_PKG_VERSION") }
     }
 }
 
@@ -67,6 +71,8 @@ struct Question {
     agent: String,
     /// When its terminal started: another one may get the same number one day.
     started: u64,
+    /// The foreground process of its terminal when it asked, to know later whether Enter is safe.
+    process: Option<Process>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -112,7 +118,7 @@ fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, li
     let repo = control::repo_of(&request);
     let replies = app.state::<Arc<Replies<Reply>>>();
     if request.command == "ask" {
-        return ask(app, &replies, request, session).unwrap_or_else(Reply::refused);
+        return ask(app, &replies, request, session, stream).unwrap_or_else(Reply::refused);
     }
     if request.command == "board" {
         return board(app, &replies, request, session).unwrap_or_else(Reply::refused);
@@ -129,6 +135,11 @@ fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, li
     }
     if request.command.starts_with("web-") {
         return use_web(app, &replies, request, session, repo).unwrap_or_else(Reply::refused);
+    }
+    if request.command == "screens" {
+        let screens = capy_core::screens::all(&capy_core::screens::default_dir());
+        let asked = Asked { screens: Some(screens), ..Asked::new(request, session, repo) };
+        return replies.ask(app, "ui-control", asked, REPLY_TIMEOUT).unwrap_or_else(Reply::refused);
     }
     let answered = replies.ask(app, "ui-control", Asked::new(request, session, repo), REPLY_TIMEOUT);
     if let (Ok(Reply { ok: false, .. }), Some(note)) = (&answered, created) {
@@ -279,7 +290,7 @@ fn author_of(app: &tauri::AppHandle, terminal: u64) -> Result<(Author, Option<Pa
 }
 
 /// `ask`: writes the context of the question, which the window shows in a panel.
-fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, session: Option<u64>) -> Result<Reply, String> {
+fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, session: Option<u64>, stream: &UnixStream) -> Result<Reply, String> {
     let nobody = "only an agent in a capy terminal can ask: run this from that terminal";
     let terminal = terminal_of(app, session.ok_or(nobody)?)?.ok_or(nobody)?;
     let agent = terminal.agent.ok_or(nobody)?;
@@ -288,7 +299,8 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
     let text = request.args.remove("text");
     let id = shelf.add(&[text.as_ref().and_then(|text| text.as_str()).unwrap_or_default()]).map_err(|e| e.to_string())?;
     let context = text.and_then(|_| shelf.path(&id, "md").ok());
-    let question = Question { id: id.clone(), context, agent, started: terminal.started_unix };
+    let process = caller_and_capyd(stream).and_then(|(caller, capyd)| in_front_of(u32::try_from(caller).ok()?, u32::try_from(capyd).ok()?));
+    let question = Question { id: id.clone(), context, agent, started: terminal.started_unix, process };
     show(app, replies, &shelf, &id, Asked { question: Some(question), ..Asked::new(request, session, None) })
 }
 
@@ -337,83 +349,6 @@ fn terminal_of(app: &tauri::AppHandle, session: u64) -> Result<Option<SessionInf
     Ok(cmd::term_list(&host, None)?.into_iter().find(|s| s.id == session && s.alive))
 }
 
-/// Where the answer to a question goes.
-#[derive(serde::Deserialize)]
-pub struct Asker {
-    id: String,
-    terminal: u64,
-    started: u64,
-    agent: String,
-}
-
-/// Time between the paste and Enter: an agent may still be reading the paste.
-const PASTE_TIME: Duration = Duration::from_millis(150);
-
-/// What happened with an answer.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Delivery {
-    Sent,
-    /// Typed in the terminal; the user presses Enter.
-    Typed,
-    /// Another window already sent it.
-    Taken,
-}
-
-/// Types the user's answer in the terminal of the agent that asked; `again` does it even if it was
-/// already sent.
-#[tauri::command]
-pub async fn question_answer(app: tauri::AppHandle, asker: Asker, text: String, enter: bool, again: bool) -> Result<Delivery, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let shelf = Shelf::questions();
-        // Before taking the turn, so that another window does not take for sent what is refused here.
-        if !again && shelf.is_claimed(&asker.id) {
-            return Ok(Delivery::Taken);
-        }
-        check_asker(terminal_of(&app, asker.terminal)?, &asker)?;
-        let is_mine = shelf.claim(&asker.id).map_err(|e| format!("no se pudo reservar el envío: {e}"))?;
-        if !is_mine && !again {
-            return Ok(Delivery::Taken);
-        }
-        type_answer(&app, &asker, &text, enter).inspect_err(|_| {
-            if is_mine {
-                shelf.release(&asker.id);
-            }
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Only for an agent that ended its turn: Enter would accept a permission request, and text would
-/// interrupt its work.
-fn check_asker(terminal: Option<SessionInfo>, asker: &Asker) -> Result<(), String> {
-    let now = terminal.filter(|t| t.started_unix == asker.started).ok_or("la terminal del agente se cerró")?;
-    if now.agent.as_ref() != Some(&asker.agent) {
-        return Err(format!("{} ya no está en su terminal", asker.agent));
-    }
-    match now.agent_state {
-        AgentState::Done | AgentState::Idle => Ok(()),
-        AgentState::Working => Err(format!("{} todavía no terminó su turno", asker.agent)),
-        AgentState::Waiting => Err(format!("{} muestra un aviso en su terminal: respóndelo primero", asker.agent)),
-    }
-}
-
-fn type_answer(app: &tauri::AppHandle, asker: &Asker, text: &str, enter: bool) -> Result<Delivery, String> {
-    check_asker(terminal_of(app, asker.terminal)?, asker)?;
-    let host = app.state::<Arc<HostState>>();
-    let send = |data: String| cmd::term_input(&host, None, asker.terminal, data);
-    send(control::paste_of(text))?;
-    if !enter {
-        return Ok(Delivery::Typed);
-    }
-    std::thread::sleep(PASTE_TIME);
-    // It may have started something in the meantime. The text is there, so this is not a failure:
-    // trying again would type it twice.
-    let is_ready = terminal_of(app, asker.terminal).and_then(|terminal| check_asker(terminal, asker)).is_ok();
-    Ok(if is_ready && send("\r".into()).is_ok() { Delivery::Sent } else { Delivery::Typed })
-}
-
 /// `note`: creates the empty note that the window fills and opens, and adds its `path` to the request. The caller never
 /// chooses the folder: a sandboxed agent must not be able to write outside its sandbox through capy.
 fn create_note(request: &mut Request) -> Result<Option<PathBuf>, String> {
@@ -428,10 +363,13 @@ fn create_note(request: &mut Request) -> Result<Option<PathBuf>, String> {
 }
 
 fn caller_session(stream: &UnixStream) -> Option<u64> {
-    let caller = crate::askpass::peer(stream)?.pid;
-    let daemon = UnixStream::connect(capy_proto::default_socket_path()).ok()?;
-    let capyd = crate::askpass::peer(&daemon)?.pid;
+    let (caller, capyd) = caller_and_capyd(stream)?;
     control::session_of(caller, capyd)
+}
+
+fn caller_and_capyd(stream: &UnixStream) -> Option<(i32, i32)> {
+    let daemon = UnixStream::connect(capy_proto::default_socket_path()).ok()?;
+    Some((crate::askpass::peer(stream)?.pid, crate::askpass::peer(&daemon)?.pid))
 }
 
 /// How long the command line waits for an answer.
@@ -649,20 +587,4 @@ mod tests {
         assert!(take_memory(&mut told("../x")).is_err());
     }
 
-    #[test]
-    fn an_answer_only_reaches_the_agent_that_asked_when_its_turn_is_over() {
-        let asker = Asker { id: "q".into(), terminal: 7, started: 5, agent: "claude".into() };
-        let check = |agent: Option<&str>, agent_state, started_unix| {
-            let info = SessionInfo { id: 7, cwd: None, argv: vec![], title: None, cols: 80, rows: 24, exit_code: None, alive: true, started_unix, agent: agent.map(String::from), agent_state };
-            check_asker(Some(info), &asker)
-        };
-        assert_eq!(check(Some("claude"), AgentState::Done, 5), Ok(()));
-        assert_eq!(check(Some("claude"), AgentState::Idle, 5), Ok(()));
-        assert!(check(Some("claude"), AgentState::Working, 5).is_err());
-        assert!(check(Some("claude"), AgentState::Waiting, 5).is_err(), "Enter would accept a permission request");
-        assert!(check(Some("codex"), AgentState::Done, 5).is_err());
-        assert!(check(None, AgentState::Idle, 5).is_err());
-        assert!(check(Some("claude"), AgentState::Done, 6).is_err(), "another terminal with the same number");
-        assert!(check_asker(None, &asker).is_err());
-    }
 }

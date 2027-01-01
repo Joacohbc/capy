@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use capy_web::heartbeat::Patience;
 use capy_web::state::WebState;
 use capy_web::server::{self, RunningServer, ServerConfig};
 use serde_json::{json, Value};
@@ -101,8 +102,9 @@ fn start_server(tmp: &Path, socket: PathBuf, token: &str) -> RunningServer {
     let dist = tmp.join("dist");
     fs::create_dir_all(&dist).unwrap();
     fs::write(dist.join("index.html"), "<!doctype html><title>capy</title>").unwrap();
+    fs::write(dist.join("diagram.html"), "diagram").unwrap();
     let state = WebState::new(socket, tmp.join("config"), tmp.join("state"));
-    server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state }).unwrap()
+    server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state, patience: Default::default() }).unwrap()
 }
 
 /// Opens `/ws` like the UI: same-origin, then the token as the first message.
@@ -149,7 +151,11 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     assert!(r.starts_with("HTTP/1.1 200"), "expected 200, got: {r}");
     assert!(r.contains("<title>capy</title>"));
     assert!(!r.contains("Set-Cookie"), "no cookie: browsers share 127.0.0.1 cookies across ports: {r}");
-    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+    assert!(r.contains("X-Frame-Options: DENY") && r.contains("frame-ancestors 'none'; frame-src 'self'") && r.contains("X-Content-Type-Options: nosniff"), "{r}");
+
+    // Only capy puts the page that draws its diagrams in a frame.
+    let r = http_raw(srv.addr, &format!("GET /diagram.html HTTP/1.1\r\nHost: {host}\r\n\r\n"));
+    assert!(r.contains("X-Frame-Options: SAMEORIGIN") && r.contains("frame-ancestors 'self'; frame-src 'none'") && !r.contains("DENY"), "{r}");
 
     // Path traversal blocked
     let r = http_raw(srv.addr, &format!("GET /../etc/passwd HTTP/1.1\r\nHost: {host}\r\n\r\n"));
@@ -175,6 +181,7 @@ fn http_is_public_and_the_websocket_needs_the_token_and_same_origin() {
     let hello = next_json(&mut ws);
     assert_eq!(hello["type"], "hello");
     assert_eq!(hello["features"]["plugins"], true);
+    assert_eq!(hello["features"]["agentPanels"], true);
     let base = hello["pluginBase"].as_str().unwrap().to_owned();
 
     // Plugin files only under this run's key, and never outside the plugin's folder.
@@ -365,7 +372,7 @@ fn a_one_time_code_signs_in_once_and_always_links_who_brings_it() {
     let code = "a".repeat(32);
     assert!(state.add_otk(&code));
     assert!(!state.add_otk("short"), "only long random codes");
-    let srv = server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state }).unwrap();
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state, patience: Default::default() }).unwrap();
     let otk_ws = || {
         let mut ws = connect_ws(srv.addr, "");
         ws.send(Message::Text(json!({ "type": "auth", "otk": code }).to_string())).unwrap();
@@ -378,6 +385,49 @@ fn a_one_time_code_signs_in_once_and_always_links_who_brings_it() {
     assert_eq!(otk_ws()["type"], "denied", "a code works only once");
     let mut plain = connect_ws(srv.addr, token);
     assert!(next_json(&mut plain).get("token").is_none(), "a page that already has the token is not sent it");
+    srv.stop();
+}
+
+#[test]
+fn a_browser_that_only_listens_is_asked_while_there_is_news_and_stays() {
+    let tmp = TempDir::new("capy-web-quiet");
+    let (dist, seen) = (tmp.path().join("dist"), tmp.path().join("seen"));
+    fs::create_dir_all(&dist).unwrap();
+    fs::create_dir_all(&seen).unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let patience = Patience { ask_after: Duration::from_millis(300), answer_within: Duration::from_millis(600) };
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: "quiet-secret-token-0000".into(), dist_dir: dist, state, patience }).unwrap();
+    let mut ws = connect_ws(srv.addr, "quiet-secret-token-0000");
+    next_json(&mut ws);
+    ws.send(Message::Text(json!({ "type": "invoke", "id": 1, "cmd": "fs_watch", "args": { "dirs": [seen.to_str().unwrap()] } }).to_string())).unwrap();
+    let is_done = std::sync::atomic::AtomicBool::new(false);
+    let (mut news, mut asked) = (0, 0);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for n in 0.. {
+                if is_done.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                fs::write(seen.join(format!("{n}.txt")), "").unwrap();
+                // One at a time: several together wake the connection once more, with nothing to send.
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let end = Instant::now() + Duration::from_secs(2);
+        let ended = loop {
+            match ws.read() {
+                Ok(Message::Ping(_)) => asked += 1,
+                Ok(_) => news += 1,
+                Err(e) => break Some(e),
+            }
+            if Instant::now() > end {
+                break None;
+            }
+        };
+        is_done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(ended.is_none(), "put out after {news} news and {asked} questions: {ended:?}");
+    });
+    assert!(news > 5 && asked > 1, "{news} news, {asked} questions");
     srv.stop();
 }
 
@@ -421,7 +471,7 @@ fn a_pinned_origin_serves_only_that_medium_and_drops_the_others() {
     fs::create_dir_all(&dist).unwrap();
     fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
     let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
-    let srv = server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state: state.clone() }).unwrap();
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: token.into(), dist_dir: dist, state: state.clone(), patience: Default::default() }).unwrap();
     let host = srv.addr.to_string();
     assert!(state.pin_origin(&format!("http://{host}")));
 
@@ -473,7 +523,7 @@ fn start_at_home(tmp: &Path, run_token: &str) -> RunningServer {
     fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
     let state = WebState::new(tmp.join("unused.sock"), tmp.join("config"), tmp.join("state"));
     assert!(state.pin_origin(HOME));
-    server::start("127.0.0.1:0", ServerConfig { token: run_token.into(), dist_dir: dist, state }).unwrap()
+    server::start("127.0.0.1:0", ServerConfig { token: run_token.into(), dist_dir: dist, state, patience: Default::default() }).unwrap()
 }
 
 type Ws = tungstenite::WebSocket<TcpStream>;
@@ -797,5 +847,47 @@ fn a_page_of_before_enters_without_being_linked() {
     assert!(hello["type"] == "hello" && hello.get("device").is_none());
     assert!(http_status(&srv, "/").contains("200"));
     assert!(capy_core::web_devices::Devices::new(&tmp.path().join("state")).ids().unwrap().is_empty());
+    srv.stop();
+}
+
+#[test]
+fn a_browser_tells_its_screen_and_leaves_when_it_disconnects() {
+    let tmp = TempDir::new("capy-web-screens");
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    fs::write(dist.join("index.html"), "<title>capy</title>").unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    let screens_dir = state.screens_dir().to_path_buf();
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state, patience: Default::default() }).unwrap();
+
+    let (mut ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "Chrome · Android" } }));
+    assert_eq!(hello["type"], "hello");
+    let reply = call(&mut ws, "screen_tell", json!({ "screen": { "width": 390, "height": 800, "scale": 3, "touch": true, "visible": true } }));
+    assert!(reply.get("error").is_none(), "{reply}");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let found = loop {
+        let found = capy_core::screens::all(&screens_dir);
+        if !found.is_empty() || Instant::now() >= deadline {
+            break found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].device, "Chrome · Android");
+    assert_eq!((found[0].width, found[0].height, found[0].scale, found[0].touch, found[0].visible), (390, 800, 3.0, true, true));
+
+    let _ = ws.close(None);
+    drop(ws);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let found = capy_core::screens::all(&screens_dir);
+        if found.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the screen stayed after the browser left: {found:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     srv.stop();
 }

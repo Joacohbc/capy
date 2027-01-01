@@ -32,12 +32,13 @@ pub mod re {
     pub use capy_core::space_memory::{Chat, Near, Room, Space as MemorySpace, Texts as MemoryTexts};
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
     pub use capy_core::push::Subscription;
+    pub use capy_core::screens::Screen;
     pub use capy_core::web_devices::Device as WebDevice;
     pub use capy_proto::{AgentReport, AgentSpec, SavedSessionInfo, SessionId, SessionInfo};
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
     pub use capy_core::sysinfo::{Port, Snapshot};
-    pub use crate::cmd::{NoticeList, OpenedMemory, SpaceEvents};
+    pub use crate::cmd::{Asker, Delivery, NoticeList, OpenedMemory, SpaceEvents};
     pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
 }
@@ -97,8 +98,11 @@ macro_rules! host_commands {
             json fn web_push_key() -> String, String;
             json fn web_push_subscribe(subscription: Option<$crate::re::Subscription>) -> (), String;
             json fn web_push_test(title: String) -> (), String;
+            ordered fn screen_tell(screen: $crate::re::Screen) -> (), String;
+            json fn question_answer(asker: $crate::re::Asker, text: String, enter: bool, again: bool) -> $crate::re::Delivery, String;
             json fn notices_list() -> $crate::re::NoticeList, String;
             json fn notices_clear() -> (), String;
+            json fn board_file(path: String, line: Option<u32>, end: Option<u32>, folder: String) -> serde_json::Map<String, serde_json::Value>, String;
             json fn chat_read() -> $crate::re::Chat, String;
             json fn chat_say(room: $crate::re::Room, text: String, files: Vec<String>, names: Vec<$crate::re::Near>) -> (), String;
             json fn chat_see(conversation: String, number: u64) -> (), String;

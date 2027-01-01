@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
+use crate::heartbeat::{Beat, Heartbeat, Patience};
 use crate::sessions::{sign_in, Credentials, Denied, Leaving, SignedIn};
 use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
@@ -56,10 +57,10 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKLOG: usize = 8192;
 const MAX_WRITE_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 /// On every HTTP response: the UI must not be framed by another page (another port of
-/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type.
+/// 127.0.0.1 counts as the same site) nor have its files sniffed as another type. Without
+/// `frame-src`, the board of an agent would reach the network by taking its frame to another
+/// address; capy itself only lets the page that draws the diagrams be in a frame.
 const SECURITY_HEADERS: &[(&str, &str)] = &[
-    ("X-Frame-Options", "DENY"),
-    ("Content-Security-Policy", "frame-ancestors 'none'"),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
     // The desktop's tunnel check: a response with it reached capy-web with no login in front,
@@ -67,10 +68,15 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("X-Capy-Web", "1"),
 ];
 
+const NOT_FRAMED: [(&str, &str); 2] = [("X-Frame-Options", "DENY"), ("Content-Security-Policy", "frame-ancestors 'none'; frame-src 'self'")];
+/// Of `diagram.html`, whose own policy blocks the network.
+const FRAMED_BY_CAPY: [(&str, &str); 2] = [("X-Frame-Options", "SAMEORIGIN"), ("Content-Security-Policy", "frame-ancestors 'self'; frame-src 'none'")];
+
 pub struct ServerConfig {
     pub token: String,
     pub dist_dir: PathBuf,
     pub state: Arc<WebState>,
+    pub patience: Patience,
 }
 
 pub struct RunningServer {
@@ -286,8 +292,12 @@ fn read_http_request(stream: &mut TcpStream) -> io::Result<Option<ParsedRequest>
 }
 
 fn write_http_response(stream: &mut TcpStream, status: &str, extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+    write_framed_response(stream, status, NOT_FRAMED, extra_headers, body)
+}
+
+fn write_framed_response(stream: &mut TcpStream, status: &str, framing: [(&str, &str); 2], extra_headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
     let mut resp = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
-    for (k, v) in SECURITY_HEADERS.iter().chain(extra_headers) {
+    for (k, v) in SECURITY_HEADERS.iter().chain(&framing).chain(extra_headers) {
         resp.push_str(&format!("{k}: {v}\r\n"));
     }
     resp.push_str("\r\n");
@@ -416,7 +426,8 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
     // The names of the others change with what they have.
     let is_entry = ["index.html", "offline.html", "sw.js", "manifest.webmanifest"].iter().any(|name| file_path.ends_with(name));
     let cache = if is_entry { "no-cache" } else { "public, max-age=3600" };
-    write_http_response(&mut stream, "200 OK", &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
+    let framing = if file_path.ends_with("diagram.html") { FRAMED_BY_CAPY } else { NOT_FRAMED };
+    write_framed_response(&mut stream, "200 OK", framing, &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
 }
 
 #[derive(Deserialize)]
@@ -577,6 +588,7 @@ fn handle_websocket(
     let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
     let mut checked = Instant::now();
     let mut used = Instant::now();
+    let mut heart = Heartbeat::new(Instant::now(), cfg.patience);
 
     let mut alive = true;
     let mut need_flush = false;
@@ -594,6 +606,10 @@ fn handle_websocket(
             break;
         }
         if backlog.load(Ordering::Relaxed) > MAX_BACKLOG || cfg.state.origin_generation() != generation {
+            break;
+        }
+        // First: what came while it was full was already told, and nothing would tell it again.
+        if need_flush && !flush(&mut ws, &mut need_flush) {
             break;
         }
         // 1. Drain outgoing messages; tungstenite buffers frames internally, so WouldBlock during
@@ -634,17 +650,29 @@ fn handle_websocket(
         if !alive {
             break;
         }
-        if need_flush {
-            match ws.flush() {
-                Ok(()) => need_flush = false,
-                Err(e) if is_would_block(&e) => {}
-                Err(_) => break,
-            }
+        // Before the heartbeat: what it took at once is not something still to take.
+        if need_flush && !flush(&mut ws, &mut need_flush) {
+            break;
         }
+        let quiet = match heart.beat(Instant::now(), need_flush) {
+            Beat::Gone => break,
+            Beat::Ask => {
+                need_flush = true;
+                match ws.write(Message::Ping(vec![].into())) {
+                    Err(e) if !is_would_block(&e) => break,
+                    _ => continue,
+                }
+            }
+            Beat::Wait(left) => left,
+        };
 
         // 2. Drain all incoming WebSocket messages without blocking.
         loop {
             let read = ws.read();
+            // It may arrive after the last `poll`, which then does not tell it.
+            if read.is_ok() {
+                heart.hear(Instant::now());
+            }
             if leaving.is_some() && read.is_ok() {
                 cfg.state.sessions().check();
                 if has_to_leave(&leaving).is_some() {
@@ -690,13 +718,21 @@ fn handle_websocket(
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
         // One more, or it would wake just before the time and turn around for nothing.
-        let wait = if leaving.is_some() { cfg.state.sessions().check_every().saturating_sub(checked.elapsed()).as_millis() as libc::c_int + 1 } else { -1 };
+        let wait = if leaving.is_some() { quiet.min(cfg.state.sessions().check_every().saturating_sub(checked.elapsed())) } else { quiet };
+        let wait = wait.as_millis() as libc::c_int + 1;
         let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() != io::ErrorKind::Interrupted {
                 break;
             }
+        }
+        if (fds[0].revents & libc::POLLIN) != 0 {
+            heart.hear(Instant::now());
+        }
+        // The buffer was full, and there is room again only because the other side took something.
+        if (fds[0].revents & libc::POLLOUT) != 0 {
+            heart.took(Instant::now());
         }
         if (fds[1].revents & libc::POLLIN) != 0 {
             wake.drain();
@@ -708,6 +744,16 @@ fn handle_websocket(
     cfg.state.sessions().remove(client_id);
     cfg.state.disconnect(client_id, &host);
     Ok(())
+}
+
+/// Sends what is waiting, as far as it is taken. False: the connection is broken.
+fn flush<S: Read + Write>(ws: &mut tungstenite::WebSocket<S>, need_flush: &mut bool) -> bool {
+    match ws.flush() {
+        Ok(()) => *need_flush = false,
+        Err(e) if is_would_block(&e) => {}
+        Err(_) => return false,
+    }
+    true
 }
 
 fn is_would_block(err: &WsError) -> bool {

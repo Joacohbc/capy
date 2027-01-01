@@ -500,14 +500,6 @@ pub async fn board_ping(app: AppHandle, panel: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(PING_WAIT).is_ok()).await.map_err(|e| e.to_string())
 }
 
-/// The file a board asks to open, with the same checks as `capy ui open`.
-#[tauri::command]
-pub fn board_file(path: String, line: Option<u32>, end: Option<u32>, folder: std::path::PathBuf) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let open = capy_core::control::find("open").ok_or("no existe el comando open")?;
-    let args = serde_json::json!({ "path": path, "line": line, "end": end });
-    capy_core::control::validate(open, args.as_object().cloned().unwrap_or_default(), &folder)
-}
-
 /// Ends that load of the board and its process, not the one that took its place.
 #[tauri::command]
 pub async fn board_close(app: AppHandle, panel: String, load: u64) -> Result<(), String> {

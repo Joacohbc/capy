@@ -4,6 +4,7 @@
 // (`capy_core::control::board::CSP`), and refuses to go anywhere else.
 
 import runtime from "@/boards/runtime.js?raw";
+import frameBridge from "@/boards/frameBridge.js?raw";
 import look from "@/boards/board.css?raw";
 import { t } from "@/lib/i18n.js";
 
@@ -53,7 +54,11 @@ export function fontFaces(html = "--font-mono", root = document.documentElement)
   return faces;
 }
 
-export function boardDocument(html, { theme = "", title = "" } = {}) {
+/** Where the data of the fonts goes: here, or in `board.rs`. */
+export const FONTS_SLOT = '<style id="capy-fonts"></style>';
+
+/** `isFramed`: for a frame of a browser, which has no other world for the bridge. */
+export function boardDocument(html, { theme = "", title = "", isFramed = false } = {}) {
   const source = String(html ?? "");
   const labels = JSON.stringify({ previous: t("Anterior"), next: t("Siguiente"), filter: t("Filtrar"), recommended: t("Recomendada") });
   const hasLang = /<html\b[^>]*\blang=/i.test(source.slice(0, 2000));
@@ -61,7 +66,8 @@ export function boardDocument(html, { theme = "", title = "" } = {}) {
   const head = [
     `<!doctype html><html${hasLang ? "" : ` lang="${document.documentElement.lang}"`}><head>`,
     `<meta http-equiv="Content-Security-Policy" content="${BOARD_CSP}"><meta charset="utf-8"><title>${text(title)}</title>`,
-    `<style id="capy-fonts"></style><style id="capy-theme">${theme.replaceAll("<", "")}</style><style>${look}</style>`,
+    `${FONTS_SLOT}<style id="capy-theme">${theme.replaceAll("<", "")}</style><style>${look}</style>`,
+    ...(isFramed ? [`<script>${frameBridge}</script>`] : []),
     `<script>${runtime.replace("/* capy:text */ {}", () => labels)}</script>`,
     // When everything is read, so each component finds its children, and before the modules of the board.
     `<script>document.addEventListener("readystatechange", () => {${COMPONENTS.map((one) => `{${one.source}}`).join("\n")}}, { once: true });</script>`,

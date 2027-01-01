@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
+use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
 use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Room, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
@@ -120,6 +121,20 @@ pub fn web_push_test(st: &HostState, title: String) -> Result<(), String> {
     if push::send_to(&st.web_devices, device, &notice)? { Ok(()) } else { Err("este navegador ya no está suscrito: activa los avisos otra vez".into()) }
 }
 
+/// The size and visibility of the screen of the browser that calls; the desktop has none.
+pub fn screen_tell(st: &HostState, mut screen: Screen) -> Result<(), String> {
+    let screens = st.screens.as_ref().ok_or("solo un navegador puede decir el tamaño de su pantalla")?;
+    let device = st
+        .web_device
+        .as_deref()
+        .and_then(|id| st.web_devices.list(Some(id)).ok())
+        .and_then(|devices| devices.into_iter().find(|device| device.is_this).map(|device| device.name))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "browser".into());
+    screen.device = device;
+    screens.set(&st.client, screen)
+}
+
 /// The last notices, the newest first. `signal` changes with each new one: `file_watch` tells when.
 #[derive(serde::Serialize)]
 pub struct NoticeList {
@@ -133,6 +148,13 @@ pub fn notices_list(st: &HostState) -> Result<NoticeList, String> {
 
 pub fn notices_clear(st: &HostState) -> Result<(), String> {
     st.notices.clear()
+}
+
+/// The file a board asks to open, with the same checks as `capy ui open`.
+pub fn board_file(_: &HostState, path: String, line: Option<u32>, end: Option<u32>, folder: String) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let open = capy_core::control::find("open").ok_or("no existe el comando open")?;
+    let args = serde_json::json!({ "path": path, "line": line, "end": end });
+    capy_core::control::validate(open, args.as_object().cloned().unwrap_or_default(), std::path::Path::new(&folder))
 }
 
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes

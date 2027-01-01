@@ -118,7 +118,7 @@ fn main() {
     // SIGINT/SIGTERM (Ctrl+C, the desktop's "Detener", capy exiting) are taken by one thread
     // that cleans up first; blocked here, before any thread starts, so every thread inherits it.
     let signals = block_stop_signals();
-    let state = WebState::new(socket, config_dir(), state_dir());
+    let state = WebState::with_screens(socket, config_dir(), state_dir(), capy_core::screens::default_dir());
     if let Some(origin) = origin.as_deref() {
         if !state.pin_origin(origin) {
             die(&format!("origen inválido: {origin}"));
@@ -127,7 +127,7 @@ fn main() {
     let cleanup_state = state.clone();
     let bind_addr = format!("{bind}:{port}");
 
-    let running = server::start(&bind_addr, ServerConfig { token: token.clone(), dist_dir: dist_dir.clone(), state })
+    let running = server::start(&bind_addr, ServerConfig { token: token.clone(), dist_dir: dist_dir.clone(), state, patience: Default::default() })
         .unwrap_or_else(|e| die(&format!("no se pudo escuchar en {bind_addr}: {e}")));
 
     if !running.addr.ip().is_loopback() {

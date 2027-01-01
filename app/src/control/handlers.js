@@ -161,6 +161,13 @@ function whyNoTab({ space }) {
   return space.tabs.length >= MAX_TABS ? `that Space already has ${MAX_TABS} tabs; close some first` : null;
 }
 
+function screens({ request, screen }) {
+  const window = { device: "capy desktop window", width: screen.width, height: screen.height, scale: screen.scale, touch: false, visible: screen.visible };
+  const list = [window, ...(request.screens ?? [])];
+  const line = (one) => `${one.device}: ${one.width}x${one.height} at ${one.scale}x${one.touch ? ", touch" : ""}, ${one.visible ? "visible now" : "not visible now"}`;
+  return ok(list.map(line).join("\n"), { screens: list });
+}
+
 function status({ ws, request: { version } }, caller) {
   const { space, tab = null, panel = null } = caller;
   const data = {
@@ -555,10 +562,10 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, connect: memory, peers: withAgents, tell: withAgents, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, connect: memory, peers: withAgents, tell: withAgents, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, or that look for their Space themselves. */
-const ANYWHERE = new Set(["spaces", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"]);
+const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"]);
 
 /**
  * Handles one request. `context` holds what the window shows:

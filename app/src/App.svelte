@@ -27,6 +27,7 @@
   import { adoptedWorkspace, hostedSpaces, layoutChanged, missingSpaces, reconcile, spaceJson } from "@/layout/space-sync.js";
   import PanelSwitcher from "@/layout/PanelSwitcher.svelte";
   import { DESKTOP_VIEW, watchViewport } from "@/lib/viewport.js";
+  import { watchScreen } from "@/lib/screen.js";
   import { benchConfig, mark } from "@/lib/bench.js";
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
@@ -241,7 +242,10 @@
   });
   /** Something opens in a panel. The drawer of the side bar stays while its panel has the keyboard. */
   const closeDrawer = () => (drawer = isSideFocused ? "side" : null);
-  if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
+  if (!hasFeature("window")) {
+    onDestroy(watchViewport((next) => (view = next)));
+    onDestroy(watchScreen((screen) => invoke("screen_tell", { screen }).catch(() => {})));
+  }
 
   /** What the files sidebar shows, "explorer", "search" or "skills". */
   const leftView = $derived(view.compact ? (drawer === "search" || drawer === "skills" ? drawer : "explorer") : spUi.leftView);
@@ -1645,6 +1649,7 @@
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
           shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
+          screen: { width: innerWidth, height: innerHeight, scale: devicePixelRatio, visible: document.visibilityState === "visible" },
           busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff || moves.length),
         })
       : { reply: { ok: false, message: "capy is still starting", data: null } };
@@ -2881,6 +2886,7 @@
       onNotice={(text) => (notice = text)}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={(path) => openFile(path)}
+      onOpenFile={(file) => openFromBoard(p.id, file)}
       onTitles={(titles) => (boardTitles = { ...boardTitles, [p.id]: { id: p.state.id, titles } })}
     />
     {/key}

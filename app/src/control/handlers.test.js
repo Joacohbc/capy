@@ -721,3 +721,38 @@ describe("palette commands", () => {
     for (const id of CONTROLLED_COMMANDS) expect(app).toContain(`commands.register("${id}"`);
   });
 });
+
+describe("screens", () => {
+  const windowScreen = (patch = {}) => ({ width: 1400, height: 900, scale: 1, visible: false, ...patch });
+  const screens = (browsers, screen = windowScreen()) => handleControl({
+    ws: workspace(),
+    now: 0,
+    viewerFor,
+    previewFor,
+    agentEntries: AGENTS,
+    agentOf,
+    labelFor: (t) => t.title ?? t.id,
+    isUnsaved: () => false,
+    paletteCommands: PALETTE,
+    screen,
+    request: { command: "screens", args: {}, session: 7, version: "1.2.3", screens: browsers },
+  });
+
+  it("tells the window and the browsers with their size and visibility", () => {
+    const browser = { device: "Chrome · Android", width: 390, height: 800, scale: 3, touch: true, visible: true };
+    const { reply } = screens([browser]);
+    expect(reply.ok).toBe(true);
+    expect(reply.data.screens).toEqual([
+      { device: "capy desktop window", width: 1400, height: 900, scale: 1, touch: false, visible: false },
+      browser,
+    ]);
+    expect(reply.message).toBe("capy desktop window: 1400x900 at 1x, not visible now\nChrome · Android: 390x800 at 3x, touch, visible now");
+  });
+
+  it("tells only the window when no browser is connected", () => {
+    const { reply } = screens([], windowScreen({ visible: true }));
+    expect(reply.ok).toBe(true);
+    expect(reply.data.screens).toEqual([{ device: "capy desktop window", width: 1400, height: 900, scale: 1, touch: false, visible: true }]);
+    expect(reply.message).toBe("capy desktop window: 1400x900 at 1x, visible now");
+  });
+});
