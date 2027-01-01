@@ -11,6 +11,8 @@
   import TerminalPanel from "@/terminal/TerminalPanel.svelte";
   import LayoutView from "@/layout/LayoutView.svelte";
   import PinnedBar from "@/layout/PinnedBar.svelte";
+  import MovePanelMenu from "@/layout/MovePanelMenu.svelte";
+  import { moveTargets } from "@/layout/moveTargets.js";
   import TabBar from "@/layout/TabBar.svelte";
   import StatusBar from "@/layout/StatusBar.svelte";
   import ResizeEdges from "@/layout/ResizeEdges.svelte";
@@ -114,6 +116,13 @@
   let stopConfigWatch;
   let stopGitWatch;
   let palette = $state(null);
+  /** The open «Mover a…» menu: `{ panelId, at: { right, top } }`. */
+  let moveMenu = $state(null);
+  const moves = $derived(moveMenu && space ? moveTargets(space, moveMenu.panelId) : []);
+  // Its panel is gone, or another Space is in view.
+  $effect(() => {
+    if (moveMenu && !moves.length) moveMenu = null;
+  });
   let paletteState = $state({ commandMru: [], recentRuns: [] });
   let aliases = $state([]);
   let focusTick = $state(0);
@@ -382,7 +391,7 @@
   function takeKeyboard(p, tb) {
     if (tb.id !== tab.id || tb.focus !== p.id) setWs(W.updateTabById(W.selectTab(latestWs, tb.id), tb.id, (x) => ({ ...x, focus: p.id })));
   }
-  const hasKeyboard = (p, tb) => p.id === tb.focus && tb.id === tab.id && !keyboardHeld;
+  const hasKeyboard = (p, tb) => p.id === tb.focus && tb.id === tab.id && !keyboardHeld && !moves.length;
 
   function isPanelInView(tb, panelId) {
     const isShown = tb.pinned ? sideVisible && tb.id === sideTab.id : tb.id === mainTab?.id;
@@ -2036,6 +2045,10 @@
     commands.register("pane.newTerminal", t("Panel: nueva terminal"), () => openTerminal(space.cwd));
     commands.register("pane.duplicate", t("Panel: duplicar"), async () => openTerminal(await focusedCwd()));
     commands.register("pane.close", t("Panel: cerrar"), () => closePanel(tab.focus));
+    commands.register("pane.move", t("Panel: mover a…"), () => {
+      const corner = layouts[tab.pinned ? "side" : "main"].panelCorner(tab.focus);
+      if (corner) moveMenu = { panelId: tab.focus, at: { right: window.innerWidth - corner.right + 8, top: corner.top + 32 } };
+    });
     commands.register("pane.zoom", t("Panel: zoom"), () => {
       // The compact view already shows one panel; the zoom is shared with the other clients (D45).
       if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
@@ -2670,6 +2683,7 @@
     zoomed={tb.zoom && tb.focus === p.id}
     floating={!!tb.floats?.[p.id]}
     onFloat={() => toggleFloat(p)}
+    onMove={(at) => (moveMenu = { panelId: p.id, at })}
     onZoom={() => { takeKeyboard(p, tb); setTab((x) => ({ ...x, zoom: !(tb.zoom && tb.focus === p.id) }), tb.id); }}
     onSplitRight={() => splitBeside(p, "row")}
     onSplitDown={() => splitBeside(p, "column")}
@@ -2852,6 +2866,20 @@
             onClose={() => { palette = null; focusTick++; }}
           />
         {/key}
+      {/if}
+      {#if moves.length}
+        <MovePanelMenu
+          targets={moves}
+          at={moveMenu.at}
+          {labelFor}
+          iconOf={iconOfTab}
+          onPick={(target) => {
+            setWs(W.movePanel(latestWs, moveMenu.panelId, target));
+            moveMenu = null;
+            focusTick++;
+          }}
+          onClose={() => { moveMenu = null; focusTick++; }}
+        />
       {/if}
       {#if confirmDialog}
         <Confirm

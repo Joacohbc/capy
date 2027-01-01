@@ -9,7 +9,7 @@ Modelo puro en `app/src/layout/model.js` (árbol) y `app/src/layout/workspace.js
 ```
 Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
   └ Space { id, name, cwd, tabs[], activeTab, mru[≤20], explorer[], gitRepos[≤64], activeGitRepo, ui? }
-      └ Tab { id, title, tree, focus, zoom, floating… }
+      └ Tab { id, title, tree, focus, zoom, floating…, pinned? }
           └ Node = split { id, dir: row | column, ratio ∈ [0.1, 0.9], a, b }
                  | panel { id, kind, state }
 ```
@@ -19,19 +19,24 @@ Workspace { version: 1, spaces[], activeSpace, closedTabs[≤10] }
 - Un espacio siempre tiene al menos una pestaña: si pierde la última, recibe una terminal nueva en su `cwd`.
 - **Archivar un espacio** (`archiveSpace`) solo marca `archived: true`: no cierra pestañas ni terminales. La barra lateral y `cycleSpace` lo saltan, `stepSpace` reordena entre los visibles y `selectSpace` (que también usa `selectTab`) lo desarchiva al abrirlo. Si se archiva el último visible, aparece un espacio nuevo.
 - Una pestaña siempre tiene al menos un panel fijo: si se vacía, desaparece. Si se cierran todos los paneles fijos, los flotantes vuelven al layout.
+- **Barra fijada (D74):** un espacio tiene como máximo una pestaña con `pinned`, y siempre al menos una normal. No cuenta en `barTabs`: ni en la barra de pestañas, ni en `Ctrl+1..9`, ni en `Ctrl+Tab`, ni en la paleta. Se crea al fijar el primer panel (`movePanel` con `{ kind: "pinned" }`) y desaparece con el último.
+  - `activeTab` es siempre una pestaña normal. `isSideFocused` dice que el teclado está en la barra, y `currentTab` devuelve la pestaña que lo tiene: sobre ella actúan cerrar, guardar, dividir y zoom. Abrir un archivo desde la barra lo lleva a la pestaña activa.
+  - Cambiar de pestaña no desmonta sus paneles. Ocultarla sí, y sus terminales siguen en `capyd`.
+  - Un panel en la barra abierta está a la vista: su agente no avisa. En la barra oculta sí avisa, y `focus` o un clic en la lista de agentes la abren.
 - `ratio` siempre está entre `MIN_RATIO` (0.1) y `MAX_RATIO` (0.9).
 - **Mover un panel conserva su `id` y su `state`** (`workspace.movePanel`). Así una terminal sigue enganchada a su `sessionId` y un editor a su buffer. Nunca recrear un panel para moverlo. Los paneles solo se mueven entre espacios con el **mismo `host`** (`null` para local o el mismo destino SSH); `reopenTab` respeta la misma regla.
 - Auto-tiling: `autoDir(rect)` → `row` si `w >= h`, si no `column`. Una dirección explícita lo reemplaza.
 - Cerrar una pestaña la guarda en `closedTabs` (máximo 10) para `Ctrl+Shift+T`, conservando su `title` personalizado si tenía.
 - **Reordenar pestañas:** el orden de `space.tabs` es el orden visual de la barra. `moveTab` mueve una pestaña a su posición final sin tocar su `id`, su árbol de paneles, `activeTab` ni `mru`: las terminales conservan su sesión y `Ctrl+1..9` sigue el nuevo orden.
 - `tab.title` (`renameTab`, máximo `MAX_TAB_TITLE = 80`) es el título personalizado de una pestaña; si está definido tiene prioridad sobre el título automático del panel enfocado (conservando ` ●` en editores/notas modificados). Dejarlo vacío lo restablece a `null` (automático).
-- **Estado de UI por espacio (`space.ui`):** los toggles de Archivos (`filesOpen`, `leftView`), Modo Editor (`mode`), panel de Git (`gitOpen`) y qué repositorio muestra Cambios (`gitFollow`: `"space"` o `"terminal"`, ver [§4](#4-git)) pertenecen a cada `Space` (`spaceUi`, `updateSpaceUi`, con fallback a `ui.json` para espacios antiguos); los anchos de paneles siguen siendo globales en `ui.json`.
+- **Estado de UI por espacio (`space.ui`):** los toggles de Archivos (`filesOpen`, `leftView`), Modo Editor (`mode`), la barra fijada (`sideOpen` y su ancho, `sideWidth`), panel de Git (`gitOpen`) y qué repositorio muestra Cambios (`gitFollow`: `"space"` o `"terminal"`, ver [§4](#4-git)) pertenecen a cada `Space` (`spaceUi`, `updateSpaceUi`, con fallback a `ui.json` para espacios antiguos); los anchos de los demás paneles siguen siendo globales en `ui.json`.
 - `sanitize()` valida el JSON restaurado: un nodo inválido se descarta en vez de romper el arranque.
 - El workspace se guarda como `workspace.json` en el estado ([architecture.md §3](architecture.md#3-persistencia-y-configuración)), con debounce de 400 ms.
 - **Spaces compartidos (D41, D45):** el layout de cada Space se guarda además en su máquina (`space_state_*`: el host SSH, o esta máquina para los locales), así otro equipo o navegador recupera las mismas pestañas y terminales. `workspace.json` conserva la lista de Spaces y una copia de cada uno para arrancar sin red. Se sincroniza al conectar el host, al recuperar el foco de la ventana y con cada guardado (`reconcile`, `mergeSpace` en `app/src/layout/{space-sync,workspace}.js`):
   - Cada guardado lleva la revisión en que se basó; si otro cliente guardó antes, la máquina lo rechaza y devuelve su copia. La base del merge es la última copia común (`space-sync.json`).
   - Gana la estructura de la máquina. Lo agregado en este cliente se conserva: una pestaña nueva tal cual, y un panel nuevo en una pestaña compartida, en la pestaña «Recuperados». Un panel con cambios sin guardar nunca se descarta.
-  - Son de cada cliente y no cuentan como cambio: pestaña activa, orden de uso, toggles de vista y paneles flotantes.
+  - Si los dos tienen una barra fijada, queda una sola con los paneles de ambas.
+  - Son de cada cliente y no cuentan como cambio: pestaña activa, si el teclado está en la barra fijada, orden de uso, toggles de vista y paneles flotantes.
   - Cerrar un Space deja una marca de borrado con revisión mayor (las revisiones nunca se reutilizan) y lo cierra también en los otros equipos, salvo en uno que tenga cambios sin guardar en él, que lo vuelve a escribir. Si el host no responde, el borrado queda pendiente y se envía al reconectar.
 
 **Tipos de panel (`kind`)**: `terminal { cwd, sessionId }`, `chat { conversation }` (D71), `editor { path, asText?, … }`, `diff`, `settings`, `browser { url, browser, profile, title, held? }` (D61), `question { id, context, agent, started, terminal, question, options, option?, draft?, answered? }` (D68), `board { id, terminal, started, title, text, html }` (D69), y los visores `image`, `pdf`, `csv`, `markdown`, `note`, que elige `viewerFor(path)` (`app/src/viewers/kinds.js`) según la extensión. Lo que no tiene visor va al editor. Los visores `html` y `json` son solo de vista previa: sus archivos abren en el editor y «Vista previa» elige el visor con `previewFor(path)` (`.html`/`.htm`/`.xhtml` y `.json`/`.geojson`/`.webmanifest`). Excepción: un `.json` de más de `JSON_VIEWER_BYTES` (200 KB) o minificado en una línea de más de 500 caracteres pasa del editor al visor `json` (`prefersJsonViewer`), salvo que se abra en una posición, haya una copia de buffer sin guardar o el panel tenga `asText: true` (lo marca volver al texto desde un visor, para no rebotar). El visor HTML es un `iframe` aislado ([architecture.md D46](architecture.md#5-decisiones-d1dn)).

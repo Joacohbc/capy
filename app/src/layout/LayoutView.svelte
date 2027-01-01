@@ -221,6 +221,14 @@
     if (!box || !host) return { w: 1, h: 1 };
     return { w: box.w * host.clientWidth, h: box.h * host.clientHeight };
   }
+
+  /** The top right corner of a panel in the window, where its menus open. */
+  export function panelCorner(id) {
+    const box = boxes.get(id);
+    if (!box || !host) return null;
+    const rect = host.getBoundingClientRect();
+    return { right: rect.left + (box.x + box.w) * rect.width, top: rect.top + box.y * rect.height };
+  }
 </script>
 
 <div class="layout" bind:this={host}>

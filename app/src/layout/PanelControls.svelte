@@ -4,7 +4,7 @@
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
 
-  let { preview = null, raw = null, wrap = null, attach = null, compact = false, zoomed = false, floating = false, onFloat = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
+  let { preview = null, raw = null, wrap = null, attach = null, compact = false, zoomed = false, floating = false, onFloat = null, onMove = null, onZoom, onSplitRight, onSplitDown, onClose } = $props();
 
   let menu = $state(null);
 
@@ -15,6 +15,7 @@
     attach && { label: t("Adjuntar archivos o imágenes para el agente"), icon: "paperclip", run: attach },
     !compact && onFloat && { label: floating ? t("Volver al layout") : t("Dejar flotante"), icon: floating ? "dock" : "float", run: onFloat },
     !compact && { label: zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)"), icon: zoomed ? "minimize" : "maximize", run: onZoom },
+    onMove && { label: t("Mover a…"), icon: "move", menu: true, run: (pos) => onMove({ right: pos.right, top: pos.top }) },
     !compact && { label: t("Dividir a la derecha"), icon: "split", run: onSplitRight },
     !compact && { label: t("Dividir abajo"), icon: "splitDown", run: onSplitDown },
     { label: t("Cerrar panel"), icon: "close", run: onClose },
@@ -25,9 +26,15 @@
     menu = menu ? null : { right: Math.max(8, window.innerWidth - r.right), top: r.bottom + 4 };
   }
 
+  function moveAt(e) {
+    const r = e.currentTarget.getBoundingClientRect();
+    onMove?.({ right: Math.max(8, window.innerWidth - r.right), top: r.bottom + 4 });
+  }
+
   function run(item) {
+    const pos = menu;
     menu = null;
-    item.run();
+    item.run(pos);
   }
 </script>
 
@@ -42,6 +49,7 @@
     {#if preview || raw || wrap || attach}<span class="sep"></span>{/if}
     {#if onFloat}<button class:on={floating} title={floating ? t("Volver al layout") : t("Dejar flotante")} onclick={onFloat}><Icon name={floating ? "dock" : "float"} size={14} /></button>{/if}
     <button class:on={zoomed} title={zoomed ? t("Restaurar (Alt+\\)") : t("Maximizar (Alt+\\)")} onclick={onZoom}><Icon name={zoomed ? "minimize" : "maximize"} size={13} /></button>
+    {#if onMove}<button title={t("Mover a…")} aria-label={t("Mover a…")} aria-haspopup="menu" onclick={moveAt}><Icon name="move" size={14} /></button>{/if}
     <button title={t("Dividir a la derecha")} onclick={onSplitRight}><Icon name="split" size={14} /></button>
     <button title={t("Dividir abajo")} onclick={onSplitDown}><Icon name="splitDown" size={14} /></button>
     <button title={t("Cerrar panel")} onclick={onClose}><Icon name="close" size={14} /></button>
@@ -52,7 +60,7 @@
 {#if menu}
   <div class="pc-menu" style="right:{menu.right}px;top:{menu.top}px;max-width:calc(100vw - {menu.right + 8}px)">
     {#each items as item (item.label)}
-      <button onclick={() => run(item)}><Icon name={item.icon} size={14} /> {item.label}</button>
+      <button aria-haspopup={item.menu ? "menu" : null} onclick={() => run(item)}><Icon name={item.icon} size={14} /> {item.label}</button>
     {/each}
   </div>
 {/if}
