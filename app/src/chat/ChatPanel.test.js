@@ -111,6 +111,17 @@ it("does not let the user write to an agent that closed", () => {
   expect(target.querySelector("textarea")).toBeNull();
 });
 
+it("sends to the room of a guest", async () => {
+  const { write, press } = show([roomOf("tester", [], { room: { direct: [[1, 5, "tester"]] } })]);
+  const area = write("Hi");
+  press(area, "Enter");
+  await vi.waitFor(() =>
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["chat_say", { room: { direct: [[1, 5, "tester"]] }, text: "Hi", files: [], names: [] }],
+    ]),
+  );
+});
+
 it("takes the keyboard to the conversation that is chosen, and keeps each draft", async () => {
   const onSelect = vi.fn();
   const { target, write } = show([roomOf("g", []), roomOf("h", [])], { selected: null, focused: true, onSelect });

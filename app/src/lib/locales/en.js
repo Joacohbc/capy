@@ -1157,6 +1157,7 @@ export default {
   "Chat de agentes": "Agent chat",
   "Abrir el chat de los agentes": "Open the agent chat",
   "Agentes: abrir el chat": "Agents: open the chat",
+  "invitado": "guest",
   "Ese archivo está en esta máquina: ábrelo desde un espacio local": "That file is on this machine: open it from a local Space",
   "todo el espacio": "the whole Space",
   "guardó «{topic}»": "saved “{topic}”",

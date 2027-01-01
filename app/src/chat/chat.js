@@ -6,6 +6,13 @@ const GROUP_GAP_S = 300;
 
 const directKey = (members) => `direct:${Object.keys(members).sort().join(",")}`;
 
+const keyParts = (key) => {
+  const [terminal, started, ...guest] = key.split(":");
+  return { terminal: Number(terminal), started: Number(started), guest: guest.length ? guest.join(":") : null };
+};
+
+const peerKey = (peer) => `${peer.terminal}:${peer.started}${peer.guest ? `:${peer.name}` : ""}`;
+
 function keyOf(message) {
   if (message.channel === "direct") return directKey(message.members);
   return message.channel === "global" ? "global" : `${message.channel}:${message.target}`;
@@ -22,7 +29,8 @@ export const nameOf = (name) => ({ someone: t("Una terminal"), user: t("Tú") })
 export function conversations(chat, { spaces, agents, currentSpace }) {
   const found = new Map();
   const open = new Map(chat.open.map(([terminal, started]) => [terminal, started]));
-  const connected = new Map(chat.connected.map((peer) => [peer.terminal, peer]));
+  const connected = new Map(chat.connected.map((peer) => [peerKey(peer), peer]));
+  const guestKeys = new Set(chat.guests ?? []);
   const add = (key, about) => {
     if (!found.has(key)) found.set(key, { key, messages: [], ...about });
     return found.get(key);
@@ -31,14 +39,22 @@ export function conversations(chat, { spaces, agents, currentSpace }) {
   const addTopic = (topic) => add(`topic:${topic}`, { kind: "topic", title: `#${topic}`, room: { topic } });
   const addDirect = (members) => {
     const all = Object.entries(members).map(([id, name]) => {
-      const [terminal, started] = id.split(":").map(Number);
-      const isOpen = open.get(terminal) === started;
-      const entry = isOpen ? agents.find((one) => one.sessionId === terminal) : null;
-      const peer = isOpen ? connected.get(terminal) : null;
-      return { terminal, started, isOpen, name: nameOf(peer?.name ?? name), agent: peer?.agent ?? entry?.agent ?? null, space: entry?.space ?? "" };
+      const { terminal, started, guest } = keyParts(id);
+      const isOpen = open.get(terminal) === started && (!guest || guestKeys.has(id));
+      const entry = isOpen && !guest ? agents.find((one) => one.sessionId === terminal) : null;
+      const peer = isOpen ? connected.get(id) : null;
+      return {
+        terminal,
+        started,
+        guest,
+        isOpen,
+        name: nameOf(peer?.name ?? name),
+        agent: guest ? null : (peer?.agent ?? entry?.agent ?? null),
+        space: guest ? (peer?.space?.name ?? "") : (entry?.space ?? ""),
+      };
     });
     const title = all.map((one) => one.name).join(" · ");
-    const room = all.every((one) => one.isOpen) ? { direct: all.map((one) => [one.terminal, one.started]) } : null;
+    const room = all.every((one) => one.isOpen) ? { direct: all.map((one) => (one.guest ? [one.terminal, one.started, one.guest] : [one.terminal, one.started])) } : null;
     return add(directKey(members), { kind: "direct", title, members: all, room });
   };
 
@@ -46,13 +62,13 @@ export function conversations(chat, { spaces, agents, currentSpace }) {
   if (currentSpace) addSpace(currentSpace);
   for (const peer of chat.connected) peer.topics.forEach(addTopic);
   for (const { agent, sessionId } of agents) if (open.has(sessionId)) addDirect({ [`${sessionId}:${open.get(sessionId)}`]: agent });
-  for (const peer of chat.connected) addDirect({ [`${peer.terminal}:${peer.started}`]: peer.name });
+  for (const peer of chat.connected) if (!peer.guest || guestKeys.has(peerKey(peer))) addDirect({ [peerKey(peer)]: peer.name });
   for (const message of chat.messages) {
     const { channel, target, space } = message;
     const conversation =
       channel === "direct" ? addDirect(message.members) : channel === "topic" ? addTopic(target) : channel === "space" ? addSpace(target, space?.id === target ? space.name : null) : found.get("global");
     // One that closed is only known by what it wrote.
-    if (conversation.members?.length === 1 && !message.isUser) conversation.members[0].agent ??= message.agent;
+    if (conversation.members?.length === 1 && !message.isUser && !conversation.members[0].guest) conversation.members[0].agent ??= message.agent;
     conversation.messages.push(message);
   }
   const order = ["global", "space", "topic", "direct"];

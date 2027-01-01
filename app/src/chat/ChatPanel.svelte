@@ -182,7 +182,7 @@
       <header>
         <button class="back" aria-label={t("Conversaciones")} onclick={() => (isListing = true)}><Icon name="chevronLeft" size={14} /></button>
         <b>{room.title}</b>
-        {#if room.kind === "direct"}<span>{room.members.map((one) => [one.agent, one.space].filter(Boolean).join(", ")).filter(Boolean).join(" · ")}</span>
+        {#if room.kind === "direct"}<span>{room.members.map((one) => [one.agent, one.guest ? t("invitado") : null, one.space].filter(Boolean).join(", ")).filter(Boolean).join(" · ")}</span>
         {:else if room.kind === "global"}<span>{t("Los agentes conectados de todos los espacios")}</span>
         {:else if room.kind === "topic"}<span>{t("Los agentes que siguen este tema")}</span>
         {:else}<span>{t("Los agentes de este espacio")}</span>{/if}
