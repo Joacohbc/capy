@@ -1,7 +1,7 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
-use capy_core::space_memory::{self, Memory, Space, Texts};
+use capy_core::space_memory::{self, Chat, Event, Lounge, Memory, Near, Room, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -58,6 +58,48 @@ pub fn space_memory_open(_st: &HostState, space: Space, texts: Texts) -> Result<
     let (path, old) = Memory::new(&space_memory::root(), space, texts).and_then(|memory| memory.open()).map_err(|e| format!("No se pudo abrir la memoria del espacio: {}", said(e)))?;
     let notice = old.map(|e| format!("La página de la memoria puede estar desactualizada: {}", said(e)));
     Ok(OpenedMemory { path: path.to_string_lossy().into_owned(), notice })
+}
+
+/// The last things that the agents of a Space did or told each other (D71). One of `signals` changes
+/// with each new one: `file_watch` tells when.
+#[derive(serde::Serialize)]
+pub struct SpaceEvents {
+    signals: [String; 2],
+    events: Vec<Event>,
+}
+
+pub fn space_events(_st: &HostState, space: Space) -> Result<SpaceEvents, String> {
+    let folder = space_memory::root().join(&space.id);
+    let (events, signals) = Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| memory.events()).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
+    Ok(SpaceEvents { signals, events })
+}
+
+/// The bus of the agents as a chat, for the user to read and to write in it (D71).
+pub fn chat_read(st: &HostState) -> Result<Chat, String> {
+    lounge().chat(&super::open_terminals(st)?).map_err(|e| chat_error(&e))
+}
+
+/// `names`: the agents of the window. The files are only paths of this machine.
+pub fn chat_say(st: &HostState, room: Room, text: String, files: Vec<String>, names: Vec<Near>) -> Result<(), String> {
+    if let Some(missing) = files.iter().find(|file| !std::path::Path::new(file).is_absolute() || !std::path::Path::new(file).exists()) {
+        return Err(format!("no existe {missing}: escribe la ruta completa de un archivo de esta máquina"));
+    }
+    lounge().say(room, &text, &files, &names, &super::open_terminals(st)?).map_err(|e| chat_error(&e))
+}
+
+pub fn chat_see(_st: &HostState, conversation: String, number: u64) -> Result<(), String> {
+    lounge().see(&conversation, number).map_err(|e| chat_error(&e))
+}
+
+fn lounge() -> Lounge {
+    Lounge::new(&space_memory::root())
+}
+
+fn chat_error(e: &str) -> String {
+    match e {
+        space_memory::GONE => "ese agente ya no está abierto".into(),
+        _ => format!("no se pudo usar el chat: {e}"),
+    }
 }
 
 /// What an agent is told in English, for the user.

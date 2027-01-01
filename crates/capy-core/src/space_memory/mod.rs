@@ -2,7 +2,9 @@
 //! as plain files in a git repository of capy's own, outside of the project. Agents write only
 //! through the commands `memory`, `remember`, `decide`, `tasks`, `task` and `report done`; every
 //! write is a local commit. The user may edit the files: their changes get a commit of their own.
+//! The bus of the agents (D71) is next to it.
 
+mod bus;
 mod decisions;
 mod repo;
 mod work;
@@ -15,10 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use bus::{Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 5] = ["memory", "remember", "decide", "tasks", "task"];
+pub const COMMANDS: [&str; 10] = ["memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;
@@ -35,6 +38,7 @@ const SHOWN_DONE: usize = 20;
 const SHOWN_TITLES: usize = 10;
 const INDEX_LINES: usize = 50;
 const README_LINES: usize = 10;
+const SHOWN_CHANGES: usize = 10;
 /// A topic with this name would hide the decisions.
 const DECISIONS: &str = "decisions";
 
@@ -164,11 +168,17 @@ pub struct Memory {
     space: Space,
     texts: Texts,
     repo: Repo,
+    bus: Repo,
 }
 
 /// Where the memories of all Spaces are. Not in the data folder, which `uninstall.sh` removes.
 pub fn root() -> PathBuf {
     crate::state::state_dir().join("space-memory")
+}
+
+/// There is one bus for all the memories. It has no repository, only the files next to it.
+fn bus_of(root: &Path) -> Repo {
+    Repo::new(root.with_file_name("agent-bus").join("bus"), PathBuf::new())
 }
 
 impl Memory {
@@ -181,7 +191,8 @@ impl Memory {
             return Err("this Space has an invalid id".into());
         }
         let repo = Repo::new(root.join(&space.id), git);
-        Ok(Self { space, texts, repo })
+        let bus = bus_of(root);
+        Ok(Self { space, texts, repo, bus })
     }
 
     /// Runs one of [`COMMANDS`], already checked against the catalogue.
@@ -191,18 +202,27 @@ impl Memory {
         // The files can be large, and many agents can ask at once. A write waits for its turn elsewhere.
         static READING: Mutex<()> = Mutex::new(());
         let is_reading = matches!(request.command.as_str(), "memory" | "tasks");
-        let _turn = is_reading.then(|| READING.lock().unwrap_or_else(PoisonError::into_inner));
+        let turn = is_reading.then(|| READING.lock().unwrap_or_else(PoisonError::into_inner));
         let need = |name: &str| text(name).ok_or(format!("{} needs {name}", request.command));
         match request.command.as_str() {
             "memory" => match text("topic") {
-                None => self.index(),
+                None => {
+                    let (reply, commit) = self.index()?;
+                    drop(turn);
+                    // Without it the agent hears again of what it just read.
+                    if let Some(commit) = commit {
+                        let _ = self.note_seen(commit, author);
+                    }
+                    Ok(reply)
+                }
                 Some(DECISIONS) => self.decisions(),
                 Some(topic) => self.topic(topic),
             },
-            "remember" => self.remember(need("topic")?, need("text")?, author),
+            "remember" => self.remember(need("topic")?, need("text")?, text("version"), request.args.get("add") == Some(&Value::Bool(true)), author),
             "decide" => self.decide(need("title")?, need("text")?, author),
             "tasks" => self.tasks(),
             "task" => self.task(need("task")?, text("state").and_then(state_of), author),
+            "messages" => self.messages(request.args.get("all") == Some(&Value::Bool(true)), author),
             other => Err(format!("{other} is not a command of the memory")),
         }
     }
@@ -224,6 +244,7 @@ impl Memory {
         self.repo.save_outside_changes(None)?;
         for _ in 0..ATTEMPTS {
             if let Some(result) = self.try_write(is_new, change()?)? {
+                self.repo.announce();
                 return Ok(result);
             }
         }
@@ -278,7 +299,10 @@ impl Memory {
         }
     }
 
-    fn index(&self) -> Result<Reply, String> {
+    /// With the commit that it shows, if git can tell it.
+    fn index(&self) -> Result<(Reply, Option<Option<String>>), String> {
+        // Before the files: what changes meanwhile is news later.
+        let log = self.repo.log(None, 200).ok();
         let (instructions, is_cut) = self.text("instructions.md", MAX_TOPIC_BYTES)?.unwrap_or_default();
         let instructions = instructions.trim_end().to_string();
         let topics = self.topics()?;
@@ -297,8 +321,9 @@ impl Memory {
         for topic in &topics {
             let start = self.text(&topic_file(topic), 400)?.unwrap_or_default().0;
             let head: String = start.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim().chars().take(100).collect();
-            lines.push(format!("| {topic}: {head}"));
-            heads.push(json!({ "topic": topic, "start": head }));
+            let updated = self.updated(topic);
+            lines.push(format!("| {topic} ({updated}): {head}"));
+            heads.push(json!({ "topic": topic, "start": head, "updated": updated }));
         }
         lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, add one with decide:", numbers.len()));
         let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|(_, name)| Some(self.decision(name).ok()??.title)).collect();
@@ -309,19 +334,24 @@ impl Memory {
         lines.extend(left.iter().take(INDEX_LINES).map(|task| shown(task)));
         lines.extend(and_more(left.len(), INDEX_LINES));
         lines.extend(broken);
+        let (commit, changes) = log.map_or((None, vec![]), |(commit, changes)| (Some(commit), changes));
+        lines.push("Last changes, the newest first; listen tells you the next one:".into());
+        lines.extend(changes.iter().take(SHOWN_CHANGES).map(bus::Event::line));
         let tasks: Vec<Value> = left.iter().take(INDEX_LINES).map(|task| task_data(task)).collect();
-        let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks } });
-        Ok(reply(lines.join("\n"), data))
+        let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks, "changes": changes.iter().take(SHOWN_CHANGES).collect::<Vec<_>>() } });
+        Ok((reply(lines.join("\n"), data), commit))
     }
 
     fn topic(&self, topic: &str) -> Result<Reply, String> {
         check_topic(topic)?;
-        let Some((text, is_cut)) = self.text(&topic_file(topic), MAX_TOPIC_BYTES + 1)? else {
+        let Some((bytes, is_cut)) = self.repo.read(&topic_file(topic), MAX_TOPIC_BYTES + 1)? else {
             return Err(format!("nothing is remembered about {topic}: run memory to see the topics"));
         };
+        let (version, updated) = (version_of(&bytes), self.updated(topic));
+        let text = shown_text(bytes, is_cut);
         let cut = if is_cut { format!("\n(cut: only the first {MAX_TOPIC_BYTES} bytes are shown)") } else { String::new() };
-        let message = format!("{topic}. {NOTICE}\n\n{}{cut}", marked(&text));
-        Ok(reply(message, json!({ "notice": NOTICE_DATA, "writtenByAgents": { "topic": topic, "text": text }, "cut": is_cut })))
+        let message = format!("{topic}, version {version}, last changed {updated}. {NOTICE}\n\n{}{cut}", marked(&text));
+        Ok(reply(message, json!({ "notice": NOTICE_DATA, "version": version, "updated": updated, "writtenByAgents": { "topic": topic, "text": text }, "cut": is_cut })))
     }
 
     fn decisions(&self) -> Result<Reply, String> {
@@ -337,25 +367,49 @@ impl Memory {
         Ok(reply(parts.join("\n\n"), data))
     }
 
-    fn remember(&self, topic: &str, text: &str, author: &Author) -> Result<Reply, String> {
+    /// When its file changed, by anyone.
+    fn updated(&self, topic: &str) -> String {
+        let changed = self.repo.path(&topic_file(topic)).symlink_metadata().and_then(|meta| meta.modified());
+        changed.map_or("?".into(), |at| iso(unix(at)))
+    }
+
+    /// Two agents may have read the same text: the second one has to see what the first one wrote.
+    fn remember(&self, topic: &str, text: &str, version: Option<&str>, add: bool, author: &Author) -> Result<Reply, String> {
         check_topic(topic)?;
         if topic == DECISIONS {
             return Err(format!("{DECISIONS} is not a topic: use decide"));
         }
-        if text.len() > MAX_TOPIC_BYTES {
-            return Err(format!("a topic takes up to {MAX_TOPIC_BYTES} bytes"));
-        }
-        let replaced = self.write(|| {
+        let (known, saved) = self.write(|| {
+            let known = self.repo.read(&topic_file(topic), MAX_TOPIC_BYTES + 1)?;
+            let page = match &known {
+                Some((old, _)) if add && !old.trim_ascii().is_empty() => [old.trim_ascii_end(), b"\n\n", text.trim_end().as_bytes(), b"\n"].concat(),
+                _ => format!("{}\n", text.trim_end()).into_bytes(),
+            };
+            if page.len() > MAX_TOPIC_BYTES + 1 {
+                return Err(format!("a topic takes up to {MAX_TOPIC_BYTES} bytes"));
+            }
+            match (&known, version) {
+                (Some((old, _)), given) if !add && *old != page && given != Some(version_of(old).as_str()) => {
+                    let why = if given.is_some() { "changed after you read it" } else { "already has a text" };
+                    return Err(format!("{topic} {why}, so nothing was saved: read it with memory {topic}, put yours together with it, and save that with the version it tells. To only write at the end, use add"));
+                }
+                (None, Some(_)) if !add => return Err(format!("{topic} was removed after you read it, so nothing was saved: to write it again, save it without a version")),
+                _ => {}
+            }
             let topics = self.topics()?;
             let is_known = topics.iter().any(|known| known == topic);
             if !is_known && topics.len() >= MAX_TOPICS {
                 return Err(format!("the memory already has {MAX_TOPICS} topics: write in one of them"));
             }
-            let files = vec![(topic_file(topic), Some(format!("{}\n", text.trim_end()).into_bytes()))];
-            Ok(Change { files, message: signed(&format!("Remember {topic}"), author), result: is_known })
+            let result = (known.is_some(), version_of(&page));
+            Ok(Change { files: vec![(topic_file(topic), Some(page))], message: signed(&format!("Remember {topic}"), author), result })
         })?;
-        let message = if replaced { format!("{topic} was replaced; the previous text is in the history of git") } else { format!("remembered as {topic}") };
-        Ok(reply(message, json!({ "topic": topic, "replaced": replaced })))
+        let message = match (known, add) {
+            (true, true) => format!("added to {topic}"),
+            (true, false) => format!("{topic} was replaced; the previous text is in the history of git"),
+            _ => format!("remembered as {topic}"),
+        };
+        Ok(reply(format!("{message}; it is now version {saved}"), json!({ "topic": topic, "replaced": known && !add, "version": saved })))
     }
 
     fn decide(&self, title: &str, text: &str, author: &Author) -> Result<Reply, String> {
@@ -504,13 +558,7 @@ impl Memory {
 
     /// A text for an agent: without what a terminal would obey or a person would not see.
     fn text(&self, file: &str, max: usize) -> Result<Option<(String, bool)>, String> {
-        let Some((mut bytes, is_cut)) = self.repo.read(file, max)? else { return Ok(None) };
-        if let (true, Err(e)) = (is_cut, std::str::from_utf8(&bytes)) {
-            if e.error_len().is_none() {
-                bytes.truncate(e.valid_up_to());
-            }
-        }
-        Ok(Some((plain(&String::from_utf8_lossy(&bytes)), is_cut)))
+        Ok(self.repo.read(file, max)?.map(|(bytes, is_cut)| (shown_text(bytes, is_cut), is_cut)))
     }
 
     /// What a JSON file says. One that the user left broken is never replaced.
@@ -659,6 +707,20 @@ fn session_path(entry: &Entry) -> String {
     format!("sessions/{}.json", entry.name)
 }
 
+fn shown_text(mut bytes: Vec<u8>, is_cut: bool) -> String {
+    if let (true, Err(e)) = (is_cut, std::str::from_utf8(&bytes)) {
+        if e.error_len().is_none() {
+            bytes.truncate(e.valid_up_to());
+        }
+    }
+    plain(&String::from_utf8_lossy(&bytes))
+}
+
+/// Tells whether a text is still the one that an agent read.
+fn version_of(bytes: &[u8]) -> String {
+    format!("{:016x}", mark_of(bytes))
+}
+
 fn and_more(all: usize, shown: usize) -> Option<String> {
     (all > shown).then(|| format!("(and {} more)", all - shown))
 }
@@ -690,7 +752,15 @@ fn pretty(value: &impl Serialize) -> Vec<u8> {
 }
 
 fn now() -> String {
-    iso(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    iso(now_unix())
+}
+
+fn now_unix() -> u64 {
+    unix(SystemTime::now())
+}
+
+fn unix(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// For the user: `2026-12-31 14:05`, in the time of this machine.

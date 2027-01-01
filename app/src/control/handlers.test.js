@@ -53,7 +53,7 @@ describe("capy ui catalogue", () => {
 });
 
 describe("the memory of a Space", () => {
-  const COMMANDS = ["memory", "remember", "decide", "tasks", "task"];
+  const COMMANDS = ["memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"];
 
   it("is always the one of the caller's terminal", () => {
     for (const command of COMMANDS) {
@@ -68,6 +68,13 @@ describe("the memory of a Space", () => {
     }
     const archived = W.archiveSpace(workspace(), "s1");
     expect(run("memory", {}, {}, archived).reply.data.memory.space.id).toBe("s1");
+  });
+
+  it("tells the bus which agents are in that Space", () => {
+    const agent = (name, sessionId, spaceId = "s1", host = null) => ({ agent: name, state: "idle", sessionId, host, spaceId, space: "", label: "" });
+    const agentEntries = [agent("claude", 7), agent("codex", 21), agent("agy", 24, "s2"), agent("agy", 25, "s1", "pi")];
+    for (const command of ["tell", "peers"]) expect(run(command, {}, { agentEntries }).reply.data.near).toEqual([{ agent: "claude", terminal: 7 }, { agent: "codex", terminal: 21 }]);
+    expect(run("listen", {}, { agentEntries }).reply.data.near).toBeUndefined();
   });
 
   it("refuses another Space before it reaches the window too", () => {

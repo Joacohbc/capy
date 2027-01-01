@@ -1,20 +1,22 @@
 //! `capy ui …` and `capy mcp` (`capy_core::control`): the client side, and the window's side of
 //! `ctl` requests from `ui.sock`.
 
-use crate::focus::{connect_own, Replies};
+use crate::focus::{connect_own, Replies, Turn, MAX_WAITING, NO_ANSWER};
 use capy_core::browser::{self, Action, Outcome, Pool};
 use capy_core::control::shelf::Shelf;
 use capy_core::control::{self, Parsed, Reply, Request};
 use capy_core::recovery::TerminalRecoveryStore;
-use capy_core::space_memory::{self, Author, Memory, Target};
+use capy_core::space_memory::{self, Author, BusTarget, Memory, Near, Open, Target};
 use capy_host::cmd;
 use capy_host::HostState;
 use capy_proto::{AgentState, SessionInfo};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{Manager, State};
 
 /// How long a command waits for the window.
@@ -26,6 +28,11 @@ const MEMORY_TIMEOUT: Duration = Duration::from_secs(40);
 /// Several agents may save something at the same moment.
 const ADMIT_TIME: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
+/// Seconds of one request of `listen`: less than what the clients of MCP give to a tool.
+const LISTEN_SLICE: u64 = 50;
+/// How long `capy ui listen` waits for a capy that restarts.
+const RESTART_TIME: Duration = Duration::from_secs(120);
+static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, serde::Serialize)]
 struct Asked {
@@ -86,14 +93,14 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 /// Answers a `ctl` line that arrived through `stream`.
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
     let session = caller_session(stream);
-    let mut reply = respond(app, session, line);
+    let mut reply = respond(app, stream, session, line);
     if !reply.ok && session.is_none() && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
         reply.message = format!("{}. {}", reply.message, control::SHARED_HINT);
     }
     reply
 }
 
-fn respond(app: &tauri::AppHandle, session: Option<u64>, line: &str) -> Reply {
+fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, line: &str) -> Reply {
     let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
         Err(message) => return Reply::refused(message),
@@ -115,7 +122,7 @@ fn respond(app: &tauri::AppHandle, session: Option<u64>, line: &str) -> Reply {
         return asked.and_then(|asked| Ok(replies.ask(app, "ui-control", asked, REPLY_TIMEOUT)?)).unwrap_or_else(Reply::refused);
     }
     if space_memory::COMMANDS.contains(&request.command.as_str()) {
-        return memory(app, &replies, request, session).unwrap_or_else(Reply::refused);
+        return memory(app, &replies, stream, request, session).unwrap_or_else(Reply::refused);
     }
     if request.command == "report" {
         return report(app, &replies, request, session).unwrap_or_else(Reply::refused);
@@ -155,8 +162,9 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
     })
 }
 
-/// `memory`, `remember`, `decide`, `tasks` and `task`: the window only tells the Space of the terminal.
-fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, session: Option<u64>) -> Result<Reply, String> {
+/// The commands of the shared memory: the window only tells the Space of the terminal, and who a
+/// message is for.
+fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, request: Request, session: Option<u64>) -> Result<Reply, String> {
     replies.admit_within(ADMIT_TIME)?;
     let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), session, None), REPLY_TIMEOUT)?;
     if !told.ok {
@@ -164,7 +172,72 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
     }
     let memory = take_memory(&mut told)?.ok_or("the window did not tell the Space")?;
     let terminal = session.ok_or("this terminal is unknown")?;
-    memory.run(&request, &author_of(app, terminal)?.0)
+    let author = author_of(app, terminal)?.0;
+    let text = |name: &str| request.args.get(name).and_then(|text| text.as_str());
+    let many = |name: &str| request.args.get(name).and_then(|list| list.as_array()).into_iter().flatten().filter_map(|text| text.as_str()).collect::<Vec<_>>();
+    let mut reply = match request.command.as_str() {
+        "connect" => {
+            memory.connect(text("name").unwrap_or_default(), &many("topics"), &author, &open_terminals(app)?)?
+        }
+        "peers" => memory.peers(&near(&mut told)?, &author, &open_terminals(app)?)?,
+        "tell" => {
+            let target = target_of(text("to"), text("topic"), request.args.get("global").is_some_and(|global| global == true))?;
+            memory.tell(target, text("text").unwrap_or_default(), &many("files"), &near(&mut told)?, &author, &open_terminals(app)?)?
+        }
+        "listen" => {
+            let _turn = Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents listen at once; try again when one ends")?;
+            return memory.listen(listen_time(&request), &author, || is_gone(stream));
+        }
+        _ => memory.run(&request, &author)?,
+    };
+    if request.command != "messages" {
+        mention_messages(&memory, &author, &mut reply);
+    }
+    Ok(reply)
+}
+
+/// An agent that does not wait learns here that there is something for it.
+fn mention_messages(memory: &Memory, author: &Author, reply: &mut Reply) {
+    match memory.unheard(author) {
+        0 => {}
+        1 => reply.message += "\n(1 new message for you: run messages)",
+        n => reply.message += &format!("\n({n} new messages for you: run messages)"),
+    }
+}
+
+fn target_of<'a>(to: Option<&'a str>, topic: Option<&'a str>, is_global: bool) -> Result<BusTarget<'a>, String> {
+    match (to, topic, is_global) {
+        (Some(to), None, false) => Ok(BusTarget::One(to)),
+        (None, Some(topic), false) => Ok(BusTarget::Topic(topic)),
+        (None, None, true) => Ok(BusTarget::Global),
+        (None, None, false) => Ok(BusTarget::Space),
+        _ => Err("choose only one: an agent, a topic or global".into()),
+    }
+}
+
+/// The agents of the Space, which the window told.
+fn near(told: &mut Reply) -> Result<Vec<Near>, String> {
+    serde_json::from_value(told.data["near"].take()).map_err(|e| e.to_string())
+}
+
+fn open_terminals(app: &tauri::AppHandle) -> Result<Vec<Open>, String> {
+    cmd::open_terminals(&app.state::<Arc<HostState>>())
+}
+
+fn listen_time(request: &Request) -> Duration {
+    Duration::from_secs(asked_seconds(request).unwrap_or(LISTEN_SLICE))
+}
+
+fn asked_seconds(request: &Request) -> Option<u64> {
+    request.args.get("seconds").and_then(|seconds| seconds.as_u64())
+}
+
+/// The client closed its side, or was stopped.
+fn is_gone(stream: &UnixStream) -> bool {
+    let mut byte = [0u8; 1];
+    // SAFETY: the buffer holds the one byte that is asked for, and the descriptor is open.
+    let got = unsafe { libc::recv(stream.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    got == 0 || (got < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock)
 }
 
 /// `report`: the window shows it, and the result of a turn also stays in the memory of the Space.
@@ -178,7 +251,9 @@ fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
         let (Some(memory), Some(terminal)) = (take_memory(&mut reply)?, session) else { return Ok(()) };
         let (author, folder) = author_of(app, terminal)?;
         let work = folder.or(cwd).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
-        memory.finished(&author, &summary, work)
+        memory.finished(&author, &summary, work)?;
+        mention_messages(&memory, &author, &mut reply);
+        Ok(())
     };
     if let Err(e) = keep() {
         reply.message += &format!("; not saved in the memory of the Space: {e}");
@@ -249,7 +324,7 @@ fn show(app: &tauri::AppHandle, replies: &Replies<Reply>, shelf: &Shelf, id: &st
 fn may_show(reply: &Result<Reply, &'static str>) -> bool {
     match reply {
         Ok(reply) => reply.ok,
-        Err(why) => *why == crate::focus::NO_ANSWER,
+        Err(why) => *why == NO_ANSWER,
     }
 }
 
@@ -360,11 +435,12 @@ fn caller_session(stream: &UnixStream) -> Option<u64> {
 }
 
 /// How long the command line waits for an answer.
-fn wait_of(command: &str) -> Duration {
-    match command {
+fn wait_of(request: &Request) -> Duration {
+    match request.command.as_str() {
+        "listen" => listen_time(request) + MEMORY_TIMEOUT,
         "report" => MEMORY_TIMEOUT,
-        _ if command.starts_with("web-") => WEB_TIMEOUT,
-        _ if space_memory::COMMANDS.contains(&command) => MEMORY_TIMEOUT,
+        command if command.starts_with("web-") => WEB_TIMEOUT,
+        command if space_memory::COMMANDS.contains(&command) => MEMORY_TIMEOUT,
         _ => REPLY_TIMEOUT + Duration::from_secs(1),
     }
 }
@@ -373,7 +449,8 @@ fn wait_of(command: &str) -> Duration {
 fn no_answer(command: &str) -> &'static str {
     match command {
         "remember" | "decide" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
-        _ => crate::focus::NO_ANSWER,
+        "tell" => "capy did not answer in time, but it may still send it: look with messages --all before you try again",
+        _ => NO_ANSWER,
     }
 }
 
@@ -384,7 +461,7 @@ fn send(request: &Request) -> Reply {
 fn exchange(request: &Request) -> Result<Reply, String> {
     let stopped = "capy is not running, or this sandbox cannot reach it";
     let mut stream = connect_own().ok_or(stopped)?;
-    let _ = stream.set_read_timeout(Some(wait_of(&request.command)));
+    let _ = stream.set_read_timeout(Some(wait_of(request)));
     let line = control::request_line(request);
     if line.len() > control::MAX_REQUEST {
         return Err("the request is too large".into());
@@ -410,6 +487,9 @@ pub fn cli(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if request.command == "listen" {
+        return listen(request, json);
+    }
     let reply = send(&request);
     let code = i32::from(!reply.ok);
     if json {
@@ -426,6 +506,52 @@ pub fn cli(args: &[String]) -> i32 {
             1
         }
         None => print(&reply.message, code),
+    }
+}
+
+/// capy is closed, or its window is still loading: it already takes requests, but nobody answers.
+fn is_away(answer: &Result<Reply, String>) -> bool {
+    answer.as_ref().map_or(true, |reply| !reply.ok && reply.message == NO_ANSWER)
+}
+
+/// `capy ui listen`: one request after another, so that a capy that restarts is only a pause. What
+/// comes in between is not lost: capy knows what this terminal already heard.
+fn listen(mut request: Request, json: bool) -> i32 {
+    let is_once = request.args.remove("once").is_some_and(|once| once == true);
+    let end = asked_seconds(&request).map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let mut heard_at = None;
+    loop {
+        let left = end.map_or(LISTEN_SLICE, |end| end.saturating_duration_since(Instant::now()).as_secs().clamp(1, LISTEN_SLICE));
+        request.args.insert("seconds".into(), left.into());
+        let asked_at = Instant::now();
+        let answer = exchange(&request);
+        // Cut in its first wait: capy was there. One that is closed or too old answers at once.
+        if heard_at.is_none() && asked_at.elapsed() > Duration::from_secs(1) {
+            heard_at = Some(Instant::now());
+        }
+        if is_away(&answer) && heard_at.is_some_and(|at: Instant| at.elapsed() < RESTART_TIME) {
+            std::thread::sleep(Duration::from_secs(2));
+            continue;
+        }
+        let reply = answer.unwrap_or_else(Reply::refused);
+        if !reply.ok {
+            eprintln!("{}", reply.message);
+            return 1;
+        }
+        heard_at = Some(Instant::now());
+        let is_quiet = reply.data.get("quiet").is_some();
+        let is_over = end.is_some_and(|end| Instant::now() >= end);
+        if !is_quiet || (is_over && is_once) {
+            let text = if json { serde_json::to_string(&reply).unwrap_or_default() } else { format!("{}\n", reply.message) };
+            let mut out = std::io::stdout();
+            // Nobody reads it any more.
+            if writeln!(out, "{text}").and_then(|()| out.flush()).is_err() {
+                return 0;
+            }
+        }
+        if is_over || (is_once && !is_quiet) {
+            return 0;
+        }
     }
 }
 
@@ -471,15 +597,45 @@ mod tests {
     #[test]
     fn only_what_the_window_may_show_keeps_its_files() {
         let shown = |ok| Ok(Reply { ok, message: String::new(), data: serde_json::Value::Null });
-        assert!(may_show(&shown(true)) && may_show(&Err(crate::focus::NO_ANSWER)));
+        assert!(may_show(&shown(true)) && may_show(&Err(NO_ANSWER)));
         assert!(!may_show(&shown(false)) && !may_show(&Err("too many commands; try again in a second")));
     }
 
     #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
-            assert_eq!(no_answer(command).contains("may still save it"), !matches!(command, "memory" | "tasks"), "{command}");
+            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "connect"), "{command}");
         }
+    }
+
+    #[test]
+    fn who_listens_waits_for_a_capy_that_restarts_but_not_after_a_refusal() {
+        assert!(is_away(&Err("capy is not running".into())));
+        assert!(is_away(&Ok(Reply::refused(NO_ANSWER))));
+        assert!(!is_away(&Ok(Reply::refused("too many agents listen at once"))));
+    }
+
+    #[test]
+    fn a_message_has_one_kind_of_target() {
+        assert_eq!(target_of(None, None, false), Ok(BusTarget::Space));
+        assert_eq!(target_of(Some("api"), None, false), Ok(BusTarget::One("api")));
+        assert_eq!(target_of(None, Some("api"), false), Ok(BusTarget::Topic("api")));
+        assert_eq!(target_of(None, None, true), Ok(BusTarget::Global));
+        assert!(target_of(Some("api"), None, true).is_err() && target_of(Some("a"), Some("b"), false).is_err());
+    }
+
+    #[test]
+    fn who_listens_is_let_go_when_its_client_leaves() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        assert!(!is_gone(&ours));
+        drop(theirs);
+        assert!(is_gone(&ours));
+        let wait = |seconds: Option<u64>| {
+            let args = seconds.map(|n| ("seconds".to_string(), n.into())).into_iter().collect();
+            Request { v: 1, command: "listen".into(), args, space: None, cwd: None }
+        };
+        assert_eq!(listen_time(&wait(None)), Duration::from_secs(50));
+        assert!(wait_of(&wait(Some(3600))) > Duration::from_secs(3600), "the client outlasts the wait");
     }
 
     #[test]

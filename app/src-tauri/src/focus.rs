@@ -262,16 +262,18 @@ fn write_reply(stream: &UnixStream, reply: &impl serde::Serialize, limit: Durati
 const WRITE_TIME: Duration = Duration::from_secs(5);
 
 /// `ctl` requests served at once: each may be long, and wait a while for a page.
-const MAX_SERVED: usize = 24;
+const MAX_SERVED: usize = 24 + MAX_WAITING;
+/// Of those, the ones that only `listen` to other agents, which can last long.
+pub const MAX_WAITING: usize = 16;
 static SERVED: AtomicUsize = AtomicUsize::new(0);
 
 /// The turn of one request, until it is dropped.
-struct Turn<'a>(&'a AtomicUsize);
+pub struct Turn<'a>(&'a AtomicUsize);
 
 impl<'a> Turn<'a> {
-    fn take(served: &'a AtomicUsize) -> Option<Self> {
+    pub fn take(served: &'a AtomicUsize, max: usize) -> Option<Self> {
         let turn = Self(served);
-        (served.fetch_add(1, Ordering::AcqRel) < MAX_SERVED).then_some(turn)
+        (served.fetch_add(1, Ordering::AcqRel) < max).then_some(turn)
     }
 }
 
@@ -288,7 +290,7 @@ fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
         return;
     }
     let is_control = kind == *b"ctl ";
-    let turn = if is_control { Turn::take(&SERVED) } else { None };
+    let turn = if is_control { Turn::take(&SERVED, MAX_SERVED) } else { None };
     if is_control && turn.is_none() {
         return write_reply(&stream, &Reply::refused("too many commands at once; try again when one ends"), WRITE_TIME);
     }
@@ -364,10 +366,10 @@ mod tests {
     #[test]
     fn only_some_requests_are_served_at_once() {
         let served = AtomicUsize::new(0);
-        let mut turns: Vec<_> = (0..MAX_SERVED).map(|_| Turn::take(&served).unwrap()).collect();
-        assert!(Turn::take(&served).is_none());
+        let mut turns: Vec<_> = (0..MAX_SERVED).map(|_| Turn::take(&served, MAX_SERVED).unwrap()).collect();
+        assert!(Turn::take(&served, MAX_SERVED).is_none());
         turns.pop();
-        assert!(Turn::take(&served).is_some(), "the turn of the one that ended");
+        assert!(Turn::take(&served, MAX_SERVED).is_some(), "the turn of the one that ended");
     }
 
     #[test]

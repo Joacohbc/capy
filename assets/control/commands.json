@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at, and dock keeps your terminal in view next to what you open. When they ask to see a part of the code, call open with line, end and focus; to explain it with a diagram, call note. To see or test a web page, call web-open and then web-read; if the user has to allow it first, tell them and wait. For a decision that needs context, options or a long answer, call ask and end your turn: the answer arrives as the user's next message. Keep the user informed with report: working with the task when you start one, asking just before a turn that ends with a question, and done at the end; do the same for each subagent or other agent you start, since capy cannot see them. The agents of a Space share a memory: call memory when you start a task, and save with remember, decide and task what the others will need. Nothing here runs programs or returns the contents of files or terminals, except that memory.",
+  "instructions": "capy is the desktop app whose terminal you may be running in. Use these tools to show things to the user in it: they appear in the background, without taking the keyboard; only focus changes what the user is looking at, and dock keeps your terminal in view next to what you open. When they ask to see a part of the code, call open with line, end and focus; to explain it with a diagram, call note. To see or test a web page, call web-open and then web-read; if the user has to allow it first, tell them and wait. For a decision that needs context, options or a long answer, call ask and end your turn: the answer arrives as the user's next message. Keep the user informed with report: working with the task when you start one, asking just before a turn that ends with a question, and done at the end; do the same for each subagent or other agent you start, since capy cannot see them. The agents of a Space share a memory: call memory when you start a task, and save with remember, decide and task what the others will need. To work together, connect with a name, send messages with tell to one agent, the Space, a topic or everyone, and use listen to hear of the next message or change. Nothing here runs programs or returns the contents of files or terminals, except that memory.",
   "commands": [
     {
       "name": "status",
@@ -173,7 +173,7 @@
     },
     {
       "name": "memory",
-      "description": "Read what this Space remembers: the user's instructions, topics, latest decisions and tasks to do. With a topic, its text. Call it when you start a task.",
+      "description": "Read what this Space remembers: the user's instructions, topics, latest decisions, tasks to do and last changes. With a topic, its text and its version. Call it when you start a task.",
       "readOnly": true,
       "ownSpace": true,
       "args": [
@@ -182,12 +182,14 @@
     },
     {
       "name": "remember",
-      "description": "Save what the other agents of this Space should know about a topic, as Markdown. It replaces the text the topic had: read it first. Never secrets: git keeps every version.",
+      "description": "Save what the others should know about a topic, as Markdown. To replace a text, read it and give its version: if someone changed it meanwhile, nothing is saved. Never secrets: git keeps them.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
         { "name": "topic", "type": "text", "positional": true, "required": true, "max": 60, "description": "Its name: up to 60 lowercase letters, digits and dashes." },
-        { "name": "text", "type": "lines", "required": true, "maxBytes": 60000, "description": "Everything the topic says from now on, in Markdown. Up to 60000 bytes." }
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 60000, "description": "Everything the topic says from now on, or what to add, in Markdown. Up to 60000 bytes in all." },
+        { "name": "version", "type": "text", "max": 32, "description": "The version that memory <topic> told you. Only for a topic that already has a text." },
+        { "name": "add", "type": "boolean", "description": "Write at the end of what the topic says, without replacing it. Needs no version." }
       ]
     },
     {
@@ -215,6 +217,55 @@
       "args": [
         { "name": "task", "type": "text", "positional": true, "required": true, "max": 300, "description": "The text of a new task, up to 300 characters, or the id of one, like T3." },
         { "name": "state", "type": "text", "choices": ["open", "doing", "done"], "description": "doing: you do it now. done: it is ready. open: nobody does it; also frees the task of an agent that is gone." }
+      ]
+    },
+    {
+      "name": "connect",
+      "description": "Join the message bus with a name of your own, so that agents of any Space can write to you, and choose the topics you hear. Call it again to change them. It ends when your terminal closes.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "name", "type": "text", "positional": true, "required": true, "max": 40, "description": "What you do, like backend: lowercase letters, digits and dashes. Nobody else can have it meanwhile." },
+        { "name": "topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "Topics to hear, of any Space. These replace the ones you had." }
+      ]
+    },
+    {
+      "name": "peers",
+      "description": "Who is connected to the message bus, in any Space, with their topics, and the other agents of this Space.",
+      "readOnly": true,
+      "ownSpace": true,
+      "args": []
+    },
+    {
+      "name": "tell",
+      "description": "Send a message to one agent, to this Space (the default), to a topic or to everyone connected. It waits for them, also if capy restarts, and does not interrupt them. Never secrets.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "to", "type": "text", "positional": true, "max": 60, "description": "One agent: the name it connected with, user for the user, or an agent of this Space by its name or the number of its terminal. Without it, and without topic or global: every agent of this Space." },
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 4000, "description": "What to tell them, in Markdown, up to 4000 bytes. The user sees it in a chat, with its mermaid diagrams drawn. Longer things go in a file or the memory." },
+        { "name": "files", "type": "file", "many": true, "maxItems": 10, "description": "Files to point at, like a plan in Markdown. Only their paths are sent." },
+        { "name": "topic", "type": "text", "max": 60, "description": "Send it to those who connected to this topic, in any Space." },
+        { "name": "global", "type": "boolean", "description": "Send it to everyone who is connected, in any Space." }
+      ]
+    },
+    {
+      "name": "messages",
+      "description": "Read the new messages for you, without waiting. Each one is told once.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "all", "type": "boolean", "description": "The last 20 that you may see instead, also those already read." }
+      ]
+    },
+    {
+      "name": "listen",
+      "description": "Hear the messages for you and the changes that other agents make in the memory, as they come. As a tool it ends with the first news. In a shell it goes on until you stop it, or use once.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "once", "type": "boolean", "description": "In a shell, end with the first news: to run it in the background and be told when it ends." },
+        { "name": "seconds", "type": "integer", "min": 1, "max": 86400, "description": "The longest time. Default: as a tool, 50 (keep it, and call listen again); in a shell, no limit." }
       ]
     },
     {

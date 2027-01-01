@@ -1,6 +1,7 @@
 //! The git repository behind the memory of a Space. Only capy's own identity and settings are used:
 //! not the user's git configuration, hooks or signature. Nothing is ever pushed.
 
+use super::bus::Event;
 use crate::exec;
 use std::ffi::CString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -8,11 +9,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+const EMAIL: &str = "capy@localhost";
 const LOCK_WAIT: Duration = Duration::from_secs(20);
 const GIT_TIME: Duration = Duration::from_secs(15);
 const FOLDERS: [&str; 4] = ["memory", "decisions", "tasks", "sessions"];
@@ -100,11 +103,8 @@ impl Repo {
     /// One writer at a time, of any process, until the file is dropped.
     pub fn lock(&self) -> Result<File, String> {
         let failed = |e: io::Error| format!("could not lock the memory of the Space: {e}");
-        let (Some(parent), Some(name)) = (self.dir.parent(), self.dir.file_name().and_then(|n| n.to_str())) else {
-            return Err("the memory of the Space has no folder".into());
-        };
-        DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(failed)?;
-        let path = parent.join(format!(".{name}.lock"));
+        self.make_root()?;
+        let path = self.beside("lock");
         let file = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path).map_err(failed)?;
         let start = Instant::now();
         // SAFETY: `file` owns a valid descriptor; closing it releases the lock.
@@ -119,6 +119,68 @@ impl Repo {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(file)
+    }
+
+    /// The folder of all the memories.
+    pub fn make_root(&self) -> Result<(), String> {
+        let parent = self.dir.parent().ok_or("the memory of the Space has no folder")?;
+        DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))
+    }
+
+    /// A file of capy about this memory, outside of its repository.
+    pub fn beside(&self, name: &str) -> PathBuf {
+        let id = self.dir.file_name().unwrap_or_default().to_string_lossy();
+        self.dir.with_file_name(format!(".{id}.{name}"))
+    }
+
+    /// Whoever writes has the lock of that file.
+    pub fn write_beside(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        write_whole(&self.beside(&format!("{name}.draft")), &self.beside(name), bytes)
+    }
+
+    /// Tells the windows and the agents that wait that something changed. The file says nothing: its
+    /// change is the event, which reaches every process.
+    pub fn announce(&self) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let draft = self.beside(&format!("changed.{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = write_whole(&draft, &self.beside("changed"), b"");
+    }
+
+    /// Is another one after each [`Self::announce`].
+    pub fn signal(&self) -> Option<(u64, SystemTime)> {
+        let meta = self.beside("changed").symlink_metadata().ok()?;
+        Some((meta.ino(), meta.modified().ok()?))
+    }
+
+    pub fn has_commit(&self, commit: &str) -> bool {
+        self.git(&["merge-base", "--is-ancestor", commit, "HEAD"]).is_ok()
+    }
+
+    /// The last commit, and what the last `max` ones after `since` say, the newest first.
+    pub fn log(&self, since: Option<&str>, max: usize) -> Result<(Option<String>, Vec<Event>), String> {
+        if self.path(".git").symlink_metadata().is_err() {
+            return Ok((None, vec![]));
+        }
+        check_folder(&self.dir)?;
+        check_folder(&self.path(".git"))?;
+        self.check_settings()?;
+        let Ok(head) = self.git(&["rev-parse", "--quiet", "--verify", "HEAD"]) else { return Ok((None, vec![])) };
+        let head = head.trim().to_string();
+        if since.is_some_and(|since| since.len() != head.len() || !since.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err("not a commit".into());
+        }
+        // After a rewrite there is no way from one to the other.
+        if let Some(since) = since {
+            self.git(&["merge-base", "--is-ancestor", since, &head])?;
+        }
+        let range = since.map_or(head.clone(), |since| format!("{since}..{head}"));
+        let out = self.git(&["log", "--no-show-signature", "--no-notes", "--format=%H%x1f%ct%x1f%ae%x1f%B%x1e", &format!("--max-count={max}"), &range, "--"])?;
+        let event = |line: &str| {
+            let mut parts = line.trim_start().splitn(4, '\u{1f}');
+            let (id, at, email, message) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            Event::of_commit(id, at.parse().ok()?, email == EMAIL, message)
+        };
+        Ok((Some(head), out.split('\u{1e}').filter_map(event).collect()))
     }
 
     pub fn check_git(&self) -> Result<(), String> {
@@ -178,12 +240,9 @@ impl Repo {
         self.write_own(JOURNAL, &journal)
     }
 
-    /// A file of capy next to git's. The rename replaces a link instead of following it.
+    /// A file of capy next to git's.
     fn write_own(&self, file: &str, bytes: &[u8]) -> Result<(), String> {
-        let draft = self.path(DRAFT);
-        let _ = fs::remove_file(&draft);
-        let written = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft).and_then(|mut out| out.write_all(bytes));
-        written.and_then(|()| fs::rename(&draft, self.path(file))).map_err(|e| format!("could not write {}: {e}", self.path(file).display()))
+        write_whole(&self.path(DRAFT), &self.path(file), bytes)
     }
 
     fn head(&self) -> Result<Option<String>, String> {
@@ -480,7 +539,7 @@ impl Repo {
         // Whatever this git prefers: the other formats need settings that are refused, and have other locks.
         cmd.env("GIT_DEFAULT_HASH", "sha1").env("GIT_DEFAULT_REF_FORMAT", "files");
         for who in ["AUTHOR", "COMMITTER"] {
-            cmd.env(format!("GIT_{who}_NAME"), "capy").env(format!("GIT_{who}_EMAIL"), "capy@localhost");
+            cmd.env(format!("GIT_{who}_NAME"), "capy").env(format!("GIT_{who}_EMAIL"), EMAIL);
         }
         for setting in ["core.hooksPath=/dev/null", "core.fsmonitor=false", "core.excludesFile=/dev/null", "core.attributesFile=/dev/null", "commit.gpgSign=false", "gc.auto=0", "init.defaultBranch=main"] {
             cmd.args(["-c", setting]);
@@ -488,6 +547,13 @@ impl Repo {
         cmd.args(args);
         cmd
     }
+}
+
+/// In one step. The rename replaces a link instead of following it.
+fn write_whole(draft: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let _ = fs::remove_file(draft);
+    let written = OpenOptions::new().write(true).create_new(true).mode(0o600).open(draft).and_then(|mut out| out.write_all(bytes));
+    written.and_then(|()| fs::rename(draft, path)).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 /// A regular file, up to `max` bytes, and whether it holds more. None if there is none.

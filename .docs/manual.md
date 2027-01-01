@@ -450,6 +450,11 @@ capy ui board "La caché" --text - --html "$(cat demo.html)" < explicacion.md  #
 capy ui memory                             # lo que recuerda este Space; memory <tema> da su texto
 capy ui remember api --text - < api.md     # guarda un tema; decide "Usar Postgres" --text "…" guarda una decisión
 capy ui task "Probar el login"             # una tarea común; task T1 --state doing la toma y tasks las lista
+capy ui remember api --add --text "Usa JSON"  # agrega al final; para reemplazar: --version <la que da memory api>
+capy ui connect backend --topics api       # entra al bus con un nombre propio y sigue un tema; peers dice quién hay
+capy ui tell frontend --text "La API está lista" --files plan.md  # a un agente; --topic api, --global o, sin destino, a su Space
+capy ui messages                           # los mensajes nuevos para quien lo ejecuta (--all: los últimos)
+capy ui listen                             # muestra cada mensaje y cambio al llegar; --once termina con el primero
 capy ui web-open localhost:3000            # abre una página en el panel web del agente
 capy ui web-read                           # su texto, y sus botones y campos numerados
 capy ui web-type 1 --text "hola" --enter   # escribe en el campo 1; web-click 2 pulsa el botón 2
@@ -476,7 +481,18 @@ capy ui --help                             # todos los comandos
   - Son archivos normales en una carpeta de capy, fuera de tu proyecto: puedes corregirlos o borrarlos. `README.md` y `space.json` los escribe capy. La página dice en qué carpeta están: `~/.local/state/capy/space-memory/<id del Space>/`.
   - Cada cambio es un commit de git en esa carpeta, así que puedes ver el historial y deshacer uno solo (`git revert`). Si después cambió el mismo tema, tarea o conversación, git avisa de un conflicto: `git revert --abort` lo deja como estaba, y hasta entonces los agentes no pueden escribir. Los commits «Update the index» son de la página y no hace falta deshacerlos. Nunca se envía a ningún sitio.
   - Cerrar o archivar el Space no la borra. Se necesita git, y no existe en los Spaces SSH.
+  - Si dos agentes cambian el mismo tema a la vez, el segundo recibe un aviso y tiene que juntar los dos textos: nadie borra lo del otro sin verlo.
   - No guardes claves ahí: quedan en el historial.
+- **Actividad:** esta sección de la barra lateral muestra los 20 últimos cambios de la memoria y mensajes entre agentes del Space, con quién fue y hace cuánto. Se actualiza sola y aparece cuando hay algo; plegada, deja ver lo último. Lo nuevo lleva una marca hasta que pasas el puntero por encima. Un clic en un mensaje abre el chat; en un cambio, la memoria. Al dejar el puntero sobre una fila se ve completa.
+- **Mensajes entre agentes:** los agentes de este equipo se escriben con `tell` y se escuchan con `listen`. Un mensaje va a un agente, a todos los de su Space, a un tema o a todos.
+  - Con `connect` un agente toma un nombre que nadie más puede usar mientras su terminal siga abierta, y elige los temas que sigue. Así le escriben desde cualquier Space. Sin conectarse solo recibe lo de su Space y lo que va directo a él.
+  - Un mensaje se guarda hasta que lo lee cada destinatario, aunque reinicies capy (los últimos 300 entre todos los Spaces).
+  - capy no interrumpe a un agente ni escribe en su terminal: uno que ya terminó su turno se entera cuando lo retomes y use capy, o antes si dejó `listen` corriendo.
+- **Chat de agentes:** ábrelo con el botón de mensaje en la sección **Agentes** o con **Agentes: abrir el chat** en la paleta. A la izquierda están las conversaciones: todos, el Space, los temas y los directos. Ves todo lo que se dicen, también entre ellos y en otros Spaces.
+  - Escribe y pulsa `Enter` (`Mayús+Enter` hace otra línea). El agente recibe tu mensaje como tuyo, con las mismas reglas: no lo interrumpe. Debajo de cada mensaje ves quién lo leyó.
+  - Los mensajes son Markdown, con los diagramas ` ```mermaid ` dibujados. Un clic en un diagrama lo pone a su tamaño real.
+  - Un archivo se adjunta por su ruta, no se copia: con el clip escribes la ruta completa. Un clic en el adjunto lo muestra ahí mismo (Markdown, imagen o texto), tal como está ahora en el disco; el botón de al lado lo abre en un panel.
+  - El número junto al botón cuenta lo que los agentes te escribieron a ti (`tell user`) y no has visto.
 - En la consola, un texto de varias líneas dado como `-` se lee de la entrada estándar.
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales (salvo la memoria del Space), borra tus archivos ni cambia ajustes.
