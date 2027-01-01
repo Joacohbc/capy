@@ -1149,6 +1149,7 @@ export default {
   "Su pestaña ya no está abierta": "Its tab is no longer open",
   "Aquí quedan los avisos y preguntas de los agentes, también si no estabas mirando.": "Notices and questions from the agents stay here, also if you were not looking.",
   "Un agente te pregunta": "An agent asks you",
+  "Este navegador no está vinculado, así que no puede recibir avisos.": "This browser is not linked, so it cannot get notices.",
   "Recibir avisos en este dispositivo": "Get notices on this device",
   "También cuando un agente termina o te espera": "Also when an agent finishes or waits for you",
   "Probar": "Try it",

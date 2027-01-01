@@ -1,12 +1,17 @@
 <script>
   // Whether the notices of the agents reach this browser, also with capy closed (D76).
   import { invoke } from "@/lib/ipc.js";
-  import { disablePush, enablePush, pushObstacle } from "@/lib/push.js";
+  import { canNotify, disablePush, enablePush, pushObstacle } from "@/lib/push.js";
   import { t } from "@/lib/i18n.js";
 
+  /** `device`: this browser in the list, if it is linked. */
   let { device, onChange } = $props();
 
-  const obstacle = pushObstacle();
+  // The browser does not tell when the user changes the permission in its settings.
+  const look = () => ({ obstacle: pushObstacle(), isAllowed: canNotify() });
+  let browser = $state.raw(look());
+  const isOn = $derived(Boolean(device?.notices) && browser.isAllowed);
+  const obstacle = $derived(device ? browser.obstacle : t("Este navegador no está vinculado, así que no puede recibir avisos."));
   let isBusy = $state(false);
   let message = $state("");
   let isError = $state(false);
@@ -21,10 +26,11 @@
       [message, isError] = [String(e?.message ?? e), true];
     }
     isBusy = false;
+    browser = look();
     onChange();
   }
 
-  const setNotices = () => run(() => (device.notices ? disablePush() : enablePush()));
+  const setNotices = () => run(() => (isOn ? disablePush() : enablePush()));
   const setAgents = () => run(() => enablePush({ agents: !device.agentNotices }));
   const test = () => run(() => invoke("web_push_test", { title: t("Los avisos de capy llegan a este dispositivo") }), t("Aviso enviado: debería aparecer en unos segundos."));
 </script>
@@ -36,11 +42,16 @@
   </label>
 {/snippet}
 
+<svelte:window onfocus={() => (browser = look())} />
+
 <div class="notices">
-  {@render option(t("Recibir avisos en este dispositivo"), device.notices, setNotices, Boolean(obstacle) && !device.notices)}
+  {@render option(t("Recibir avisos en este dispositivo"), isOn, setNotices, Boolean(obstacle))}
   {#if obstacle}<p>{obstacle}</p>{/if}
-  {#if device.notices}
-    {@render option(t("También cuando un agente termina o te espera"), device.agentNotices, setAgents, Boolean(obstacle))}
+  {#if isOn}
+    {@render option(t("También cuando un agente termina o te espera"), device.agentNotices, setAgents, false)}
+  {/if}
+  <!-- Apart: happy-dom loses what follows a snippet in the same block. -->
+  {#if isOn}
     <button class="test" disabled={isBusy} onclick={test}>{t("Probar")}</button>
   {/if}
   {#if message}<p class:error={isError} role={isError ? "alert" : "status"}>{message}</p>{/if}

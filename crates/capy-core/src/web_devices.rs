@@ -35,6 +35,9 @@ struct Entry {
     /// Where its notices go (D76). It ends with the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push: Option<Subscription>,
+    /// Of a newer capy: another process of an older one can write this file too.
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -44,6 +47,8 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_key: Option<String>,
     devices: Vec<Entry>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A device as the user sees it, without its hash.
@@ -114,7 +119,7 @@ impl Devices {
                 return Err(format!("ya hay {MAX_DEVICES} dispositivos vinculados: revoca alguno en Ajustes"));
             }
             let now = now();
-            devices.push(Entry { id: linked.id.clone(), name: clean_name(name), hash: hash(&linked.token), origin: origin.into(), created: now, seen: now, push: None });
+            devices.push(Entry { id: linked.id.clone(), name: clean_name(name), hash: hash(&linked.token), origin: origin.into(), created: now, seen: now, push: None, other: Default::default() });
             Ok(true)
         })?;
         Ok(linked)
@@ -192,8 +197,14 @@ impl Devices {
         Ok(stored.push_key.zip(push))
     }
 
+    /// Those that want a notice of an agent that finished, or one of the others.
+    pub fn subscribed(&self, to_agents: bool) -> Result<Vec<String>, String> {
+        let wants = |device: &Entry| device.push.as_ref().is_some_and(|push| push.agents || !to_agents);
+        Ok(self.read()?.devices.into_iter().filter(wants).map(|device| device.id).collect())
+    }
+
     fn read(&self) -> Result<Stored, String> {
-        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![] }) };
+        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![], other: Default::default() }) };
         // Never replaced: it may be of a newer capy, or the user can correct it.
         serde_json::from_str(&text).ok().filter(|stored: &Stored| stored.version == VERSION).ok_or_else(|| format!("no se pudo leer la lista de dispositivos ({}): corrige o borra ese archivo", self.file.path().display()))
     }
@@ -251,6 +262,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn what_a_newer_capy_wrote_stays() {
+        let dir = Dir::new("newer");
+        let linked = dir.devices().link("Chrome", HOME).unwrap();
+        let mut stored: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.file()).unwrap()).unwrap();
+        stored["later"] = 1.into();
+        stored["devices"][0]["colour"] = "red".into();
+        fs::write(dir.file(), stored.to_string()).unwrap();
+        dir.devices().link("Firefox", HOME).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.file()).unwrap()).unwrap();
+        let of_linked = kept["devices"].as_array().unwrap().iter().find(|device| device["id"] == *linked.id).unwrap();
+        assert_eq!((&kept["later"], &of_linked["colour"]), (&1.into(), &"red".into()));
     }
 
     #[test]

@@ -991,7 +991,8 @@
     lastNotified[key] = now;
     const place = where ? `${where.space.name} › ${labelFor(where.tab)}` : "terminal";
     const title = next === "done" ? t("{agent} terminó", { agent: event.agent }) : t("{agent} te espera", { agent: event.agent });
-    tellNotice({ kind: "agent", title, text: place, tab: where?.tab.id ?? "" });
+    // Its question is already in the bell.
+    if (host || !hasOpenQuestion(latestWs, event.id, event.agent)) tellNotice({ kind: "agent", title, text: place, tab: where?.tab.id ?? "" });
     if (hasFeature("desktopNotifications")) invoke("notify_desktop", { title, body: place });
     else if (!isToldByPush()) notifyBrowser(title, place, key);
   }
@@ -1648,7 +1649,7 @@
     if (result.progress) controlProgress = result.progress;
     if (result.reports) controlReports = result.reports;
     if (result.board) boards.allow(result.board);
-    if (result.asked && !result.notice && !document.hasFocus()) tellQuestion(request.args.question, result.reply.data?.tab);
+    if (result.asked && result.notice?.kind !== "question" && !document.hasFocus()) tellQuestion(request.args.question, result.reply.data?.tab);
     if (result.asked) controlAsked = { ...controlAsked, [result.asked.terminal]: result.asked.id };
     if (result.focusedAt !== undefined) {
       controlFocusedAt = result.focusedAt;
@@ -2377,6 +2378,8 @@
   );
   $effect(() => {
     invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : []), ...(notices.signal && !space?.host ? [notices.signal] : [])])], host: space?.host ?? null });
+    // The bell is always of this machine.
+    if (space?.host && notices.signal) invoke("file_watch", { paths: [notices.signal], host: null });
   });
 
   const chatSignal = $derived(chat?.signal ?? null);
@@ -2547,7 +2550,7 @@
     mark("ready");
   });
 
-  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); });
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); clearTimeout(noticesTimer); });
 </script>
 
 <svelte:window onkeydowncapture={(e) => { newTab.record(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); newTab.record(e); }} onclickcapture={newTab.record} />

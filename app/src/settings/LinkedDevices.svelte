@@ -6,6 +6,7 @@
   import { dateTimeAgo } from "@/git/model.js";
   import { invoke } from "@/lib/ipc.js";
   import { t } from "@/lib/i18n.js";
+  import { hasFeature } from "@/lib/platform.js";
 
   let { onConfirm } = $props();
 
@@ -56,6 +57,7 @@
   </div>
   {#if device.isThis}<DeviceNotices {device} onChange={read} />{/if}
 {/each}
+{#if isRead && !error && !hasFeature("window") && !devices.some((device) => device.isThis)}<DeviceNotices device={null} onChange={read} />{/if}
 {#if isRead && !error && !devices.length}<p class="empty">{t("Ninguno. Un navegador se vincula la primera vez que entra con la URL o el QR de «Abrir esta máquina en un navegador».")}</p>{/if}
 
 <style>

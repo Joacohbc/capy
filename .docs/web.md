@@ -182,12 +182,12 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 
 ### Avisos en el teléfono y campana (D76)
 
-- **Qué es un aviso:** el `notify` de un agente, una pregunta (`ask`) que nadie está mirando, y un agente que termina o espera (D10). Solo la ventana del escritorio oye a los agentes, así que es la única que los guarda (`notice_add`); con ella cerrada no hay avisos. `capy-web` no hace falta para enviarlos.
+- **Qué es un aviso:** el `notify` de un agente, una pregunta (`ask`) cuando su pestaña no se ve o la ventana no tiene el foco, y un agente que termina o espera (D10), salvo que ya haya dejado una pregunta. Solo la ventana del escritorio oye a los agentes, así que es la única que los guarda (`notice_add`); con ella cerrada no hay avisos. `capy-web` no hace falta para enviarlos.
 - **Campana:** los últimos 100, en `notices/notices.json` (`capy_core::notices`). `notices_list` da también el archivo a vigilar con `file_watch`, así la campana del escritorio y la de cada navegador cambian solas. Lo visto se recuerda por dispositivo (`localStorage`). Vaciarla la vacía en todos.
 - **Push:** `capy_core::push` cifra el aviso para ese navegador (RFC 8291) y lo firma (VAPID, RFC 8292); lo manda con `curl` al servicio del navegador (Google, Mozilla, Apple o Microsoft), que lo guarda hasta un día si el teléfono está apagado. No necesita cuenta en ninguno.
-- **Activarlo:** en el teléfono, **Ajustes → Dispositivos vinculados → Recibir avisos en este dispositivo** (`app/src/lib/push.js`). Solo un navegador vinculado puede. La suscripción va dentro de su ficha en `devices.json`: revocarlo la borra en la misma escritura. Al abrir la app se vuelve a mandar, porque el navegador puede cambiarla.
+- **Activarlo:** en el teléfono, **Ajustes → Dispositivos vinculados → Recibir avisos en este dispositivo** (`app/src/lib/push.js`). Solo un navegador vinculado puede. La suscripción va dentro de su ficha en `devices.json`: revocarlo la borra en la misma escritura. Al abrir la app se vuelve a mandar, porque el navegador puede cambiarla; si el usuario retiró el permiso, se borra.
 - **En `sw.js`:** `push` muestra siempre una notificación, también si no puede leer lo que llegó (los navegadores lo exigen). Al tocarla va a la ventana abierta, o abre `/?notice=<id>`; la página lleva a la pestaña de la que salió el aviso, o abre la campana si ya no está.
-- **Límites:** uno cada 10 s por terminal (`notify`), y 30 envíos cada 10 minutos entre todos; los que sobran quedan solo en la campana.
+- **Límites:** uno cada 10 s por terminal (`notify`), y 30 avisos cada 10 minutos que lleguen a algún dispositivo (`Limit`). Los que nadie pidió no cuentan, y los que sobran, o no caben en la cola de 32, quedan solo en la campana. **Probar**: uno cada 3 s.
 - **iPhone:** solo desde la app instalada en la pantalla de inicio (iOS 16.4 o posterior).
 
 ## 8. Archivos

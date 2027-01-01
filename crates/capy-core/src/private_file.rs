@@ -65,9 +65,10 @@ impl PrivateFile {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             file => file.map_err(|e| self.failed(&e))?,
         };
-        let mut text = String::new();
-        file.take(self.max_bytes + 1).read_to_string(&mut text).map_err(|e| self.failed(&e))?;
-        Ok(Some(text))
+        let mut bytes = vec![];
+        file.take(self.max_bytes + 1).read_to_end(&mut bytes).map_err(|e| self.failed(&e))?;
+        // What is not text is broken for who reads it, as any other damage.
+        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
     }
 
     /// Only with the turn of [`Self::lock`].

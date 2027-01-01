@@ -114,6 +114,7 @@ pub fn clean(text: &str, max: usize, lines: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     struct Dir(PathBuf);
@@ -135,6 +136,17 @@ mod tests {
 
     fn draft(text: &str) -> Draft {
         Draft { kind: Kind::Message, title: "Claude".into(), text: text.into(), tab: "t1".into() }
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_starts_again() {
+        let dir = Dir::new("bytes");
+        let notices = Notices::new(&dir.0);
+        let file = notices.signal().unwrap();
+        fs::write(&file, [0xff, 0xfe, b'{']).unwrap();
+        assert!(notices.list().unwrap().is_empty());
+        notices.add(Draft { kind: Kind::Message, title: "Claude".into(), text: "ok".into(), tab: "t".into() }).unwrap();
+        assert_eq!(notices.list().unwrap().len(), 1);
     }
 
     #[test]

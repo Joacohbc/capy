@@ -50,7 +50,7 @@ self.addEventListener("fetch", (event) => {
 async function show(data) {
   let told = {};
   try {
-    told = data.json();
+    told = Object(data.json());
   } catch {}
   const isSpanish = self.navigator.language?.startsWith("es");
   await self.registration.showNotification(told.title || (isSpanish ? "capy tiene un aviso" : "capy has a notice"), {

@@ -83,6 +83,21 @@ describe("notices on a phone", () => {
     expect(told()).toEqual([{ endpoint: "https://push/moved", p256dh: "p", auth: "a", agents: false }]);
   });
 
+  it("forgets the subscription when the user took the permission away", async () => {
+    devices = [{ isThis: true, notices: true, agentNotices: true }];
+    await renewPush(where);
+    expect(isToldByPush()).toBe(true);
+    permission = "denied";
+    await renewPush(where);
+    expect([told().at(-1), isToldByPush(), current]).toEqual([null, false, null]);
+  });
+
+  it("is turned off also without the worker", async () => {
+    where.navigator.serviceWorker.getRegistration = async () => undefined;
+    await disablePush(where);
+    expect(told()).toEqual([null]);
+  });
+
   it("hears the notice that was pressed", () => {
     const heard = vi.fn();
     const stop = onNoticePressed(heard, where);

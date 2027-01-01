@@ -36,6 +36,8 @@ const KEPT_BY_SERVICE: Duration = Duration::from_secs(24 * 3600);
 const SIGNED_FOR: Duration = Duration::from_secs(12 * 3600);
 const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_IN_WINDOW: usize = 30;
+/// How the names of the bodies that wait for curl begin.
+const DRAFT: &str = ".push.";
 const WINDOW: Duration = Duration::from_secs(600);
 
 /// What a browser gives to be reached. Who has it can only write to it with the key of capy.
@@ -69,7 +71,7 @@ fn origin_of(endpoint: &str) -> Option<&str> {
     let (host, path) = endpoint.strip_prefix("https://")?.split_once('/')?;
     let is_known = ["fcm.googleapis.com", "web.push.apple.com"].contains(&host) || [".push.services.mozilla.com", ".notify.windows.com"].iter().any(|service| host.ends_with(service));
     let is_name = host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') && !host.starts_with('.');
-    let is_plain = path.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\'));
+    let is_plain = path.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\' | b'[' | b']' | b'{' | b'}'));
     (is_known && is_name && is_plain && endpoint.len() <= MAX_ENDPOINT).then(|| &endpoint[..endpoint.len() - path.len() - 1])
 }
 
@@ -156,10 +158,22 @@ struct Request<'a> {
     body: Vec<u8>,
 }
 
+/// What a capy that was ended while it sent left there.
+fn remove_old(folder: &Path) {
+    let is_old = |entry: &fs::DirEntry| {
+        let age = entry.metadata().and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
+        entry.file_name().to_string_lossy().starts_with(DRAFT) && age.is_some_and(|age| age > 2 * TIMEOUT)
+    };
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten().filter(is_old) {
+        let _ = fs::remove_file(entry.path());
+    }
+}
+
 /// `folder` is private. The signature and the address go by the standard input, out of the list of processes.
 fn post(request: &Request, folder: &Path, scheme: &str) -> Result<Sent, String> {
     let program = exec::resolve_program("curl").ok_or("no se encontró «curl»")?;
-    let body = folder.join(format!(".push.{}.tmp", random_hex(8)?));
+    remove_old(folder);
+    let body = folder.join(format!("{DRAFT}{}.tmp", random_hex(8)?));
     let result = (|| {
         OpenOptions::new().write(true).create_new(true).mode(0o600).open(&body).and_then(|mut file| file.write_all(&request.body)).map_err(|e| e.to_string())?;
         let (reader, mut writer) = std::io::pipe().map_err(|e| e.to_string())?;
@@ -168,8 +182,8 @@ fn post(request: &Request, folder: &Path, scheme: &str) -> Result<Sent, String> 
         drop(writer);
         let ttl = format!("TTL: {}", KEPT_BY_SERVICE.as_secs());
         let args: Vec<String> = [
-            // First: without the configuration of the user, which could follow redirects.
-            "-q", "-sS", "--proto", scheme, "--max-redirs", "0", "--max-time", &TIMEOUT.as_secs().to_string(), "-o", "/dev/null", "-w", "%{http_code}", "-K", "-",
+            // First: without the configuration of the user, which could follow redirects. `-g`: one address, not a pattern.
+            "-q", "-g", "-sS", "--proto", scheme, "--max-redirs", "0", "--max-time", &TIMEOUT.as_secs().to_string(), "-o", "/dev/null", "-w", "%{http_code}", "-K", "-",
             "-X", "POST", "-H", "Content-Type: application/octet-stream", "-H", "Content-Encoding: aes128gcm", "-H", &ttl, "-H", "Urgency: high", "-H", "Expect:", "-A", "capy", "--data-binary",
         ]
         .iter()
@@ -208,25 +222,29 @@ impl Limit {
     }
 }
 
-/// Sends it to each linked device that wants it. Gives what failed, without addresses, for the log. It blocks.
-pub fn send(devices: &Devices, notice: &Notice) -> Vec<String> {
-    let ids = match devices.ids() {
+/// Sends it to each linked device that wants it, if `limit` has room. Gives what failed, without addresses, for the log. It blocks.
+pub fn send(devices: &Devices, notice: &Notice, limit: &mut Limit) -> Vec<String> {
+    let ids = match devices.subscribed(notice.kind == Kind::Agent) {
         Ok(ids) => ids,
         Err(e) => return vec![e],
     };
+    // One that nobody gets does not take the place of another.
+    if ids.is_empty() || !limit.take(Instant::now()) {
+        return vec![];
+    }
     ids.iter().filter_map(|id| send_to(devices, id, notice).err()).collect()
 }
 
-/// To one device, if it wants it.
-pub fn send_to(devices: &Devices, id: &str, notice: &Notice) -> Result<(), String> {
+/// To one device, if it wants it. Whether its service took it.
+pub fn send_to(devices: &Devices, id: &str, notice: &Notice) -> Result<bool, String> {
     send_with(devices, id, notice, |request, folder| post(request, folder, "=https"))
 }
 
-fn send_with(devices: &Devices, id: &str, notice: &Notice, post: impl Fn(&Request, &Path) -> Result<Sent, String>) -> Result<(), String> {
+fn send_with(devices: &Devices, id: &str, notice: &Notice, post: impl Fn(&Request, &Path) -> Result<Sent, String>) -> Result<bool, String> {
     // Read now: it may have been revoked while the one before was sent.
-    let Some((key, subscription)) = devices.subscription(id)? else { return Ok(()) };
+    let Some((key, subscription)) = devices.subscription(id)? else { return Ok(false) };
     if notice.kind == Kind::Agent && !subscription.agents {
-        return Ok(());
+        return Ok(false);
     }
     let origin = origin_of(&subscription.endpoint).ok_or("capy no conoce el servicio de avisos de ese navegador")?;
     let text: String = notice.text.chars().take(MAX_SHOWN).collect();
@@ -238,8 +256,8 @@ fn send_with(devices: &Devices, id: &str, notice: &Notice, post: impl Fn(&Reques
         body: seal(&subscription, told.to_string().as_bytes(), &new_secret()?, &random_bytes()?)?,
     };
     match post(&request, devices.folder()?)? {
-        Sent::Yes => Ok(()),
-        Sent::Gone => devices.end_subscription(id, &subscription.endpoint),
+        Sent::Yes => Ok(true),
+        Sent::Gone => devices.end_subscription(id, &subscription.endpoint).map(|()| false),
         Sent::Refused(code) => Err(format!("el servicio de avisos no lo aceptó ({code})")),
     }
 }
@@ -313,7 +331,7 @@ pub mod tests {
         for bad in [
             "http://fcm.googleapis.com/a", "https://fcm.googleapis.com:444/a", "https://fcm.googleapis.com", "https://me@fcm.googleapis.com/a", "https://fcm.googleapis.com.evil.com/a",
             "https://evilfcm.googleapis.com/a", "https://127.0.0.1/a", "https://.notify.windows.com/a", "https://evil.com#.notify.windows.com/a", "https://evil.com\\.notify.windows.com/a",
-            "https://FCM.googleapis.com/a", "https://fcm.googleapis.com/a\"\nurl = \"file:///etc/passwd", "https://fcm.googleapis.com/a b", "",
+            "https://FCM.googleapis.com/a", "https://fcm.googleapis.com/a\"\nurl = \"file:///etc/passwd", "https://fcm.googleapis.com/a b", "https://fcm.googleapis.com/[1-1000]", "https://fcm.googleapis.com/{a,b}", "",
         ] {
             assert!(subscription(bad).check().is_err(), "{bad}");
         }
@@ -328,6 +346,36 @@ pub mod tests {
         assert!((0..MAX_IN_WINDOW).all(|_| limit.take(start)));
         assert!(!limit.take(start + WINDOW - Duration::from_secs(1)));
         assert!(limit.take(start + WINDOW));
+    }
+
+    #[test]
+    fn a_notice_that_no_device_wants_does_not_take_the_place_of_another() {
+        let dir = Dir::new("limit");
+        let devices = Devices::new(&dir.0);
+        let linked = devices.link("Chrome", "https://capy.example.com").unwrap();
+        devices.subscribe(&linked.id, Some(subscription(FCM))).unwrap();
+        assert!(devices.subscribed(true).unwrap().is_empty());
+        assert_eq!(devices.subscribed(false).unwrap(), vec![linked.id.clone()]);
+        let mut limit = Limit::default();
+        for _ in 0..MAX_IN_WINDOW {
+            assert!(send(&devices, &notice(Kind::Agent), &mut limit).is_empty());
+        }
+        assert!(limit.take(Instant::now()));
+        devices.subscribe(&linked.id, Some(Subscription { agents: true, ..subscription(FCM) })).unwrap();
+        assert_eq!(devices.subscribed(true).unwrap(), vec![linked.id]);
+    }
+
+    #[test]
+    fn what_was_left_by_a_capy_that_ended_goes_away() {
+        let dir = Dir::new("old");
+        let (old, new) = (dir.0.join(".push.1.tmp"), dir.0.join(".push.2.tmp"));
+        for file in [&old, &new, &dir.0.join("devices.json")] {
+            fs::write(file, "x").unwrap();
+        }
+        fs::File::options().write(true).open(&old).unwrap().set_modified(SystemTime::now() - Duration::from_secs(600)).unwrap();
+        remove_old(&dir.0);
+        assert!(!old.exists() && new.exists());
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
     }
 
     struct Dir(PathBuf);
@@ -379,6 +427,8 @@ pub mod tests {
         assert!(devices.subscription(&linked.id).unwrap().is_none());
 
         devices.subscribe(&linked.id, Some(subscription(FCM))).unwrap();
+        assert!(send_with(&devices, &linked.id, &notice(Kind::Message), answer(|| Sent::Yes)).unwrap());
+        sent.borrow_mut().pop();
         devices.revoke(&linked.id).unwrap();
         send_with(&devices, &linked.id, &notice(Kind::Message), answer(|| Sent::Yes)).unwrap();
         assert_eq!(sent.borrow().len(), 3);

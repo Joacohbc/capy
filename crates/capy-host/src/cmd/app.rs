@@ -1,6 +1,9 @@
 //! App-wide state the UI keeps on this machine (window state, config files) and the layout of
 //! each Space on its host (D41).
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use capy_core::notices::{Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::web_devices::Device;
@@ -98,10 +101,21 @@ pub fn web_push_subscribe(st: &HostState, subscription: Option<Subscription>) ->
     st.web_devices.subscribe(this_device(st)?, subscription)
 }
 
+const TEST_EVERY: Duration = Duration::from_secs(3);
+
 /// A notice only for the browser that calls, which is not kept.
 pub fn web_push_test(st: &HostState, title: String) -> Result<(), String> {
     let notice = Notice { id: "test".into(), at: 0, kind: Kind::Message, title: title.chars().take(100).collect(), text: String::new(), tab: String::new() };
-    push::send_to(&st.web_devices, this_device(st)?, &notice)
+    let device = this_device(st)?;
+    // Each one holds a worker of capy-web while the service answers.
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| at.elapsed() < TEST_EVERY) {
+        return Err("espera unos segundos antes de probar otra vez".into());
+    }
+    *last = Some(Instant::now());
+    drop(last);
+    if push::send_to(&st.web_devices, device, &notice)? { Ok(()) } else { Err("este navegador ya no está suscrito: activa los avisos otra vez".into()) }
 }
 
 /// The last notices, the newest first. `signal` changes with each new one: `file_watch` tells when.

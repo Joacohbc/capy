@@ -31,7 +31,14 @@
     onOpen(notice);
   }
 
+  let panel = $state();
   const focusIn = (node) => node.focus();
+
+  function clear() {
+    // Its button goes away with the notices.
+    panel?.focus();
+    onClear();
+  }
 </script>
 
 <svelte:window onkeydown={(e) => isOpen && e.key === "Escape" && (e.stopPropagation(), close())} />
@@ -43,10 +50,10 @@
 {#if isOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="notices-behind" onclick={close}></div>
-  <div class="notices-panel" class:compact role="dialog" aria-label={t("Avisos de los agentes")} tabindex="-1" style:top="{place.top}px" style:right={compact ? null : `${place.right}px`} use:focusIn>
+  <div bind:this={panel} class="notices-panel" class:compact role="dialog" aria-label={t("Avisos de los agentes")} tabindex="-1" style:top="{place.top}px" style:right={compact ? null : `${place.right}px`} use:focusIn>
     <header>
       <h2>{t("Avisos")}</h2>
-      {#if notices.length}<button class="clear" onclick={onClear}>{t("Vaciar")}</button>{/if}
+      {#if notices.length}<button class="clear" onclick={clear}>{t("Vaciar")}</button>{/if}
     </header>
     {#if notices.length}
       <ul>

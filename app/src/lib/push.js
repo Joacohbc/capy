@@ -16,6 +16,9 @@ export function pushObstacle(where = globalThis) {
   return where.Notification.permission === "denied" ? t("Las notificaciones están bloqueadas: permítelas para esta dirección en los ajustes del navegador.") : null;
 }
 
+/** The user gave permission and did not take it away. */
+export const canNotify = (where = globalThis) => !pushObstacle(where) && where.Notification.permission === "granted";
+
 let hasAgentNotices = false;
 
 const bytesOf = (key) => Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
@@ -56,7 +59,8 @@ export async function enablePush({ agents = false } = {}, where = globalThis) {
 export async function disablePush(where = globalThis) {
   await invoke("web_push_subscribe", { subscription: null });
   hasAgentNotices = false;
-  await (await (await managerOf(where)).getSubscription())?.unsubscribe();
+  const worker = await where.navigator.serviceWorker?.getRegistration();
+  await (await worker?.pushManager.getSubscription())?.unsubscribe();
 }
 
 /** Whether capy already tells this device that an agent waits, so that the page does not repeat it. */
@@ -64,9 +68,12 @@ export const isToldByPush = () => hasAgentNotices;
 
 /** The browser can change its subscription on its own: told again each time the app starts. */
 export async function renewPush(where = globalThis) {
-  if (pushObstacle(where) || where.Notification.permission !== "granted") return;
   const device = (await invoke("web_devices_list")).find((one) => one.isThis);
-  if (device?.notices) await tell(where, device.agentNotices);
+  if (!device?.notices) return;
+  // The user took the permission away: capy would go on sending to nobody.
+  if (!canNotify(where)) return disablePush(where);
+  hasAgentNotices = device.agentNotices;
+  await tell(where, device.agentNotices);
 }
 
 /** `heard` gets the id of the notice that the user pressed, with capy already open. */
