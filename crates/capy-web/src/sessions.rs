@@ -190,12 +190,13 @@ fn end_revoked(open: &Mutex<Open>, devices: &Devices, always: bool) {
 }
 
 /// A page enters with its own token, or with the one of the run or a one-time code. With these two it
-/// is given a token of its own if it asks for it.
+/// is given a token of its own if it asks for it. One that the user revoked needs a code.
 pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credentials) -> Result<SignedIn, Denied> {
     // A browser writes it always the same way; another program may not.
     let origin = capy_core::tunnel::origin_of(origin).unwrap_or_default();
     let sessions = state.sessions();
     let mut denied = Denied::Token;
+    let mut is_revoked = false;
     // Spent in any case: a page that is already linked brings it too.
     let brought_code = sent.otk.is_some();
     let has_code = sent.otk.is_some_and(|code| state.take_otk(&code));
@@ -205,7 +206,10 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
                 let _ = sessions.devices.touch(&device);
                 return Ok(SignedIn { extra: json!({ "device": { "id": device } }), device: Some(device), is_new: false });
             }
-            Ok(None) => denied = Denied::Revoked,
+            Ok(None) => {
+                denied = Denied::Revoked;
+                is_revoked = sessions.devices.is_revoked(token).unwrap_or(true);
+            }
             Err(e) => {
                 eprintln!("capy-web: {e}");
                 denied = Denied::Unreadable;
@@ -215,6 +219,10 @@ pub fn sign_in(state: &WebState, run_token: &str, origin: &str, sent: Credential
     if !has_code && !sent.token.as_deref().is_some_and(|token| ct_eq(token, run_token)) {
         // What the user pasted or scanned now matters more than the token that the browser kept.
         return Err(if sent.token.is_some() || brought_code { Denied::Token } else { denied });
+    }
+    // It may have kept the address. A code is new, and only the user gives it.
+    if is_revoked && !has_code {
+        return Err(Denied::Revoked);
     }
     if !is_lasting(&origin) {
         // Who entered with a code has nothing else to come back with. Closing the tunnel ends it.

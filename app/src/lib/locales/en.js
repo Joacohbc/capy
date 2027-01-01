@@ -1175,7 +1175,7 @@ export default {
   "Al recargar se pierde lo que escribiste sin conexión. Si tienes que iniciar sesión, puedes hacerlo en otra pestaña y volver a esta.": "Reloading loses what you wrote without a connection. If you have to sign in, you can do it on another tab and come back to this one.",
   "capy-web se reinició y hay cambios sin copia. Guárdalos y recarga.": "capy-web restarted and some changes have no backup. Save them and reload.",
   "Este navegador no quedó vinculado: {why}": "This browser was not linked: {why}",
-  "Este navegador ya no está vinculado. Vincúlalo otra vez con la URL o el QR que muestra capy.": "This browser is no longer linked. Link it again with the URL or the QR that capy shows.",
+  "Este navegador ya no está vinculado. Para vincularlo otra vez, escanea un QR nuevo de capy.": "This browser is no longer linked. To link it again, scan a new QR from capy.",
   "capy no puede leer la lista de dispositivos vinculados. Revisa Ajustes → Dispositivos vinculados en esa máquina.": "capy cannot read the list of linked devices. Check Settings → Linked devices on that machine.",
   "El tablero no responde": "The board does not respond",
   "El contenido de este tablero ya no está": "The content of this board is gone",

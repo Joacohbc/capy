@@ -741,6 +741,31 @@ fn a_revoked_browser_that_brings_a_wrong_token_is_told_about_that_one() {
     srv.stop();
 }
 
+#[test]
+fn a_revoked_browser_comes_back_only_with_a_new_code() {
+    let tmp = TempDir::new("capy-web-stays-out");
+    let dist = tmp.path().join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    let state = WebState::new(tmp.path().join("unused.sock"), tmp.path().join("config"), tmp.path().join("state"));
+    assert!(state.pin_origin(HOME));
+    let srv = server::start("127.0.0.1:0", ServerConfig { token: RUN.into(), dist_dir: dist, state: state.clone(), patience: Default::default() }).unwrap();
+    let (_ws, hello) = enter(&srv, json!({ "token": RUN, "device": { "name": "lost" } }));
+    let own = hello["device"]["token"].as_str().unwrap();
+    capy_core::web_devices::Devices::new(&tmp.path().join("state")).revoke(hello["device"]["id"].as_str().unwrap()).unwrap();
+    for sent in [json!({ "deviceToken": own, "token": RUN, "device": { "name": "lost" } }), json!({ "deviceToken": own, "token": RUN })] {
+        assert_eq!(enter(&srv, sent).1, json!({ "type": "denied", "reason": "revoked" }));
+    }
+    assert_eq!(enter(&srv, json!({ "deviceToken": own, "token": "not-the-token" })).1["reason"], "token");
+    assert!(enter(&srv, json!({ "token": RUN, "device": { "name": "another" } })).1["device"]["token"].is_string(), "the token still opens for the others");
+
+    let code = "c".repeat(32);
+    assert!(state.add_otk(&code));
+    let back = enter(&srv, json!({ "deviceToken": own, "otk": code, "device": { "name": "found" } })).1;
+    assert!(back["device"]["token"].as_str().is_some_and(|token| token != own), "{back}");
+    assert_eq!(enter(&srv, json!({ "deviceToken": back["device"]["token"] })).1["type"], "hello");
+    srv.stop();
+}
+
 /// The same, for what does not pass through the socket.
 #[test]
 fn a_key_ends_with_its_device_also_when_nothing_was_noticed() {

@@ -16,6 +16,8 @@ use crate::push::{self, Subscription};
 pub use crate::private_file::Stamp;
 
 pub const MAX_DEVICES: usize = 20;
+/// Of the revoked ones, the last: each is 64 characters.
+const MAX_REVOKED: usize = 500;
 const MAX_NAME: usize = 60;
 const MAX_ORIGIN: usize = 300;
 const MAX_BYTES: u64 = 256 * 1024;
@@ -47,6 +49,9 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_key: Option<String>,
     devices: Vec<Entry>,
+    /// The hashes of the revoked ones, the newest last: they do not come back with the token of the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    revoked: Vec<String>,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -147,11 +152,17 @@ impl Devices {
 
     /// One that is not there is already revoked.
     pub fn revoke(&self, id: &str) -> Result<(), String> {
-        self.change(|Stored { devices, .. }| {
-            let before = devices.len();
-            devices.retain(|device| device.id != id);
-            Ok(devices.len() != before)
+        self.change(|Stored { devices, revoked, .. }| {
+            let Some(at) = devices.iter().position(|device| device.id == id) else { return Ok(false) };
+            revoked.push(devices.remove(at).hash);
+            revoked.drain(..revoked.len().saturating_sub(MAX_REVOKED));
+            Ok(true)
         })
+    }
+
+    /// Whether the token is of a device that the user revoked, and not one that is only unknown here.
+    pub fn is_revoked(&self, token: &str) -> Result<bool, String> {
+        Ok(self.read()?.revoked.contains(&hash(token)))
     }
 
     /// The public key a browser subscribes with. The private one is made the first time.
@@ -218,7 +229,7 @@ impl Devices {
     }
 
     fn read(&self) -> Result<Stored, String> {
-        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![], other: Default::default() }) };
+        let Some(text) = self.file.read()? else { return Ok(Stored { version: VERSION, push_key: None, devices: vec![], revoked: vec![], other: Default::default() }) };
         // Never replaced: it may be of a newer capy, or the user can correct it.
         serde_json::from_str(&text).ok().filter(|stored: &Stored| stored.version == VERSION).ok_or_else(|| format!("no se pudo leer la lista de dispositivos ({}): corrige o borra ese archivo", self.file.path().display()))
     }
@@ -304,6 +315,26 @@ mod tests {
         again.revoke(&linked.id).unwrap();
         again.revoke(&linked.id).unwrap();
         assert_eq!(again.find(&linked.token, HOME).unwrap(), None);
+    }
+
+    #[test]
+    fn remembers_the_last_that_were_revoked() {
+        let dir = Dir::new("revoked");
+        let devices = dir.devices();
+        let (first, kept) = (devices.link("first", HOME).unwrap(), devices.link("kept", HOME).unwrap());
+        devices.revoke(&first.id).unwrap();
+        assert!(dir.devices().is_revoked(&first.token).unwrap());
+        assert!(!devices.is_revoked(&kept.token).unwrap() && !devices.is_revoked("unknown").unwrap());
+        devices
+            .change(|stored| {
+                stored.revoked.extend((1..MAX_REVOKED).map(|n| n.to_string()));
+                Ok(true)
+            })
+            .unwrap();
+        assert!(devices.is_revoked(&first.token).unwrap());
+        devices.revoke(&kept.id).unwrap();
+        assert!(devices.is_revoked(&kept.token).unwrap() && !devices.is_revoked(&first.token).unwrap());
+        assert!(fs::metadata(dir.file()).unwrap().len() < MAX_BYTES / 2);
     }
 
     #[test]

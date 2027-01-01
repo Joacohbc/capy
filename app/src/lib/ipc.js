@@ -95,7 +95,7 @@ function webCredential() {
  * the page without the fragment, so opening the full URL again, now signed in, works.
  */
 export function deniedText(hadCredential, reason = "token") {
-  if (reason === "revoked") return t("Este navegador ya no está vinculado. Vincúlalo otra vez con la URL o el QR que muestra capy.");
+  if (reason === "revoked") return t("Este navegador ya no está vinculado. Para vincularlo otra vez, escanea un QR nuevo de capy.");
   if (reason === "unreadable") return t("capy no puede leer la lista de dispositivos vinculados. Revisa Ajustes → Dispositivos vinculados en esa máquina.");
   return hadCredential
     ? t("capy-web rechazó el token: abre la URL con #token=… que imprimió al iniciar.")
