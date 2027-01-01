@@ -23,7 +23,7 @@ This file holds the rules an agent must follow. Detailed documentation lives in 
 | Test suites, seams, performance gates | `.docs/testing.md` |
 | CI, releases, self-update, installer | `.docs/releases.md` |
 | Browser UI (`capy-web`), `hello`/features, reconnection | `.docs/web.md` |
-| What comes from other projects (Material Icon Theme, fonts, adapted code, licenses) | `.docs/third-party.md` |
+| What comes from other projects (Material Icon Theme, Tabler, fonts, adapted code, licenses) | `.docs/third-party.md` |
 | Domain vocabulary | `.docs/context.md` |
 | User manual (shortcuts, settings, features) | `.docs/manual.md` (short intro in `README.md` / `README.es.md`) |
 
@@ -65,7 +65,7 @@ Relaunching the UI on the host is fine with `pkill -x capy` (never `pkill -f` wi
 - **Destructive git actions** (discard, delete untracked, revert hunk, drop/clear stash, amend a pushed HEAD) ask for a red confirmation.
 - **Processes:** spawn with `argv` via `Command`, never a shell string; scrub inherited agent markers.
 - **i18n:** every visible string goes through `t("Spanish literal")` / `tn(...)` with its entry in `app/src/lib/locales/en.js` in the same change.
-- **Design:** components use the tokens of `app/src/theme.css`; the VS Code theme only colors terminal, code, git and diffs.
+- **Design:** components use the tokens of `app/src/theme.css`; the VS Code theme only colors terminal, code, git and diffs. Interface icons come from `app/src/icons/catalog.js` (Tabler, D73), never from hand-written paths or characters.
 - **Imports:** inside `app/src`, import only through the aliases `@/` (app/src), `@assets/` and `@plugins/`, always with the file extension; `app/src/imports.test.js` rejects relative imports.
 - **Plugins:** timers through `capy.every`, capped caches, pure parsers with tests; run `pnpm build` before `cargo build`.
 - **Third-party:** anything copied, bundled or adapted from another project, and every library capy delegates a specific job to, is recorded in `.docs/third-party.md` with its license.

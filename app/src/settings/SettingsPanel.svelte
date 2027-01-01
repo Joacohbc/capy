@@ -125,7 +125,7 @@
                 {:else if item.type === "list"}
                   <textarea id="set-{item.key}" class="wide" rows="3" spellcheck="false" placeholder={item.placeholder ?? t("Un patrón por línea")} value={settings[item.key].join("\n")} onblur={(e) => setList(item, e.currentTarget.value)}></textarea>
                 {/if}
-                <button class="reset" title={t("Restablecer valor por defecto")} disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="discard" size={14} /></button>
+                <button class="reset" title={t("Restablecer valor por defecto")} disabled={isDefault(item.key)} onclick={() => onSet(item.key, null)}><Icon name="reset" size={14} /></button>
               </div>
             </div>
           {/each}

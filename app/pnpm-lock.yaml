@@ -75,6 +75,9 @@ importers:
       '@sveltejs/vite-plugin-svelte':
         specifier: 7.3.2
         version: 7.3.2(svelte@5.59.2)(vite@8.4.0)
+      '@tabler/icons':
+        specifier: 3.65.0
+        version: 3.65.0
       happy-dom:
         specifier: 15.11.7
         version: 15.11.7
@@ -498,6 +501,9 @@ packages:
     peerDependencies:
       svelte: ^5.46.4
       vite: ^8.0.0-beta.7 || ^8.0.0
+
+  '@tabler/icons@3.65.0':
+    resolution: {integrity: sha512-1ZtQLOzqKc9zOo+dSIjOzeL3WIlm7I9e6o2oMDI/cPcgHDPiO5srk58Oz9VkKeeNX0eQC0/F63RSF3QdgOLyyw==}
 
   '@tauri-apps/api@2.13.0':
     resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
@@ -1796,6 +1802,8 @@ snapshots:
       svelte: 5.59.2
       vite: 8.4.0
       vitefu: 1.1.4(vite@8.4.0)
+
+  '@tabler/icons@3.65.0': {}
 
   '@tauri-apps/api@2.13.0': {}
 

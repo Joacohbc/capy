@@ -214,7 +214,7 @@
       <ul>
         {#each webPanels as panel (panel.name)}
           <li class:on={panel.name === editing}>
-            <button class="saved" title={t("Abrir")} onclick={() => onWebPanel(panel)}><span>{panel.name}{panel.window ? " ↗" : ""}</span><code>{panel.url}</code></button>
+            <button class="saved" title={t("Abrir")} onclick={() => onWebPanel(panel)}><span class="name">{panel.name}</span>{#if panel.window}<Icon name="external" size={12} />{/if}<code>{panel.url}</code></button>
             <button class="edit" onclick={() => edit(panel)}>{t("Editar")}</button>
           </li>
         {/each}
@@ -239,7 +239,8 @@
   li { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-ctl); }
   li:hover, li.on { background: var(--bg-hover); }
   .saved { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; background: none; border-color: transparent; text-align: left; }
-  .saved span { flex-shrink: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+  .saved .name { flex-shrink: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+  .saved :global(svg) { flex-shrink: 0; color: var(--fg-faint); }
   .saved code { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 11px; color: var(--fg-faint); }
   .edit { height: 24px; padding: 0 8px; background: none; border-color: transparent; color: var(--fg-muted); font-size: 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }

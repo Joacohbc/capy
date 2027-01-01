@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment happy-dom
+import { flushSync, mount, unmount } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fuzzyMatch, highlight, rank } from "@/palette/fuzzy.js";
 import { detectMode, linkEntries, linkIn, orderCommands, parseAliases, runEntries, switchEntries, touch } from "@/palette/sources.js";
 import { addSpace, addTab, emptyWorkspace, newTab } from "@/layout/workspace.js";
+import Palette from "@/palette/Palette.svelte";
 
 describe("fuzzy", () => {
   it("matches subsequences and prefers word starts", () => {
@@ -69,5 +72,48 @@ describe("modes", () => {
     expect(all.filter((e) => e.kind === "tab")).toHaveLength(3);
     expect(switchEntries(ws, () => "t", "spaces").every((e) => e.kind === "space")).toBe(true);
     expect(switchEntries(ws, () => "t", "tabs").every((e) => e.kind === "tab")).toBe(true);
+  });
+});
+
+let shown = null;
+afterEach(() => {
+  if (shown) unmount(shown);
+  shown = null;
+  document.body.replaceChildren();
+});
+
+function show(props = {}) {
+  const target = document.body.appendChild(document.createElement("div"));
+  const ws = props.ws ?? emptyWorkspace("/h");
+  shown = mount(Palette, {
+    target,
+    props: { initial: "", ws, titleOf: (tab) => tab.title ?? "terminal", commands: [], commandMru: [], chordFor: () => null, aliases: [], recentRuns: [], onCommand() {}, onSwitch() {}, onRun() {}, onClose() {}, ...props },
+  });
+  flushSync();
+  return { target, items: () => [...target.querySelectorAll(".item")] };
+}
+
+describe("Palette icons", () => {
+  it("draws commands, a tab without icon, a Space without badge and a typed command as svg", () => {
+    const commands = show({ commands: [{ id: "c1", title: "Abrir" }] });
+    const command = commands.items()[0];
+    expect(command.querySelector(".icon svg")).not.toBeNull();
+    expect(command.textContent).not.toContain("›");
+
+    const switching = show({ initial: "@", switchIcon: (item) => (item.kind === "tab" ? { icon: { name: "terminal", tone: null } } : {}) });
+    expect(switching.items()).toHaveLength(2);
+    for (const item of switching.items()) expect(item.querySelector(".icon svg"), item.textContent).not.toBeNull();
+
+    const run = show({ initial: ">htop" });
+    const typed = run.items()[0];
+    expect(typed.textContent).toContain("htop");
+    expect(typed.querySelector(".icon svg")).not.toBeNull();
+  });
+
+  it("still draws the letter of a picker item passed as icon", () => {
+    const { items } = show({ picker: { items: [{ label: "Sin icono", key: "", icon: "A" }], onPick: vi.fn() } });
+    const item = items()[0];
+    expect(item.textContent).toContain("A");
+    expect(item.textContent).not.toContain("•");
   });
 });

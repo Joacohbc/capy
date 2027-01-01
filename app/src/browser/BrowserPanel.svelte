@@ -7,6 +7,7 @@
   import { readText, writeText } from "@/lib/clipboard.js";
   import { openDialog } from "@/lib/window.js";
   import PanelFrame from "@/layout/PanelFrame.svelte";
+  import { panelIcon } from "@/layout/panelIcon.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
   import { clipboardAction, isComposing, keyInput, mouseInput, wheelInput } from "@/browser/input.js";
@@ -336,7 +337,7 @@
 
 <svelte:window onmousemove={onMouseMove} onmouseup={onMouseUp} onmousedowncapture={(e) => outsideOpen && !outsideMenu?.contains(e.target) && !outsideButton?.contains(e.target) && (outsideOpen = false)} onkeydown={(e) => outsideOpen && e.key === "Escape" && (outsideOpen = false)} />
 
-<PanelFrame title={panelTitle(saved)} subtitle={available ? profileLabel : ""} subtitleIsPath={false} iconName="globe" {focused} zoom={available ? zoom : null} {onZoom} {onFocusRequest} {controls}>
+<PanelFrame title={panelTitle(saved)} subtitle={available ? profileLabel : ""} subtitleIsPath={false} icon={panelIcon({ type: "panel", id: panelId, kind: "browser", state: saved }, { agent: null, iconsReady: true })} {focused} zoom={available ? zoom : null} {onZoom} {onFocusRequest} {controls}>
   <div class="browser">
     {#if available}
       <div class="bar">

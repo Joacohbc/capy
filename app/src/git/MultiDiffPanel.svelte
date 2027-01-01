@@ -2,6 +2,8 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
+  import PanelIcon from "@/layout/PanelIcon.svelte";
+  import { panelIcon } from "@/layout/panelIcon.js";
   import FileDiffBlock from "@/git/FileDiffBlock.svelte";
   import ChangeTree from "@/git/ChangeTree.svelte";
   import { iconUrl, loadIcons } from "@/icons/icons.js";
@@ -85,6 +87,7 @@
       ? `PR #${prNumber}${prTitle ? ` · ${prTitle}` : ""}`
       : compareLabel(baseRef ?? "", headRef ?? "", threeDot),
   );
+  const frameIcon = $derived(panelIcon({ type: "panel", id: "multi-diff", kind: "diff", state: { multi: true } }, { agent: null, iconsReady }));
 
   async function fetchBatch(start, end, gen) {
     const slice = files.slice(start, end);
@@ -294,6 +297,7 @@
       title={showTree ? t("Ocultar árbol de archivos") : t("Mostrar árbol de archivos")}
       onclick={() => (showTree = !showTree)}
     ><Icon name="files" size={14} /></button>
+    <PanelIcon icon={frameIcon} size={14} />
     <span class="title" title={titleLabel}>{titleLabel}</span>
     {#if summary}
       <span class="meta">

@@ -56,7 +56,7 @@
     <button class="name" title={path} aria-expanded={isPanelOnly ? undefined : isOpen} onclick={toggle}>
       {#if icon}<img src={icon} alt="" width="14" height="14" />{:else}<Icon name="files" size={14} />{/if}
       <span>{name}</span>
-      {#if !isPanelOnly}<Icon name={isOpen ? "up" : "eye"} size={12} />{/if}
+      {#if !isPanelOnly}<Icon name={isOpen ? "chevronUp" : "eye"} size={12} />{/if}
     </button>
     <button class="open" title={t("Abrir en un panel")} aria-label={t("Abrir en un panel")} onclick={() => onOpenPath(path)}><Icon name="external" size={12} /></button>
   </div>

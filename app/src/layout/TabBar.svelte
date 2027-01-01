@@ -1,6 +1,7 @@
 <script>
   import { onDestroy } from "svelte";
   import Icon from "@/lib/Icon.svelte";
+  import PanelIcon from "@/layout/PanelIcon.svelte";
   import logo from "@assets/capy.svg?url";
   import testingLogo from "@assets/capy-testing.svg?url";
   import WindowControls from "@/layout/WindowControls.svelte";
@@ -163,6 +164,8 @@
   {#if showLogo}<button class="logo" title={t("Mostrar espacios (Ctrl+Shift+B)")} onclick={onShowNav}><img src={testing ? testingLogo : logo} alt="capy" width="18" height="18" /></button>{/if}
   <nav class="tabs" class:dropping={!!dragTab} bind:this={nav} data-tauri-drag-region>
     {#each tabs as tab, i (tab.id)}
+      {@const a = agentOf(tab)}
+      {@const icon = iconOf(tab) ?? (a ? { url: a.icon } : null)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="tab"
@@ -184,11 +187,11 @@
         oncontextmenu={(e) => openMenu(e, tab)}
       >
         {#if i < 9}<span class="index">{i + 1}</span>{/if}
-        {#if agentOf(tab)}
-          {@const a = agentOf(tab)}
-          <span class="agent {a.state}" title="{a.name}: {a.state}"><img src={a.icon} alt="" width="14" height="14" draggable="false" /><span class="state"></span></span>
-        {:else if iconOf(tab)}
-          <img class="kind" src={iconOf(tab)} alt="" width="14" height="14" draggable="false" />
+        {#if icon || a}
+          <span class="agent {a?.state ?? ''}" title={a ? `${a.name}: ${a.state}` : undefined}>
+            <PanelIcon {icon} size={14} />
+            {#if a}<span class="state"></span>{/if}
+          </span>
         {/if}
         {#if renaming?.id === tab.id}
           <input
@@ -243,12 +246,9 @@
 
 {#if dragGhost}
   {@const a = agentOf(dragGhost.tab)}
+  {@const icon = iconOf(dragGhost.tab) ?? (a ? { url: a.icon } : null)}
   <div class="drag-ghost" style="transform:translate3d({dragGhost.x}px,{dragGhost.y}px,0) scale(1.03)">
-    {#if a}
-      <img src={a.icon} alt="" width="14" height="14" />
-    {:else if iconOf(dragGhost.tab)}
-      <img class="kind" src={iconOf(dragGhost.tab)} alt="" width="14" height="14" />
-    {/if}
+    <PanelIcon {icon} size={14} />
     <span class="ghost-label">{labelFor(dragGhost.tab)}</span>
   </div>
 {/if}
@@ -320,12 +320,10 @@
   :global(body.dragging-tab), :global(body.dragging-tab *) { cursor: grabbing !important; user-select: none; }
   .index { font-family: var(--font-mono); font-size: 10px; color: var(--fg-faint); }
   .agent { position: relative; display: grid; place-items: center; flex-shrink: 0; }
-  .agent img { display: block; }
   .agent .state { position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg-app); }
   .agent.waiting .state { background: var(--warning); }
   .agent.done .state { background: var(--success); }
   .agent.idle .state { display: none; }
-  .kind { display: block; flex-shrink: 0; }
   .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rename { width: 120px; min-width: 60px; max-width: 160px; height: 20px; padding: 0 5px; background: var(--bg-raised); color: var(--fg); border: 1px solid var(--accent); border-radius: var(--radius-chip); font: inherit; outline: none; user-select: text; }
   .close { display: grid; place-items: center; flex-shrink: 0; background: none; border: 0; width: 18px; height: 18px; border-radius: var(--radius-chip); padding: 0; color: var(--fg-muted); cursor: pointer; visibility: hidden; }

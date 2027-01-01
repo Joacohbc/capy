@@ -4,7 +4,10 @@
   import { hasFeature } from "@/lib/platform.js";
   import { detectMode, linkEntries, linkIn, orderCommands, runEntries, switchEntries } from "@/palette/sources.js";
   import { chordLabel } from "@/keymap/keymap.js";
+  import PanelIcon from "@/layout/PanelIcon.svelte";
   import SpaceBadge from "@/layout/SpaceBadge.svelte";
+  import Icon from "@/lib/Icon.svelte";
+  import { ICONS } from "@/icons/catalog.js";
   import { t } from "@/lib/i18n.js";
 
   const MAX_VISIBLE = 200;
@@ -39,6 +42,9 @@
   let list;
   let fileRequest = 0;
 
+  const iconName = (icon) => typeof icon === "string" && Object.hasOwn(ICONS, icon);
+  const iconText = (icon) => (typeof icon === "string" ? icon : "");
+
   const parsed = $derived(picker ? { mode: "pick", query: text } : filesOnly ? { mode: "files", query: text } : detectMode(text));
   const activeFilter = $derived(parsed.mode === "switch" ? (parsed.filter ?? filter) : filter);
 
@@ -48,30 +54,30 @@
       // Captured now: accepting closes the palette first, which clears the `picker` prop.
       const onPick = picker.onPick;
       const ranked = rank(picker.items, query, (i) => i.label, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? "•", iconUrl: item.iconUrl, badge: item.badge, active: item.active, run: () => onPick(item),
+        key: item.key ?? item.label, label: item.label, positions, detail: item.detail, icon: item.icon ?? null, iconUrl: item.iconUrl, badge: item.badge, active: item.active, run: () => onPick(item),
       }));
       // A free-text picker (e.g. a name): the typed text is always the first entry.
       const typed = picker.typed?.(query);
-      return typed ? [{ key: "typed", label: typed.label, positions: [], detail: typed.detail, icon: typed.icon ?? "✎", run: () => onPick(typed) }, ...ranked] : ranked;
+      return typed ? [{ key: "typed", label: typed.label, positions: [], detail: typed.detail, icon: typed.icon ?? "pencil", run: () => onPick(typed) }, ...ranked] : ranked;
     }
     if (mode === "commands") {
       const link = onOpenLink && linkIn(query);
       const ranked = rank(orderCommands(commands, commandMru), query, (c) => c.title, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.id, label: item.title, positions, hint: chordFor(item.id) ? chordLabel(chordFor(item.id)) : "", icon: "›", run: () => onCommand(item.id),
+        key: item.id, label: item.title, positions, hint: chordFor(item.id) ? chordLabel(chordFor(item.id)) : "", icon: "chevronRight", run: () => onCommand(item.id),
       }));
       return link ? [...linkEntries(link, hasFeature("desktopApps")).map(({ where, ...entry }) => ({ ...entry, positions: [], run: () => onOpenLink(link, where) })), ...ranked] : ranked;
     }
     if (mode === "switch") {
       return rank(switchEntries(ws, titleOf, activeFilter), query, (e) => `${e.label} ${e.detail}`, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "◫" : "▭", ...switchIcon(item), active: item.active, run: () => onSwitch(item),
+        key: item.id, label: item.label, positions: positions.filter((p) => p < item.label.length), detail: item.detail, icon: item.kind === "space" ? "panel" : null, ...switchIcon(item), active: item.active, run: () => onSwitch(item),
       }));
     }
     if (mode === "run") {
       const { entries, typed } = runEntries(aliases, recentRuns, query);
       const ranked = rank(entries, query, (e) => e.key, MAX_VISIBLE).map(({ item, positions }) => ({
-        key: `${item.kind}:${item.name}`, label: item.name, positions: positions.filter((p) => p < item.name.length), detail: item.kind === "alias" ? `${item.command}${item.description ? ` — ${item.description}` : ""}` : item.description, icon: item.kind === "alias" ? "λ" : "↻", run: () => onRun(item),
+        key: `${item.kind}:${item.name}`, label: item.name, positions: positions.filter((p) => p < item.name.length), detail: item.kind === "alias" ? `${item.command}${item.description ? ` — ${item.description}` : ""}` : item.description, icon: item.kind === "alias" ? "code" : "refresh", run: () => onRun(item),
       }));
-      return typed && !ranked.some((r) => r.label === typed.name) ? [{ key: "typed", label: typed.name, positions: [], detail: t("ejecutar en una terminal nueva"), icon: "▶", run: () => onRun(typed) }, ...ranked] : ranked;
+      return typed && !ranked.some((r) => r.label === typed.name) ? [{ key: "typed", label: typed.name, positions: [], detail: t("ejecutar en una terminal nueva"), icon: "play", run: () => onRun(typed) }, ...ranked] : ranked;
     }
     return fileResults;
   });
@@ -147,7 +153,7 @@
     <div class="list" bind:this={list} role="listbox">
       {#each results as item, i (item.key)}
         <div class="item" class:selected={i === selected} role="option" aria-selected={i === selected} onmousemove={() => (selected = i)} onclick={() => accept(item)}>
-          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon glyph">{item.icon}</span>{/if}
+          {#if item.badge}<SpaceBadge space={item.badge} size={18} />{:else if item.icon && typeof item.icon === "object"}<span class="icon"><PanelIcon icon={item.icon} size={16} /></span>{:else if item.iconUrl}<img class="icon" src={item.iconUrl} alt="" width="16" height="16" />{:else}<span class="icon">{#if iconName(item.icon)}<Icon name={item.icon} size={14} />{:else}{iconText(item.icon)}{/if}</span>{/if}
           <span class="label">{#each highlight(item.label, item.positions) as part}<span class:hit={part.hit}>{part.text}</span>{/each}</span>
           {#if item.active}<span class="badge">{t("actual")}</span>{/if}
           {#if item.detail}<span class="detail">{item.detail}</span>{/if}
@@ -180,6 +186,7 @@
   .item { display: flex; align-items: center; gap: 10px; min-height: var(--row-h); padding: 0 10px; border-radius: var(--radius-ctl); cursor: pointer; min-width: 0; }
   .item.selected { background: var(--bg-selected); }
   .icon { width: 16px; flex-shrink: 0; text-align: center; color: var(--fg-muted); }
+  .icon :global(svg) { margin: 0 auto; }
   .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
   .hit { color: var(--accent); font-weight: 600; }
   .detail { color: var(--fg-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }

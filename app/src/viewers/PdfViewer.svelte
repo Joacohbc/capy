@@ -3,6 +3,7 @@
   import { onDestroy, untrack } from "svelte";
   import { invoke } from "@/lib/ipc.js";
   import ViewerShell from "@/viewers/ViewerShell.svelte";
+  import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
   import { normalizeScrollView, PDF_ZOOM_MAX, PDF_ZOOM_MIN, restoreScrollTop, viewToSave } from "@/viewers/scrollAnchor.js";
 
@@ -114,11 +115,11 @@
 
 <ViewerShell {path} {relativePath} {remoteHost} {focused} onLoad={load} {onFocusRequest} {controls} info={pages ? t("página {page} de {pages}", { page, pages }) : ""}>
   {#snippet actions()}
-    <button disabled={page <= 1} onclick={() => go(-1)}>◀</button>
-    <button disabled={page >= pages} onclick={() => go(1)}>▶</button>
+    <button disabled={page <= 1} title={t("Página anterior")} aria-label={t("Página anterior")} onclick={() => go(-1)}><Icon name="chevronLeft" size={14} /></button>
+    <button disabled={page >= pages} title={t("Página siguiente")} aria-label={t("Página siguiente")} onclick={() => go(1)}><Icon name="chevronRight" size={14} /></button>
     <button class:on={!zoom} onclick={() => setZoom(0)}>{t("Ancho")}</button>
-    <button onclick={() => setZoom(Math.max(PDF_ZOOM_MIN, (zoom || 1) / 1.25))}>−</button>
-    <button onclick={() => setZoom(Math.min(PDF_ZOOM_MAX, (zoom || 1) * 1.25))}>+</button>
+    <button title={t("Alejar")} aria-label={t("Alejar")} onclick={() => setZoom(Math.max(PDF_ZOOM_MIN, (zoom || 1) / 1.25))}><Icon name="zoomOut" size={14} /></button>
+    <button title={t("Acercar")} aria-label={t("Acercar")} onclick={() => setZoom(Math.min(PDF_ZOOM_MAX, (zoom || 1) * 1.25))}><Icon name="zoomIn" size={14} /></button>
     {#if hasFeature("desktopApps")}<button onclick={() => onOpenExternal(path)}>{t("Abrir con…")}</button>{/if}
   {/snippet}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

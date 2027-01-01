@@ -14,7 +14,7 @@ Inventario de recursos, código y formatos que vienen de afuera: de dónde salen
 | En git | **No.** `app/public/icons/*` está en `.gitignore` salvo los íconos propios |
 | Resolución | `manifest.json` resuelve como VS Code: nombre de archivo → extensión más larga → id de lenguaje. Las extensiones que el tema mapea por id de lenguaje se traducen con `LANGUAGE_BY_EXTENSION`, una copia de las asociaciones de lenguajes de VS Code dentro de `icons.mjs`. Código en `app/src/icons/resolve.js` e `icons.js` |
 | Íconos propios | `app/public/icons/antigravity.svg` y `capynote.svg` (en git). Ganan ante un nombre repetido y `icons.mjs` nunca los borra. `.carpi` y `.capynote` usan `capynote` |
-| Uso | Explorador, pestañas, git, búsqueda, paleta, y el ícono elegible de cada espacio |
+| Uso | Archivos y carpetas en todas las vistas, logos de programas y agentes, y el ícono elegible de cada espacio |
 
 **Actualizar:** cambiar la versión en `app/package.json`, `pnpm install`, `pnpm build`, correr `app/src/icons/icons.test.js` y revisar el explorador. Si el paquete cambia la estructura de `material-icons.json`, ajustar `icons.mjs`.
 
@@ -84,3 +84,14 @@ Solo las librerías a las que capy les delega un trabajo. No se listan el framew
 ## 6. Herramientas externas que capy invoca
 
 No se incluyen; se usan si están instaladas: `git` (D11), `gh`, `docker`, `node` (plugin `ai-usage`), `claude` y `agy` (cuota de IA), `code` (abrir en VS Code), `curl` y `sha256sum` (actualizaciones; `curl` también comprueba los túneles de `capy-web` y consulta las zonas en la API de Cloudflare), navegadores Chromium (abrir páginas en tu navegador y paneles de navegador, D61), GStreamer (reproducir medios en notas), `tailscale` y `cloudflared` (acceso remoto a `capy-web`, D47; capy no guarda sus credenciales; el túnel rápido con correos necesita `cloudflared` 2026.9.2 o posterior por `--allowed-mail`) y un servicio de llavero compatible con freedesktop Secret Service, como GNOME Keyring o KWallet (configuración de Cloudflare, D47; capy lo usa por D-Bus con el crate `dbus`, que ya venía como dependencia de `tao`).
+
+## 7. Tabler Icons
+
+| | |
+| --- | --- |
+| Qué aporta | Los íconos de la interfaz y los `glyph()` de los plugins |
+| Origen | Paquete npm [`@tabler/icons`](https://github.com/tabler/tabler-icons), fijado en `app/package.json` (`3.65.0`, `devDependencies`) |
+| Licencia | MIT. `icons.mjs` copia su `LICENSE` a `app/public/icons/TABLER-LICENSE`, que viaja con la app |
+| Cómo entra | `app/src/icons/catalog.js` importa con `?raw` solo los SVG de contorno que se usan; el resto del paquete no llega al binario. Se quita el trazo de fondo y capy pone el grosor |
+
+**Actualizar:** cambiar la versión, `pnpm install` y `pnpm test src/icons`, que falla si un archivo ya no existe o trae un relleno. Después, mirar los íconos a 12 y 14 px.

@@ -39,7 +39,7 @@
     CHANGES_REQUESTED: () => t("cambios pedidos"),
     REVIEW_REQUIRED: () => t("revisión pendiente"),
   };
-  const CHECK_ICON = { success: "✓", failure: "✕", pending: "●", skipped: "–", neutral: "○" };
+  const CHECK_ICON = { success: "check", failure: "close", pending: "pending", skipped: "skipped", neutral: "neutral" };
 
   async function loadPrInfo() {
     clearTimeout(prInfoTimer);
@@ -189,15 +189,15 @@
 <div class="compare">
   {#if model.pr}
     <div class="pr-banner" title={model.pr.title}>
-      <button type="button" class="fold" title={model.prOpen === false ? t("Mostrar detalles del PR") : t("Ocultar detalles del PR")} onclick={() => (model.prOpen = model.prOpen === false)}>
+      <button type="button" class="fold" title={model.prOpen === false ? t("Mostrar detalles del PR") : t("Ocultar detalles del PR")} aria-label={model.prOpen === false ? t("Mostrar detalles del PR") : t("Ocultar detalles del PR")} onclick={() => (model.prOpen = model.prOpen === false)}>
         <span class="chev" class:open={model.prOpen !== false}><Icon name="chevronRight" size={12} /></span>
       </button>
       <span class="pr-num">PR #{model.pr.number}</span>
       <span class="pr-title">{model.pr.title}</span>
       {#if model.pr.url}
-        <button type="button" class="icon-btn" title={t("Abrir en navegador")} onclick={() => openUrl(model.pr.url)}><Icon name="external" size={13} /></button>
+        <button type="button" class="icon-btn" title={t("Abrir en navegador")} aria-label={t("Abrir en navegador")} onclick={() => openUrl(model.pr.url)}><Icon name="external" size={13} /></button>
       {/if}
-      <button type="button" class="icon-btn" title={t("Dejar de comparar el PR")} onclick={() => (model.pr = null)}><Icon name="close" size={13} /></button>
+      <button type="button" class="icon-btn" title={t("Dejar de comparar el PR")} aria-label={t("Dejar de comparar el PR")} onclick={() => (model.pr = null)}><Icon name="close" size={13} /></button>
     </div>
     <div class="pr-refs"><span class="mono">{model.pr.baseRefName}</span> ← <span class="mono">{model.pr.headRefName}</span></div>
     {#if model.prOpen !== false}
@@ -220,18 +220,18 @@
           {t("Checks")}
           {#if checks.sorted.length}
             <span class="counts">
-              {#if checks.counts.success}<span class="ck success">✓ {checks.counts.success}</span>{/if}
-              {#if checks.counts.failure}<span class="ck failure">✕ {checks.counts.failure}</span>{/if}
-              {#if checks.counts.pending}<span class="ck pending">● {checks.counts.pending}</span>{/if}
-              {#if checks.counts.skipped}<span class="ck skipped">– {checks.counts.skipped}</span>{/if}
+              {#if checks.counts.success}<span class="ck success"><Icon name="check" size={12} /> {checks.counts.success}</span>{/if}
+              {#if checks.counts.failure}<span class="ck failure"><Icon name="close" size={12} /> {checks.counts.failure}</span>{/if}
+              {#if checks.counts.pending}<span class="ck pending"><Icon name="pending" size={12} /> {checks.counts.pending}</span>{/if}
+              {#if checks.counts.skipped}<span class="ck skipped"><Icon name="skipped" size={12} /> {checks.counts.skipped}</span>{/if}
             </span>
           {/if}
-          <button type="button" class="icon-btn mini" title={t("Actualizar")} onclick={(e) => { e.stopPropagation(); loadPrInfo(); }}><Icon name="refresh" size={11} /></button>
+          <button type="button" class="icon-btn mini" title={t("Actualizar")} aria-label={t("Actualizar")} onclick={(e) => { e.stopPropagation(); loadPrInfo(); }}><Icon name="refresh" size={11} /></button>
         </div>
         {#if model.checksOpen !== false}
         {#each checks.sorted as c (`${c.workflow}/${c.name}`)}
           <div class="line check" class:link={c.url} role="button" tabindex="-1" title={c.workflow ? `${c.workflow} · ${c.name}` : c.name} onclick={() => openUrl(c.url)} onkeydown={() => {}}>
-            <span class="ck {c.state}" class:spin={c.state === "pending"}>{CHECK_ICON[c.state] ?? "○"}</span>
+            <span class="ck {c.state}" class:spin={c.state === "pending"}><Icon name={CHECK_ICON[c.state] ?? "neutral"} size={12} /></span>
             <span class="grow">{c.name}</span>
             {#if c.workflow}<span class="faint">{c.workflow}</span>{/if}
           </div>
@@ -302,8 +302,8 @@
         onclick={() => { model.threeDot = false; model.pr = null; }}
       >base..head</button>
       <span class="spacer"></span>
-      <button type="button" class="icon-btn" title={t("Invertir referencias")} onclick={swap}><Icon name="swap" size={14} /></button>
-      <button type="button" class="icon-btn" class:spinning={loading} disabled={loading} title={loading ? t("Cargando…") : t("Actualizar")} onclick={reload}><Icon name="refresh" size={14} /></button>
+      <button type="button" class="icon-btn" title={t("Invertir referencias")} aria-label={t("Invertir referencias")} onclick={swap}><Icon name="swap" size={14} /></button>
+      <button type="button" class="icon-btn" class:spinning={loading} disabled={loading} title={loading ? t("Cargando…") : t("Actualizar")} aria-label={loading ? t("Cargando…") : t("Actualizar")} onclick={reload}><Icon name="refresh" size={14} /></button>
     </div>
   </div>
 
@@ -427,7 +427,7 @@
   .pr-info .h4 { display: flex; align-items: center; gap: 6px; }
   .counts { display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
   .icon-btn.mini { margin-left: auto; width: 18px; height: 18px; }
-  .ck { font-size: 11px; width: 12px; text-align: center; flex-shrink: 0; }
+  .ck { font-size: 11px; width: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex-shrink: 0; }
   .counts .ck { width: auto; }
   .ck.success { color: var(--success); }
   .ck.failure { color: var(--danger); }

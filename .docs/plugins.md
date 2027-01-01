@@ -128,7 +128,7 @@ Cada sección exporta `mount(section, el, capy)` y devuelve una función de limp
 | `storage.get/set` | `localStorage` con prefijo del plugin, máximo 64 KB por clave. |
 | `events.on/emit` | Bus compartido entre plugins. |
 | `section.setBadge`, `setActions`, `mode`, `onMode` | Encabezado de la sección y modo `full` / `compact` (plegada, una línea) / `rail` (sidebar de íconos). |
-| `kit` | ui-kit DOM (`h`, `render`, `row`, `meter`, `chip`, `tabs`, `sparkline`, `fmtBytes`…) con `kit.css` sobre los tokens de [design.md](design.md). `row({ actions: [{ glyph, title, run }] })` agrega botones sobre el final de la fila, visibles al pasar el mouse o con foco, cuyo clic no dispara el `onClick` de la fila; `tag(texto, tono)` admite los tonos `accent`, `ok` y `warn`; entre los glifos están `share` y `panel`. |
+| `kit` | ui-kit DOM (`h`, `render`, `row`, `meter`, `chip`, `tabs`, `sparkline`, `fmtBytes`…) con `kit.css` sobre los tokens de [design.md](design.md). `row({ actions: [{ glyph, title, run }] })` agrega botones sobre el final de la fila, visibles al pasar el mouse o con foco, cuyo clic no dispara el `onClick` de la fila; `tag(texto, tono)` admite los tonos `accent`, `ok` y `warn`; `glyph(nombre, tamaño)` dibuja un ícono de la interfaz: `cpu`, `gauge`, `clock`, `calendar`, `share`, `globe`, `panel`, `chevronDown`, `chevronRight`, `play` y `refresh` (`KIT_GLYPHS`, [design.md §5](design.md#5-íconos)). |
 
 ## 4. Reglas de recursos
 
