@@ -1,6 +1,6 @@
 //! The orchestrator of a Space (S9, D78): chosen in the chat, told by the agents, and who listens.
 
-use capy_core::space_memory::{Author, BusTarget, Lounge, Memory, Near, Open, Space, Texts, GONE};
+use capy_core::space_memory::{guest_of, Author, BusTarget, Lounge, Memory, Near, Open, Space, Texts, GONE};
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -22,9 +22,6 @@ impl Dir {
     }
     fn lounge(&self) -> Lounge {
         Lounge::new(&self.0.join("memories"))
-    }
-    fn of(&self, id: &str) -> PathBuf {
-        self.0.join("memories").join(id)
     }
     fn bus_file(&self) -> PathBuf {
         self.0.join("agent-bus/.bus.messages.json")
@@ -64,7 +61,7 @@ fn texts() -> Texts {
 }
 
 fn agent(name: &str, terminal: u64) -> Author {
-    Author { agent: Some(name.into()), conversation: None, terminal, started: 5 }
+    Author { agent: Some(name.into()), conversation: None, guest: None, code: None, terminal, started: 5 }
 }
 
 fn near() -> Vec<Near> {
@@ -333,7 +330,7 @@ fn a_listen_that_fails_halfway_is_not_listening() {
     std::thread::scope(|scope| {
         let waiting = scope.spawn(|| memory.listen(Duration::from_secs(20), &codex, || false));
         wait_listening(&lounge, &OPEN, "2:5");
-        fs::write(dir.of("w1").join(".git/commondir"), "/elsewhere").unwrap();
+        fs::write(dir.0.join("memories/w1/.git/commondir"), "/elsewhere").unwrap();
         lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
         assert!(waiting.join().unwrap().is_err());
     });
@@ -384,4 +381,62 @@ fn a_quiet_listen_stays_for_grace_and_does_not_change_the_signal() {
     assert!(memory.listen(quiet, &codex, || false).unwrap().message.starts_with("Nothing new"));
     assert_eq!(dir.signal(), signal, "a repeated quiet call does not change the signal");
     assert!(chat(&lounge, &OPEN)["listening"].get("2:5").is_some(), "still in grace");
+}
+
+fn guest(dir: &Dir, name: &str, boss: &Author) -> Author {
+    let code = dir.memory("w1").invite(name, &[], boss, &OPEN).unwrap().data["code"].as_str().unwrap().to_string();
+    guest_of(&dir.0.join("memories"), &code, &OPEN).unwrap()
+}
+
+#[test]
+fn a_guest_of_the_orchestrator_is_not_it_and_can_write_to_it() {
+    let dir = Dir::new();
+    let (lounge, memory, claude) = (dir.lounge(), dir.memory("w1"), agent("claude", 1));
+    memory.connect("boss", &[], &claude, &OPEN).unwrap();
+    let tester = guest(&dir, "tester", &claude);
+    lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
+
+    let peers = memory.peers(&near(), &tester, &OPEN).unwrap();
+    let line = |name: &str| peers.message.lines().find(|line| line.starts_with(&format!("| {name} "))).unwrap().to_string();
+    assert!(line("boss").contains(", orchestrator of this Space") && !line("tester").contains("orchestrator"), "{}", peers.message);
+    let marked: Vec<_> = peers.data["connected"].as_array().unwrap().iter().filter(|one| one["orchestrator"] == json!(true)).map(|one| one["name"].clone()).collect();
+    assert_eq!(marked, ["boss"]);
+
+    let connected = memory.connect("tester", &[], &tester, &OPEN).unwrap();
+    assert!(!connected.message.contains("You are the orchestrator"), "{}", connected.message);
+    memory.tell(BusTarget::One("tester"), "go", &[], &near(), &claude, &OPEN).unwrap();
+    let news = memory.messages(false, &tester).unwrap();
+    assert!(news.message.contains("go") && news.data.get("isOrchestrator").is_none(), "{}", news.message);
+
+    memory.tell(BusTarget::One("orchestrator"), "done", &[], &near(), &tester, &OPEN).unwrap();
+    assert_eq!(hear(&memory, &claude), ["done"]);
+    assert!(memory.tell(BusTarget::One("orchestrator"), "me", &[], &near(), &claude, &OPEN).unwrap_err().contains("you are the orchestrator"));
+    assert!(memory.invite("orchestrator", &[], &claude, &OPEN).is_err(), "a guest cannot take that name");
+}
+
+#[test]
+fn a_guest_listens_apart_from_its_terminal_and_leaves_nothing_when_it_ends() {
+    let dir = Dir::new();
+    let (lounge, memory, claude) = (dir.lounge(), dir.memory("w1"), agent("claude", 1));
+    let tester = guest(&dir, "tester", &claude);
+    let gone = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| memory.listen(Duration::from_secs(20), &tester, || gone.load(Ordering::Relaxed)));
+        let now = wait_listening(&lounge, &OPEN, "1:5:tester");
+        assert!(now["listening"].get("1:5").is_none(), "its terminal does not listen: {now}");
+        gone.store(true, Ordering::Relaxed);
+        assert!(waiting.join().unwrap().is_err());
+    });
+    assert!(listening(&chat(&lounge, &OPEN)).is_empty());
+
+    // One that is ended while its caller leaves is not written again.
+    let is_first = AtomicBool::new(true);
+    let left = memory.listen(Duration::from_secs(20), &tester, || {
+        if is_first.swap(false, Ordering::Relaxed) {
+            memory.dismiss("tester", &claude).unwrap();
+        }
+        true
+    });
+    assert!(left.is_err());
+    assert!(!fs::read_to_string(dir.bus_file()).unwrap().contains("1:5:tester"));
 }

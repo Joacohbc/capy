@@ -1,7 +1,7 @@
 //! `capy mcp`: the same commands as MCP tools, one JSON-RPC message per line. Speaks the current
 //! revision, which has no handshake, and the previous ones, which start with `initialize`.
 
-use super::{catalog, check_space, check_target, find, schema, validate, Reply, Request, CONTROL_PROTOCOL};
+use super::{catalog, check_guest, check_space, check_target, find, schema, validate, Reply, Request, CONTROL_PROTOCOL};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -121,8 +121,20 @@ fn call(params: &Value, cwd: &Path, send: &mut impl FnMut(&Request) -> Reply) ->
         Some(_) => return Err((INVALID_PARAMS, "arguments must be an object".into())),
     };
     let space = args.remove("space").filter(|s| !s.is_null()).map(|s| check_space(s.as_str().unwrap_or_default())).transpose();
-    let reply = match space.and_then(|space| check_target(command, space.as_deref()).and_then(|()| Ok((space, validate(command, args, cwd)?)))) {
-        Ok((space, args)) => send(&Request { v: CONTROL_PROTOCOL, command: name.into(), args, space, cwd: Some(cwd.into()) }),
+    let guest = match args.remove("as").filter(|s| !s.is_null()) {
+        None => Ok(None),
+        Some(Value::String(code)) => check_guest(command, Some(code)),
+        Some(Value::Number(number)) => check_guest(command, Some(number.to_string())),
+        Some(_) => Err(format!("{} needs as to be one line of text", command.name)),
+    };
+    let checked = space.and_then(|space| {
+        check_target(command, space.as_deref())?;
+        let guest = guest?;
+        let args = validate(command, args, cwd)?;
+        Ok((space, args, guest))
+    });
+    let reply = match checked {
+        Ok((space, args, guest)) => send(&Request { v: CONTROL_PROTOCOL, command: name.into(), args, space, cwd: Some(cwd.into()), guest }),
         // Shown to the model, which can correct itself.
         Err(message) => Reply::refused(message),
     };

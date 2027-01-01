@@ -1231,6 +1231,7 @@ export default {
   "Chat de agentes": "Agent chat",
   "Abrir el chat de los agentes": "Open the agent chat",
   "Agentes: abrir el chat": "Agents: open the chat",
+  "invitado": "guest",
   "Agentes: hablar con el orquestador": "Agents: talk to the orchestrator",
   "Orquestador": "Orchestrator",
   "Orquestador de {space}": "Orchestrator of {space}",

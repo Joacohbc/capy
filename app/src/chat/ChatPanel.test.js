@@ -112,6 +112,23 @@ it("does not let the user write to an agent that closed", () => {
   expect(target.querySelector("textarea")).toBeNull();
 });
 
+it("shows a guest and its space in the header", () => {
+  const members = [{ name: "tester", agent: null, guest: "tester", isOpen: true, space: "Shop" }];
+  const { target } = show([roomOf("tester", [], { members, room: { direct: [[1, 5, "tester"]] } })]);
+  expect(target.querySelector("header").textContent).toContain("invitado, Shop");
+});
+
+it("sends to the room of a guest", async () => {
+  const { write, press } = show([roomOf("tester", [], { room: { direct: [[1, 5, "tester"]] } })]);
+  const area = write("Hi");
+  press(area, "Enter");
+  await vi.waitFor(() =>
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["chat_say", { room: { direct: [[1, 5, "tester"]] }, text: "Hi", files: [], names: [] }],
+    ]),
+  );
+});
+
 it("takes the keyboard to the conversation that is chosen, and keeps each draft", async () => {
   const onSelect = vi.fn();
   const { target, write } = show([roomOf("g", []), roomOf("h", [])], { selected: null, focused: true, onSelect });
@@ -327,4 +344,11 @@ it("leaves the list of a narrow panel for a conversation that is asked for, not 
   state.update((now) => ({ ...now, target: { number: null, tick: 1 } }));
   flushSync();
   expect(isListing()).toBe(false);
+});
+
+it("offers a guest neither to lead the Space nor a terminal that is not its own", () => {
+  const members = [{ name: "tester", agent: null, guest: "tester", terminal: 1, started: 5, isOpen: true, space: "Shop", spaceId: "s1" }];
+  const { target } = show([roomOf("tester", [], { members, listens: false })], { currentSpace: "s1", spaces: [{ id: "s1", name: "Shop" }] });
+  expect(target.querySelectorAll("header .action")).toHaveLength(0);
+  expect(target.querySelector("header").textContent).toContain("No está escuchando");
 });

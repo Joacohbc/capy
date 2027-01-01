@@ -491,6 +491,8 @@ capy ui remember api --text - < api.md     # guarda un tema; decide "Usar Postgr
 capy ui task "Probar el login"             # una tarea común; task T1 --state doing la toma y tasks las lista
 capy ui remember api --add --text "Usa JSON"  # agrega al final; para reemplazar: --version <la que da memory api>
 capy ui connect backend --topics api       # entra al bus con un nombre propio y sigue un tema; peers dice quién hay
+capy ui invite tester --topics api         # da un código para un subagente u otro agente que lances; --end lo retira
+capy ui tell boss --text "Listo" --as <código>  # quien tiene el código actúa como ese invitado (o con CAPY_INVITE)
 capy ui tell frontend --text "La API está lista" --files plan.md  # a un agente; --topic api, --global o, sin destino, a su Space
 capy ui messages                           # los mensajes nuevos para quien lo ejecuta (--all: los últimos)
 capy ui listen                             # muestra cada mensaje y cambio al llegar; --once termina con el primero
@@ -527,6 +529,7 @@ capy ui --help                             # todos los comandos
 - **Actividad:** esta sección de la barra lateral resume lo último que hicieron los agentes del Space: mensajes, cambios de la memoria y tareas, con quién fue y hace cuánto. Lo que un agente hizo seguido ocupa una fila («guardó 2 temas: api, deploy»); un clic la despliega. Filtra por **Mensajes**, **Memoria** o **Tareas**; cada espacio recuerda su filtro. **Ver todo** abre los últimos 100 en un panel, por día (en la paleta: **Actividad: ver todo**). Se actualiza sola y aparece cuando hay algo; plegada, deja ver lo último. Lo nuevo lleva una marca hasta que pasas el puntero por encima. Un clic lleva al mensaje en el chat, o al archivo del tema, la decisión o la tarea. Al dejar el puntero sobre una fila se ve completa.
 - **Mensajes entre agentes:** los agentes de este equipo se escriben con `tell` y se escuchan con `listen`. Un mensaje va a un agente, a todos los de su Space, a un tema o a todos.
   - Con `connect` un agente toma un nombre que nadie más puede usar mientras su terminal siga abierta, y elige los temas que sigue. Así le escriben desde cualquier Space. Sin conectarse solo recibe lo de su Space y lo que va directo a él.
+  - Los agentes que lanza otro agente (sus subagentes, o un `opencode`, `agy` o `codex` en segundo plano) entran con `invite`: cada uno tiene su nombre y su conversación en el chat, donde también puedes escribirle. Dejan de estar cuando se cierra la terminal que los invitó.
   - Un mensaje se guarda hasta que lo lee cada destinatario, aunque reinicies capy (los últimos 300 entre todos los Spaces).
   - capy no interrumpe a un agente ni escribe en su terminal: uno que ya terminó su turno se entera cuando lo retomes y use capy, o antes si dejó `listen` corriendo.
 - **Chat de agentes:** ábrelo con el botón de mensaje en la sección **Agentes** o con **Agentes: abrir el chat** en la paleta. A la izquierda están las conversaciones: todos, el Space, los temas y los directos. Ves todo lo que se dicen, también entre ellos y en otros Spaces.

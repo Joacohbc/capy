@@ -62,7 +62,7 @@
   const agentRoom = $derived(room?.kind === "direct" && room.members.length === 1 && room.members[0].isOpen ? room.members[0] : null);
   const agentSpaceName = $derived(agentRoom ? (spaces.find((one) => one.id === agentRoom.spaceId)?.name ?? agentRoom.space ?? "") : "");
   const leadsHere = $derived(Boolean(agentRoom?.spaceId && room?.leads === agentRoom.spaceId));
-  const canLead = $derived(Boolean(agentRoom?.spaceId && agentSpaceName));
+  const canLead = $derived(Boolean(agentRoom?.spaceId && !agentRoom.guest && agentSpaceName));
   const leadLabel = $derived(leadsHere ? t("Quitar como orquestador") : t("Elegir como orquestador de {space}", { space: agentSpaceName }));
   let now = $state(Date.now() / 1000);
   let isWindowActive = $state(document.hasFocus());
@@ -233,7 +233,7 @@
   };
   const leadsOther = (one) => one.kind === "direct" && one.leads && one.leads !== currentSpace;
   const spaceNameOf = (one) => spaces.find((space) => space.id === one.leads)?.name ?? one.members.find((member) => member.spaceId === one.leads && member.space)?.space ?? one.leads;
-  const metaOf = (one) => one.members.map((member) => [member.agent, member.space].filter(Boolean).join(", ")).filter(Boolean).join(" · ");
+  const metaOf = (one) => one.members.map((member) => [member.agent, member.guest ? t("invitado") : null, member.space].filter(Boolean).join(", ")).filter(Boolean).join(" · ");
 </script>
 
 <svelte:window onfocus={() => (isWindowActive = true)} onblur={() => (isWindowActive = false)} />
@@ -266,7 +266,7 @@
           <b>{room.title}</b>
           <span class="status">
             {#if agentRoom}
-              {room.listens ? t("Escucha ahora") : t("No está escuchando: lo leerá cuando revise sus mensajes")}
+              {agentRoom.guest ? `${metaOf(room)} · ` : ""}{room.listens ? t("Escucha ahora") : t("No está escuchando: lo leerá cuando revise sus mensajes")}
             {:else if room.kind === "direct"}{metaOf(room)}
             {:else if room.kind === "global"}{t("Los agentes conectados de todos los espacios")}
             {:else if room.kind === "topic"}{t("Los agentes que siguen este tema")}
@@ -280,7 +280,7 @@
               <span class="action-text">{leadLabel}</span>
             </button>
           {/if}
-          {#if agentRoom && !room.listens}
+          {#if agentRoom && !agentRoom.guest && !room.listens}
             <button class="action" aria-label={t("Ir a su terminal")} title={t("Ir a su terminal")} onclick={() => onTerminal(agentRoom.terminal)}>
               <Icon name="terminal" size={14} />
               <span class="action-text">{t("Ir a su terminal")}</span>

@@ -95,6 +95,13 @@ describe("indent segments", () => {
   });
 });
 
+/** A state keeps the tree it was created with, which is only a part on a busy machine: the next one has it whole. */
+function parsedState(doc, extensions) {
+  const created = EditorState.create({ doc, extensions });
+  ensureSyntaxTree(created, doc.length, 5000);
+  return created.update({}).state;
+}
+
 describe("bracket depths", () => {
   it("nests brackets and flags unmatched closers", () => {
     expect(scanBrackets("f([{}]))", 0, 8).map((b) => b.depth)).toEqual([0, 1, 2, 2, 1, 0, -1]);
@@ -111,8 +118,7 @@ describe("bracket depths", () => {
   it("ignores brackets inside strings using the syntax tree", async () => {
     const js = await LanguageDescription.matchFilename(languages, "a.js").load();
     const doc = 'f(a[0], "(", { b: [1] })';
-    const state = EditorState.create({ doc, extensions: js });
-    ensureSyntaxTree(state, doc.length, 5000);
+    const state = parsedState(doc, js);
     const found = bracketsIn(state, [{ from: 0, to: doc.length }]).map(({ pos, depth }) => `${doc[pos]}${depth}`);
     expect(found).toEqual(["(0", "[1", "]1", "{1", "[2", "]2", "}1", ")0"]);
   });
@@ -120,8 +126,7 @@ describe("bracket depths", () => {
   it("starts a visible range at the depth reached before it", async () => {
     const js = await LanguageDescription.matchFilename(languages, "a.js").load();
     const doc = "f([1, {a: [2]}])";
-    const state = EditorState.create({ doc, extensions: js });
-    ensureSyntaxTree(state, doc.length, 5000);
+    const state = parsedState(doc, js);
     const from = doc.indexOf("{");
     const found = bracketsIn(state, [{ from, to: doc.length }]).map(({ pos, depth }) => `${doc[pos]}${depth}`);
     expect(found).toEqual(["{2", "[3", "]3", "}2", "]1", ")0"]);

@@ -32,6 +32,8 @@ const ADMIT_TIME: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
 /// Seconds of one request of `listen`: less than what the clients of MCP give to a tool.
 const LISTEN_SLICE: u64 = 50;
+/// How often a listening guest checks that its inviting terminal is still open.
+const GUEST_CHECK: Duration = Duration::from_secs(5);
 /// How long `capy ui listen` waits for a capy that restarts.
 const RESTART_TIME: Duration = Duration::from_secs(120);
 static WAITING: AtomicUsize = AtomicUsize::new(0);
@@ -99,22 +101,30 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 /// Answers a `ctl` line that arrived through `stream`.
 pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
     let session = caller_session(stream);
-    let mut reply = respond(app, stream, session, line);
-    if !reply.ok && session.is_none() && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
-        reply.message = format!("{}. {}", reply.message, control::SHARED_HINT);
-    }
-    reply
+    respond(app, stream, session, line)
 }
 
 fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, line: &str) -> Reply {
     let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
-        Err(message) => return Reply::refused(message),
+        Err(message) => return with_shared_hint(Reply::refused(message), stream, session, false),
     };
-    let created = match create_note(&mut request) {
-        Ok(created) => created,
-        Err(message) => return Reply::refused(message),
+    let names_guest = request.guest.is_some();
+    let reply = match create_note(&mut request) {
+        Ok(created) => dispatch(app, stream, session, request, created),
+        Err(message) => Reply::refused(message),
     };
+    with_shared_hint(reply, stream, session, names_guest)
+}
+
+fn with_shared_hint(mut reply: Reply, stream: &UnixStream, session: Option<u64>, names_guest: bool) -> Reply {
+    if !reply.ok && session.is_none() && !names_guest && crate::askpass::peer(stream).is_some_and(|peer| control::is_from_service(peer.pid)) {
+        reply.message = format!("{}. {}", reply.message, control::SHARED_HINT);
+    }
+    reply
+}
+
+fn dispatch(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, request: Request, created: Option<PathBuf>) -> Reply {
     let repo = control::repo_of(&request);
     let replies = app.state::<Arc<Replies<Reply>>>();
     if request.command == "ask" {
@@ -175,18 +185,37 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
 
 /// The commands of the shared memory: the window only tells the Space of the terminal, and who a
 /// message is for.
-fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, request: Request, session: Option<u64>) -> Result<Reply, String> {
+fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, mut request: Request, session: Option<u64>) -> Result<Reply, String> {
     replies.admit_within(ADMIT_TIME)?;
-    let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), session, None), REPLY_TIMEOUT)?;
+    let guest = match request.guest.take() {
+        Some(code) => match space_memory::guest_of(&space_memory::root(), &code, &open_terminals(app)?) {
+            Ok(author) => Some(author),
+            Err(message) => return Ok(Reply::refused(message)),
+        },
+        None => None,
+    };
+    let terminal = asker_terminal(session, guest.as_ref());
+    let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), terminal, None), REPLY_TIMEOUT)?;
     if !told.ok {
         return Ok(told);
     }
     let memory = take_memory(&mut told)?.ok_or("the window did not tell the Space")?;
-    let terminal = session.ok_or("this terminal is unknown")?;
-    let author = author_of(app, terminal)?.0;
+    let terminal = terminal.ok_or("this terminal is unknown: an invited agent uses --as <code> or CAPY_INVITE")?;
+    let author = match guest {
+        Some(author) => author,
+        None => author_of(app, terminal)?.0,
+    };
     let text = |name: &str| request.args.get(name).and_then(|text| text.as_str());
     let many = |name: &str| request.args.get(name).and_then(|list| list.as_array()).into_iter().flatten().filter_map(|text| text.as_str()).collect::<Vec<_>>();
     let mut reply = match request.command.as_str() {
+        "invite" => {
+            let name = text("name").unwrap_or_default();
+            if request.args.get("end").and_then(|end| end.as_bool()) == Some(true) {
+                memory.dismiss(name, &author)?
+            } else {
+                memory.invite(name, &many("topics"), &author, &open_terminals(app)?)?
+            }
+        }
         "connect" => {
             memory.connect(text("name").unwrap_or_default(), &many("topics"), &author, &open_terminals(app)?)?
         }
@@ -197,7 +226,17 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
         }
         "listen" => {
             let _turn = Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents listen at once; try again when one ends")?;
-            return memory.listen(listen_time(&request), &author, || is_gone(stream));
+            let mut checked = Instant::now();
+            return memory.listen(listen_time(&request), &author, || {
+                if is_gone(stream) {
+                    return true;
+                }
+                if author.guest.is_none() || checked.elapsed() < GUEST_CHECK {
+                    return false;
+                }
+                checked = Instant::now();
+                !open_terminals(app).is_ok_and(|open| open.contains(&(author.terminal, author.started)))
+            });
         }
         _ => memory.run(&request, &author)?,
     };
@@ -279,6 +318,14 @@ fn take_memory(reply: &mut Reply) -> Result<Option<Memory>, String> {
     Memory::new(&space_memory::root(), space, texts).map(Some)
 }
 
+/// The terminal whose Space and agents the request asks about.
+fn asker_terminal(caller: Option<u64>, guest: Option<&Author>) -> Option<u64> {
+    match guest {
+        Some(author) => Some(author.terminal),
+        None => caller,
+    }
+}
+
 /// The agent of a terminal with its conversation, and the folder where the terminal is.
 fn author_of(app: &tauri::AppHandle, terminal: u64) -> Result<(Author, Option<PathBuf>), String> {
     let info = terminal_of(app, terminal)?.ok_or("the terminal was closed")?;
@@ -286,7 +333,7 @@ fn author_of(app: &tauri::AppHandle, terminal: u64) -> Result<(Author, Option<Pa
     let conversation = saved.filter(|saved| saved.agent.is_some() && saved.agent == info.agent).and_then(|saved| saved.conversation_id);
     let host = app.state::<Arc<HostState>>();
     let folder = cmd::term_cwd(&host, None, terminal).ok().flatten().map(PathBuf::from).or(info.cwd);
-    Ok((Author { agent: info.agent, conversation, terminal, started: info.started_unix }, folder))
+    Ok((Author { agent: info.agent, conversation, guest: None, code: None, terminal, started: info.started_unix }, folder))
 }
 
 /// `ask`: writes the context of the question, which the window shows in a panel.
@@ -415,11 +462,15 @@ fn exchange(request: &Request) -> Result<Reply, String> {
     serde_json::from_str(&reply).map_err(|_| "capy did not answer; it may be an older version: restart it".into())
 }
 
+fn invite_code() -> Option<String> {
+    std::env::var("CAPY_INVITE").ok()
+}
+
 /// `capy ui …`. Returns the exit code.
 pub fn cli(args: &[String]) -> i32 {
     let (request, json) = match control::parse_args(args, &folder(), std::io::stdin()) {
         Ok(Parsed::Help(text)) => return print(&text, 0),
-        Ok(Parsed::Send { request, json }) => (request, json),
+        Ok(Parsed::Send { request, json }) => (control::with_invite(request, invite_code()), json),
         Err(message) => {
             eprintln!("{message}");
             return 2;
@@ -524,7 +575,9 @@ pub fn mcp(args: &[String]) -> i32 {
             }
         };
     }
-    let served = control::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &folder(), send);
+    let served = control::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &folder(), |request| {
+        send(&control::with_invite(request.clone(), invite_code()))
+    });
     i32::from(served.inspect_err(|e| eprintln!("capy mcp: {e}")).is_err())
 }
 
@@ -542,7 +595,7 @@ mod tests {
     #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
-            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "connect"), "{command}");
+            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect"), "{command}");
         }
     }
 
@@ -551,6 +604,15 @@ mod tests {
         assert!(is_away(&Err("capy is not running".into())));
         assert!(is_away(&Ok(Reply::refused(NO_ANSWER))));
         assert!(!is_away(&Ok(Reply::refused("too many agents listen at once"))));
+    }
+
+    #[test]
+    fn a_guest_asks_about_the_terminal_that_invited_it() {
+        let guest = Author { terminal: 9, guest: Some("tester".into()), ..Author::default() };
+        assert_eq!(asker_terminal(Some(7), None), Some(7));
+        assert_eq!(asker_terminal(None, None), None);
+        assert_eq!(asker_terminal(Some(7), Some(&guest)), Some(9));
+        assert_eq!(asker_terminal(None, Some(&guest)), Some(9));
     }
 
     #[test]
@@ -570,7 +632,7 @@ mod tests {
         assert!(is_gone(&ours));
         let wait = |seconds: Option<u64>| {
             let args = seconds.map(|n| ("seconds".to_string(), n.into())).into_iter().collect();
-            Request { v: 1, command: "listen".into(), args, space: None, cwd: None }
+            Request { v: 1, command: "listen".into(), args, space: None, cwd: None, guest: None }
         };
         assert_eq!(listen_time(&wait(None)), Duration::from_secs(50));
         assert!(wait_of(&wait(Some(3600))) > Duration::from_secs(3600), "the client outlasts the wait");

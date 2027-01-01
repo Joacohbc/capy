@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use bus::{Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
+pub use bus::{guest_of, Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 10] = ["memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"];
+pub const COMMANDS: [&str; 11] = ["memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;
@@ -83,6 +83,11 @@ pub struct Author {
     /// None: the user, or a program, in a plain terminal.
     pub agent: Option<String>,
     pub conversation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<String>,
+    /// The code of its invitation: it stays with the caller and is never saved or shown.
+    #[serde(skip)]
+    pub code: Option<String>,
     pub terminal: u64,
     /// When its terminal started: another one may get its number one day.
     pub started: u64,
@@ -90,12 +95,12 @@ pub struct Author {
 
 impl Author {
     fn name(&self) -> &str {
-        self.agent.as_deref().unwrap_or("someone")
+        self.guest.as_deref().or(self.agent.as_deref()).unwrap_or("someone")
     }
 
     fn is_same(&self, other: &Self) -> bool {
         let same_talk = self.conversation.is_some() && self.conversation == other.conversation;
-        self.agent == other.agent && (same_talk || (self.terminal == other.terminal && self.started == other.started))
+        self.agent == other.agent && self.guest == other.guest && (same_talk || (self.terminal == other.terminal && self.started == other.started))
     }
 }
 
@@ -207,6 +212,9 @@ impl Memory {
         let is_reading = matches!(request.command.as_str(), "memory" | "tasks");
         let turn = is_reading.then(|| READING.lock().unwrap_or_else(PoisonError::into_inner));
         let need = |name: &str| text(name).ok_or(format!("{} needs {name}", request.command));
+        if request.command != "messages" {
+            bus::may_act(&self.bus, author)?;
+        }
         match request.command.as_str() {
             "memory" => match text("topic") {
                 None => {
@@ -777,8 +785,9 @@ fn and_more(all: usize, shown: usize) -> Option<String> {
 }
 
 fn signed(title: &str, author: &Author) -> String {
+    let guest = author.guest.as_ref().map_or(String::new(), |name| format!(", guest {name}"));
     let conversation = author.conversation.as_ref().map_or(String::new(), |id| format!(", conversation {id}"));
-    format!("{title}\n\nBy {} in terminal {}{conversation}\n", author.name(), author.terminal)
+    format!("{title}\n\nBy {} in terminal {}{guest}{conversation}\n", author.name(), author.terminal)
 }
 
 /// A title inside Markdown. [`unescaped`] gives it back.

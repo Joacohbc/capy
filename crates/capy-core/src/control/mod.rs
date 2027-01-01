@@ -106,6 +106,9 @@ pub struct Request {
     /// Folder the caller runs in; finds its Space when its terminal is unknown.
     #[serde(default)]
     pub cwd: Option<PathBuf>,
+    /// Code of an invited guest, when the caller acts as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -174,7 +177,7 @@ pub fn parse_args(args: &[String], cwd: &Path, input: impl Read) -> Result<Parse
     }
     let command = find(name).ok_or_else(|| format!("unknown command {name}\n\n{}", usage()))?;
     let (mut found, mut words) = (Map::new(), Vec::new());
-    let (mut json, mut space, mut literal) = (false, None, false);
+    let (mut json, mut space, mut guest, mut literal) = (false, None, None, false);
     let mut it = rest.iter();
     while let Some(word) = it.next() {
         let Some(flag) = word.strip_prefix("--").filter(|_| !literal) else {
@@ -191,6 +194,12 @@ pub fn parse_args(args: &[String], cwd: &Path, input: impl Read) -> Result<Parse
             "help" => return Ok(Parsed::Help(command_usage(command))),
             "json" => json = true,
             "space" => space = Some(check_space(&value()?)?),
+            "as" => {
+                if !accepts_guest(command) {
+                    return Err(format!("{} does not take --as", command.name));
+                }
+                guest = Some(check_code(&value()?)?);
+            }
             _ => {
                 let arg = command.args.iter().find(|a| a.name == flag && !a.positional);
                 let arg = arg.ok_or_else(|| format!("unknown option --{flag}\n\n{}", command_usage(command)))?;
@@ -206,8 +215,20 @@ pub fn parse_args(args: &[String], cwd: &Path, input: impl Read) -> Result<Parse
     read_input(command, input, &mut found)?;
     let args = validate(command, found, cwd).map_err(|e| format!("{e}\n\n{}", command_usage(command)))?;
     check_target(command, space.as_deref())?;
-    let request = Request { v: CONTROL_PROTOCOL, command: command.name.clone(), args, space, cwd: Some(cwd.to_path_buf()) };
+    let request = Request { v: CONTROL_PROTOCOL, command: command.name.clone(), args, space, cwd: Some(cwd.to_path_buf()), guest };
     Ok(Parsed::Send { request, json })
+}
+
+/// Gives the request the code of the variable `CAPY_INVITE`, where the command accepts a guest.
+pub fn with_invite(mut request: Request, invite: Option<String>) -> Request {
+    let allows = find(&request.command).is_some_and(accepts_guest);
+    if !allows || request.guest.is_some() {
+        return request;
+    }
+    if let Some(code) = invite.filter(|code| !code.trim().is_empty()) {
+        request.guest = Some(code);
+    }
+    request
 }
 
 /// Linux refuses an argument of 128 KB, so a long text comes through the standard input.
@@ -386,6 +407,29 @@ fn check_target(command: &Command, space: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+fn accepts_guest(command: &Command) -> bool {
+    command.own_space && command.name != "invite"
+}
+
+fn check_code(code: &str) -> Result<String, String> {
+    if seen(code) != code || code.chars().any(is_unsafe) {
+        return Err("as must be one line without control or invisible characters".into());
+    }
+    let code = code.trim();
+    if code.is_empty() || code.chars().count() > 100 {
+        return Err("as needs 1 to 100 characters".into());
+    }
+    Ok(code.into())
+}
+
+fn check_guest(command: &Command, guest: Option<String>) -> Result<Option<String>, String> {
+    let Some(code) = guest else { return Ok(None) };
+    if !accepts_guest(command) {
+        return Err(format!("{} does not take --as", command.name));
+    }
+    Ok(Some(check_code(&code)?))
+}
+
 pub(crate) fn is_unsafe(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
@@ -481,6 +525,7 @@ pub fn parse_request_line(line: &str) -> Result<Request, String> {
     request.cwd = request.cwd.filter(|cwd| cwd.is_absolute());
     request.space = request.space.as_deref().map(check_space).transpose()?;
     check_target(command, request.space.as_deref())?;
+    request.guest = check_guest(command, request.guest.take())?;
     request.args = validate(command, request.args, request.cwd.as_deref().unwrap_or(Path::new("/")))?;
     Ok(request)
 }
@@ -506,6 +551,9 @@ pub fn schema(command: &Command) -> Value {
     }
     if !command.own_space {
         properties.insert("space".into(), json!({ "type": "string", "description": "Another Space, by name or id. Default: the one this agent runs in." }));
+    }
+    if accepts_guest(command) {
+        properties.insert("as".into(), json!({ "type": "string", "maxLength": 100, "description": "Code of an invited guest, from invite. It acts in the Space of the terminal that invited it." }));
     }
     let required: Vec<&str> = command.args.iter().filter(|a| a.required).map(|a| a.name.as_str()).collect();
     let mut schema = json!({ "type": "object", "properties": properties, "additionalProperties": false });
@@ -535,13 +583,16 @@ fn signature(command: &Command) -> String {
         };
         text += &if arg.required { format!(" {part}") } else { format!(" [{part}]") };
     }
+    if accepts_guest(command) {
+        text += " [--as <code>]";
+    }
     text
 }
 
 pub fn usage() -> String {
     let commands: String = catalog().commands.iter().map(|c| format!("  {}\n      {}\n", signature(c), c.description)).collect();
     format!(
-        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder; not for the memory of the Space)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input. For a text that is only a dash: printf -- - | capy ui …\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
+        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder; not for the memory of the Space)\n  --as <code>        act as an invited guest (only for the memory and bus commands, not invite)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input. For a text that is only a dash: printf -- - | capy ui …\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
     )
 }
 

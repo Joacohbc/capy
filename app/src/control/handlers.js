@@ -387,7 +387,7 @@ function report(context, caller) {
 function memory({ ws, request }) {
   if (request.space) return fail(`${request.command} is only about the Space of this terminal: it takes no space`);
   const place = placeOf(ws, request.session);
-  return place ? ok("", { memory: memoryOf(place.space) }) : fail("only an agent in a capy terminal, in a Space of this machine (not over SSH), shares a memory: run this from that terminal");
+  return place ? ok("", { memory: memoryOf(place.space) }) : fail("only an agent in a capy terminal, in a Space of this machine (not over SSH), shares a memory: run this from that terminal, or an invited agent uses --as <code> or CAPY_INVITE");
 }
 
 /** The commands of the bus also need to know which agents there are in the Space. */
@@ -562,10 +562,10 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, connect: memory, peers: withAgents, tell: withAgents, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, invite: memory, connect: memory, peers: withAgents, tell: withAgents, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, or that look for their Space themselves. */
-const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task", "connect", "peers", "tell", "messages", "listen"]);
+const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "messages", "listen"]);
 
 /**
  * Handles one request. `context` holds what the window shows:
