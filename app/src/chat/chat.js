@@ -37,8 +37,9 @@ export function conversations(chat, { spaces, agents, currentSpace }, now = Date
       const isOpen = open.get(terminal) === started;
       const entry = isOpen ? agents.find((one) => one.sessionId === terminal) : null;
       const peer = isOpen ? connected.get(terminal) : null;
-      const spaceId = entry?.spaceId ?? peer?.space?.id ?? "";
-      return { terminal, started, isOpen, name: nameOf(peer?.name ?? name), agent: peer?.agent ?? entry?.agent ?? null, space: entry?.space ?? peer?.space?.name ?? "", spaceId };
+      // Without a panel, the Space of the entry is only where it would open.
+      const spaceId = (entry?.detached ? null : entry?.spaceId) ?? peer?.space?.id ?? Object.keys(orchestrators).find((id) => isOpen && orchestrators[id] === `${terminal}:${started}`) ?? "";
+      return { terminal, started, isOpen, name: nameOf(peer?.name ?? name), agent: peer?.agent ?? entry?.agent ?? null, space: (entry?.detached ? peer?.space?.name : null) ?? entry?.space ?? peer?.space?.name ?? "", spaceId };
     });
     const title = all.map((one) => one.name).join(" · ");
     const room = all.every((one) => one.isOpen) ? { direct: all.map((one) => [one.terminal, one.started]) } : null;

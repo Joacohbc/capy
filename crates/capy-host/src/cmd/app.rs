@@ -196,6 +196,9 @@ pub fn chat_see(_st: &HostState, conversation: String, number: u64) -> Result<()
 }
 
 pub fn chat_lead(st: &HostState, space: String, who: Option<Open>) -> Result<(), String> {
+    if !capy_core::space_state::valid_id(&space) {
+        return Err("el espacio no es válido".into());
+    }
     lounge().lead(&space, who, &super::open_terminals(st)?).map_err(|e| chat_error(&e))
 }
 

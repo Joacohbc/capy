@@ -89,6 +89,17 @@ describe("the orchestrator in the chat", () => {
     expect(find(rooms, "Todos")).toBeDefined();
   });
 
+  it("does not take for the Space of an agent without a panel the one where it would open", () => {
+    const [claude, codex, agy] = world.agents;
+    const agents = [claude, { ...codex, detached: true, space: "no panel" }, { ...agy, detached: true, spaceId: "s1", space: "no panel" }];
+    const connected = [{ name: "tests", agent: "codex", terminal: 2, started: 5, space: { id: "s2", name: "Api" }, topics: [] }];
+    const rooms = conversations(roomChat({ orchestrators: { s2: "3:5" }, connected }), { ...world, agents });
+    expect(find(rooms, "tests").members[0]).toMatchObject({ spaceId: "s2", space: "Api" });
+    expect(find(rooms, "agy"), "it can still be removed").toMatchObject({ leads: "s2", members: [{ spaceId: "s2" }] });
+    const unknown = conversations(roomChat({ orchestrators: {} }), { ...world, agents });
+    expect(find(unknown, "agy").members[0].spaceId).toBe("");
+  });
+
   it("finds the orchestrator room of the current Space or none", () => {
     const rooms = conversations(roomChat(), world);
     expect(orchestratorRoom(rooms, "s1")).toBe("direct:2:5");

@@ -347,6 +347,10 @@ impl Bus {
             let oldest = self.heard.iter().min_by_key(|(_, heard)| heard.at).map(|(name, _)| name.clone());
             oldest.map(|name| self.heard.remove(&name));
         }
+        // It leads only the Space where it is, and not the one that its terminal left.
+        if self.heard.get(&reader(author)).is_some_and(|heard| heard.space.id != space.id) {
+            self.orchestrators.retain(|led, one| *led == space.id || *one != (author.terminal, author.started));
+        }
         let new = Heard { agent: None, space: space.clone(), message: 0, commit: None, at: 0, connection: None, listens_until: 0 };
         let heard = self.heard.entry(reader(author)).or_insert(new);
         // Its terminal may have moved to another Space.
@@ -602,18 +606,24 @@ impl Memory {
     /// happened since it last looked counts, so nothing is missed between two calls.
     pub fn listen(&self, limit: Duration, author: &Author, is_gone: impl Fn() -> bool) -> Result<Reply, String> {
         self.repo.check_git()?;
+        let heard = self.wait_news(limit, author, is_gone);
+        if heard.is_err() {
+            let _ = self.stop_listening(author);
+        }
+        heard
+    }
+
+    fn wait_news(&self, limit: Duration, author: &Author, is_gone: impl Fn() -> bool) -> Result<Reply, String> {
         let end = Instant::now() + limit;
         let until = now_unix() + limit.as_secs() + 5;
         let signals = || (self.repo.signal(), self.bus.signal());
-        let mut first = Some(until);
         loop {
             let signal = signals();
-            if let Some(reply) = self.news(author, first.take())? {
+            if let Some(reply) = self.news(author, until)? {
                 return Ok(reply);
             }
             while signals() == signal {
                 if is_gone() {
-                    self.stop_listening(author)?;
                     return Err("nobody listens any more".into());
                 }
                 if Instant::now() >= end {
@@ -637,7 +647,7 @@ impl Memory {
         Ok(())
     }
 
-    fn news(&self, author: &Author, listen_until: Option<u64>) -> Result<Option<Reply>, String> {
+    fn news(&self, author: &Author, until: u64) -> Result<Option<Reply>, String> {
         // Git may take long, and the bus is of every Space: it is asked before the turn.
         let known = load(&self.bus)?.heard.get(&reader(author)).and_then(|heard| heard.commit.clone());
         let mut is_lost = false;
@@ -661,18 +671,14 @@ impl Memory {
             let last = bus.last;
             let heard = bus.hear(author, &self.space);
             let was_listening = heard.listens_until > now;
-            if let Some(until) = listen_until {
-                heard.listens_until = until;
-            }
+            // Each time: another call of the same terminal may have ended and cleared it.
+            heard.listens_until = heard.listens_until.max(until);
             heard.message = last;
             heard.commit = Some(head.unwrap_or_default());
             if changes.is_empty() && messages.is_empty() && !is_lost {
-                return Ok((None, listen_until.is_some_and(|_| !was_listening)));
+                return Ok((None, !was_listening));
             }
-            let stopped = was_listening || listen_until.is_some();
-            if stopped {
-                heard.listens_until = 0;
-            }
+            heard.listens_until = 0;
             let mut parts = vec![];
             if is_lost {
                 parts.push(NEWS_LOST.to_string());
@@ -688,7 +694,7 @@ impl Memory {
                 parts.push(lines.join("\n"));
             }
             let data = json!({ "notice": NOTICE_DATA, "messages": messages.iter().map(Message::data).collect::<Vec<_>>(), "changes": changes.iter().take(SHOWN).collect::<Vec<_>>() });
-            Ok((Some(reply(parts.join("\n\n"), data)), stopped))
+            Ok((Some(reply(parts.join("\n\n"), data)), true))
         })?;
         if announce {
             self.bus.announce();
