@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+import { isSavedTunnel, describe, expect, it } from "vitest";
+import { INSTALL_CLOUDFLARED, QUICK_TUNNEL_LIMITS, devSubdomain, devTailscaleUrl, loopbackTarget, quickTunnelRequest, INSTALL_TAILSCALE, MAX_ALLOWED_MAIL, accessOptions, cloudflareFlavor, cloudflareSetup, effectiveMode, isSavedTunnel, joinHostname, splitHostname, validSubdomain, parseAllowedMail, publicMailWildcards, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
 import * as webAccess from "@/lib/web-access.js";
 
 const TS = { running: true, dnsName: "pc.tail1234.ts.net", ipv4: "100.101.102.103", https: true };
@@ -191,6 +191,14 @@ describe("tunnel messages", () => {
 
   it("only links to Tailscale's own site", () => {
     expect(tunnelMessage({ state: "needsEnable", url: "https://evil.example.com/" }, {}).link).toBe(null);
+  });
+});
+
+describe("the tunnel that was saved", () => {
+  it("is one that was connected before, of the same kind", () => {
+    const named = { tunnel: "capy", hostname: "capy.example.com", quick: false };
+    expect([isSavedTunnel(named, false), isSavedTunnel({ ...named, quick: true, allowedMail: "a@example.com" }, true)]).toEqual([true, true]);
+    for (const [saved, isQuick] of [[null, false], [{}, false], [{ tunnel: "capy" }, false], [named, true], [{ ...named, quick: true }, false], [{ quick: true }, true]]) expect(isSavedTunnel(saved, isQuick)).toBe(false);
   });
 });
 

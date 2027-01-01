@@ -84,12 +84,15 @@ export function createWebLogin({ storage: find, userAgent }) {
     credential,
     welcome,
     refuse,
-    setToken: (token) => storage.set(RUN_KEY, token),
+    setToken: (token) => {
+      code = null;
+      storage.set(RUN_KEY, token);
+    },
     setCode: (next) => {
       code = typeof next === "string" && next ? next : null;
     },
-    /** What was refused was only the code of a QR. */
-    hadOnlyCode: () => "otk" in sent && !("token" in sent),
+    /** What the user brought last was the code of a QR. */
+    hadCode: () => "otk" in sent,
     hadCredential: () => Object.keys(sent).length > 0,
   };
 }

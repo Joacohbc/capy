@@ -113,17 +113,18 @@ describe("what the scanner reads", () => {
     expect(login.credential()).toEqual({ otk: "abc", device });
   });
 
-  it("knows when only the code of a QR was refused", () => {
+  it("knows when the code of a QR was refused", () => {
     login.setCode("abc");
     login.credential();
-    expect(login.hadOnlyCode()).toBe(true);
+    expect(login.hadCode()).toBe(true);
     // A revoked browser still brings its own token.
     kept.set("capy-web-device", "own");
+    kept.set("capy-web-token", "of before");
     login.setCode("abc");
     login.credential();
-    expect(login.hadOnlyCode()).toBe(true);
+    expect(login.hadCode()).toBe(true);
     login.setToken("t");
     login.credential();
-    expect(login.hadOnlyCode()).toBe(false);
+    expect(login.hadCode()).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ export const COMMAND_FEATURES = Object.freeze({
   "browser.open": "desktopApps",
   "browser.edit": "desktopApps",
   "web.serve": "desktopApps",
+  "web.phone": "desktopApps",
   "config.openFolder": "desktopApps",
   "note.new": "notes",
   "space.connectSsh": "ssh",

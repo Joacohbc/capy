@@ -47,8 +47,6 @@ impl Drop for UploadSlot {
 
 /// A whole upload body (at most MAX_UPLOAD_BYTES), however slowly it arrives.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
-/// How often a linked browser that sends nothing is checked, in case what watches the list missed a change.
-const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// How often a browser that is in use is written down as seen.
 const SEEN_EVERY: Duration = Duration::from_secs(600);
 /// Time a new WebSocket has to send its token.
@@ -585,7 +583,7 @@ fn handle_websocket(
 
     while alive {
         // Before anything else, also if the browser does not read what it is sent.
-        if leaving.is_some() && checked.elapsed() >= CHECK_EVERY {
+        if leaving.is_some() && checked.elapsed() >= cfg.state.sessions().check_every() {
             checked = Instant::now();
             cfg.state.sessions().check();
         }
@@ -692,7 +690,7 @@ fn handle_websocket(
             libc::pollfd { fd: wake.read_fd, events: libc::POLLIN, revents: 0 },
         ];
         // One more, or it would wake just before the time and turn around for nothing.
-        let wait = if leaving.is_some() { CHECK_EVERY.saturating_sub(checked.elapsed()).as_millis() as libc::c_int + 1 } else { -1 };
+        let wait = if leaving.is_some() { cfg.state.sessions().check_every().saturating_sub(checked.elapsed()).as_millis() as libc::c_int + 1 } else { -1 };
         let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
         if rc < 0 {
             let err = io::Error::last_os_error();

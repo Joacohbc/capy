@@ -80,6 +80,9 @@ export function effectiveMode(saved, options) {
   return options.find((o) => o.id === saved && o.available)?.id ?? "local";
 }
 
+/** Whether the saved Cloudflare configuration is of a tunnel of that kind that was connected before. */
+export const isSavedTunnel = (saved, isQuick) => Boolean(isQuick ? saved?.quick && saved.allowedMail : saved?.tunnel && saved.hostname && !saved.quick);
+
 /** What the one-click phone dialog does: `show` the QR, `connect` first, or `ask` the user. */
 export function phoneStep({ mode, isLive = false, isAvailable = false, isConfigured = false, isPublic = false } = {}) {
   if (isLive) return "show";

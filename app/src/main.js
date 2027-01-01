@@ -21,6 +21,8 @@ window.addEventListener("unhandledrejection", (e) => report("unhandled", e.reaso
 // The language must be set before App (and every module with labels) is evaluated, so App is
 // imported only after reading ui.language from settings.json.
 async function start() {
+  // The page that asks to enter comes before the settings.
+  setLang(resolveLang(null));
   await transportReady();
   let setting = null;
   try {

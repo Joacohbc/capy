@@ -2099,7 +2099,7 @@
     commands.register("browser.open", t("Panel web: abrir una página…"), () => (browserDialog = { url: "" }));
     commands.register("browser.edit", t("Panel web: editar o borrar…"), () => (browserDialog = { url: "" }));
     commands.register("web.serve", t("capy-web: abrir esta máquina en un navegador…"), () => { webServePhone = false; webServeOpen = true; });
-    if (hasFeature("desktopApps")) commands.register("web.phone", t("capy-web: conectar un teléfono…"), () => { webServePhone = true; webServeOpen = true; });
+    commands.register("web.phone", t("capy-web: conectar un teléfono…"), () => { webServePhone = true; webServeOpen = true; });
     commands.register("git.compare", t("Git: comparar ramas o commits"), () => { ensureGitModel(space.id).tab = "compare"; showGit(); });
     commands.register("git.history", t("Git: historial"), () => { ensureGitModel(space.id).tab = "history"; showGit(); });
     commands.register("git.stash", "Git: stash", () => { ensureGitModel(space.id).tab = "stash"; showGit(); });

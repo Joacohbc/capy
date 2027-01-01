@@ -11,7 +11,7 @@
   import { writeText } from "@/lib/clipboard.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { QUICK_TUNNEL_LIMITS, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, phoneStep, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
+  import { QUICK_TUNNEL_LIMITS, isSavedTunnel, accessOptions, devSubdomain, devTailscaleUrl, loopbackTarget, phoneStep, quickTunnelRequest, cloudflareFlavor, cloudflareSetup, effectiveMode, joinHostname, publicMailWildcards, splitHostname, tunnelMessage, validAllowedMail, validHostname, validTunnelName } from "@/lib/web-access.js";
   import { qrPath } from "@/lib/qr.js";
 
   let { settings = {}, target = null, isPhone = false, onSetSetting = () => {}, onClose = () => {}, onChange = () => {} } = $props();
@@ -185,7 +185,7 @@
    * it first, so only one medium is ever reachable.
    */
   async function choose(next) {
-    if (next === mode || tunnelBusy || phase === "starting") return;
+    if (next === mode || tunnelBusy || settingUp || phase === "starting") return;
     if (!port) onSetSetting("web.access", next === "local" ? null : next);
     const wasLive = remoteLive;
     mode = next;
@@ -267,7 +267,8 @@
     } finally {
       settingUp = false;
     }
-    await connectTunnel(false, chosen);
+    // Closed or stopped while it was getting ready.
+    if (isOpen && (port || phase === "running")) await connectTunnel(false, chosen);
   }
 
   async function copy(text, what) {
@@ -297,6 +298,7 @@
   }
 
   let isOpen = true;
+  let savedCloudflare = null;
   onDestroy(() => (isOpen = false));
 
   async function startPhone(saved) {
@@ -307,7 +309,8 @@
       mode,
       isLive: remoteLive,
       isAvailable: !!byId[mode]?.available,
-      isConfigured: cfConfigured,
+      // The fields also have values that nobody chose: a tunnel is only made again, never for the first time.
+      isConfigured: cfConfigured && isSavedTunnel(savedCloudflare, quick),
       isPublic: quick ? !!quickRequest?.allowOpen : false,
     });
     if (step !== "connect") return;
@@ -327,7 +330,7 @@
         cfTunnel = c?.tunnel || cfTunnel;
         cfMail = c?.allowedMail || cfMail;
         savedHost = c?.hostname ?? null;
-        if (c?.quick) cfChoice = "quick";
+        if (c?.quick && !current) cfChoice = "quick";
         seedHost();
         return c;
       })
@@ -335,6 +338,8 @@
         keyringError = String(e);
         return null;
       });
+    // Both before the tabs can be used: what comes later would change what the user chose.
+    const ready = async () => ([detect, savedCloudflare] = await Promise.all([detected, isPhone ? config : null]));
     if (running) {
       info = running;
       phase = "running";
@@ -342,8 +347,7 @@
       mode = current?.kind === "cloudflare-quick" ? "cloudflare" : current?.kind ?? (running.host !== "127.0.0.1" ? "tailscale-ip" : "local");
       if (current?.kind === "cloudflare-quick") cfChoice = "quick";
       else if (current?.kind === "cloudflare") cfChoice = "named";
-      detect = await detected;
-      if (isPhone) await config;
+      await ready();
       detecting = false;
       seedHost();
       if (isPhone) await startPhone(saved);
@@ -352,8 +356,7 @@
     // Loopback only; the saved tab is selected once detection says it is there, but nothing
     // remote starts until "Conectar".
     await start();
-    detect = await detected;
-    if (isPhone) await config;
+    await ready();
     detecting = false;
     seedHost();
     mode = effectiveMode(saved, options);
@@ -377,13 +380,13 @@
 
     <div class="modes" role="radiogroup" aria-label={t("Acceso desde otro equipo")}>
       {#each tabs as opt (opt.id)}
-        <button role="radio" aria-checked={tabOf(mode) === opt.id} class:on={tabOf(mode) === opt.id} disabled={!opt.available || tunnelBusy} title={opt.reason ?? ""} onclick={() => tabOf(mode) !== opt.id && choose(opt.id === "tailscale" ? (byId.tailscale.available ? "tailscale" : "tailscale-ip") : opt.id)}>{opt.label}</button>
+        <button role="radio" aria-checked={tabOf(mode) === opt.id} class:on={tabOf(mode) === opt.id} disabled={!opt.available || tunnelBusy || settingUp} title={opt.reason ?? ""} onclick={() => tabOf(mode) !== opt.id && choose(opt.id === "tailscale" ? (byId.tailscale.available ? "tailscale" : "tailscale-ip") : opt.id)}>{opt.label}</button>
       {/each}
     </div>
     {#if tabOf(mode) === "tailscale"}
       <div class="modes sub" role="radiogroup" aria-label="Tailscale">
         {#each [byId.tailscale, byId["tailscale-ip"]] as opt (opt.id)}
-          <button role="radio" aria-checked={mode === opt.id} class:on={mode === opt.id} disabled={!opt.available || tunnelBusy} title={opt.reason ?? ""} onclick={() => choose(opt.id)}>{opt.id === "tailscale" ? t("HTTPS (tailscale serve)") : t("IP de Tailscale (HTTP)")}</button>
+          <button role="radio" aria-checked={mode === opt.id} class:on={mode === opt.id} disabled={!opt.available || tunnelBusy || settingUp} title={opt.reason ?? ""} onclick={() => choose(opt.id)}>{opt.id === "tailscale" ? t("HTTPS (tailscale serve)") : t("IP de Tailscale (HTTP)")}</button>
         {/each}
       </div>
     {/if}
