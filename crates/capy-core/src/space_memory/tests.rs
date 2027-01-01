@@ -1267,6 +1267,29 @@ fn file_of_does_not_invent_files_that_are_gone() {
 }
 
 #[test]
+fn file_of_opens_a_long_topic_and_skips_a_decision_that_cannot_be_read() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    run(&memory, &claude, "decide", json!({ "title": "Use X", "text": "x" })).unwrap();
+    fs::write(dir.of("w1").join("memory/api.md"), "x".repeat(MAX_TOPIC_BYTES * 2)).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", dir.of("w1").join("decisions/0002.md")).unwrap();
+    assert!(memory.file_of("topic", "api").is_ok());
+    assert_eq!(memory.file_of("decision", "Use X").unwrap(), dir.of("w1").join("decisions/0001.md"));
+}
+
+#[test]
+fn file_of_does_not_follow_a_folder_that_is_a_link() {
+    let (dir, outside) = (Dir::new(), Dir::new());
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    run(&outside.memory("w1"), &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    fs::remove_dir_all(dir.of("w1").join("memory")).unwrap();
+    std::os::unix::fs::symlink(outside.of("w1").join("memory"), dir.of("w1").join("memory")).unwrap();
+    assert!(memory.file_of("topic", "api").is_err());
+}
+
+#[test]
 fn file_of_rejects_names_that_could_leave_the_memory() {
     let dir = Dir::new();
     let memory = dir.memory("w1");

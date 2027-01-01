@@ -55,6 +55,23 @@ describe("the boards that run", () => {
     expect(lastPlace("p")).toEqual({ panel: "p", rect: RECT, zoom: 1.5, turn: expect.any(Number) });
   });
 
+  it("leave the panel when it gets another board, also one without a live part", async () => {
+    await open("p", "new");
+    const load = loadOf("p");
+    boards.leave("p");
+    boards.take("p", "old");
+    boards.place("p", RECT);
+    expect(called("board_close")).toEqual([{ panel: "p", load }]);
+    expect(lastPlace("p").rect).toBeNull();
+    expect(boards.whyOf("p")).toBe("");
+  });
+
+  it("stay when the panel keeps its board", async () => {
+    await open("p", "same");
+    boards.take("p", "same");
+    expect(called("board_close")).toEqual([]);
+  });
+
   it("are not ended by what the board before them still says", async () => {
     await open("p");
     const old = loadOf("p");

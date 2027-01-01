@@ -193,6 +193,11 @@ pub struct Event {
 }
 
 impl Event {
+    /// Two agents with the same name are told apart by it. Agents do not get it.
+    pub fn terminal(&self) -> Option<u64> {
+        self.terminal
+    }
+
     /// From a commit of the memory. None: one that only keeps the index.
     pub fn of_commit(id: &str, at: u64, is_capy: bool, message: &str) -> Option<Self> {
         let subject = message.lines().next().unwrap_or_default();

@@ -412,7 +412,7 @@
   function takeKeyboard(p, tb) {
     if (tb.id !== tab.id || tb.focus !== p.id) setWs(W.updateTabById(W.selectTab(latestWs, tb.id), tb.id, (x) => ({ ...x, focus: p.id })));
   }
-  const hasKeyboard = (p, tb) => p.id === tb.focus && tb.id === tab.id && !keyboardHeld && !moves.length && !palette;
+  const hasKeyboard = (p, tb) => p.id === tb.focus && tb.id === tab.id && !keyboardHeld && !moves.length;
 
   function isPanelInView(tb, panelId) {
     const isShown = tb.pinned ? sideVisible && tb.id === sideTab.id : tb.id === mainTab?.id;
@@ -552,11 +552,14 @@
   const rooms = $derived(chat && ws ? conversations(chat, { spaces: ws.spaces.filter((s) => !s.host), agents: localAgents, currentSpace: space?.host ? null : space?.id }) : []);
   const unreadChat = $derived(unreadForUser(rooms));
   let chatSeq = 0;
+  let chatShown = 0;
   let chatTimer;
   async function loadChat() {
     const seq = ++chatSeq;
     const loaded = await invoke("chat_read").catch((e) => void console.error("chat_read", e));
-    if (loaded && seq === chatSeq) chat = loaded;
+    if (!loaded || seq < chatShown) return;
+    chatShown = seq;
+    chat = loaded;
   }
 
   /** A message to scroll to and mark when the chat panel opens or is already open. */
@@ -564,8 +567,13 @@
   let chatTargetTick = 0;
 
   /** Shows the chat of this Space, in the conversation of a message if there is one. */
-  function openChat(number = null) {
+  async function openChat(number = null) {
     closeDrawer();
+    if (number != null && !conversationOf(rooms, number)) {
+      const { id } = space;
+      await loadChat();
+      if (space?.id !== id) return;
+    }
     const conversation = conversationOf(rooms, number) ?? conversationOf(rooms, unreadChat.first);
     const target = number == null ? null : { number, tick: ++chatTargetTick };
     const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "chat");
@@ -621,7 +629,11 @@
     focusTick++;
   }
 
-  const boardsOfAgent = (entry) => boardsOf(ws.spaces.find((s) => s.id === entry.spaceId)).filter((board) => board.terminal === entry.sessionId);
+  /** `capyd` can repeat the number of a terminal: `started` tells, once the chat is read. */
+  function boardsOfAgent({ spaceId, sessionId }) {
+    const started = chat?.open.find(([terminal]) => terminal === sessionId)?.[1];
+    return boardsOf(ws.spaces.find((s) => s.id === spaceId)).filter((board) => board.terminal === sessionId && (started == null || board.started === started));
+  }
 
   function pickBoard(list = boardsOf(space), spaceId = space.id) {
     if (!list.length) return (notice = t("Ningún agente mostró un tablero en este espacio"));
@@ -2877,7 +2889,7 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => pickBoard(boardsOfAgent(entry), entry.spaceId)} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
           {:else if section.key === "activity"}
             {#if mode !== "rail"}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} filter={spUi.activityFilter} limit={5} onFilter={(activityFilter) => setSpaceUi({ activityFilter })} onSeen={markEventsSeen} onOpen={(event) => { drawer = null; openActivityEvent(event); }} onAll={() => { drawer = null; openActivity(); }} />{/if}
           {:else}

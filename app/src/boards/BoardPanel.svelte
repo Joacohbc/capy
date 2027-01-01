@@ -46,6 +46,7 @@
 
   onMount(() => {
     if (!isHere) return;
+    boards.take(panelId, board.id);
     if (board.text) read(board.text).catch(() => (isTextGone = true));
     if (!board.html) return;
     const update = () => ([status, why] = [boards.statusOf(panelId, board.id), boards.whyOf(panelId)]);

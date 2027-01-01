@@ -37,47 +37,33 @@ export const filterOptions = () => [
   { value: "tasks", label: t("Tareas") },
 ];
 
-function stripEmphasis(line) {
-  let out = "";
-  const isSpace = (ch) => ch === undefined || /\s/.test(ch);
-  const isWord = (ch) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === "*" && line[i + 1] === "*") {
-      i++;
-      continue;
-    }
-    if (ch === "`") continue;
-    if (ch !== "*" && ch !== "_") {
-      out += ch;
-      continue;
-    }
-    const before = line[i - 1];
-    const after = line[i + 1];
-    const canOpen = !isSpace(after) && !isWord(before);
-    const canClose = !isSpace(before) && !isWord(after);
-    if (!canOpen && !canClose) out += ch;
-  }
-  return out;
-}
+const BOLD = /(?<![\p{L}\p{N}*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\p{L}\p{N}*])/gu;
+const ITALIC = /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])/gu;
+const UNDERLINED = /(?<![\p{L}\p{N}_])(_{1,2})(?=[^\s_])([^_]*[^\s_]|[^\s_])\1(?![\p{L}\p{N}_])/gu;
+const DUNDER = /^__\w+__$/;
+/** Of a text that was cut before it closed. */
+const OPEN_BOLD = /(?<![\p{L}\p{N}*])\*\*(?=[^\s*][^*]*…$)/u;
 
-/** Markdown as one plain line: no marks, names like `a_b_c` and `2 * 3 * 4` intact. */
+const withoutEmphasis = (text) =>
+  text.replace(BOLD, "$1").replace(ITALIC, "$1").replace(UNDERLINED, (all, _, inside) => (DUNDER.test(all) ? all : inside)).replace(OPEN_BOLD, "");
+
+/** Markdown as one plain line: no marks, and names such as `a_b_c`, `__init__`, `2 ** 8` or `*.js` intact. */
 export function plainText(markdown) {
-  if (markdown == null) return "";
-  let text = String(markdown).replace(/\r\n?/g, "\n");
-  text = text.replace(/(?:```|~~~)[\w+.-]*/g, " ");
-  const lines = [];
-  for (let line of text.split("\n")) {
-    line = line.trim();
-    if (!line) continue;
-    line = line.replace(/^(?:>\s*)+/, "");
-    line = line.replace(/^(?:[-*+]|\d+[.)])\s+/, "");
-    line = line.replace(/(^|\s)#{1,6}(?=\s)/g, "$1");
-    line = line.replace(/!?\[([^[\]]*)\]\([^()]*\)/g, "$1");
-    line = stripEmphasis(line);
-    lines.push(line);
-  }
-  return lines.join(" ").replace(/\s+/g, " ").trim();
+  const lines = String(markdown ?? "")
+    .replace(/(?:```|~~~)(?:[\w+.-]+(?=\s))?/g, " ")
+    .split(/\r?\n|\r/)
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^(?:>\s*)+/, "")
+        .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+        .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
+        .replace(/!?\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1"),
+    );
+  // What is in backticks is literal, and can be inside of a bold text.
+  const literals = [];
+  const text = lines.join(" ").replace(/\uE000/g, "").replace(/`([^`]+)`/g, (_, code) => (literals.push(code), "\uE000"));
+  return withoutEmphasis(text).replaceAll("`", "").replace(/\uE000/g, () => literals.shift()).replace(/\s+/g, " ").trim();
 }
 
 const classOf = (event) => (event.kind === "message" ? "messages" : event.kind === "task" ? "tasks" : "memory");

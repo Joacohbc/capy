@@ -10,7 +10,7 @@ export function boardTime(id) {
   return match ? Math.floor(Number(match[1]) / 1000) : null;
 }
 
-const byAge = (a, b) => (a.id < b.id ? 1 : -1);
+const byAge = (a, b) => (a.id === b.id ? 0 : a.id < b.id ? 1 : -1);
 const isPath = (value) => typeof value === "string" && value.startsWith("/") && !value.includes("\0");
 
 /** Keeps the boards that are whole, caps them at 30 and fixes a title that is not text. */
@@ -57,7 +57,7 @@ export function boardsOf(space) {
 
 /** Two windows kept boards at once: union by id, newest first, this one's titles first. */
 export function mergeBoards(local, remote) {
-  return cleanBoards([...(local ?? []), ...(remote ?? [])].sort(byAge));
+  return cleanBoards([...cleanBoards(local), ...cleanBoards(remote)].sort(byAge));
 }
 
 /** The board before and after this one, of the same terminal. `capyd` can repeat its number: `started` tells. */

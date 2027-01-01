@@ -51,6 +51,14 @@ describe("what happened in a Space", () => {
     expect(plainText("Hecho: ## Cambios - **uno** ```js let a``` #12 C# fin")).toBe("Hecho: Cambios - uno let a #12 C# fin");
   });
 
+  it("keeps what only looks like Markdown, and drops the marks of a cut text", () => {
+    for (const text of ["__init__ y _foo", "2**8 y 3**2", "2 *3 y 5", "*.js y *.ts", "a__b"]) expect(plainText(text)).toBe(text);
+    expect(plainText("```foo``` y `**x**`")).toBe("foo y **x**");
+    expect(plainText("[a](https://x.dev/b_(c)) fin")).toBe("a fin");
+    expect(plainText("**uno** *dos* __tres cuatro__ **largo y cor…")).toBe("uno dos tres cuatro largo y cor…");
+    expect(plainText("**con `codigo` dentro**")).toBe("con codigo dentro");
+  });
+
   it("filters events by class, keeping the order, and shows all for an unknown filter", () => {
     const events = [
       event("m1", { kind: "message" }),

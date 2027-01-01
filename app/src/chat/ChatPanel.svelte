@@ -67,7 +67,14 @@
   let markTimer = null;
   /** The end does not take the place of the message it was taken to. */
   let isHeld = false;
-  onDestroy(() => clearTimeout(markTimer));
+  let aim = 0;
+  const letGo = () => {
+    clearTimeout(markTimer);
+    marked = null;
+    isHeld = false;
+    aim++;
+  };
+  onDestroy(letGo);
 
   $effect(() => {
     const timer = setInterval(() => (now = Date.now() / 1000), TICK_MS);
@@ -81,6 +88,7 @@
       isAdding = false;
       path = error = "";
       isAtEnd = true;
+      letGo();
     });
     tick().then(goToEnd);
   });
@@ -90,23 +98,24 @@
     if (!target) return;
     const { number } = target;
     untrack(() => {
-      clearTimeout(markTimer);
+      letGo();
       isListing = false;
       isHeld = true;
       onTarget();
     });
+    const own = aim;
     tick().then(async () => {
+      if (own !== aim) return;
       if (!untrack(() => room?.messages.some((message) => message.number === number))) {
         isHeld = false;
         return onNotice(t("Ese mensaje ya no está"));
       }
       marked = number;
-      markTimer = setTimeout(() => {
-        marked = null;
-        isHeld = false;
-      }, TARGET_MARK_MS);
+      markTimer = setTimeout(letGo, TARGET_MARK_MS);
       await tick();
       content?.querySelector(`[data-number="${number}"]`)?.scrollIntoView({ block: "center" });
+      // The first messages need no scroll, which would tell that it is not at the end.
+      if (scroller) onScroll();
     });
   });
 
@@ -165,6 +174,7 @@
       await invoke("chat_say", { room: room.room, text: sent.text, files: sent.files, names });
       if (drafts.get(target) === sent) drafts.delete(target);
       if (key === target && draft === sent) draft = EMPTY;
+      letGo();
       isAtEnd = true;
       onChanged();
     } catch (e) {

@@ -74,13 +74,20 @@ pub fn space_memory_file(_st: &HostState, space: Space, texts: Texts, kind: Stri
 #[derive(serde::Serialize)]
 pub struct SpaceEvents {
     signals: [String; 2],
-    events: Vec<Event>,
+    events: Vec<WindowEvent>,
+}
+
+#[derive(serde::Serialize)]
+struct WindowEvent {
+    #[serde(flatten)]
+    event: Event,
+    terminal: Option<u64>,
 }
 
 pub fn space_events(_st: &HostState, space: Space) -> Result<SpaceEvents, String> {
     let folder = space_memory::root().join(&space.id);
     let (events, signals) = Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| memory.events()).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
-    Ok(SpaceEvents { signals, events })
+    Ok(SpaceEvents { signals, events: events.into_iter().map(|event| WindowEvent { terminal: event.terminal(), event }).collect() })
 }
 
 /// The bus of the agents as a chat, for the user to read and to write in it (D71).

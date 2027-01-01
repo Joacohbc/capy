@@ -235,8 +235,7 @@ impl Memory {
         match kind {
             "topic" => {
                 check_topic(what)?;
-                let path = self.repo.path(&topic_file(what));
-                if plain_file(&path, MAX_TOPIC_BYTES + 1).is_some() { Ok(path) } else { Err(NOT_THERE.into()) }
+                self.existing("memory", &topic_file(what))
             }
             "task" => {
                 let id = what.split_whitespace().next().unwrap_or_default();
@@ -244,21 +243,28 @@ impl Memory {
                 if !is_id {
                     return Err("a task event starts with its id, T and digits".into());
                 }
-                let path = self.repo.path(&task_file(id));
-                if plain_file(&path, MAX_FILE).is_some() { Ok(path) } else { Err(NOT_THERE.into()) }
+                self.existing("tasks", &task_file(id))
             }
             "decision" => {
                 let wanted = shown_what(what);
                 for (_, name) in self.numbered("decisions", "", ".md")?.iter().rev() {
-                    let Some(decision) = self.decision(name)? else { continue };
+                    // One that cannot be read does not hide the rest.
+                    let Ok(Some(decision)) = self.decision(name) else { continue };
                     if shown_what(&decision.title) == wanted {
-                        return Ok(self.repo.path(&decision_file(name)));
+                        return self.existing("decisions", &decision_file(name));
                     }
                 }
                 Err(NOT_THERE.into())
             }
             _ => Err(format!("{kind} is not a kind of file in the memory")),
         }
+    }
+
+    /// The path of a regular file in a folder of the memory, never through a link. Its size does not matter.
+    fn existing(&self, folder: &str, file: &str) -> Result<PathBuf, String> {
+        self.repo.folder(folder)?;
+        let path = self.repo.path(file);
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_file()) { Ok(path) } else { Err(NOT_THERE.into()) }
     }
 
     /// `README.md` as it should be now, for the user to open. Creates the memory if there is none.

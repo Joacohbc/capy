@@ -21,7 +21,8 @@
   const TICK_MS = 30_000;
   const filters = filterOptions();
   let now = $state(Date.now() / 1000);
-  let expanded = $state({});
+  /** Events of the open groups: a group can lose its oldest one, which gives it its id. */
+  let expanded = $state.raw(new Set());
 
   const filtered = $derived(filterEvents(events, filter));
   const groups = $derived(groupEvents(filtered));
@@ -29,7 +30,7 @@
   const shown = $derived(isFolded ? groups.slice(0, 1) : limit == null ? groups : groups.slice(0, limit));
   const showAll = $derived(!isFolded && limit != null && filtered.length > 0);
   const isNewGroup = (group) => group.events.some((event) => newSet.has(event.id));
-  const isExpanded = (group) => group.count > 1 && Boolean(expanded[group.id]);
+  const isExpanded = (group) => group.count > 1 && group.events.some((event) => expanded.has(event.id));
 
   $effect(() => {
     void events;
@@ -41,7 +42,8 @@
   function openGroup(group) {
     onSeen();
     if (group.count > 1) {
-      expanded = { ...expanded, [group.id]: !expanded[group.id] };
+      const ids = new Set(group.events.map((event) => event.id));
+      expanded = isExpanded(group) ? new Set([...expanded].filter((id) => !ids.has(id))) : new Set([...expanded, ...ids]);
       return;
     }
     onOpen(group.events[0]);
