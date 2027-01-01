@@ -12,5 +12,6 @@ export const CONTROLLED_COMMANDS = new Set([
   "mode.toggle",
   "nav.toggle",
   "sidebar.left.toggle",
+  "sidebar.pinned.toggle",
   "sidebar.right.toggle",
 ]);

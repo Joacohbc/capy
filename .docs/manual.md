@@ -192,6 +192,14 @@ Cada **espacio** tiene pestañas, y cada pestaña un árbol de paneles. Una term
 
 **Mover paneles arrastrando el header:** soltarlo sobre otro panel lo pone a ese lado (izquierda, derecha, arriba o abajo, según el borde más cercano), y en el centro los intercambia. Soltarlo sobre una pestaña lo lleva a esa pestaña, sobre «+» abre una pestaña nueva con él, y sobre un espacio de la barra lateral lo lleva a la pestaña activa de ese espacio. Mientras se arrastra se resalta el destino. Las terminales conservan su sesión. Una pestaña que queda vacía se cierra, y un espacio sin pestañas recibe una terminal nueva.
 
+**Fijar paneles a un costado:** un panel fijado queda a la derecha mientras cambias de pestaña; por ejemplo, un agente que quieres seguir mirando. Para fijarlo, usa el botón «Mover a…» de su header y elige **Fijar en la barra lateral**, o arrástralo hasta la barra o hasta el botón **Fijado**. Cada espacio tiene su barra, que admite varios paneles divididos.
+
+- El botón **Fijado**, arriba a la derecha, la muestra u oculta; aparece solo si hay algo fijado. En la paleta: **Espacio: mostrar u ocultar la barra fijada**. Oculta, sus terminales y agentes siguen, y sus avisos llegan.
+- El borde izquierdo de la barra cambia su ancho, y `Alt+←/→` pasa de la pestaña a la barra y vuelve.
+- Los archivos que abres desde la barra van a la pestaña activa. Al cerrar o sacar su último panel, la barra desaparece.
+
+**Mover a…:** el mismo botón, el menú «...» de un panel angosto y **Panel: mover a…** en la paleta también llevan el panel a una pestaña nueva o a otra pestaña del espacio. Se elige con `↑`/`↓` y `Enter`; `Esc` cierra.
+
 **Paneles angostos:** por debajo de unos 340 px de ancho, los botones del header se juntan en un menú «...» y se ocultan la carpeta y el zoom (que vuelve a aparecer si no está en 100%). Sigue funcionando `Ctrl+rueda`. En los visores y las notas, que tienen botones propios en el header, se pliega por pasos según lo que haga falta para que entre en una línea: primero las acciones quedan solo con ícono, después los botones del panel pasan a «...» y al final se ocultan deshacer/rehacer. En una nota angosta el título pasa a su propia fila y la barra de formato queda en una sola fila que se desplaza de costado (también con la rueda).
 
 Los atajos se buscan por **tecla física**, así funcionan igual con teclado US o ES.

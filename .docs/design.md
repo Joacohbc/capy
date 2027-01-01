@@ -63,6 +63,7 @@ Tokens de código que el tema de VS Code puede reemplazar (valores por defecto d
 
 - **Pestañas:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`); las inactivas son solo texto `--fg-muted`. Llevan el ícono del panel con foco si es un Chat, una Pregunta o un Tablero; si no, el logo de su agente más urgente, y si no hay, el del panel (`tabIcon`). El punto de estado del agente aparece siempre. Cierran con × al hacer hover.
 - **Botones del header:** ghost con ícono y texto; el activo usa `--bg-selected` y texto `--fg`.
+- **Barra fijada (D74):** sus paneles son tarjetas iguales a las de la pestaña, con el mismo gap; solo el panel con el teclado lleva el borde de foco, esté en la barra o en la pestaña. Su botón usa `pin` y va entre Archivos y Git.
 - **Controles de ventana propios:** `decorations: false` en Tauri; minimizar, maximizar y cerrar a la derecha del header. La zona vacía arrastra la ventana (`data-tauri-drag-region`) y el doble clic maximiza.
 - **Header de un panel angosto:** por debajo de ~340 px los botones pasan a un menú «⋯». En visores y notas se pliega por pasos hasta que entre en una línea.
 - **Barra de espacios:** fondo `--bg-app`; el seleccionado es un bloque `--bg-selected` con radio de 6 px. Encabezados en sans de 11 px y 600, `--fg-muted`.

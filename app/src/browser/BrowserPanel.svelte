@@ -1,7 +1,7 @@
 <script>
   // A page of a headless Chromium browser drawn on a canvas (D61). The browser belongs to Rust: this
   // shows its pictures and sends the mouse and the keyboard. Unmounting only hides the page.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { Channel, invoke, listen } from "@/lib/ipc.js";
   import { hasFeature } from "@/lib/platform.js";
   import { readText, writeText } from "@/lib/clipboard.js";
@@ -17,6 +17,9 @@
   const MAX_SHOWN = 2048;
 
   let { panelId, state: saved, focused = false, focusTick = 0, zoom = 1, onZoom, onFocusRequest = () => {}, onState = () => {}, onPopup = () => {}, onChangeBrowser = () => {}, onOpenWindow = () => {}, onNotice = () => {}, controls } = $props();
+
+  // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
+  const isFocused = $derived(focused);
 
   const RESIZE_DELAY_MS = 80;
   /** A page can change its address many times per second, and each change saves the layout. */
@@ -73,7 +76,8 @@
 
   $effect(() => {
     focusTick;
-    if (focused && !editing) (okButton ?? input)?.focus({ preventScroll: true });
+    const field = isFocused && !editing ? (okButton ?? input) : null;
+    untrack(() => field?.focus({ preventScroll: true }));
   });
 
   const run = (command, args = {}) => invoke(command, { panel: panelId, ...args }).catch((e) => status === "open" && onNotice(String(e)));

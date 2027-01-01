@@ -2,6 +2,7 @@
 
 import { t } from "@/lib/i18n.js";
 import { panelUrl } from "@/browser/webPanels.js";
+import { barTabs } from "@/layout/workspace.js";
 import { CLIPBOARD_URL, normalizeWebUrl } from "@/lib/webUrl.js";
 
 export const MAX_COMMAND_MRU = 50;
@@ -82,11 +83,12 @@ export function runEntries(aliases, recent, query) {
 export function switchEntries(ws, titleOf, filter = "all") {
   const out = [];
   for (const space of ws.spaces) {
-    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: t("{n} pestañas · {cwd}", { n: space.tabs.length, cwd: space.cwd ?? "" }), spaceId: space.id, active: space.id === ws.activeSpace });
+    const tabs = barTabs(space);
+    if (filter !== "tabs") out.push({ kind: "space", id: space.id, label: space.name, detail: t("{n} pestañas · {cwd}", { n: tabs.length, cwd: space.cwd ?? "" }), spaceId: space.id, active: space.id === ws.activeSpace });
     if (filter === "spaces") continue;
-    const order = [...space.mru, ...space.tabs.map((t) => t.id)].filter((id, i, all) => all.indexOf(id) === i);
+    const order = [...space.mru, ...tabs.map((tab) => tab.id)].filter((id, i, all) => all.indexOf(id) === i);
     for (const tabId of order) {
-      const tab = space.tabs.find((t) => t.id === tabId);
+      const tab = tabs.find((t) => t.id === tabId);
       if (!tab) continue;
       out.push({ kind: "tab", id: tab.id, label: titleOf(tab), detail: space.name, spaceId: space.id, active: space.id === ws.activeSpace && tab.id === space.activeTab });
     }

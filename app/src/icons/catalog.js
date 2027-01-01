@@ -66,6 +66,8 @@ import svgHelpCircle from "@tabler/icons/outline/help-circle.svg?raw";
 import svgPresentation from "@tabler/icons/outline/presentation.svg?raw";
 import svgBook from "@tabler/icons/outline/book.svg?raw";
 import svgPinned from "@tabler/icons/outline/pinned.svg?raw";
+import svgPinnedOff from "@tabler/icons/outline/pinned-off.svg?raw";
+import svgArrowsMove from "@tabler/icons/outline/arrows-move.svg?raw";
 import svgPlayerPlay from "@tabler/icons/outline/player-play.svg?raw";
 import svgSend from "@tabler/icons/outline/send.svg?raw";
 import svgRotateClockwise from "@tabler/icons/outline/rotate-clockwise.svg?raw";
@@ -156,6 +158,8 @@ export const ICONS = {
   board: entry("presentation", svgPresentation),
   skills: entry("book", svgBook),
   pin: entry("pinned", svgPinned),
+  pinOff: entry("pinned-off", svgPinnedOff),
+  move: entry("arrows-move", svgArrowsMove),
   play: entry("player-play", svgPlayerPlay),
   send: entry("send", svgSend),
   reset: entry("rotate-clockwise", svgRotateClockwise),

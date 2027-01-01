@@ -4,7 +4,7 @@
 /** Everything that floats over the panels. `place.test.js` fails when a new one is missing. */
 export const LAYERS = [
   ".backdrop", ".menu", ".popup", ".pc-menu", ".scrim", ".token-gate", ".drag-ghost", ".drop-zone", ".md-expand", ".row.editing",
-  ".mode", ".notice", ".slot.floating", ".window.compact > aside", ".tiles.editing", ".tile-menu", ".tile-bar",
+  ".mode", ".notice", ".slot.floating", ".window.compact aside", ".tiles.editing", ".tile-menu", ".tile-bar",
   // Of CodeMirror and of the notes, which can leave their panel.
   ".cm-tooltip", ".preview", ".tip", ".excalidraw-tooltip", ".Modal__background",
 ].join(", ");

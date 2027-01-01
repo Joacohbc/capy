@@ -167,7 +167,8 @@ function siteOf(url) {
  * (`remote`), keeps only the site of a browser panel, not the page. What the editor of a question has
  * not given yet is of this window.
  */
-export const savedPanels = (remote) => (_key, value) => {
+export const savedPanels = (remote) => (key, value) => {
+  if (key === "isSideFocused") return undefined;
   if (value?.type === "panel" && value.kind === "question" && value.state) return { ...value, state: savedAnswer(value.state) };
   if (value?.type !== "panel" || value.kind !== "browser" || !(remote || isTemporary(value.state?.profile))) return value;
   const { title: _t, held, ...state } = value.state ?? {};
