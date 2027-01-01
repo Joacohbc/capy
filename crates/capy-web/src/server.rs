@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
-use crate::heartbeat::{Beat, Heartbeat};
+use crate::heartbeat::{Beat, Heartbeat, Patience};
 use crate::sessions::{sign_in, Credentials, Denied, Leaving, SignedIn};
 use crate::auth::{content_type, host_pinned, origin_pinned, resolve_static_path};
 use capy_host::{HostState, Reply};
@@ -76,6 +76,7 @@ pub struct ServerConfig {
     pub token: String,
     pub dist_dir: PathBuf,
     pub state: Arc<WebState>,
+    pub patience: Patience,
 }
 
 pub struct RunningServer {
@@ -616,7 +617,7 @@ fn handle_websocket(
     let leaving = signed.device.as_deref().map(|device| cfg.state.sessions().add(client_id, device, tx.clone()));
     let mut checked = Instant::now();
     let mut used = Instant::now();
-    let mut heart = Heartbeat::new(Instant::now());
+    let mut heart = Heartbeat::new(Instant::now(), cfg.patience);
 
     let mut alive = true;
     let mut need_flush = false;
@@ -674,6 +675,14 @@ fn handle_websocket(
         if !alive {
             break;
         }
+        // Before the heartbeat: what it took at once is not something still to take.
+        if need_flush {
+            match ws.flush() {
+                Ok(()) => need_flush = false,
+                Err(e) if is_would_block(&e) => {}
+                Err(_) => break,
+            }
+        }
         let quiet = match heart.beat(Instant::now(), need_flush) {
             Beat::Gone => break,
             Beat::Ask => {
@@ -685,13 +694,6 @@ fn handle_websocket(
             }
             Beat::Wait(left) => left,
         };
-        if need_flush {
-            match ws.flush() {
-                Ok(()) => need_flush = false,
-                Err(e) if is_would_block(&e) => {}
-                Err(_) => break,
-            }
-        }
 
         // 2. Drain all incoming WebSocket messages without blocking.
         loop {

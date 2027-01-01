@@ -348,9 +348,7 @@ impl Bus {
             oldest.map(|name| self.heard.remove(&name));
         }
         // It leads only the Space where it is, and not the one that its terminal left.
-        if self.heard.get(&reader(author)).is_some_and(|heard| heard.space.id != space.id) {
-            self.orchestrators.retain(|led, one| *led == space.id || *one != (author.terminal, author.started));
-        }
+        self.orchestrators.retain(|led, one| *led == space.id || *one != (author.terminal, author.started));
         let new = Heard { agent: None, space: space.clone(), message: 0, commit: None, at: 0, connection: None, listens_until: 0 };
         let heard = self.heard.entry(reader(author)).or_insert(new);
         // Its terminal may have moved to another Space.

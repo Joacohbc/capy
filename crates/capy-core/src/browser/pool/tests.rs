@@ -441,7 +441,10 @@ fn the_pages_of_who_left_make_room_for_others() {
     }
     assert!(add("here/q").unwrap_err().contains("demasiados"), "they are still there");
     pool.leave("gone/");
+    let other: Key = ("chrome".into(), "work".into());
+    lock(&pool.state).browsers.insert(other.clone(), fake.browser.clone());
     add("here/q").unwrap();
+    assert!(!lock(&pool.state).browsers.contains_key(&other), "it has no page left");
     assert!(pool.tab("here/p").is_ok() && pool.tab("here/q").is_ok());
     assert_eq!(lock(&pool.state).panels.len(), 2);
 }
@@ -468,6 +471,11 @@ fn an_open_that_waited_too_long_does_nothing() {
     close(&pool, "p2");
     late("p2", "v1").unwrap();
     assert!(pool.tab("p2").is_err(), "closed before its turn");
+    pool.forget("p1");
+    pool.expect("p1", "v4");
+    late("p1", "v4").unwrap();
+    pool.close("p1");
+    assert!(pool.tab("p1").is_ok(), "the close was of before it opened again");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BoardFrame from "@/boards/BoardFrame.svelte";
-import { createInbox, framedDocument } from "@/boards/frame.js";
+import { createInbox, createTouchWatch, framedDocument } from "@/boards/frame.js";
 
 window.happyDOM.settings.disableJavaScriptEvaluation = true;
 window.happyDOM.settings.disableIframePageLoading = true;
@@ -65,6 +65,22 @@ describe("what a board in a browser may say", () => {
   });
 });
 
+it("counts a touch on a phone, where no pointer enters, once the last one elsewhere is old", () => {
+  let at = 0;
+  const frame = {};
+  const touch = createTouchWatch(() => at);
+  Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+  Object.defineProperty(document, "activeElement", { value: frame, configurable: true });
+  touch.elsewhere();
+  at = 5000;
+  const soon = touch.isTouched(frame);
+  at = 5001;
+  const later = touch.isTouched(frame);
+  delete document.activeElement;
+  delete navigator.userActivation;
+  expect([soon, later, touch.isTouched(null)]).toEqual([false, true, false]);
+});
+
 describe("a board in a browser", () => {
   let shown;
   let props;
@@ -117,6 +133,11 @@ describe("a board in a browser", () => {
     say(frame.contentWindow, file);
     expect(props.onOpen, "the user touched another part of capy").not.toHaveBeenCalled();
     Object.defineProperty(document, "activeElement", { value: frame, configurable: true });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    say(frame.contentWindow, file);
+    expect(props.onOpen, "the board took the keyboard while the user typed").not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    frame.dispatchEvent(new PointerEvent("pointerenter"));
     say(frame.contentWindow, file);
     delete document.activeElement;
     delete navigator.userActivation;
