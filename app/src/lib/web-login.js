@@ -80,6 +80,7 @@ export function createWebLogin({ storage: find, userAgent }) {
 
   return {
     readHash,
+    isLinked: () => Boolean(storage.get(DEVICE_KEY)),
     credential,
     welcome,
     refuse,

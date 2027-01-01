@@ -415,7 +415,9 @@ fn handle_connection(mut stream: TcpStream, cfg: Arc<ServerConfig>, pool: Arc<Wo
         Err(_) => return write_http_response(&mut stream, "404 Not Found", &[("Content-Type", "text/plain")], b"not found"),
     };
     let mime = content_type(&file_path);
-    let cache = if file_path.ends_with("index.html") { "no-cache" } else { "public, max-age=3600" };
+    // The names of the others change with what they have.
+    let is_entry = ["index.html", "offline.html", "sw.js", "manifest.webmanifest"].iter().any(|name| file_path.ends_with(name));
+    let cache = if is_entry { "no-cache" } else { "public, max-age=3600" };
     write_http_response(&mut stream, "200 OK", &[("Content-Type", mime), ("Cache-Control", cache)], &bytes)
 }
 

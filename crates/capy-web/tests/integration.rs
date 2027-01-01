@@ -693,6 +693,30 @@ fn a_browser_that_does_not_read_is_put_out_too() {
     srv.stop();
 }
 
+/// What is always asked for again, so that a new version is seen.
+#[test]
+fn the_files_of_the_installed_app_are_never_kept() {
+    let tmp = TempDir::new("capy-web-pwa");
+    let srv = start_at_home(tmp.path(), RUN);
+    let dist = fs::read_dir(tmp.path()).unwrap().flatten().map(|entry| entry.path()).find(|path| path.join("index.html").is_file()).unwrap();
+    for name in ["sw.js", "offline.html", "manifest.webmanifest", "other.js"] {
+        fs::write(dist.join(name), "x").unwrap();
+    }
+    let head = |path: &str| {
+        let mut stream = TcpStream::connect(srv.addr).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: capy.example.com\r\nConnection: close\r\n\r\n").unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        text
+    };
+    for path in ["/", "/sw.js", "/offline.html", "/manifest.webmanifest"] {
+        assert!(head(path).contains("Cache-Control: no-cache"), "{path}");
+    }
+    assert!(head("/manifest.webmanifest").contains("Content-Type: application/manifest+json"));
+    assert!(head("/other.js").contains("max-age=3600"));
+    srv.stop();
+}
+
 #[test]
 fn a_broken_list_lets_in_only_the_token_of_the_run() {
     let tmp = TempDir::new("capy-web-broken");

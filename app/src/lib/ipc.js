@@ -4,6 +4,7 @@ import { createWebTransport, WebChannel, WEB_PROTOCOL_VERSION } from "@/lib/web-
 import { featuresFromHello, pluginBase, setFeatures, setPluginBase, setUploadUrl } from "@/lib/platform.js";
 import { t } from "@/lib/i18n.js";
 import { createWebLogin } from "@/lib/web-login.js";
+import { createConnection } from "@/lib/connection.js";
 
 export function isTauriRuntime() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -31,12 +32,25 @@ function onHello(hello) {
   if (hello.webProtocolVersion === WEB_PROTOCOL_VERSION) globalThis.sessionStorage?.removeItem("capy-web-reloaded");
   // A restarted server serves plugin files under a new key: modules, pets and icons already
   // loaded point at the old one, so start over (layout and unsaved buffers are kept by the server).
-  if (pluginBase() && hello.pluginBase !== pluginBase()) return globalThis.location?.reload();
+  const saved = saveWaiting();
+  if (pluginBase() && hello.pluginBase !== pluginBase()) return Promise.race([saved, wait(SAVE_BEFORE_RELOAD_MS)]).then(() => globalThis.location?.reload());
+  connection.back();
   setFeatures(featuresFromHello(hello));
   setPluginBase(hello.pluginBase);
   setUploadUrl(hello.uploadUrl);
   helloSeen(hello);
 }
+
+/** What must be saved before the page loads again, or as soon as there is a connection. */
+let saveWaiting = async () => {};
+export const onConnectionBack = (save) => (saveWaiting = save);
+const SAVE_BEFORE_RELOAD_MS = 5000;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let heardConnection = () => {};
+/** `heard` gets how the connection of the page is (`connection.js`); never on the desktop. */
+export const onConnection = (heard) => (heardConnection = heard);
+const connection = createConnection({ onChange: (state) => heardConnection(state) });
 
 let linkProblem = null;
 let heardNotLinked = null;
@@ -96,6 +110,7 @@ export function tokenFromInput(text) {
  * its session.
  */
 function onDenied(reason) {
+  connection.back();
   const text = deniedText(login.hadCredential(), reason);
   login.refuse();
   const doc = globalThis.document;
@@ -124,7 +139,7 @@ function onDenied(reason) {
     tryAgain();
   });
   // Once the list is corrected, what it has is good again.
-  if (reason === "unreadable") {
+  if (reason !== "revoked" && login.isLinked()) {
     const again = Object.assign(el("button", "token-gate-go", t("Reintentar")), { type: "button" });
     again.addEventListener("click", tryAgain);
     row.append(again);
@@ -152,14 +167,20 @@ function onUnreachable() {
 }
 
 function getWebTransport() {
-  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, token: webCredential });
+  if (!webTransport) webTransport = createWebTransport({ onHello, onDenied, onUnreachable, onLost: connection.lost, token: webCredential });
   return webTransport;
 }
 
 /** Resolves once the transport knows what it offers (at once on the desktop). */
 export function transportReady() {
   if (isTauriRuntime()) return Promise.resolve();
-  getWebTransport().connect();
+  const transport = getWebTransport();
+  transport.connect();
+  const wake = () => transport.wake();
+  globalThis.addEventListener?.("online", wake);
+  globalThis.addEventListener?.("offline", connection.refresh);
+  globalThis.addEventListener?.("pageshow", (event) => event.persisted && wake());
+  globalThis.document?.addEventListener("visibilitychange", () => globalThis.document.visibilityState === "visible" && wake());
   return helloReady;
 }
 

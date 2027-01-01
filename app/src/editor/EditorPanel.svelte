@@ -4,6 +4,7 @@
   import { benchConfig, mark } from "@/lib/bench.js";
   import { invoke } from "@/lib/ipc.js";
   import { listen } from "@/lib/ipc.js";
+  import { dropBackup, saveBackup } from "@/editor/backups.js";
   import { basicSetup } from "codemirror";
   import { EditorSelection, EditorState } from "@codemirror/state";
   import { EditorView, keymap } from "@codemirror/view";
@@ -209,7 +210,7 @@
     dirtyTimer = setTimeout(() => {
       if (view && savedDoc && view.state.doc.eq(savedDoc)) {
         setDirty(false);
-        invoke("backup_delete", { key: panelId });
+        dropBackup(panelId);
       }
     }, 300);
     clearTimeout(backupTimer);
@@ -219,7 +220,7 @@
   function writeBackup() {
     if (!view || !dirty) return;
     const json = JSON.stringify({ path, text: view.state.doc.toString(), version });
-    invoke("backup_write", { key: panelId, json }).catch(() => {});
+    saveBackup(panelId, json);
   }
 
   function currentViewState() {
@@ -289,7 +290,7 @@
     const isDirty = !diskDoc || !state.doc.eq(diskDoc);
     dirty = isDirty;
     onDirty(isDirty);
-    if (!isDirty && backup) invoke("backup_delete", { key: panelId });
+    if (!isDirty && backup) dropBackup(panelId);
     if (backup && disk && backup.version?.hash !== disk.version.hash) {
       diskHash = disk.version.hash;
       externalChange = true;
@@ -323,7 +324,7 @@
       conflict = null;
       saveError = null;
       setDirty(false);
-      invoke("backup_delete", { key: panelId });
+      dropBackup(panelId);
     } catch (e) {
       conflict = null;
       saveError = String(e?.message ?? e);
@@ -355,7 +356,7 @@
       savedDoc = view.state.doc;
       meta = { readOnly: disk.read_only, highlight: disk.highlight, lossy: disk.lossy, size: disk.size };
       setDirty(false);
-      invoke("backup_delete", { key: panelId });
+      dropBackup(panelId);
     } catch {
       // Keep the buffer on screen; the banner says it is outdated and offers to retry.
       if (view) reloadFailed = true;
@@ -410,7 +411,7 @@
   export function discard() {
     clearTimeout(backupTimer);
     dirty = false;
-    invoke("backup_delete", { key: panelId });
+    dropBackup(panelId);
   }
 
   $effect(() => {

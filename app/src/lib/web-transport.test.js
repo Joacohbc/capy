@@ -484,6 +484,22 @@ describe("authentication and lifecycle", () => {
     vi.useRealTimers();
   });
 
+  it("uses at once what was pasted while another attempt was waiting", () => {
+    let current = "wrong";
+    const { sockets, transport } = setup({ token: () => current });
+    transport.connect();
+    sockets[0].emitOpen();
+    current = "right";
+    transport.retry();
+    expect(sockets).toHaveLength(2);
+    sockets[1].emitOpen();
+    expect(JSON.parse(sockets[1].log[0]).token).toBe("right");
+    vi.advanceTimersByTime(1000);
+    expect(sockets).toHaveLength(2);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
   it("tells it also to a page that was connected, was turned away and tries again", () => {
     const unreachable = vi.fn();
     const { sockets, transport } = setup({ token: () => "t", onUnreachable: unreachable });
@@ -497,6 +513,55 @@ describe("authentication and lifecycle", () => {
       vi.advanceTimersByTime(60_000);
     }
     expect(unreachable).toHaveBeenCalledOnce();
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  const connected = (options) => {
+    const made = setup({ token: () => "t", ...options });
+    made.transport.connect();
+    made.sockets[0].emitOpen();
+    made.sockets[0].emitText({ type: "hello", features: [] });
+    return made;
+  };
+
+  it("tells each failure since it was connected, and starts again", () => {
+    const onLost = vi.fn();
+    const { sockets, transport } = connected({ onLost });
+    for (let i = 0; i < 3; i++) {
+      sockets.at(-1).close();
+      vi.advanceTimersByTime(6000);
+    }
+    expect(onLost.mock.calls).toEqual([[0], [1], [2]]);
+    sockets.at(-1).emitOpen();
+    sockets.at(-1).emitText({ type: "hello", features: [] });
+    sockets.at(-1).close();
+    expect(onLost).toHaveBeenLastCalledWith(0);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("connects at once when it wakes up, without waiting for its turn", () => {
+    const { sockets, transport } = connected();
+    sockets[0].close();
+    transport.wake();
+    transport.wake();
+    expect(sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1000);
+    expect(sockets).toHaveLength(2);
+    transport.dispose();
+    vi.useRealTimers();
+  });
+
+  it("drops a connection that died asleep, and keeps one that answers", () => {
+    const { sockets, transport } = connected();
+    transport.wake();
+    sockets[0].emitText({ type: "ok", id: JSON.parse(sockets[0].sent.at(-1)).id, value: {} });
+    vi.advanceTimersByTime(6000);
+    expect(sockets).toHaveLength(1);
+    transport.wake();
+    vi.advanceTimersByTime(6000);
+    expect(sockets).toHaveLength(2);
     transport.dispose();
     vi.useRealTimers();
   });
