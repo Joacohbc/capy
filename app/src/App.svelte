@@ -52,7 +52,7 @@
   import { iconNames } from "@/layout/spaceBadge.js";
   import { applyThemeVars, themeToCss } from "@/lib/vscode-theme.js";
   import { applySettings, DEFAULT_SETTINGS, parseSettings, withBundledFonts } from "@/lib/settings.js";
-  import { fileName, stateCache } from "@/editor/session.js";
+  import { fileName, tabName, stateCache } from "@/editor/session.js";
   import Confirm from "@/lib/Confirm.svelte";
   import BrowserDialog from "@/browser/BrowserDialog.svelte";
   import { afterState, shownState } from "@/agents/reports.js";
@@ -60,6 +60,7 @@
   import { fileSource } from "@/palette/files.js";
   import { explorerRoot, relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
+  import SkillsView from "@/skills/SkillsView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
   import { compareLabel, createGitModel, fileDecorations, fileDiffState, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
@@ -138,6 +139,7 @@
   let agentStates = $state({});
   let lastNotified = {};
   let searchView = $state();
+  let skillsView = $state();
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
   let explorer = $state();
@@ -191,7 +193,7 @@
   const loadNote = () => (noteModule ??= import("@/notes/CapyNotePanel.svelte"));
   const isFileKind = (kind) => kind === "editor" || kind === "note" || VIEWER_KINDS.includes(kind);
   /** Editors and notes with changes that closing would lose. */
-  const nameOf = (p) => (p.state.path ? fileName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
+  const nameOf = (p) => (p.state.path ? tabName(p.state.path) : p.kind === "note" ? t("Nota sin guardar") : "");
   const unsaved = (p) => (p.kind === "editor" || p.kind === "note") && Boolean(dirtyPanels[p.id] || (p.kind === "editor" && stateCache.isDirty(p.id)));
 
   const commands = new CommandRegistry();
@@ -205,11 +207,11 @@
   const spUi = $derived(W.spaceUi(space, ui));
   /** capy-web on a small or touch screen (D55): a local view, never written to the shared layout. */
   let view = $state.raw(DESKTOP_VIEW);
-  /** Compact view: the one sidebar open over the panel ("nav", "files", "search" or "git"), or null. */
+  /** Compact view: the one sidebar open over the panel ("nav", "files", "search", "skills" or "git"), or null. */
   let drawer = $state(null);
   const navVisible = $derived(view.compact ? drawer === "nav" : ui.nav.open);
   // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
-  const explorerVisible = $derived(view.compact ? drawer === "files" || drawer === "search" : spUi.mode === "editor" || spUi.filesOpen);
+  const explorerVisible = $derived(view.compact ? drawer === "files" || drawer === "search" || drawer === "skills" : spUi.mode === "editor" || spUi.filesOpen);
   const gitVisible = $derived(view.compact ? drawer === "git" : spUi.gitOpen);
   const sideVisible = $derived(!!sideTab && (view.compact ? drawer === "side" : spUi.sideOpen));
   const shownTab = $derived(tab ? `${tab.id}\n${tab.focus}` : null);
@@ -229,17 +231,20 @@
   const closeDrawer = () => (drawer = isSideFocused ? "side" : null);
   if (!hasFeature("window")) onDestroy(watchViewport((next) => (view = next)));
 
-  /** What the files sidebar shows, "explorer" or "search". */
-  const leftView = $derived(view.compact ? (drawer === "search" ? "search" : "explorer") : spUi.leftView);
+  /** What the files sidebar shows, "explorer", "search" or "skills". */
+  const leftView = $derived(view.compact ? (drawer === "search" || drawer === "skills" ? drawer : "explorer") : spUi.leftView);
 
-  function setLeftView(next) {
-    if (view.compact) drawer = next === "search" ? "search" : "files";
-    else setSpaceUi({ leftView: next });
+  function showLeftView(next) {
+    if (view.compact) drawer = next === "explorer" ? "files" : next;
+    else setSpaceUi(explorerVisible ? { leftView: next } : { filesOpen: true, leftView: next });
   }
 
-  function showFiles(next) {
-    if (view.compact) setLeftView(next);
-    else setSpaceUi({ filesOpen: true, leftView: next });
+  /** Editor mode always has the side bar: there, a view gives its place back to the explorer. */
+  function toggleLeftView(next) {
+    if (!explorerVisible || leftView !== next) return showLeftView(next);
+    if (view.compact) drawer = null;
+    else setSpaceUi(spUi.mode === "editor" ? { leftView: "explorer" } : { filesOpen: false });
+    focusTick++;
   }
 
   function showGit() {
@@ -1931,7 +1936,7 @@
     commands.register("sidebar.left.toggle", t("Explorador: mostrar/ocultar"), () => {
       if (view.compact) {
         if (drawer === "files") return (drawer = null);
-        return showFiles("explorer");
+        return showLeftView("explorer");
       }
       if (spUi.mode === "editor") {
         if (spUi.leftView !== "explorer") setSpaceUi({ leftView: "explorer" });
@@ -1997,8 +2002,13 @@
       selectAgent(waiting[(i + 1) % waiting.length]);
     });
     commands.register("search.open", t("Buscar en el espacio"), () => {
-      showFiles("search");
+      showLeftView("search");
       setTimeout(() => searchView?.focus(), 0);
+    });
+    commands.register("skills.open", t("Skills y agentes: mostrar"), () => {
+      showLeftView("skills");
+      // On a phone the focus opens the keyboard over the list.
+      if (!view.touch) setTimeout(() => skillsView?.focus(), 0);
     });
     commands.register("note.new", t("Nueva nota"), newNote);
     commands.register("table.resizeColumn", t("Tabla: redimensionar columna"), () => {
@@ -2008,7 +2018,7 @@
       component?.focusColumnResize?.();
     });
     commands.register("explorer.newFile", t("Explorador: nuevo archivo"), async () => {
-      if (!explorerVisible) showFiles("explorer");
+      if (!explorerVisible) showLeftView("explorer");
       await tick();
       explorer?.newFile();
     });
@@ -2168,7 +2178,7 @@
       return dirty ? `${tb.title} ●` : tb.title;
     }
     if (focused?.kind === "editor" || focused?.kind === "note") return `${nameOf(focused)}${dirtyPanels[focused.id] ? " ●" : ""}`;
-    if (focused && VIEWER_KINDS.includes(focused.kind)) return fileName(focused.state.path);
+    if (focused && VIEWER_KINDS.includes(focused.kind)) return tabName(focused.state.path);
     if (focused?.kind === "browser") return panelTitle(focused.state);
     if (focused?.kind === "settings") return t("Ajustes");
     if (focused?.kind === "question") return focused.state.question;
@@ -2778,17 +2788,20 @@
       showLogo={!navVisible || view.compact}
       onShowNav={() => commands.run("nav.toggle")}
       editorMode={spUi.mode === "editor" && !view.compact}
-      filesOpen={explorerVisible}
+      filesOpen={explorerVisible && leftView !== "skills"}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
+      skillsOpen={explorerVisible && leftView === "skills"}
+      onToggleSkills={() => toggleLeftView("skills")}
       sideOpen={sideTab ? sideVisible : null}
       onToggleSide={() => commands.run("sidebar.pinned.toggle")}
     />
     {@render panelSwitcher(mainTab)}
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : t("Explorador")} subtitle={filesFollowing && leftView !== "search" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
-          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? setLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
+          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? showLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
+          <button title={leftView === "skills" ? t("Volver al explorador") : t("Skills y agentes")} class:on={leftView === "skills"} onclick={() => (leftView === "skills" ? showLeftView("explorer") : commands.run("skills.open"))}><Icon name="skills" /></button>
           {#if leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
@@ -2807,6 +2820,8 @@
         {/snippet}
         {#if leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
+        {:else if leftView === "skills"}
+          <SkillsView bind:this={skillsView} root={space.cwd} remoteHost={space.host ?? null} onOpen={(path) => openFile(path)} />
         {:else}
         {#key `${space.id}\n${filesRoot}`}
           <!-- Following the terminal, Files is rooted at its folder; the Space's own open folders stay untouched. -->

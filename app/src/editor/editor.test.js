@@ -3,7 +3,7 @@ import { tags as t } from "@lezer/highlight";
 import { highlightSpecs, lookup, scopeTable } from "@/editor/highlight.js";
 import { HIBERNATE_AFTER_MS, StateCache } from "@/editor/states.js";
 import { EditorState } from "@codemirror/state";
-import { compartments } from "@/editor/session.js";
+import { compartments, tabName } from "@/editor/session.js";
 
 describe("highlight from tokenColors", () => {
   const tokenColors = [
@@ -61,4 +61,10 @@ describe("parked editor states", () => {
     const restored = parked.update({ effects: again.options.reconfigure(EditorState.tabSize.of(2)) }).state;
     expect(restored.tabSize).toBe(2);
   });
+});
+
+it("names the tab of a skill by its folder", () => {
+  expect(tabName("/r/.agents/skills/deploy/SKILL.md")).toBe("deploy/SKILL.md");
+  expect(tabName("/r/src/a.rs")).toBe("a.rs");
+  expect(tabName("SKILL.md")).toBe("SKILL.md");
 });

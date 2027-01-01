@@ -1191,4 +1191,12 @@ export default {
   "Los agentes todavía no guardaron ningún tema.": "The agents have not saved any topic yet.",
   "Decisiones: {n}": "Decisions: {n}",
   "Tareas pendientes: {n}": "Tasks to do: {n}",
+  "Skills y agentes": "Skills and agents",
+  "Skills y agentes: mostrar": "Skills and agents: show",
+  "Skills del espacio": "Space skills",
+  "Agentes del espacio": "Space agents",
+  "Tus skills": "Your skills",
+  "Tus agentes": "Your agents",
+  "Filtrar skills y agentes": "Filter skills and agents",
+  "No hay skills ni agentes en este espacio ni en tu carpeta personal": "There are no skills or agents in this space or in your home folder",
 };

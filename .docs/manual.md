@@ -393,6 +393,7 @@ Elegir el tema desde la paleta reescribe `settings.json` solo si no tiene coment
 
 ## Búsqueda
 
+- **Skills y agentes:** el ícono de libro, al lado de **Archivos** o en el encabezado de la barra izquierda, lista las skills y los subagentes de tus agentes: los del espacio y los de tu carpeta personal (`.agents`, `.claude` y `.codex`). Un clic abre el archivo; con `Ctrl`, en otra pestaña. Escribe para filtrar por nombre o descripción, y usa `↑`/`↓` y `Enter`. En la paleta: **Skills y agentes: mostrar**. En el teléfono, está en el encabezado de Archivos.
 - `Ctrl+Shift+F` abre la búsqueda en el sidebar izquierdo (`Ctrl+Shift+E` vuelve al explorador). Busca en la carpeta del espacio respetando `.gitignore`, con las librerías de ripgrep.
 - Botones `Aa` (mayúsculas), `ab` (palabra completa) y `.*` (expresión regular), y campos para incluir/excluir globs separados por coma (`src/**, *.rs`).
 - Los resultados llegan mientras se busca. `Esc` o «Detener» cancelan la búsqueda; si escribes de nuevo, la anterior se cancela sola. Tope: 5000 coincidencias (200 por archivo); archivos de más de 20 MB y binarios se omiten.

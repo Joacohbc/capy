@@ -244,8 +244,13 @@ function injectFootnotes(html, defs, renderInline, backLabel) {
   return `${replaced}\n<section class="footnotes"><hr><ol>\n${items}\n</ol></section>\n`;
 }
 
+/** The properties at the start of a skill or a page: without this, Markdown reads them as a big title. */
+const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n(?=[\w-]+:)([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
 export function renderMarkdown(text, { alertLabels = DEFAULT_ALERT_LABELS, backLabel = "Volver" } = {}) {
-  const { body, defs } = extractFootnotes(String(text ?? ""));
+  const source = String(text ?? "");
+  const [head, properties] = source.match(FRONT_MATTER) ?? [""];
+  const { body, defs } = extractFootnotes(source.slice(head.length));
   const slugCounts = new Map();
 
   const marked = new Marked({
@@ -327,7 +332,8 @@ export function renderMarkdown(text, { alertLabels = DEFAULT_ALERT_LABELS, backL
   });
 
   const html = marked.parse(body);
-  return injectFootnotes(html, defs, (src) => marked.parseInline(src), backLabel);
+  const front = head ? `<div class="code-block front-matter" data-lang="yaml"><pre><code class="language-yaml" data-lang="yaml">${escape(properties)}</code></pre></div>\n` : "";
+  return front + injectFootnotes(html, defs, (src) => marked.parseInline(src), backLabel);
 }
 
 /** True when the user has a non-empty text selection (so clicking after a drag should not follow a link). */

@@ -8,6 +8,7 @@ export const MAX_CLOSED_TABS = 10;
 export const MAX_MRU = 20;
 export const MAX_TAB_TITLE = 80;
 export const MAX_SPACE_GIT_REPOS = 64;
+export const LEFT_VIEWS = ["explorer", "search", "skills"];
 export const DEFAULT_SPACE_UI = Object.freeze({
   mode: "normal",
   filesOpen: true,
@@ -29,7 +30,7 @@ function cleanSpaceUi(raw) {
   const out = {};
   if (raw.mode === "editor" || raw.mode === "normal") out.mode = raw.mode;
   if (typeof raw.filesOpen === "boolean") out.filesOpen = raw.filesOpen;
-  if (raw.leftView === "explorer" || raw.leftView === "search") out.leftView = raw.leftView;
+  if (LEFT_VIEWS.includes(raw.leftView)) out.leftView = raw.leftView;
   if (typeof raw.gitOpen === "boolean") out.gitOpen = raw.gitOpen;
   if (GIT_FOLLOW.includes(raw.gitFollow)) out.gitFollow = raw.gitFollow;
   if (typeof raw.sideOpen === "boolean") out.sideOpen = raw.sideOpen;
@@ -48,9 +49,9 @@ export function spaceUi(space, fallback = null) {
     filesOpen: typeof space?.ui?.filesOpen === "boolean"
       ? space.ui.filesOpen
       : (typeof fb.left?.open === "boolean" ? fb.left.open : DEFAULT_SPACE_UI.filesOpen),
-    leftView: space?.ui?.leftView === "search" || space?.ui?.leftView === "explorer"
+    leftView: LEFT_VIEWS.includes(space?.ui?.leftView)
       ? space.ui.leftView
-      : (fb.left?.view === "search" ? "search" : DEFAULT_SPACE_UI.leftView),
+      : (LEFT_VIEWS.includes(fb.left?.view) ? fb.left.view : DEFAULT_SPACE_UI.leftView),
     gitOpen: typeof space?.ui?.gitOpen === "boolean"
       ? space.ui.gitOpen
       : (typeof fb.right?.open === "boolean" ? fb.right.open : DEFAULT_SPACE_UI.gitOpen),

@@ -60,6 +60,16 @@ describe("csv", () => {
 });
 
 describe("markdown", () => {
+  it("shows the properties at the start as they are, not as a title", () => {
+    const html = renderMarkdown("---\nname: deploy\ndescription: a <b>\n---\n# Deploy\n");
+    expect(html).toContain('<code class="language-yaml" data-lang="yaml">name: deploy\ndescription: a &lt;b&gt;</code>');
+    expect(html).not.toContain("<h2");
+    expect(html).toContain('<h1 id="deploy">Deploy</h1>');
+    expect(renderMarkdown("---\r\nname: x\r\n---\r\n")).toContain("name: x</code>");
+    expect(renderMarkdown("---\n\ntext\n\n---\n")).not.toContain("front-matter");
+    expect(renderMarkdown("text\n\n---\nname: x\n---\n")).not.toContain("front-matter");
+  });
+
   it("strips handlers from raw html and drops unsafe links", () => {
     const html = renderMarkdown('# T\n\n<img src=x onerror="alert(1)">\n\n[a](javascript:alert(1)) [b](https://x.dev) ![i](./pic.png)');
     expect(html).toContain('<h1 id="t">T</h1>');

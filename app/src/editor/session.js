@@ -33,3 +33,9 @@ export function parkState(panelId, entry) {
 export function fileName(path) {
   return path.split("/").pop() || path;
 }
+
+/** The name in a tab: every skill is a `SKILL.md`, and only its folder tells them apart. */
+export function tabName(path) {
+  const name = fileName(path);
+  return name === "SKILL.md" ? path.split("/").slice(-2).join("/") : name;
+}
