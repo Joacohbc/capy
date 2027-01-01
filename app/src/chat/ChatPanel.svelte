@@ -54,7 +54,7 @@
   const leadKey = $derived(currentSpace ? orchestratorRoom(rooms, currentSpace) : null);
   /** The conversation that it opened by itself: it stays if the user changes the orchestrator from there. */
   let opened = $state(null);
-  const room = $derived(rooms.find((one) => one.key === selected) ?? rooms.find((one) => one.key === (opened ?? leadKey)) ?? rooms[0] ?? null);
+  const room = $derived(rooms.find((one) => one.key === selected) ?? rooms.find((one) => one.key === opened) ?? rooms.find((one) => one.key === leadKey) ?? rooms[0] ?? null);
   const groups = $derived([
     ...(leadKey ? [{ title: t("Orquestador"), icon: "crown", rooms: rooms.filter((one) => one.key === leadKey) }] : []),
     ...GROUPS().map(([title, kinds]) => ({ title, rooms: rooms.filter((one) => kinds.includes(one.kind) && one.key !== leadKey) })),

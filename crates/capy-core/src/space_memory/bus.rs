@@ -490,7 +490,7 @@ impl Bus {
             }
         }
         // It leads only the Space where it is, and not the one that its terminal left.
-        if !Who::from(author).is_guest() && self.heard.get(&key).is_some_and(|heard| heard.space.id != space.id) {
+        if !Who::from(author).is_guest() {
             self.orchestrators.retain(|led, one| *led == space.id || *one != (author.terminal, author.started));
         }
         let new = Heard { agent: None, space: space.clone(), message: 0, commit: None, at: 0, connection: None, listens_until: 0 };

@@ -233,7 +233,7 @@ También acepta `{ "bindings": [{ "key": "...", "command": "...", "when": "resiz
 | `>` (`Ctrl+Shift+R`) | Ejecutar un alias de `aliases.json` o lo que escribas en una terminal nueva |
 | `/` o `~` | Archivos y rutas |
 
-**Abrir una página** (paleta -> «Panel web: abrir una página…», o el botón **Web** de **Ports**): un diálogo donde eliges entre las opciones siguientes. En `capy-web` solo está la del panel:
+**Abrir una página** (paleta -> «Panel web: abrir una página…», o el botón **Web** de **Ports**, que solo está en la app de escritorio): un diálogo donde eliges entre las opciones siguientes. En `capy-web` solo está la del panel:
 
 - **En un panel** (por defecto): dentro de capy, como se explica abajo.
 - **En una ventana:** una ventana de tu navegador solo con esa página, sin pestañas ni barra de direcciones. `Ctrl+Enter` la abre así sin cambiar de opción y, si escribiste un nombre, también la guarda.
@@ -243,7 +243,7 @@ Si no escribes nada, propone el enlace del portapapeles, y ofrece los puertos HT
 
 **Enlaces:** lo que sigues desde una terminal, el editor, Markdown, una nota, el chat o una respuesta se abre en un panel al lado, o en el panel del espacio que ya muestra esa dirección. Un enlace pegado en la paleta (`https://…` o `localhost:puerto`) ofrece primero el panel y después tu navegador. Un `http://` de otra máquina no puede ir en un panel: capy abre el diálogo para elegir tu navegador. Sin ningún navegador Chromium instalado, y en `capy-web`, los enlaces se abren como siempre, fuera de capy. Una dirección de más de 2048 caracteres no se reconoce como enlace en el texto del editor ni de la terminal.
 
-**Navegador en un panel** (un enlace, el diálogo anterior, o el botón de panel de un puerto HTTP en **Ports**): muestra dentro de capy una página `https://` o `http://localhost` con un navegador Chromium instalado (Chrome, Chromium, Brave, Vivaldi, Edge u Opera).
+**Navegador en un panel** (un enlace, el diálogo anterior, o, en la app de escritorio, el botón de panel de un puerto HTTP en **Ports**): muestra dentro de capy una página `https://` o `http://localhost` con un navegador Chromium instalado (Chrome, Chromium, Brave, Vivaldi, Edge u Opera).
 
 - **Perfil:** eliges uno de capy (`default` o los que crees escribiendo un nombre) o una **sesión limpia**, que se borra al cerrar sus paneles o capy; de ella solo se guarda el sitio, no la página. El siguiente panel propone el último navegador y perfil que usaste (nunca la sesión limpia). Son aparte de tus perfiles habituales, porque el navegador no permite controlarlos.
 - **Iniciar sesión:** el botón de usuario abre ese perfil en una ventana normal; al cerrarla, el panel continúa con la sesión iniciada. Algunos sitios pueden pedirla de nuevo o rechazar el navegador sin ventana: usa entonces el botón siguiente.
