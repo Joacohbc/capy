@@ -1,6 +1,6 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
 import { savedPanels } from "@/browser/webPanels.js";
-import { cleanBoards, mergeBoards } from "@/boards/history.js";
+import { boardsOf, cleanBoards, mergeBoards, refreshBoards, withChanges } from "@/boards/history.js";
 import { findPanel, insertBeside, newId, panel, panels, remove, replacePanel, sanitize, split, swap } from "@/layout/model.js";
 import { cleanSshHost } from "@/remote/remote.js";
 
@@ -9,7 +9,7 @@ export const MAX_CLOSED_TABS = 10;
 export const MAX_MRU = 20;
 export const MAX_TAB_TITLE = 80;
 export const MAX_SPACE_GIT_REPOS = 64;
-export const LEFT_VIEWS = ["explorer", "search", "skills"];
+export const LEFT_VIEWS = ["explorer", "search", "skills", "boards"];
 export const ACTIVITY_FILTERS = ["all", "messages", "memory", "tasks"];
 export const DEFAULT_SPACE_UI = Object.freeze({
   mode: "normal",
@@ -660,9 +660,11 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
   const mru = [...new Set([...(local.mru ?? []), ...(remote.mru ?? [])])].filter(hasTab).slice(0, MAX_MRU);
   // Where the Space runs is this client's: the host's copy never moves it to another machine.
   const { host: _h, boards: _b, ...shared } = remote;
-  const boards = local.host ? [] : mergeBoards(local.boards, remote.boards);
+  // One that is open may not be in the list any more.
+  const open = local.host ? [] : [...boardsOf(local), ...boardsOf(remote)];
+  const boards = local.host ? [] : withChanges(mergeBoards(local.boards, remote.boards), open);
   const merged = { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), ...(boards.length ? { boards } : {}), tabs, activeTab, mru };
-  return settleSpace(withSideFocus(merged, local.isSideFocused), { isBarKept: false });
+  return settleSpace(withSideFocus(refreshBoards(merged, [...boards, ...open]), local.isSideFocused), { isBarKept: false });
 }
 
 /**

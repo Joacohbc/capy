@@ -12,7 +12,7 @@ use capy_core::space_memory::{self, Author, BusTarget, Memory, Near, Open, Targe
 use capy_host::cmd;
 use capy_host::HostState;
 use capy_proto::SessionInfo;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -82,6 +82,8 @@ struct Board {
     id: String,
     text: Option<PathBuf>,
     html: Option<PathBuf>,
+    /// For a change: when the window accepted it.
+    at: Option<u64>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -355,16 +357,41 @@ fn ask(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, s
 fn board(app: &tauri::AppHandle, replies: &Replies<Reply>, mut request: Request, session: Option<u64>) -> Result<Reply, String> {
     let mut take = |name: &str| request.args.remove(name).and_then(|value| value.as_str().map(String::from)).filter(|text| !text.trim().is_empty());
     let (text, html) = (take("text"), take("html"));
-    if text.is_none() && html.is_none() {
-        return Err("a board needs text, html or both".into());
+    let is_update = request.args.get("update").is_some_and(|update| update == true);
+    let has_details = ["title", "description", "expires"].iter().any(|name| request.args.contains_key(*name));
+    if text.is_none() && html.is_none() && !(is_update && has_details) {
+        return Err(if is_update { "nothing to change: give a title, description, expires, text or html" } else { "a board needs text, html or both" }.into());
     }
     let started = started_of(app, session)?;
+    if is_update {
+        return change_board(app, replies, Asked { started, ..Asked::new(request, session, None) }, text, html);
+    }
     replies.admit()?;
     let shelf = Shelf::boards();
     let id = shelf.add(&[text.as_deref().unwrap_or_default(), html.as_deref().unwrap_or_default()]).map_err(|e| e.to_string())?;
     let path = |part: Option<String>, extension| part.and_then(|_| shelf.path(&id, extension).ok());
-    let board = Board { id: id.clone(), text: path(text, "md"), html: path(html, "html") };
+    let board = Board { id: id.clone(), text: path(text, "md"), html: path(html, "html"), at: None };
     show(app, replies, &shelf, &id, Asked { board: Some(board), started, ..Asked::new(request, session, None) })
+}
+
+/// `board --update`: the window tells which board it is, and shows it again once its files changed.
+fn change_board(app: &tauri::AppHandle, replies: &Replies<Reply>, asked: Asked, text: Option<String>, html: Option<String>) -> Result<Reply, String> {
+    let known = replies.ask(app, "ui-control", asked.clone(), REPLY_TIMEOUT)?;
+    if !known.ok {
+        return Ok(known);
+    }
+    let id = known.data["board"].as_str().ok_or(NO_ANSWER)?.to_string();
+    let shelf = Shelf::boards();
+    let parts: Vec<_> = [("md", &text), ("html", &html)].into_iter().filter_map(|(extension, part)| Some((extension, part.as_deref()?))).collect();
+    if !parts.is_empty() {
+        shelf.replace(&id, &parts).map_err(|e| match e.kind() {
+            ErrorKind::NotFound => "the files of your last board are gone: show a new one without update".to_string(),
+            _ => e.to_string(),
+        })?;
+    }
+    let path = |part: Option<String>, extension| part.and_then(|_| shelf.path(&id, extension).ok());
+    let board = Board { text: path(text, "md"), html: path(html, "html"), at: known.data["at"].as_u64(), id: id.clone() };
+    Ok(replies.send(app, "ui-control", Asked { board: Some(board), ..asked }, REPLY_TIMEOUT)?)
 }
 
 /// Hands the window something written in `shelf`. What is not shown leaves no files, and
@@ -424,6 +451,8 @@ fn wait_of(request: &Request) -> Duration {
     match request.command.as_str() {
         "listen" => listen_time(request) + MEMORY_TIMEOUT,
         "report" => MEMORY_TIMEOUT,
+        // A change asks the window twice.
+        "board" => 2 * REPLY_TIMEOUT + Duration::from_secs(1),
         command if command.starts_with("web-") => WEB_TIMEOUT,
         command if space_memory::COMMANDS.contains(&command) => MEMORY_TIMEOUT,
         _ => REPLY_TIMEOUT + Duration::from_secs(1),
@@ -635,6 +664,7 @@ mod tests {
             Request { v: 1, command: "listen".into(), args, space: None, cwd: None, guest: None }
         };
         assert_eq!(listen_time(&wait(None)), Duration::from_secs(50));
+        assert!(wait_of(&Request { command: "board".into(), ..wait(None) }) > 2 * REPLY_TIMEOUT, "a change of a board asks twice");
         assert!(wait_of(&wait(Some(3600))) > Duration::from_secs(3600), "the client outlasts the wait");
     }
 

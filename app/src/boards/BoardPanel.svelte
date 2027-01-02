@@ -8,6 +8,7 @@
   import { hasFeature } from "@/lib/platform.js";
   import { t } from "@/lib/i18n.js";
   import { boards, forgetClick, isClicked, noticeOf, watchBoards } from "@/boards/boards.js";
+  import { boardKey } from "@/boards/history.js";
   import { boardDocument, fontFaces, fontFamilies, themeCss } from "@/boards/document.js";
   import { followGap } from "@/boards/place.js";
 
@@ -20,6 +21,7 @@
 
   // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
   const isFocused = $derived(focused);
+  const key = $derived(boardKey(board));
   const isHere = $derived(isLocal && hasFeature("agentPanels"));
   // A browser has no native views: there it is a frame of the page.
   const isNative = hasFeature("window");
@@ -48,14 +50,14 @@
     const html = await readHtml();
     return { document: boardDocument(html, { theme: themeCss(), title: board.title }), fonts: fontFaces(html), families: String(fontFamilies()) };
   }
-  const show = (options) => boards.show(panelId, board.id, load, options);
+  const show = (options) => boards.show(panelId, key, load, options);
 
   onMount(() => {
     if (!isHere) return;
-    if (isNative) boards.take(panelId, board.id);
+    if (isNative) boards.take(panelId, key);
     if (board.text) read(board.text).catch(() => (isTextGone = true));
     if (!board.html || !isNative) return;
-    const update = () => ([status, why] = [boards.statusOf(panelId, board.id), boards.whyOf(panelId)]);
+    const update = () => ([status, why] = [boards.statusOf(panelId, key), boards.whyOf(panelId)]);
     const unwatch = watchBoards(update);
     let hasLeft = false;
     update();
@@ -97,12 +99,12 @@
     {#if board.text && !(isTextGone && isHtmlGone)}
       <div class="text">
         {#if isTextGone}<p class="note">{t("El contenido de este tablero ya no está")}</p>
-        {:else}<MarkdownViewer bind:this={markdown} isBare {onTitles} path={board.text} relativePath="" {focused} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/if}
+        {:else}{#key board.updated}<MarkdownViewer bind:this={markdown} isBare {onTitles} path={board.text} relativePath="" {focused} {themeTick} {tokenColors} {zoom} {onOpenPath} {onNotice} />{/key}{/if}
       </div>
     {/if}
     {#if board.html && !isNative && !isHtmlGone}
       <div class="live">
-        {#key board.id}<BoardFrame title={board.title} read={readHtml} {zoom} onOpen={(file) => onOpenFile(file)} {onFocusRequest} />{/key}
+        {#key key}<BoardFrame title={board.title} read={readHtml} {zoom} onOpen={(file) => onOpenFile(file)} {onFocusRequest} />{/key}
       </div>
     {:else if board.html}
       <div class="gap" bind:this={gap}>
