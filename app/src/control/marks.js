@@ -1,4 +1,4 @@
-// Files that agents point out in the explorer, and the progress they report. Pure and in memory:
+// Files that agents point out in the explorer. Pure and in memory:
 // both belong to the terminal (or folder) that sent them and go away with it.
 
 export const MAX_MARKS = 200;
@@ -17,14 +17,8 @@ export function removeMarks(marks, paths, owner = null) {
   return marks.filter((m) => (gone.size ? !gone.has(m.path) : m.owner !== owner));
 }
 
-/** `0` to `100` or `done` → a number, `null` when done, or undefined when it is neither. */
-export function parseProgress(value) {
-  if (value === "done") return null;
-  return /^\d{1,3}%?$/.test(value) && Number.parseInt(value, 10) <= 100 ? Number.parseInt(value, 10) : undefined;
-}
-
 /** What is left once only the terminals in `live` remain. Returns the same objects when nothing changes. */
-export function pruneOwners({ marks, progress, docks = {}, reports = {} }, live) {
+export function pruneOwners({ marks, docks = {}, reports = {} }, live) {
   const gone = (owner) => typeof owner === "number" && !live.has(owner);
   const keep = (byTerminal) => {
     const lost = Object.keys(byTerminal).some((id) => gone(Number(id)));
@@ -32,7 +26,6 @@ export function pruneOwners({ marks, progress, docks = {}, reports = {} }, live)
   };
   return {
     marks: marks.some((m) => gone(m.owner)) ? marks.filter((m) => !gone(m.owner)) : marks,
-    progress: keep(progress),
     docks: keep(docks),
     reports: keep(reports),
   };

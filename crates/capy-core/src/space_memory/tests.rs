@@ -2499,3 +2499,59 @@ fn a_plan_and_another_thing_are_never_taken_one_for_the_other() {
         assert!(said.contains("| good") && !said.contains("root:"), "{said}");
     }
 }
+
+#[test]
+fn the_progress_is_of_a_task_and_makes_no_commit() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    let guest = guest_of_code(&dir, &invite_code(&dir, "w1", "tester", &[], &who));
+    let tell = |who: &Author, args: Value| run(&memory, who, "progress", args);
+    let task = |who: &Author, args: Value| run(&memory, who, "task", args).unwrap();
+    let now = || progress_of_tasks(&dir.0.join("memories"), || Ok(OPEN.to_vec())).unwrap().1;
+    let all = || now().into_iter().map(|one| (one.task, one.percent, one.text, one.guest)).collect::<Vec<_>>();
+    assert!(dir.0.join("agent-bus").is_dir() || now().is_empty(), "the window watches it before the first one");
+    assert!(tell(&who, json!({ "value": "10" })).unwrap_err().contains("--state doing"));
+    task(&who, json!({ "task": "One", "state": "doing" }));
+    for wrong in ["101", "-1", "half", "1.5", "done"] {
+        assert!(tell(&who, json!({ "value": wrong })).is_err(), "{wrong}");
+    }
+    let before = dir.log();
+    tell(&who, json!({ "value": "60%", "text": "tests" })).unwrap();
+    assert_eq!((all(), dir.log()), (vec![("T1".into(), 60, "tests".into(), None)], before));
+
+    // A guest has tasks of its own.
+    assert!(tell(&guest, json!({ "value": "10", "task": "T1" })).is_err());
+    task(&guest, json!({ "task": "Two", "state": "doing" }));
+    tell(&guest, json!({ "value": "5" })).unwrap();
+    assert_eq!(all()[1], ("T2".into(), 5, String::new(), Some("tester".into())));
+
+    task(&who, json!({ "task": "Three", "state": "doing", "steps": ["draw", "ask", "send"] }));
+    assert!(tell(&who, json!({ "value": "5" })).unwrap_err().contains("T1, T3"));
+    assert!(tell(&who, json!({ "value": "5", "task": "t3" })).unwrap_err().contains("--step"));
+    task(&who, json!({ "task": "T3", "step": "1" }));
+    assert_eq!(all().last().unwrap(), &("T3".into(), 33, "ask".into(), None));
+    tell(&who, json!({ "value": "70", "task": "T1" })).unwrap();
+    task(&who, json!({ "task": "T1", "text": "Another name" }));
+    assert!(all().iter().any(|one| one.0 == "T1" && one.1 == 70), "only its text changed");
+
+    // The user closes a task by hand, and the one that ends its invitation is not there any more.
+    let file = dir.of("w1").join("tasks/T1.json");
+    let good = fs::read_to_string(&file).unwrap();
+    fs::write(&file, good.replace("doing", "done")).unwrap();
+    assert!(!all().iter().any(|one| one.0 == "T1"));
+    fs::write(&file, good).unwrap();
+    assert!(now().iter().all(|one| one.open));
+    memory.dismiss("tester", &who).unwrap();
+    assert_eq!(now().iter().filter(|one| !one.open).map(|one| one.task.as_str()).collect::<Vec<_>>(), ["T2"]);
+
+    // It ends with its task, however it ends.
+    task(&who, json!({ "task": "T1", "state": "done" }));
+    run(&memory, &who, "archive", json!({ "name": "T3" })).unwrap();
+    memory.delete("task", "T2", false).unwrap();
+    assert!(all().is_empty());
+    memory.undelete("task", "T2", false).unwrap();
+    memory.delete("task", "T2", false).unwrap();
+    run(&memory, &who, "archive", json!({ "name": "T3", "restore": true })).unwrap();
+    assert_eq!(all().len(), 1);
+}

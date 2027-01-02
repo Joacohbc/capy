@@ -480,7 +480,7 @@ capy ui compare main                       # la rama actual contra main
 capy ui mark src/a.rs --color warning --note "Revisa este caso"
 capy ui report working "Migrar el login"   # la tarea, en la lista de agentes; también asking (te espera) y done
 capy ui report working "tests" --subagent codex  # lo que hace un subagente u otro agente que lanzó
-capy ui progress 60 "corriendo los tests"  # y al final: capy ui progress done
+capy ui progress 60 "corriendo los tests"  # de la tarea que tiene en curso; termina con ella
 capy ui notify "La migración necesita tu respuesta"
 capy ui terminal --type "npm run dev"      # queda escrito; Enter lo pulsas tú
 capy ui dock right --size 40               # deja esta terminal a la derecha; lo que se abra aparece a su lado
@@ -532,7 +532,7 @@ capy ui --help                             # todos los comandos
   - **Documentación:** lo que conviene saber de un proyecto puede estar en su repositorio o en la memoria de capy, pero no en los dos. Si el repositorio ya tiene una carpeta `.docs/`, los agentes escriben ahí, y si no, en los temas. Debajo de tus instrucciones están los proyectos abiertos en el Space: despliega uno para elegir otro lugar u otra carpeta, y para abrir sus archivos. El valor para todos está en Ajustes -> Memoria de los espacios. Cada elección se guarda en `~/.config/capy/projects.json`.
   - **Pasar un tema al repositorio:** el botón de la carpeta, arriba del tema, lo guarda en esa carpeta con sus imágenes y lo quita de la memoria. capy no hace el commit, y nunca reemplaza un archivo.
   - **Planes:** para un trabajo de varios días. Dice hacia dónde va y qué sigue, así que otro agente, u otro día, puede continuar. Los escribe un agente cuando se lo pides, con el formato que quieras.
-  - **Tareas:** además de quién la tiene, una puede decir su plan, de cuáles depende, sus pasos, su rama, su PR y cómo terminó. Los agentes toman las que ya pueden empezar.
+  - **Tareas:** además de quién la tiene, una puede decir su plan, de cuáles depende, sus pasos, su rama, su PR y cómo terminó. Los agentes toman las que ya pueden empezar. Mientras una está en curso, su avance se ve en el panel y al lado de su agente; si tiene pasos, sale de ellos. Si la terminal se cierra, queda en el último valor.
   - **Archivar:** lo que ya no hace falta se archiva con el botón de la caja, y los agentes dejan de leerlo al empezar. Está abajo de la lista, en **Archivados**, y se restaura igual. Los agentes también pueden archivar, y decir que una decisión reemplaza a otra.
   - **Eliminar:** solo puedes hacerlo tú, con el botón de la papelera. Se puede deshacer, y queda en el historial de git de la memoria: si había una clave, cámbiala.
   - **Versiones anteriores:** el botón del reloj, en un tema, un plan o al lado de tus instrucciones, muestra lo que decía antes y vuelve a esa versión. Lo de ahora queda como una versión más.

@@ -54,7 +54,7 @@ describe("capy ui catalogue", () => {
 });
 
 describe("the memory of a Space", () => {
-  const COMMANDS = ["memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
+  const COMMANDS = ["memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "progress", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
 
   it("is always the one of the caller's terminal", () => {
     for (const command of COMMANDS) {
@@ -607,7 +607,7 @@ describe("report", () => {
     const { reply } = run("agents", {}, { reports });
     expect(reply.data.agents.map((a) => [a.machine, a.task, a.subagents.length])).toEqual([[null, "Refactor", 1], ["pi", null, 0]]);
     expect(reply.message).toMatch(/Refactor\n +- codex {2}working {2}tests/);
-    expect(pruneOwners({ marks: [], progress: {}, reports }, new Set([8])).reports).toEqual({ 8: reports[8] });
+    expect(pruneOwners({ marks: [], reports }, new Set([8])).reports).toEqual({ 8: reports[8] });
   });
 
   it("is refused without a terminal to tie it to", () => {
@@ -692,7 +692,7 @@ describe("dock", () => {
 
   it("needs the agent's own terminal and is forgotten with it", () => {
     expect(run("dock", { side: "left" }, { session: null, cwd: "/w" }).reply.ok).toBe(false);
-    expect(pruneOwners({ marks: [], progress: {}, docks }, new Set([8])).docks).toEqual({});
+    expect(pruneOwners({ marks: [], docks }, new Set([8])).docks).toEqual({});
   });
 });
 
@@ -754,17 +754,16 @@ describe("marks", () => {
     expect(run("mark", { paths: ["/w/0"] }, { marks: full }).reply.ok).toBe(true);
   });
 
-  it("go away with the terminal that sent them, as its progress does", () => {
+  it("go away with the terminal that sent them", () => {
     const marks = [{ path: "/a", owner: 7 }, { path: "/b", owner: 8 }, { path: "/c", owner: "folder:/w" }];
-    const progress = { 7: { percent: 1 }, 8: { percent: 2 } };
-    expect(pruneOwners({ marks, progress }, new Set([8]))).toEqual({ marks: marks.slice(1), progress: { 8: { percent: 2 } }, docks: {}, reports: {} });
-    const same = pruneOwners({ marks, progress }, new Set([7, 8]));
-    expect([same.marks, same.progress]).toEqual([marks, progress]);
+    expect(pruneOwners({ marks }, new Set([8]))).toEqual({ marks: marks.slice(1), docks: {}, reports: {} });
+    const same = pruneOwners({ marks }, new Set([7, 8]));
+    expect(same.marks).toBe(marks);
     expect(same.marks).toBe(marks);
   });
 });
 
-describe("notify and progress", () => {
+describe("notify", () => {
   it("notify once every ten seconds per caller", () => {
     const first = run("notify", { text: "ready" }, { now: 1000 });
     expect(first.notice).toEqual({ kind: "message", text: "ready", from: "claude › Work › t1", tabId: "t1" });
@@ -779,19 +778,6 @@ describe("notify and progress", () => {
     const first = outside("/tmp/1", { now: 0 });
     expect(first.reply.ok).toBe(true);
     expect(outside("/tmp/2", { now: 1, notified: first.notified }).reply.ok).toBe(false);
-  });
-
-  it("keep the last progress of each terminal until it is done", () => {
-    const at = (value, more) => run("progress", { value, text: "tests" }, more);
-    expect(at("60").progress).toEqual({ 7: { percent: 60, text: "tests" } });
-    expect(at("100%").progress[7].percent).toBe(100);
-    expect(at("done", { progress: { 7: { percent: 60 }, 8: { percent: 1 } } }).progress).toEqual({ 8: { percent: 1 } });
-    for (const wrong of ["101", "-1", "half", "1.5"]) expect(at(wrong).reply.ok).toBe(false);
-  });
-
-  it("go to the only agent of the Space when the terminal is unknown", () => {
-    expect(run("progress", { value: "5" }, { session: null, cwd: "/w" }).progress).toEqual({ 7: { percent: 5, text: "" } });
-    expect(run("progress", { value: "5" }, { session: null, cwd: "/w/inner" }).reply.ok).toBe(false);
   });
 });
 

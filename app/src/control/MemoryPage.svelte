@@ -8,6 +8,8 @@
   let {
     /** `{ kind, name, data }`, or `{ why }` if it could not be read. */
     page,
+    /** `{ percent, text }` of a task, or null. */
+    progress = null,
     canEdit = false,
     themeTick = 0,
     pictureOf,
@@ -39,6 +41,10 @@
   {:else if page.kind === "task"}
     <p class="meta">{page.name} · {STATES[page.data.state]?.() ?? page.data.state}{whoOf(page.data.by) ? ` · ${whoOf(page.data.by)}` : ""}</p>
     <ChatText text={String(page.data.text ?? "")} {themeTick} {onOpenPath} {onNotice} />
+    {#if progress}
+      <p class="meta">{progress.percent} %{progress.text ? ` · ${progress.text}` : ""}</p>
+      <div class="bar" role="progressbar" aria-label={t("Avance")} aria-valuenow={progress.percent} aria-valuemin="0" aria-valuemax="100"><span style="width:{progress.percent}%"></span></div>
+    {/if}
     {#each detailsOf(page.data) as [label, value] (label)}<p class="meta">{label}: {value}</p>{/each}
     {#if page.data.steps?.length}
       <ol>{#each page.data.steps as step, i (i)}<li class:done={step.done}>{step.text}{#if step.done}<span class="meta"> · {t("Hecha")}</span>{/if}</li>{/each}</ol>
@@ -65,6 +71,8 @@
   .none, .meta { margin: 0 0 6px; color: var(--fg-muted); }
   .meta { font-size: 0.9em; }
   .error { margin: 0; color: var(--danger); }
+  .bar { height: 3px; margin: 0 0 8px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
   .next { margin: 0 0 8px; }
   ol { margin: 4px 0 8px; padding-left: 22px; }
   li.done { color: var(--fg-muted); }

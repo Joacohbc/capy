@@ -76,6 +76,7 @@
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { clearQuestion, conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
+  import { byTask, byTerminal, ofAgent, ownProgress } from "@/control/progress.js";
   import { createHistory, unseenCount } from "@/control/spaceEvents.js";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
@@ -587,6 +588,17 @@
     if (!opened || space.id !== id) return;
     openFile(opened.path.replace(/[^/]+$/, "instructions.md"), null, { as: "editor" });
     if (opened.notice) notice = opened.notice;
+  }
+
+  /** How far the tasks of the agents of this machine are. */
+  let tasksProgress = $state.raw({ signal: null, tasks: [] });
+  const terminalProgress = $derived(byTerminal(tasksProgress.tasks));
+  let progressSeq = 0;
+  let progressTimer;
+  async function loadProgress() {
+    const seq = ++progressSeq;
+    const loaded = await invoke("tasks_progress").catch((e) => void console.error("tasks_progress", e));
+    if (loaded && seq === progressSeq) tasksProgress = loaded;
   }
 
   /** Of the active Space, when it is of this machine: what its agents did or told each other. */
@@ -1686,12 +1698,11 @@
 
   /**
    * What agents left through `capy ui` or MCP (.docs/domain-model.md §7): the tab each caller got,
-   * when each last notified, the files marked and the progress and report of each local terminal.
+   * when each last notified, the files marked and the report of each local terminal.
    */
   let controlShown = {};
   let controlNotified = {};
   let controlMarks = $state.raw([]);
-  let controlProgress = $state.raw({});
   let controlReports = $state.raw({});
   /** The question each terminal asked in this window; forgotten when its agent leaves. */
   let controlAsked = $state.raw({});
@@ -1736,16 +1747,15 @@
 
   /** Forgets what closed terminals left. */
   function pruneControl() {
-    if (!webAgents.size && !controlMarks.length && !Object.keys(controlProgress).length && !Object.keys(controlReports).length && !Object.keys(controlDocks).length) return;
+    if (!webAgents.size && !controlMarks.length && !Object.keys(controlReports).length && !Object.keys(controlDocks).length) return;
     const live = new Set(latestWs.spaces.filter((s) => !s.host).flatMap((s) => s.tabs.flatMap((tb) => panels(tb.tree).map((p) => p.state.sessionId))));
     // Another terminal may get the same number one day: the permission must not wait for it.
     for (const id of [...webAgents].filter((id) => !live.has(id))) {
       webAgents.delete(id);
       invoke("browser_agent_allow", { profile: agentProfile(id), allowed: false }).catch(() => {});
     }
-    const kept = pruneOwners({ marks: controlMarks, progress: controlProgress, docks: controlDocks, reports: controlReports }, live);
+    const kept = pruneOwners({ marks: controlMarks, docks: controlDocks, reports: controlReports }, live);
     controlMarks = kept.marks;
-    controlProgress = kept.progress;
     controlReports = kept.reports;
     controlDocks = kept.docks;
   }
@@ -1776,7 +1786,7 @@
           ws: latestWs, isCompact: view.compact, request, now: Date.now(),
           agentEntries: agentListEntries, agentOf: (host, sessionId) => { const a = agentStates[sessionKey(host, sessionId)]; return a?.agent ? a : null; },
           labelFor, isUnsaved: unsaved, viewerFor, previewFor, paletteCommands: commands.list(),
-          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: controlProgress, reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
+          shown: controlShown, notified: controlNotified, marks: controlMarks, progress: ownProgress(terminalProgress, agentListEntries), reports: controlReports, focusedAt: controlFocusedAt, docks: controlDocks,
           boardReportOf: (panelId, id) => boards.reportOf(panelId, id),
           screen: { width: innerWidth, height: innerHeight, scale: devicePixelRatio, visible: document.visibilityState === "visible" },
           busy: Boolean(palette || confirmDialog || folderPicker || browserDialog || sshConnectOpen || webServeOpen || exposeTarget || handoff || moves.length),
@@ -1788,7 +1798,6 @@
     if (request.web && result.reply.ok) webAgents.add(request.session);
     if (result.docks) controlDocks = result.docks;
     if (result.marks) controlMarks = result.marks;
-    if (result.progress) controlProgress = result.progress;
     if (result.reports) controlReports = result.reports;
     if (result.board) boards.allow(result.board);
     if (result.asked && result.notice?.kind !== "question" && !document.hasFocus()) tellQuestion(request.args.question, result.reply.data?.tab);
@@ -2533,9 +2542,9 @@
       : "",
   );
   $effect(() => {
-    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : []), ...(notices.signal && !space?.host ? [notices.signal] : [])])], host: space?.host ?? null });
-    // The bell is always of this machine.
-    if (space?.host && notices.signal) invoke("file_watch", { paths: [notices.signal], host: null });
+    invoke("file_watch", { paths: [...(openPaths ? openPaths.split("\n") : []), ...new Set([...(eventsSignals ? eventsSignals.split("\n") : []), ...(chatSignal && !space?.host ? [chatSignal] : []), ...([notices.signal, tasksProgress.signal].filter((signal) => signal && !space?.host))])], host: space?.host ?? null });
+    // The bell and the agents are always of this machine.
+    if (space?.host) invoke("file_watch", { paths: [notices.signal, tasksProgress.signal].filter(Boolean), host: null });
   });
 
   const chatSignal = $derived(chat?.signal ?? null);
@@ -2547,7 +2556,7 @@
   });
   const eventsSpaceKey = $derived(space ? `${space.id}\0${space.host ?? ""}` : null);
   $effect(() => {
-    if (eventsSpaceKey) untrack(() => { spaceHistory.load(); loadChat(); loadNotices(); });
+    if (eventsSpaceKey) untrack(() => { spaceHistory.load(); loadChat(); loadNotices(); loadProgress(); });
   });
 
   const spaceGitKey = $derived(space ? `${space.id}\0${space.cwd}\0${space.host ?? ""}` : null);
@@ -2666,15 +2675,24 @@
           sshStatuses = { ...sshStatuses, [h]: "error" };
         });
     }
+    const stopBack = await listen("connection-back", () => { loadProgress(); loadChat(); });
     const stopGit = await listen("git-changed", () => refreshGit());
     const stopSpaceEvents = await listen("file-changed", (ev) => {
       if (ev.payload === chatSignal) {
         clearTimeout(chatTimer);
-        chatTimer = setTimeout(loadChat, 100);
+        chatTimer = setTimeout(() => {
+          loadChat();
+          // An invitation may have ended.
+          if (tasksProgress.tasks.some((one) => one.guest)) loadProgress();
+        }, 100);
       }
       if (ev.payload === notices.signal) {
         clearTimeout(noticesTimer);
         noticesTimer = setTimeout(loadNotices, 100);
+      }
+      if (ev.payload === tasksProgress.signal) {
+        clearTimeout(progressTimer);
+        progressTimer = setTimeout(loadProgress, 100);
       }
       if (eventsSignals.split("\n").includes(ev.payload)) spaceHistory.loadSoon();
     });
@@ -2691,7 +2709,7 @@
       countDetached();
     };
     window.addEventListener("focus", onWindowFocus);
-    stopGitWatch = () => { stopGit(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); stopNotices(); window.removeEventListener("focus", onWindowFocus); };
+    stopGitWatch = () => { stopGit(); stopBack(); stopSpaceEvents(); stopPetControl(); stopUiControl(); stopBoards(); stopNotices(); window.removeEventListener("focus", onWindowFocus); };
     stopConfigWatch = await listen("config-changed", (event) => {
       if (event.payload === "keys") loadKeys();
       if (event.payload === "aliases") loadAliases();
@@ -3003,6 +3021,7 @@
     <MemoryPanel
       space={memorySpace}
       news={spaceEvents}
+      progress={byTask(tasksProgress.tasks, memorySpace?.id)}
       selected={p.state.selected ?? null}
       canEdit={hasFeature("notes")}
       onWatch={spaceHistory.watch}
@@ -3173,7 +3192,7 @@
       >
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
-            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
+            {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: ofAgent(terminalProgress, e), report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />

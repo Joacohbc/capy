@@ -274,6 +274,17 @@
       ]
     },
     {
+      "name": "progress",
+      "description": "Show the user how far the task that you have in progress is. One with steps tells it by itself, with task <id> --step. It ends with the task.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "value", "type": "text", "positional": true, "required": true, "max": 4, "description": "0 to 100." },
+        { "name": "text", "type": "text", "positional": true, "max": 120, "description": "What you are doing now." },
+        { "name": "task", "type": "text", "max": 20, "description": "Its id, like T3. Only when you have several in progress." }
+      ]
+    },
+    {
       "name": "invite",
       "description": "Invite a subagent or other agent you start to the bus: it gets a code to use with --as or CAPY_INVITE and can talk with you. With end, the guest leaves and its code stops working.",
       "readOnly": false,
@@ -383,15 +394,6 @@
         { "name": "text", "type": "lines", "maxBytes": 60000, "description": "What the user needs to know to decide, in Markdown. A ```mermaid block is drawn as a diagram." },
         { "name": "options", "type": "text", "many": true, "maxItems": 8, "max": 200, "description": "Answers to choose from; the user can also write another. Repeat --options for each one." },
         { "name": "focus", "type": "boolean", "description": "Take the user to the question. Default: only a notice." }
-      ]
-    },
-    {
-      "name": "progress",
-      "description": "Show how far your task is, next to this agent. Finish with done.",
-      "readOnly": false,
-      "args": [
-        { "name": "value", "type": "text", "positional": true, "required": true, "max": 4, "description": "0 to 100, or done." },
-        { "name": "text", "type": "text", "positional": true, "max": 120, "description": "What you are doing now." }
       ]
     },
     {
