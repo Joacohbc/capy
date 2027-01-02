@@ -3017,6 +3017,7 @@
       {docsNews}
       onChooseDocs={chooseDocs}
       onMoveTopic={moveTopic}
+      onAsk={askConfirm}
       onOpenPath={openFromChat}
       onNotice={(text) => (notice = text)}
       onFocusRequest={() => takeKeyboard(p, tb)}

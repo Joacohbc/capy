@@ -473,7 +473,10 @@ fn said_by_an_agent(subject: &str) -> (&'static str, String, Option<String>) {
     }) {
         return ("task", format!("{id} {text}"), Some(state.into()));
     }
-    match (subject.strip_prefix("Remember "), subject.strip_prefix("Decide: "), subject) {
+    if let Some(title) = subject.strip_prefix(super::keep::EDIT_DECISION) {
+        return ("decision", title.into(), None);
+    }
+    match (subject.strip_prefix("Remember ").or_else(|| subject.strip_prefix("Edit ")), subject.strip_prefix("Decide: "), subject) {
         (Some(topic), ..) => ("topic", topic.into(), None),
         (_, Some(title), _) => ("decision", title.into(), None),
         (.., "Report a result") => ("result", String::new(), None),

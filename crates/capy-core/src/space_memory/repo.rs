@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 const EMAIL: &str = "capy@localhost";
 const LOCK_WAIT: Duration = Duration::from_secs(20);
 const GIT_TIME: Duration = Duration::from_secs(15);
-const FOLDERS: [&str; 4] = ["memory", "decisions", "tasks", "sessions"];
+const FOLDERS: [&str; 5] = ["memory", "decisions", "tasks", "sessions", super::keep::ARCHIVE];
 /// Every write leaves whole copies of its files until git packs them together.
 const MAX_LOOSE_KIB: u64 = 64 * 1024;
 /// What git leaves in its folder while the user is in the middle of something.
@@ -35,6 +35,8 @@ const MAX_KIB: u64 = 512 * 1024;
 /// The commits of a write that is not finished: what a crash leaves is completed by the next one.
 const JOURNAL: &str = ".git/capy-write.json";
 const DRAFT: &str = ".git/capy-draft";
+/// An earlier version of a file, while it is read.
+const EARLIER: &str = ".git/capy-earlier";
 const HEAD: &str = ".git/HEAD";
 const MAX_HEAD: usize = 4096;
 const MAX_CONFIG: usize = 64 * 1024;
@@ -162,9 +164,7 @@ impl Repo {
         if self.path(".git").symlink_metadata().is_err() {
             return Ok((None, vec![]));
         }
-        check_folder(&self.dir)?;
-        check_folder(&self.path(".git"))?;
-        self.check_settings()?;
+        self.check_safe()?;
         let Ok(head) = self.git(&["rev-parse", "--quiet", "--verify", "HEAD"]) else { return Ok((None, vec![])) };
         let head = head.trim().to_string();
         if since.is_some_and(|since| since.len() != head.len() || !since.bytes().all(|b| b.is_ascii_hexdigit())) {
@@ -182,6 +182,67 @@ impl Repo {
             Event::of_commit(id, at.parse().ok()?, email == EMAIL, message)
         };
         Ok((Some(head), out.split('\u{1e}').filter_map(event).collect()))
+    }
+
+    /// The commits that wrote any of these files, the newest first: when, and which agent.
+    pub fn versions(&self, files: &[String], max: usize) -> Result<Vec<(String, u64, Option<String>)>, String> {
+        let most = format!("--max-count={max}");
+        let mut args = vec!["log", "--no-show-signature", "--no-notes", "--diff-filter=AM", "--no-renames", "--format=%H%x1f%ct%x1f%ae%x1f%B%x1e", &most, "HEAD", "--"];
+        args.extend(files.iter().map(String::as_str));
+        let out = self.git(&args)?;
+        let version = |line: &str| {
+            let mut parts = line.trim_start().splitn(4, '\u{1f}');
+            let (id, at, email, message) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            Event::of_commit(id, at.parse().ok()?, email == EMAIL, message).map(|event| (event.id, event.at, event.by))
+        };
+        Ok(out.split('\u{1e}').filter_map(version).collect())
+    }
+
+    /// The last commit that removed one of these files, and which one.
+    pub fn last_deleted(&self, files: &[String]) -> Result<Option<(String, String)>, String> {
+        let mut args = vec!["log", "--no-show-signature", "--diff-filter=D", "--no-renames", "--name-only", "--format=%H", "--max-count=1", "HEAD", "--"];
+        args.extend(files.iter().map(String::as_str));
+        let out = self.git(&args)?;
+        let mut lines = out.lines().filter(|line| !line.is_empty());
+        Ok(lines.next().map(String::from).zip(lines.next().map(String::from)))
+    }
+
+    /// What a file said in a commit. Whoever asks has the lock. None: it was not there.
+    pub fn file_at(&self, commit: &str, file: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
+        let what = format!("{commit}:{file}");
+        let Ok(size) = self.git(&["cat-file", "-s", &what]) else { return Ok(None) };
+        if size.trim().parse::<u64>().map_or(true, |size| size > max) {
+            return Err(format!("{file} has more than {} MB", max / 1024 / 1024));
+        }
+        // Through a file: it may be a note, and the output of git is read as text.
+        let path = self.path(EARLIER);
+        let failed = |e: io::Error| format!("could not read an earlier version of {file}: {e}");
+        let _ = fs::remove_file(&path);
+        let out = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(failed)?;
+        let mut child = self.command(&["cat-file", "blob", &what]).stdin(Stdio::null()).stdout(out).stderr(Stdio::null()).spawn().map_err(failed)?;
+        let start = Instant::now();
+        let is_read = loop {
+            match child.try_wait().map_err(failed)? {
+                Some(status) => break status.success(),
+                None if start.elapsed() > self.time => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        };
+        let bytes = is_read.then(|| read_plain(&path, max as usize)).transpose();
+        let _ = fs::remove_file(&path);
+        bytes?.flatten().map(|(bytes, _)| Some(bytes)).ok_or_else(|| format!("{SLOW}: {}", self.dir.display()))
+    }
+
+    /// Before running git without [`Self::prepare`]: its folder is no link, and its settings run nothing.
+    pub fn check_safe(&self) -> Result<(), String> {
+        self.check_git()?;
+        check_folder(&self.dir)?;
+        check_folder(&self.path(".git"))?;
+        self.check_settings()
     }
 
     pub fn check_git(&self) -> Result<(), String> {

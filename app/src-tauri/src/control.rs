@@ -387,7 +387,7 @@ fn wait_of(request: &Request) -> Duration {
 /// A write goes on after nobody waits for it: one that is repeated would be there twice.
 fn no_answer(command: &str) -> &'static str {
     match command {
-        "remember" | "decide" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
+        "remember" | "edit" | "decide" | "archive" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
         "tell" => "capy did not answer in time, but it may still send it: look with messages --all before you try again",
         _ => NO_ANSWER,
     }

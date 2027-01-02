@@ -26,7 +26,7 @@ let current;
 
 beforeEach(() => {
   projects = [];
-  contents = { topics: [entry("api"), entry("ui")], decisions: [entry("0001", { by: "claude" })], moreDecisions: 3, tasks: [entry("T1", { state: "doing", by: "codex" })], conversations: [], moreConversations: 0 };
+  contents = { topics: [entry("api"), entry("ui")], decisions: [entry("0001", { by: "claude" })], moreDecisions: 3, tasks: [entry("T1", { state: "doing", by: "codex" })], conversations: [], moreConversations: 0, archived: [], moreArchived: 0 };
   texts = { api: "See ![The menu](assets/the menu.png) and [Video: x](assets/x.mp4)", ui: "The **ui**" };
   mocks.invoke.mockReset().mockImplementation(async (command, { kind, name }) => {
     if (command === "project_docs") return projects;
@@ -64,7 +64,7 @@ it("lists everything and shows a topic with its pictures", async () => {
   await show({ onNotice });
   expect([...document.querySelectorAll("nav .title")].map((one) => one.textContent)).toEqual(["api", "ui", "about 0001", "about T1"]);
   expect(text("nav")).toContain("codex");
-  expect(calls("space_memory_picture")[0][1]).toEqual({ space, topic: "api", name: "the menu.png" });
+  expect(calls("space_memory_picture")[0][1]).toEqual({ space, topic: "api", name: "the menu.png", archived: false });
   expect(document.querySelector(".content img").src).toMatch(/^blob:/);
   document.querySelector(".content a").click();
   expect(onNotice).toHaveBeenCalledOnce();
@@ -82,11 +82,11 @@ it("gives the pictures back when it goes away", async () => {
 
 it("only offers to edit a topic where there is a note editor", async () => {
   await show({ canEdit: false });
-  expect(document.querySelector(".action")).toBeNull();
+  expect(document.querySelector("header .action-text")).toBeNull();
   await unmount(shown);
   const onOpen = vi.fn();
   await show({ canEdit: true, onOpen });
-  document.querySelector(".action").click();
+  document.querySelector("header .action:has(.action-text)").click();
   expect(onOpen).toHaveBeenCalledWith("/m/memory/api.carpi", "topic");
 });
 
@@ -99,7 +99,7 @@ it("shows what was chosen, and tells the choice", async () => {
 });
 
 it("shows every kind, also without anything, with what it is for", async () => {
-  contents = { topics: [], decisions: [], moreDecisions: 0, tasks: [], conversations: [], moreConversations: 0 };
+  contents = { topics: [], decisions: [], moreDecisions: 0, tasks: [], conversations: [], moreConversations: 0, archived: [], moreArchived: 0 };
   await show();
   expect([...document.querySelectorAll("nav h3")].map((one) => one.textContent)).toEqual(["Temas 0", "Decisiones 0", "Tareas 0", "Resultados 0"]);
   expect(document.querySelectorAll("nav .about")).toHaveLength(4);
@@ -247,4 +247,75 @@ it("does not offer the projects of one Space to the topics of another", async ()
   flushSync();
   await settle();
   expect(document.querySelectorAll("nav details")).toHaveLength(0);
+});
+
+const action = (label) => document.querySelector(`header [aria-label^="${label}"], .own [aria-label^="${label}"]`);
+
+it("archives, and deletes only after the user confirms, with a way back", async () => {
+  contents.archived = [{ ...entry("0002"), kind: "decision" }];
+  const [onSelect, onAsk] = [vi.fn((selected) => (current.selected = selected)), vi.fn()];
+  await show({ onSelect, onAsk });
+  action("Archivar").click();
+  await settle();
+  expect(calls("space_memory_archive")[0][1]).toEqual({ space, kind: "topic", name: "api", restore: false });
+  expect(onSelect).toHaveBeenLastCalledWith({ kind: "topic", name: "api", archived: true });
+
+  document.querySelector(".archived button").click();
+  await settle();
+  expect(calls("space_memory_show").at(-1)[1]).toEqual({ space, kind: "decision", name: "0002", archived: true });
+  expect(action("Restaurar")).not.toBe(null);
+  action("Eliminar").click();
+  await settle();
+  expect(calls("space_memory_delete")).toEqual([]);
+  expect(onAsk.mock.calls[0][0].detail).toContain("historial de git");
+  await onAsk.mock.calls[0][0].run();
+  await settle();
+  const args = { space, kind: "decision", name: "0002", archived: true };
+  expect(calls("space_memory_delete")[0][1]).toEqual({ ...args, undo: false });
+  document.querySelector(".deleted button").click();
+  await settle();
+  expect(calls("space_memory_delete")[1][1]).toEqual({ ...args, undo: true });
+  expect(document.querySelector(".deleted")).toBe(null);
+});
+
+it("shows the earlier versions of the instructions and goes back to one", async () => {
+  const usual = mocks.invoke.getMockImplementation();
+  mocks.invoke.mockImplementation(async (command, args) => {
+    if (command === "space_memory_versions") return [{ commit: "b", at: 2, by: null }, { commit: "a", at: 1, by: "claude" }];
+    if (command === "space_memory_version") return `text of ${args.commit}`;
+    return usual(command, args);
+  });
+  const onAsk = vi.fn();
+  await show({ onAsk });
+  action("Versiones anteriores de tus").click();
+  await settle();
+  expect(calls("space_memory_versions")[0][1]).toEqual({ space, kind: "instructions", name: "" });
+  expect(text(".content")).toContain("text of b");
+  expect(document.querySelector(".main"), "it is the one of now").toBe(null);
+  document.querySelectorAll("section li button")[1].click();
+  await settle();
+  expect(text(".content")).toContain("text of a");
+  document.querySelector(".main").click();
+  await onAsk.mock.calls[0][0].run();
+  await settle();
+  expect(calls("space_memory_go_back")[0][1]).toEqual({ space, kind: "instructions", name: "", commit: "a" });
+  expect(document.querySelector("header .heading b").textContent).toBe("api");
+});
+
+it("does not offer in another Space to bring back what was deleted in this one", async () => {
+  const usual = mocks.invoke.getMockImplementation();
+  let finish;
+  mocks.invoke.mockImplementation((command, args) => (command === "space_memory_delete" ? new Promise((done) => (finish = done)) : usual(command, args)));
+  const onAsk = vi.fn();
+  await show({ onAsk });
+  action("Eliminar").click();
+  onAsk.mock.calls[0][0].run();
+  await settle();
+  expect(action("Eliminar").disabled).toBe(true);
+  current.space = { ...space, id: "w2" };
+  await settle();
+  finish();
+  await settle();
+  expect(document.querySelector(".deleted")).toBe(null);
+  expect(action("Eliminar").disabled).toBe(false);
 });

@@ -19,6 +19,7 @@ import svgX from "@tabler/icons/outline/x.svg?raw";
 import svgQrcode from "@tabler/icons/outline/qrcode.svg?raw";
 import svgPencil from "@tabler/icons/outline/pencil.svg?raw";
 import svgEraser from "@tabler/icons/outline/eraser.svg?raw";
+import svgHistory from "@tabler/icons/outline/history.svg?raw";
 import svgTrash from "@tabler/icons/outline/trash.svg?raw";
 import svgArrowBackUp from "@tabler/icons/outline/arrow-back-up.svg?raw";
 import svgArrowForwardUp from "@tabler/icons/outline/arrow-forward-up.svg?raw";
@@ -113,6 +114,7 @@ export const ICONS = {
   qr: entry("qrcode", svgQrcode),
   pencil: entry("pencil", svgPencil),
   eraser: entry("eraser", svgEraser),
+  versions: entry("history", svgHistory),
   trash: entry("trash", svgTrash),
   undo: entry("arrow-back-up", svgArrowBackUp),
   redo: entry("arrow-forward-up", svgArrowForwardUp),
