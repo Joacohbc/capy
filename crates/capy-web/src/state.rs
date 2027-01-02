@@ -99,16 +99,15 @@ impl WebState {
         let c = clients.clone();
         let config_watcher = config.watch(move |name| broadcast(&c, "config-changed", json!(name))).ok();
         let c = clients.clone();
-        let dir_watcher = DirWatcher::new(move |dir, _| broadcast(&c, "fs-changed", json!(dir.to_string_lossy()))).ok();
+        let dir_watcher = DirWatcher::new(move |dir, _| broadcast(&c, "fs-changed", json!(dir.to_string_lossy())));
         let c = clients.clone();
-        let open_files = DirWatcher::new(move |_, path| broadcast(&c, "file-changed", json!(path.to_string_lossy()))).ok();
+        let open_files = DirWatcher::new(move |_, path| broadcast(&c, "file-changed", json!(path.to_string_lossy())));
         let c = clients.clone();
         let repo_watcher = DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
             if capy_core::git::is_relevant_change(path) {
                 broadcast(&c, "git-changed", Value::Null);
             }
-        })
-        .ok();
+        });
         let local = Arc::new(LocalWorkspace::new(capy_host::state::LOCAL_EXEC_TIMEOUT));
         let c = clients.clone();
         let sink: PollSink = Arc::new(move |client, payload| send_event(&c, client, "plugin-poll", payload));

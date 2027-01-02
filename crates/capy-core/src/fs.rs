@@ -142,43 +142,61 @@ pub fn trash(path: &Path) -> Result<(), String> {
 }
 
 /// Watches a bounded set of directories (non-recursive) and reports which one changed.
+///
+/// It takes one of the few inotify instances of the user only while there is something to watch. If
+/// none is left, the next [`Self::set`] tries again.
 pub struct DirWatcher {
-    watcher: Mutex<RecommendedWatcher>,
+    open: Box<dyn Fn() -> notify::Result<RecommendedWatcher> + Send + Sync>,
+    watcher: Mutex<Option<RecommendedWatcher>>,
     watched: Mutex<Vec<PathBuf>>,
     limit: usize,
 }
 
 impl DirWatcher {
     /// `on_change(dir, path)` fires for every changed entry inside a watched directory.
-    pub fn new(on_change: impl Fn(&Path, &Path) + Send + Sync + 'static) -> notify::Result<Self> {
-        let on_change = Arc::new(on_change);
-        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(event) = res else { return };
-            if matches!(event.kind, notify::EventKind::Access(_)) {
-                return;
-            }
-            let mut seen = HashSet::new();
-            for path in &event.paths {
-                if let Some(dir) = path.parent() {
-                    if seen.insert(path.clone()) {
-                        on_change(dir, path);
-                    }
-                }
-            }
-        })?;
-        Ok(Self { watcher: Mutex::new(watcher), watched: Mutex::new(Vec::new()), limit: MAX_WATCHED_DIRS })
+    pub fn new(on_change: impl Fn(&Path, &Path) + Send + Sync + 'static) -> Self {
+        Self::with_limit(MAX_WATCHED_DIRS, on_change)
     }
 
     /// Same as `new` with a different cap on watched directories.
-    pub fn with_limit(limit: usize, on_change: impl Fn(&Path, &Path) + Send + Sync + 'static) -> notify::Result<Self> {
-        Ok(Self { limit, ..Self::new(on_change)? })
+    pub fn with_limit(limit: usize, on_change: impl Fn(&Path, &Path) + Send + Sync + 'static) -> Self {
+        let on_change = Arc::new(on_change);
+        Self::opened_by(limit, move || {
+            let on_change = on_change.clone();
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                let Ok(event) = res else { return };
+                if matches!(event.kind, notify::EventKind::Access(_)) {
+                    return;
+                }
+                let mut seen = HashSet::new();
+                for path in &event.paths {
+                    if let Some(dir) = path.parent() {
+                        if seen.insert(path.clone()) {
+                            on_change(dir, path);
+                        }
+                    }
+                }
+            })
+        })
+    }
+
+    fn opened_by(limit: usize, open: impl Fn() -> notify::Result<RecommendedWatcher> + Send + Sync + 'static) -> Self {
+        Self { open: Box::new(open), watcher: Mutex::default(), watched: Mutex::default(), limit }
     }
 
     /// Replaces the watched set; directories beyond the limit are ignored.
     pub fn set(&self, dirs: &[PathBuf]) {
         let wanted: Vec<PathBuf> = dirs.iter().take(self.limit).cloned().collect();
         let mut watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
-        let mut watcher = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        if wanted.is_empty() {
+            (*slot, *watched) = (None, Vec::new());
+            return;
+        }
+        if slot.is_none() {
+            *slot = (self.open)().map_err(|e| eprintln!("capy: folders are not watched: {e}")).ok();
+        }
+        let Some(watcher) = slot.as_mut() else { return };
         for old in watched.iter().filter(|d| !wanted.contains(d)) {
             let _ = watcher.unwatch(old);
         }
@@ -187,6 +205,9 @@ impl DirWatcher {
             if watched.contains(&dir) || watcher.watch(&dir, RecursiveMode::NonRecursive).is_ok() {
                 now.push(dir);
             }
+        }
+        if now.is_empty() {
+            *slot = None;
         }
         *watched = now;
     }
@@ -249,7 +270,7 @@ mod tests {
         let dir = temp("watch");
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
-        let watcher = DirWatcher::new(move |d, _| sink.lock().unwrap().push(d.to_path_buf())).unwrap();
+        let watcher = DirWatcher::new(move |d, _| sink.lock().unwrap().push(d.to_path_buf()));
         watcher.set(&[dir.clone()]);
         std::fs::write(dir.join("new.txt"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -257,6 +278,36 @@ mod tests {
         let many: Vec<PathBuf> = (0..MAX_WATCHED_DIRS + 5).map(|_| dir.clone()).collect();
         watcher.set(&many);
         assert!(watcher.count() <= MAX_WATCHED_DIRS);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_watcher_opens_for_its_first_folder_and_tries_again_if_it_could_not() {
+        let dir = temp("retry");
+        let (seen, tries) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+        let (sink, count) = (seen.clone(), tries.clone());
+        let watcher = DirWatcher::opened_by(8, move || {
+            *count.lock().unwrap() += 1;
+            if *count.lock().unwrap() == 1 {
+                return Err(notify::Error::generic("no instance left"));
+            }
+            let sink = sink.clone();
+            notify::recommended_watcher(move |_| *sink.lock().unwrap() += 1)
+        });
+        watcher.set(&[]);
+        assert_eq!(*tries.lock().unwrap(), 0, "nothing to watch takes no instance");
+        watcher.set(&[dir.clone()]);
+        assert_eq!(watcher.count(), 0);
+        watcher.set(&[dir.clone()]);
+        assert_eq!((watcher.count(), *tries.lock().unwrap()), (1, 2));
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(*seen.lock().unwrap() > 0);
+        for nothing in [vec![], vec![dir.join("gone")]] {
+            watcher.set(&[dir.clone()]);
+            watcher.set(&nothing);
+            assert!(watcher.watcher.lock().unwrap().is_none(), "the instance is given back");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -55,7 +55,9 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Messages waiting for a browser that stopped reading (a suspended tab, a frozen tunnel); past
 /// this it is disconnected instead of growing without bound. It reconnects on its own.
 const MAX_BACKLOG: usize = 8192;
-const MAX_WRITE_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// Room for the largest file that is read and what was waiting with it: a message that does not fit
+/// ends the connection, as if the browser were gone.
+const MAX_WRITE_BUFFER_BYTES: usize = capy_rpc::MAX_BINARY_BYTES as usize + 8 * 1024 * 1024;
 /// On every HTTP response: the UI must not be framed by another page (another port of
 /// 127.0.0.1 counts as the same site) nor have its files sniffed as another type. Without
 /// `frame-src`, the board of an agent would reach the network by taking its frame to another

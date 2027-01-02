@@ -28,7 +28,7 @@ Código en `app/src-tauri/src/update.rs`.
 - **Cuándo:** 15 s después de abrir y cada 6 h, `update_check` consulta el último release (API de GitHub vía `curl`). La paleta tiene «capy: buscar actualizaciones».
 - **Modos** (`updates.mode`): `null` = auto (por defecto), `"notify"` (solo avisa; un clic instala), `"off"`.
 - **Instalar:** descarga, verifica con `sha256sum -c`, extrae y reemplaza `capy`, `capyd` y `capy-web` por `rename` en su carpeta, y enteras las carpetas `dist` y `skills` de `~/.local/share/capy/` (`swap_data`; la que el tar no traiga queda como está). No toca los enlaces de skills; al abrirse, la versión nueva cambia los de una skill de capy que cambió de nombre (`relink_skills`). Si la carpeta de los binarios o la de datos no se puede escribir, pide usar `install.sh` antes de descargar nada.
-- **Reiniciar:** guarda el workspace, lanza el binario nuevo (ruta recordada al arrancar, porque `/proc/self/exe` apunta al archivo reemplazado) y cierra la ventana. Con archivos sin guardar pide guardarlos primero. Las terminales siguen en `capyd`.
+- **Reiniciar** (`app.restart` en la paleta, también sin actualización; `app/src/lib/restart.js`): guarda el workspace, lanza el binario nuevo (ruta recordada al arrancar, porque `/proc/self/exe` apunta al archivo reemplazado) y cierra la ventana. Con archivos sin guardar pide guardarlos primero. Las terminales siguen en `capyd`.
 - **Protocolo:** antes de instalar se pregunta al `capyd` nuevo `--protocol-version`. Si difiere, el reinicio pide confirmación y detiene `capyd` (cierra las terminales), porque el viejo rechazaría a la UI nueva. Si no responde (releases anteriores al flag), se asume el mismo ([daemon.md §2](daemon.md#2-framing-y-versionado)).
 
 ## 4. Instalación

@@ -25,9 +25,9 @@ pub const REMOTE_EXEC_TIMEOUT: Duration = Duration::from_secs(20);
 struct WorkerCtx {
     tx: Sender<RpcResponse>,
     workspace: Arc<LocalWorkspace>,
-    dir_watcher: Option<DirWatcher>,
-    file_watcher: Option<DirWatcher>,
-    git_watcher: Option<DirWatcher>,
+    dir_watcher: DirWatcher,
+    file_watcher: DirWatcher,
+    git_watcher: DirWatcher,
     git_roots: Vec<PathBuf>,
     searches: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
     /// Dropped with the worker, which stops every sampler and its wake command.
@@ -56,22 +56,19 @@ pub fn serve_stdio<R: Read, W: Write + Send + 'static>(reader: R, writer: W) {
     let fs_tx = tx.clone();
     let dir_watcher = DirWatcher::new(move |dir, _| {
         let _ = fs_tx.send(RpcResponse::FsChanged { dir: dir.to_string_lossy().into_owned() });
-    })
-    .ok();
+    });
 
     let file_tx = tx.clone();
     let file_watcher = DirWatcher::new(move |_, path| {
         let _ = file_tx.send(RpcResponse::FileChanged { path: path.to_string_lossy().into_owned() });
-    })
-    .ok();
+    });
 
     let git_tx = tx.clone();
     let git_watcher = DirWatcher::with_limit(git::MAX_WATCHED_DIRS, move |_, path| {
         if git::is_relevant_change(path) {
             let _ = git_tx.send(RpcResponse::GitChanged);
         }
-    })
-    .ok();
+    });
 
     let workspace = Arc::new(LocalWorkspace::new(REMOTE_EXEC_TIMEOUT));
     let poll_tx = tx.clone();
@@ -141,21 +138,15 @@ fn handle(msg: RpcRequest, ctx: &mut WorkerCtx) {
         RpcRequest::Hello { .. } => {}
         RpcRequest::Call { req, call } => spawn_call(ctx, req, call),
         RpcRequest::FsWatch { dirs } => {
-            if let Some(w) = &ctx.dir_watcher {
-                w.set(&dirs.into_iter().map(PathBuf::from).collect::<Vec<_>>());
-            }
+            ctx.dir_watcher.set(&dirs.into_iter().map(PathBuf::from).collect::<Vec<_>>());
         }
         RpcRequest::FileWatch { paths } => {
-            if let Some(w) = &ctx.file_watcher {
-                w.set(&capy_core::fs::parent_dirs(&paths));
-            }
+            ctx.file_watcher.set(&capy_core::fs::parent_dirs(&paths));
         }
         RpcRequest::GitWatch { roots } => {
             let next: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
-            if ctx.git_roots != next {
-                if let Some(w) = &ctx.git_watcher {
-                    w.set(&git::watch_dirs_many(&next));
-                }
+            if ctx.git_roots != next || (!next.is_empty() && ctx.git_watcher.count() == 0) {
+                ctx.git_watcher.set(&git::watch_dirs_many(&next));
                 ctx.git_roots = next;
             }
         }

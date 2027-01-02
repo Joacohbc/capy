@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 pub const UNKNOWN_TERMINAL: &str = "this terminal is unknown: an invited agent uses --as <code> or CAPY_INVITE";
 const DAEMON_TIMEOUT: Duration = Duration::from_secs(5);
 const NO_TERMINAL: &str = "only an agent in a capy terminal, in a Space of this machine (not over SSH), shares a memory: run this from that terminal, or an invited agent uses --as <code> or CAPY_INVITE";
+const HIDDEN_HINT: &str = "With the window of capy closed, a sandbox hides which terminal this is: run this outside of the sandbox, or tell the user to open capy";
 const NO_PLACE: &str = "capy is not open, and its saved Spaces do not tell which one this terminal is in (the one of who invited, for a guest): it is new, or it was just moved. Open capy once";
 const OTHER_VERSION: &str = "capy was updated, but its daemon is still of another version, so the memory and the messages do not work: tell the user, who has to close its terminals and open capy again";
 
@@ -33,10 +34,16 @@ pub fn answer(request: &Request, files: &[File]) -> Reply {
         let session = control::session_of(caller, now.capyd);
         run(request, files, session, &now).map_err(|why| match session {
             None if request.guest.is_none() && control::is_from_service(caller) => format!("{why}. {}", control::SHARED_HINT),
+            None if why == NO_TERMINAL && std::fs::read_to_string("/proc/self/uid_map").is_ok_and(|map| is_own_user_space(&map)) => format!("{why}. {HIDDEN_HINT}"),
             _ => why,
         })
     });
     done.unwrap_or_else(|why| Reply::refused(with_sandbox_hint(why)))
+}
+
+/// A sandbox like `bwrap` runs in one, where the system hides the environment of what is outside.
+fn is_own_user_space(uid_map: &str) -> bool {
+    !uid_map.split_whitespace().eq(["0", "0", "4294967295"])
 }
 
 /// Says what to do when the system refused it, in an error of capy or of git.
@@ -106,4 +113,15 @@ fn terminals(socket: &Path) -> Result<Terminals, String> {
         }
     }
     Err("the daemon of capy did not answer in time".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sandbox_has_its_own_users() {
+        assert!(!is_own_user_space("         0          0 4294967295\n"));
+        assert!(is_own_user_space("      1000       1000          1\n"));
+    }
 }

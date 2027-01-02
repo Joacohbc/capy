@@ -128,7 +128,7 @@ pub fn git_watch(st: &HostState, roots: Vec<String>, host: Option<String>) -> Re
     }
     let next: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
     let mut current = lock(&st.repo_watcher.roots);
-    if current.get(&*st.client) != Some(&next) {
+    if current.get(&*st.client) != Some(&next) || (!next.is_empty() && !st.repo_watcher.watch.is_watching()) {
         st.repo_watcher.watch.set(&st.client, git::watch_dirs_many(&next));
         current.insert(st.client.to_string(), next);
     }

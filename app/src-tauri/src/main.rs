@@ -200,23 +200,17 @@ fn main() {
             let fs_handle = app.handle().clone();
             let dir_watcher = capy_core::fs::DirWatcher::new(move |dir, _| {
                 let _ = fs_handle.emit("fs-changed", dir.to_string_lossy());
-            })
-            .map_err(|e| eprintln!("capy: explorer watch disabled: {e}"))
-            .ok();
+            });
             let file_handle = app.handle().clone();
             let open_files = capy_core::fs::DirWatcher::new(move |_, path| {
                 let _ = file_handle.emit("file-changed", path.to_string_lossy());
-            })
-            .map_err(|e| eprintln!("capy: open-file watch disabled: {e}"))
-            .ok();
+            });
             let git_handle = app.handle().clone();
             let repo_watcher = capy_core::fs::DirWatcher::with_limit(capy_core::git::MAX_WATCHED_DIRS, move |_, path| {
                 if capy_core::git::is_relevant_change(path) {
                     let _ = git_handle.emit("git-changed", ());
                 }
-            })
-            .map_err(|e| eprintln!("capy: git watch disabled: {e}"))
-            .ok();
+            });
             app.manage(config);
             let askpass_server = askpass::AskpassServer::start(app.handle().clone());
             app.manage(askpass_server.clone());
