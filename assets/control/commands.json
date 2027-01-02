@@ -183,7 +183,7 @@
       "readOnly": true,
       "ownSpace": true,
       "args": [
-        { "name": "topic", "type": "text", "positional": true, "max": 60, "description": "A topic of the list, or decisions for the last 50 decisions." }
+        { "name": "topic", "type": "text", "positional": true, "max": 60, "description": "A topic of the list, the id of a decision, like D12, decisions for the last 50, or archived for what was put away." }
       ]
     },
     {
@@ -200,13 +200,36 @@
       ]
     },
     {
+      "name": "edit",
+      "description": "Change one part of a topic or a decision, without writing the rest again. Nothing changes unless that part is there exactly once. Never secrets: git keeps them.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "A topic, or the id of a decision, like D12." },
+        { "name": "old", "type": "lines", "required": true, "maxBytes": 60000, "description": "The text to change, exactly as memory shows it, without the «| » of each line. It has to be there once." },
+        { "name": "text", "type": "lines", "maxBytes": 60000, "description": "What it says instead. Leave it out to take that part away." },
+        { "name": "version", "type": "text", "required": true, "max": 32, "description": "The version that memory <name> told you." }
+      ]
+    },
+    {
       "name": "decide",
       "description": "Save a decision and its reasons, so that the others respect it. Refused if the project documents itself in its repository: write it there. Never secrets: git keeps every version.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
         { "name": "title", "type": "text", "positional": true, "required": true, "max": 200, "description": "The decision, in one sentence of up to 200 characters." },
-        { "name": "text", "type": "lines", "required": true, "maxBytes": 10000, "description": "Why, and what was discarded, in Markdown. Up to 10000 bytes." }
+        { "name": "text", "type": "lines", "required": true, "maxBytes": 10000, "description": "Why, and what was discarded, in Markdown. Up to 10000 bytes." },
+        { "name": "replaces", "type": "text", "max": 20, "description": "The id of the decision that this one replaces, like D12. It goes to the archive." }
+      ]
+    },
+    {
+      "name": "archive",
+      "description": "Put away a topic, a decision or a task that is not needed any more: memory stops showing it at the start, and still reads it by its name. Only the user deletes.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "A topic, or the id of a decision or a task, like D12 or T3." },
+        { "name": "restore", "type": "boolean", "description": "Bring it back." }
       ]
     },
     {

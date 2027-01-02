@@ -5,10 +5,10 @@ import { t } from "@/lib/i18n.js";
 
 /** `about`: the question that each kind answers, under its title. */
 export const KINDS = [
-  { kind: "topic", list: "topics", title: () => t("Temas"), about: () => t("Lo que conviene saber del proyecto") },
-  { kind: "decision", list: "decisions", more: "moreDecisions", title: () => t("Decisiones"), about: () => t("Qué se decidió y por qué") },
-  { kind: "task", list: "tasks", title: () => t("Tareas"), about: () => t("Quién hace qué") },
-  { kind: "conversation", list: "conversations", more: "moreConversations", title: () => t("Resultados"), about: () => t("Qué terminó cada agente") },
+  { kind: "topic", one: () => t("Tema"), list: "topics", title: () => t("Temas"), about: () => t("Lo que conviene saber del proyecto") },
+  { kind: "decision", one: () => t("Decisión"), list: "decisions", more: "moreDecisions", title: () => t("Decisiones"), about: () => t("Qué se decidió y por qué") },
+  { kind: "task", one: () => t("Tarea"), list: "tasks", title: () => t("Tareas"), about: () => t("Quién hace qué") },
+  { kind: "conversation", one: () => t("Resultado"), list: "conversations", more: "moreConversations", title: () => t("Resultados"), about: () => t("Qué terminó cada agente") },
 ];
 
 export const STATES = { open: () => t("Pendiente"), doing: () => t("En curso"), done: () => t("Hecha") };
@@ -37,6 +37,9 @@ export function entryOf(path) {
   return kind ? { kind, name } : null;
 }
 
+/** What an agent calls it: `D12` is the file `0012`. */
+export const idOf = (kind, name) => (kind === "decision" ? `D${name.replace(/^0+/, "")}` : name);
+
 /** What to call it in the list and over its content. */
 export function labelOf(kind, one) {
   if (kind === "topic") return one.name;
@@ -49,7 +52,7 @@ export const resultsOf = (data) => (data.results ?? []).filter((one) => one.summ
 
 /** The one that is open, or else the first one that there is. */
 export function chosen(contents, selected) {
-  const has = ({ kind, name }) => contents[KINDS.find((one) => one.kind === kind)?.list]?.some((one) => one.name === name);
+  const has = ({ kind, name, archived }) => (archived ? contents.archived?.some((one) => one.kind === kind && one.name === name) : contents[KINDS.find((one) => one.kind === kind)?.list]?.some((one) => one.name === name));
   if (selected && has(selected)) return selected;
   for (const { kind, list } of KINDS) if (contents[list]?.length) return { kind, name: contents[list][0].name };
   return null;

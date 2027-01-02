@@ -604,10 +604,10 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, decide: memory, tasks: memory, task: memory, invite: memory, connect: memory, peers: withAgents, tell: withAgents, topic: memory, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, edit: memory, decide: memory, archive: memory, tasks: memory, task: memory, invite: memory, connect: memory, peers: withAgents, tell: withAgents, topic: memory, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, or that look for their Space themselves. */
-const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"]);
+const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "edit", "decide", "archive", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"]);
 
 /**
  * Handles one request. `context` holds what the window shows:

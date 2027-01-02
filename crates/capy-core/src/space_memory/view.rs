@@ -16,10 +16,14 @@ pub struct Contents {
     pub tasks: Vec<Listed>,
     pub conversations: Vec<Listed>,
     pub more_conversations: usize,
+    pub archived: Vec<Listed>,
+    pub more_archived: usize,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Listed {
+    /// Only of what is archived, where there are several kinds.
+    pub kind: Option<&'static str>,
     /// The one of its file, which [`Memory::shown`] takes.
     pub name: String,
     /// A line that says what it is about.
@@ -44,7 +48,7 @@ pub struct Shown {
 
 impl Listed {
     fn new(entry: &Entry) -> Self {
-        Self { name: entry.name.clone(), about: String::new(), by: None, state: None, at: unix(entry.changed), broken: false }
+        Self { kind: None, name: entry.name.clone(), about: String::new(), by: None, state: None, at: unix(entry.changed), broken: false }
     }
 
     /// One that cannot be read does not hide the rest. None: it was removed meanwhile.
@@ -67,6 +71,7 @@ impl Memory {
         topics.retain(|entry| check_topic(&entry.name).is_ok());
         topics.sort_by(|a, b| a.name.cmp(&b.name).then(b.changed.cmp(&a.changed)));
         topics.dedup_by(|a, b| a.name == b.name);
+        let archived = self.archived_things()?;
         let mut contents = Contents {
             topics: topics.iter().filter_map(|entry| Listed::new(entry).read(self.start_of(&entry.name).map(Some), |listed, start| listed.about = first_line(&start))).collect(),
             decisions: decisions.iter().filter_map(|entry| Listed::new(entry).read(self.decision(&entry.name), |listed, one| (listed.about, listed.by) = (one_line(&one.title), Some(one.by).filter(|by| !by.is_empty())))).collect(),
@@ -74,6 +79,8 @@ impl Memory {
             tasks: tasks.iter().filter_map(|entry| Listed::new(entry).read(self.task_of(&entry.name), |listed, one| (listed.about, listed.by, listed.state) = (one_line(&one.text), one.by.as_ref().map(|by| by.name().into()), Some(one.state.name())))).collect(),
             conversations: talks.into_iter().filter_map(|(entry, talk)| Listed::new(&entry).read(talk, |listed, one| (listed.about, listed.by) = (one.last_said().map(first_line).unwrap_or_default(), one.agent))).collect(),
             more_conversations,
+            more_archived: archived.len().saturating_sub(LISTED),
+            archived: archived.iter().take(LISTED).filter_map(|(thing, entry)| Listed { kind: Some(thing.kind()), name: thing.name.clone(), ..Listed::new(entry) }.read(self.about_archived(thing), |listed, about| listed.about = about)).collect(),
         };
         // What is left to do first, and in each group the newest.
         contents.tasks.sort_by_key(|task| task.state == Some("done"));
@@ -108,44 +115,31 @@ impl Memory {
     }
 
     /// One of [`Contents`], whole.
-    pub fn shown(&self, kind: &str, name: &str) -> Result<Shown, String> {
-        let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-        let there = |data: Result<Option<Value>, String>| data?.ok_or_else(|| NOT_THERE.to_string());
-        let as_value = |item: Option<Map<String, Value>>| item.map(Value::Object);
-        let (path, data) = match kind {
-            "topic" => {
-                check_topic(name)?;
-                let path = self.existing("memory", &self.file_of_topic(name))?;
-                let said = self.said(name)?.ok_or(NOT_THERE)?;
-                (path, json!({ "text": shown_text(said.text, said.is_cut), "cut": said.is_cut, "isNote": self.file_of_topic(name).ends_with(TOPIC) }))
-            }
-            "decision" if is_number(name) => {
-                let path = self.existing("decisions", &decision_file(name))?;
-                (path, there(self.decision(name).map(|one| one.map(|one| json!(one))))?)
-            }
-            "task" if name.strip_prefix('T').is_some_and(is_number) => (self.existing("tasks", &task_file(name))?, there(self.item(&task_file(name)).map(as_value))?),
-            // One with a name that capy does not write would lead to another file.
-            "conversation" if session_file(name) == format!("sessions/{name}.json") => {
-                // The page trusts its fields; what it shows is the file, with those that capy does not know.
-                self.item::<Conversation>(&session_file(name))?;
-                (self.existing("sessions", &session_file(name))?, there(self.item(&session_file(name)).map(as_value))?)
-            }
-            _ => return Err(NOT_THERE.into()),
+    pub fn shown(&self, kind: &str, name: &str, archived: bool) -> Result<Shown, String> {
+        let thing = keep::Thing::new(kind, name)?;
+        let file = self.place_of_thing(&thing, archived);
+        let path = self.existing(file.rsplit_once('/').map_or("", |(folder, _)| folder), &file)?;
+        // The page trusts the fields; what it shows is the file, with those that capy does not know.
+        let data = match thing.kind {
+            keep::Kind::Topic => self.said_by(name, archived)?.map(|said| json!({ "text": shown_text(said.text, said.is_cut), "cut": said.is_cut, "isNote": file.ends_with(TOPIC) })),
+            keep::Kind::Decision => self.decision_in(&file, name)?.map(|one| json!(one)),
+            keep::Kind::Task => self.item::<Map<String, Value>>(&file)?.map(Value::Object),
+            keep::Kind::Conversation => self.item::<Conversation>(&file)?.and(self.item::<Map<String, Value>>(&file)?).map(Value::Object),
         };
         let at = path.symlink_metadata().and_then(|meta| meta.modified()).map(unix).unwrap_or_default();
-        Ok(Shown { path, at, data })
+        Ok(Shown { path, at, data: data.ok_or(NOT_THERE)? })
     }
 
     /// A picture that the text of a topic shows, by its name in the note.
-    pub fn picture(&self, topic: &str, name: &str) -> Result<Vec<u8>, String> {
-        check_topic(topic)?;
-        let file = self.repo.open(&topic_file(topic))?.ok_or(NOT_THERE)?;
+    pub fn picture(&self, topic: &str, name: &str, archived: bool) -> Result<Vec<u8>, String> {
+        let thing = keep::Thing::new("topic", topic)?;
+        let file = self.repo.open(&if archived { self.place_of_thing(&thing, true) } else { topic_file(topic) })?.ok_or(NOT_THERE)?;
         note::picture(file, name, MAX_PICTURE)?.ok_or_else(|| NOT_THERE.into())
     }
 }
 
 /// Without the marks of Markdown at its start.
-fn first_line(text: &str) -> String {
+pub(super) fn first_line(text: &str) -> String {
     let without_marks = |line: &str| {
         let mut line = line.trim();
         // The asterisks of a bold text stay: the page reads them.

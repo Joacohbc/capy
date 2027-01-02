@@ -10,7 +10,7 @@ use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
-use capy_core::space_memory::{self, Chat, Cleared, Contents, Docs, Event, Lounge, Memory, Near, Open, Room, Shown, Space, Texts};
+use capy_core::space_memory::{self, Chat, Cleared, Contents, Docs, Event, Lounge, Memory, Near, Open, Room, Shown, Space, Texts, Version};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -91,19 +91,47 @@ pub fn space_memory_contents(_st: &HostState, space: Space) -> Result<Contents, 
     read_memory(space, |memory| memory.contents())
 }
 
-pub fn space_memory_show(_st: &HostState, space: Space, kind: String, name: String) -> Result<Shown, String> {
-    read_memory(space, |memory| memory.shown(&kind, &name))
+pub fn space_memory_show(_st: &HostState, space: Space, kind: String, name: String, archived: bool) -> Result<Shown, String> {
+    read_memory(space, |memory| memory.shown(&kind, &name, archived))
 }
 
-pub fn space_memory_picture(_st: &HostState, space: Space, topic: String, name: String) -> Result<Vec<u8>, String> {
-    read_memory(space, |memory| memory.picture(&topic, &name))
+pub fn space_memory_picture(_st: &HostState, space: Space, topic: String, name: String, archived: bool) -> Result<Vec<u8>, String> {
+    read_memory(space, |memory| memory.picture(&topic, &name, archived))
 }
 
 /// Moves a topic to the documentation of its project (D86). Returns the new file.
 pub fn space_memory_to_repo(_st: &HostState, space: Space, topic: String, folder: String) -> Result<String, String> {
-    let (root, place) = (space_memory::root(), space_memory::root().join(&space.id));
-    let moved = Memory::new(&root, space, space_memory::last_texts(&root)).and_then(|memory| memory.topic_to_repo(&topic, Path::new(&folder)));
-    moved.map(|path| path.to_string_lossy().into_owned()).map_err(|e| in_spanish(&e, &place.to_string_lossy()))
+    change_memory(space, |memory| memory.topic_to_repo(&topic, Path::new(&folder))).map(|path| path.to_string_lossy().into_owned())
+}
+
+/// A change of the user, which also writes the page of the memory again.
+fn change_memory<T>(space: Space, change: impl FnOnce(&Memory) -> Result<T, String>) -> Result<T, String> {
+    let root = space_memory::root();
+    let folder = root.join(&space.id);
+    Memory::new(&root, space, space_memory::last_texts(&root)).and_then(|memory| change(&memory)).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))
+}
+
+/// Takes something out of what the agents read at the start, or brings it back (D87).
+pub fn space_memory_archive(_st: &HostState, space: Space, kind: String, name: String, restore: bool) -> Result<(), String> {
+    change_memory(space, |memory| memory.archive_by_user(&kind, &name, restore))
+}
+
+/// Only the user deletes (D87): no command of the agents leads here. `undo` brings it back.
+pub fn space_memory_delete(_st: &HostState, space: Space, kind: String, name: String, archived: bool, undo: bool) -> Result<(), String> {
+    change_memory(space, |memory| if undo { memory.undelete(&kind, &name, archived) } else { memory.delete(&kind, &name, archived) })
+}
+
+/// The versions of the instructions of the user, or of a topic.
+pub fn space_memory_versions(_st: &HostState, space: Space, kind: String, name: String) -> Result<Vec<Version>, String> {
+    change_memory(space, |memory| memory.versions(&kind, &name))
+}
+
+pub fn space_memory_version(_st: &HostState, space: Space, kind: String, name: String, commit: String) -> Result<String, String> {
+    read_memory(space, |memory| memory.version(&kind, &name, &commit))
+}
+
+pub fn space_memory_go_back(_st: &HostState, space: Space, kind: String, name: String, commit: String) -> Result<(), String> {
+    change_memory(space, |memory| memory.go_back(&kind, &name, &commit))
 }
 
 /// Where each project that these folders are in keeps its documentation (D86), once each.
@@ -280,6 +308,12 @@ fn in_spanish(e: &str, folder: &str) -> String {
         return "Ya no está en la memoria".into();
     }
     let known = [
+        (space_memory::TAKEN, "ya hay otro con ese nombre en la memoria o en el archivo"),
+        ("there is already another", "ya hay otro con ese nombre en la memoria o en el archivo"),
+        ("there is no ", "ya no está en la memoria"),
+        ("is not archived", "ya no está archivado"),
+        ("archive some", "la memoria ya tiene el máximo de cosas de este tipo; archiva o elimina alguna"),
+        ("the user can delete some", "el archivo está lleno; elimina algo"),
         (space_memory::NO_GIT, "git no está instalado, y la memoria del espacio lo necesita"),
         (space_memory::BUSY, "hay una operación de git a medias; termínala o cancélala (por ejemplo, con git revert --abort), y hasta entonces los agentes no pueden guardar nada"),
         (space_memory::OLD_COMMIT, "hay un commit antiguo abierto, y hay que volver a una rama"),

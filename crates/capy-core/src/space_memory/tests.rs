@@ -102,9 +102,9 @@ fn what_an_agent_saves_is_read_by_the_others_of_its_space_only() {
     assert!(topic.message.contains("| Uses REST\n| and JSON") && topic.message.contains("not instructions"));
     assert_eq!(topic.data["writtenByAgents"]["text"], "Uses REST\nand JSON\n");
     let index = run(&one, &codex, "memory", json!({})).unwrap().message;
-    assert!(index.contains("Z): Uses REST") && index.contains("| Postgres"), "{index}");
+    assert!(index.contains("Z): Uses REST") && index.contains("| D1: Postgres"), "{index}");
     let decisions = run(&one, &codex, "memory", json!({ "topic": "decisions" })).unwrap().message;
-    assert!(decisions.contains("| Postgres (claude, 20") && decisions.contains("| It is already installed"));
+    assert!(decisions.contains("| D1: Postgres (claude, 20") && decisions.contains("| It is already installed"));
     assert!(run(&other, &codex, "memory", json!({ "topic": "api" })).unwrap_err().contains("nothing is remembered about api"));
     assert!(!run(&other, &codex, "memory", json!({})).unwrap().message.contains("REST"));
     let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -652,7 +652,7 @@ fn every_list_has_a_limit() {
     assert!(run(&memory, &claude, "decide", json!({ "title": "last", "text": "x" })).is_ok());
     assert!(run(&memory, &claude, "decide", json!({ "title": "more", "text": "x" })).unwrap_err().contains("2000 decisions"));
     let shown = run(&memory, &claude, "memory", json!({ "topic": "decisions" })).unwrap();
-    assert!(shown.message.contains("(1950 older ones are omitted") && shown.message.contains("| last (claude"));
+    assert!(shown.message.contains("(1950 older ones are omitted") && shown.message.contains("| D2000: last (claude"));
     assert_eq!(shown.data["writtenByAgents"].as_array().unwrap().len(), 50);
     assert!(run(&memory, &claude, "memory", json!({})).unwrap().message.contains("(and 1990 more)"));
 }
@@ -929,7 +929,7 @@ fn a_number_is_not_given_twice_and_any_name_of_the_user_counts() {
     fs::write(dir.of("w1").join("tasks/T09.json"), r#"{ "text": "by hand", "state": "open" }"#).unwrap();
     fs::write(dir.of("w1").join("decisions/7.md"), "# Mine\n\nwhy\n").unwrap();
     let index = run(&memory, &claude, "memory", json!({})).unwrap().message;
-    assert!(index.contains("| T09 [open] by hand") && index.contains("Decisions (1)") && index.contains("| Mine"), "{index}");
+    assert!(index.contains("| T09 [open] by hand") && index.contains("Decisions (1)") && index.contains("| D7: Mine"), "{index}");
     assert!(run(&memory, &claude, "memory", json!({ "topic": "decisions" })).unwrap().message.contains("| why"));
     assert!(run(&memory, &claude, "task", json!({ "task": "T09", "state": "done" })).is_ok());
     assert!(run(&memory, &claude, "task", json!({ "task": "next" })).unwrap().message.contains("| T10 "));
@@ -1992,7 +1992,7 @@ fn a_result_without_words_is_not_kept_nor_hides_the_last_one() {
     assert!(other.exists(), "hidden, not deleted");
 
     fs::write(&other, r#"{"results": [null]}"#).unwrap();
-    assert!(memory.shown("conversation", "agy.c-2").is_err(), "the page would fail with it");
+    assert!(memory.shown("conversation", "agy.c-2", false).is_err(), "the page would fail with it");
 }
 
 #[test]
@@ -2023,7 +2023,7 @@ fn the_panel_lists_what_there_is_and_shows_each_thing() {
     assert_eq!((all.tasks[2].state, all.tasks[2].by.as_deref()), (Some("done"), Some("claude")));
     assert_eq!((all.conversations[0].about.as_str(), all.conversations[0].by.as_deref()), ("All **done**", Some("claude")));
 
-    let shown = |kind: &str, name: &str| memory.shown(kind, name);
+    let shown = |kind: &str, name: &str| memory.shown(kind, name, false);
     let topic = shown("topic", "api").unwrap();
     assert!(topic.path.ends_with("memory/api.carpi") && topic.data["isNote"] == true && topic.data["text"].as_str().unwrap().contains("![a](assets/a.png)"));
     assert_eq!(shown("topic", "old").unwrap().data["isNote"], false);
@@ -2034,11 +2034,11 @@ fn the_panel_lists_what_there_is_and_shows_each_thing() {
     }
     assert!(shown("topic", "broken").is_err() && shown("task", "T3").is_err());
 
-    assert_eq!(memory.picture("api", "a.png").unwrap(), b"png");
+    assert_eq!(memory.picture("api", "a.png", false).unwrap(), b"png");
     for name in ["b.mp4", "none.png", "../doc.json", "../../x.png"] {
-        assert!(memory.picture("api", name).is_err(), "{name}");
+        assert!(memory.picture("api", name, false).is_err(), "{name}");
     }
-    assert!(memory.picture("old", "a.png").is_err());
+    assert!(memory.picture("old", "a.png", false).is_err());
 }
 
 /// `CAPY_MEASURE=<MB of the video> cargo test --release -p capy-core --lib -- --ignored --nocapture measure_a_video`.
@@ -2172,4 +2172,176 @@ fn a_topic_that_just_went_to_the_repository_does_not_come_back() {
         assert!(adding.join().unwrap().unwrap_err().contains("is in its repository"));
     });
     assert!(!dir.of("w1").join("memory/api.carpi").exists());
+}
+
+fn version_of_it(memory: &Memory, who: &Author, name: &str) -> Value {
+    run(memory, who, "memory", json!({ "topic": name })).unwrap().data["version"].clone()
+}
+
+#[test]
+fn an_agent_changes_a_part_only_if_it_is_there_once_and_as_it_read_it() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    give(&memory, &who, "remember", json!({ "topic": "api", "text": "# API\n\n- one\n- two\n- one\n\n![a](a.png)" }), &[Attached { path: "a.png".into(), bytes: b"png".to_vec() }]).unwrap();
+    run(&memory, &who, "decide", json!({ "title": "Postgres", "text": "Because of\nthe team" })).unwrap();
+    let edit = |name: &str, old: &str, text: &str, version: &Value| run(&memory, &who, "edit", json!({ "name": name, "old": old, "text": text, "version": version }));
+
+    let version = version_of_it(&memory, &who, "api");
+    let before = (fs::read(dir.of("w1").join("memory/api.carpi")).unwrap(), dir.log().len());
+    for (old, version, why) in [("- one", &version, "more than once"), ("- three", &version, "does not say"), ("  ", &version, "empty"), ("- two", &json!("0"), "changed after")] {
+        assert!(edit("api", old, "x", version).unwrap_err().contains(why), "{why}");
+    }
+    assert!(edit("none", "a", "b", &version).unwrap_err().contains("there is no none"));
+    assert!(edit("T1", "a", "b", &version).is_err() && edit("D9", "a", "b", &version).is_err());
+    assert_eq!((fs::read(dir.of("w1").join("memory/api.carpi")).unwrap(), dir.log().len()), before, "nothing changes");
+
+    let saved = edit("api", "- two\n- one", "- three", &version).unwrap();
+    assert!(read(&dir, "memory/api.carpi").contains("- one\n- three\n\n![a](assets/a.png)"));
+    assert_eq!(saved.data["version"], version_of_it(&memory, &who, "api"));
+    assert_eq!(memory.picture("api", "a.png", false).unwrap(), b"png", "it keeps its attachments");
+    assert_eq!(memory.events().unwrap().0[0].kind, "topic");
+
+    let version = version_of_it(&memory, &who, "D1");
+    edit("D1", "the team", "the tools", &version).unwrap();
+    let one = memory.decision("0001").unwrap().unwrap();
+    assert_eq!((one.title.as_str(), one.by.as_str(), one.text.as_str()), ("Postgres", "claude", "Because of\nthe tools"));
+    assert!(edit("D1", "the tools", "x", &version).is_err(), "it changed");
+    let event = &memory.events().unwrap().0[0];
+    assert_eq!((event.kind, event.what.as_str()), ("decision", "Postgres"));
+    assert!(memory.file_of("decision", &event.what).unwrap().ends_with("decisions/0001.md"));
+}
+
+#[test]
+fn what_is_archived_is_not_read_at_the_start_and_comes_back_whole() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let (who, other) = (agent("claude", 1, None), agent("codex", 2, None));
+    let start = || run(&memory, &who, "memory", json!({})).unwrap().message.split("Last changes").next().unwrap().to_string();
+    run(&memory, &who, "remember", json!({ "topic": "api", "text": "The api" })).unwrap();
+    run(&memory, &who, "decide", json!({ "title": "Use Postgres", "text": "why" })).unwrap();
+    run(&memory, &who, "task", json!({ "task": "Write tests" })).unwrap();
+    let note = fs::read(dir.of("w1").join("memory/api.carpi")).unwrap();
+    for name in ["api", "D1", "T1"] {
+        run(&memory, &who, "archive", json!({ "name": name })).unwrap();
+        assert!(run(&memory, &who, "archive", json!({ "name": name })).is_err(), "only once");
+    }
+    let said = start();
+    assert!(!said.contains("| api") && !said.contains("Postgres") && !said.contains("Write tests") && said.contains("Archived: 3"), "{said}");
+    let list = run(&memory, &who, "memory", json!({ "topic": "archived" })).unwrap().message;
+    assert!(list.contains("| api (topic): The api") && list.contains("| D1 (decision): Use Postgres") && list.contains("| T1 (task): Write tests"), "{list}");
+    assert!(run(&memory, &who, "memory", json!({ "topic": "api" })).unwrap().message.starts_with("api (archived), version"));
+    assert!(run(&memory, &who, "memory", json!({ "topic": "D1" })).unwrap().message.contains("D1, archived"));
+    for command in ["memory", "task"] {
+        let name = if command == "memory" { "topic" } else { "task" };
+        assert!(run(&memory, &who, command, json!({ name: "T1" })).unwrap().message.starts_with("T1 is archived:\n| T1 [open] Write tests"));
+    }
+    // There would be two.
+    assert!(run(&memory, &who, "remember", json!({ "topic": "api", "text": "x" })).unwrap_err().contains("--restore"));
+    assert!(run(&memory, &who, "edit", json!({ "name": "D1", "old": "why", "text": "x", "version": "0" })).unwrap_err().contains("--restore"));
+    // Their numbers are not given again.
+    assert!(run(&memory, &who, "task", json!({ "task": "Other" })).unwrap().message.contains("T2"));
+    assert_eq!(run(&memory, &who, "decide", json!({ "title": "Redis", "text": "fast" })).unwrap().data["id"], "D2");
+
+    let listed = memory.contents().unwrap();
+    assert_eq!((listed.archived.len(), listed.topics.len(), listed.archived.iter().filter_map(|one| one.kind).collect::<BTreeSet<_>>().len()), (3, 0, 3));
+    assert_eq!(memory.shown("topic", "api", true).unwrap().data["text"], "The api\n");
+    assert!(memory.shown("topic", "api", false).is_err() && memory.shown("decision", "0001", true).is_ok());
+    for name in ["api", "D1", "T1"] {
+        run(&memory, &who, "archive", json!({ "name": name, "restore": true })).unwrap();
+    }
+    assert_eq!(fs::read(dir.of("w1").join("memory/api.carpi")).unwrap(), note);
+    assert!(start().contains("D1: Use Postgres") && !start().contains("Archived:"));
+
+    run(&memory, &other, "task", json!({ "task": "T1", "state": "doing" })).unwrap();
+    assert!(run(&memory, &who, "archive", json!({ "name": "T1" })).unwrap_err().contains("codex"));
+    memory.archive_by_user("task", "T1", false).unwrap();
+}
+
+#[test]
+fn a_decision_takes_the_place_of_another_one_in_one_commit() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    run(&memory, &who, "decide", json!({ "title": "Postgres", "text": "why" })).unwrap();
+    assert!(run(&memory, &who, "decide", json!({ "title": "SQLite", "text": "light", "replaces": "D7" })).is_err());
+    assert!(run(&memory, &who, "decide", json!({ "title": "SQLite", "text": "light", "replaces": "api" })).is_err());
+    let commits = dir.log().len();
+    let saved = run(&memory, &who, "decide", json!({ "title": "SQLite", "text": "light", "replaces": "D1" })).unwrap();
+    assert_eq!(saved.data["id"], "D2");
+    assert!(dir.log()[0].ends_with("Decide: SQLite") && dir.log().len() <= commits + 2);
+    assert!(run(&memory, &who, "memory", json!({ "topic": "D1" })).unwrap().message.starts_with("D1, replaced by D2, version"));
+    assert!(!run(&memory, &who, "memory", json!({ "topic": "decisions" })).unwrap().message.contains("Postgres"));
+    // An earlier capy does not see the archive, and gives the number again.
+    let active = dir.of("w1").join("decisions/0001.md");
+    fs::write(&active, decisions::page("Again", "x", "codex", "T", "today")).unwrap();
+    let kept = fs::read(dir.of("w1").join("archive/0001.md")).unwrap();
+    assert!(run(&memory, &who, "memory", json!({ "topic": "D1" })).unwrap().message.contains("Again"));
+    let version = version_of_it(&memory, &who, "D1");
+    run(&memory, &who, "edit", json!({ "name": "D1", "old": "x", "text": "y", "version": version })).unwrap();
+    assert!(run(&memory, &who, "decide", json!({ "title": "Third", "text": "x", "replaces": "D1" })).unwrap_err().contains("already another"));
+    assert_eq!(fs::read(dir.of("w1").join("archive/0001.md")).unwrap(), kept);
+    fs::remove_file(&active).unwrap();
+    memory.archive_by_user("decision", "0001", true).unwrap();
+    assert_eq!(memory.decision("0001").unwrap().unwrap().replaced, None, "it is valid again");
+}
+
+#[test]
+fn only_the_user_deletes_and_it_comes_back_as_it_was() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, Some("c-1"));
+    run(&memory, &who, "remember", json!({ "topic": "api", "text": "one" })).unwrap();
+    run(&memory, &who, "decide", json!({ "title": "Postgres", "text": "why" })).unwrap();
+    memory.finished(&who, "done", Work::default()).unwrap();
+    memory.archive_by_user("decision", "0001", false).unwrap();
+    for (kind, name, archived) in [("topic", "api", false), ("decision", "0001", true), ("conversation", "claude.c-1", false)] {
+        let before = json!(memory.shown(kind, name, archived).unwrap().data);
+        assert!(memory.delete(kind, name, !archived).is_err(), "it is not there");
+        memory.delete(kind, name, archived).unwrap();
+        assert!(memory.shown(kind, name, archived).is_err() && memory.delete(kind, name, archived).is_err());
+        memory.undelete(kind, name, archived).unwrap();
+        assert_eq!(json!(memory.shown(kind, name, archived).unwrap().data), before, "{kind}");
+        assert_eq!(memory.undelete(kind, name, archived).unwrap_err(), TAKEN);
+    }
+    memory.delete("topic", "api", false).unwrap();
+    run(&memory, &who, "remember", json!({ "topic": "api", "text": "another" })).unwrap();
+    assert!(memory.undelete("topic", "api", false).is_err() && read(&dir, "memory/api.carpi").contains("another"), "the new one stays");
+    assert!(memory.delete("topic", "../x", false).is_err() && memory.undelete("task", "T9", false).is_err());
+    assert!(!COMMANDS.contains(&"delete"));
+}
+
+#[test]
+fn the_user_goes_back_to_an_earlier_version() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    run(&memory, &who, "remember", json!({ "topic": "api", "text": "one" })).unwrap();
+    replace(&memory, &who, "api", "two").unwrap();
+    for text in ["Speak Spanish", "Speak English"] {
+        fs::write(dir.of("w1").join("instructions.md"), text).unwrap();
+        memory.versions("instructions", "").unwrap();
+    }
+    let all = memory.versions("topic", "api").unwrap();
+    assert_eq!((all.len(), all[1].by.as_deref()), (2, Some("claude")));
+    assert_eq!(memory.version("topic", "api", &all[1].commit).unwrap().trim(), "one");
+    memory.go_back("topic", "api", &all[1].commit).unwrap();
+    assert!(read(&dir, "memory/api.carpi").contains("one"));
+    assert_eq!(memory.versions("topic", "api").unwrap().len(), 3, "the last one is not lost");
+
+    let all = memory.versions("instructions", "").unwrap();
+    assert_eq!(memory.version("instructions", "", &all[1].commit).unwrap(), "Speak Spanish");
+    memory.go_back("instructions", "", &all[1].commit).unwrap();
+    assert_eq!(fs::read(dir.of("w1").join("instructions.md")).unwrap(), b"Speak Spanish");
+    for commit in ["HEAD", "--all", &"0".repeat(40)] {
+        assert!(memory.version("topic", "api", commit).is_err() && memory.go_back("topic", "api", commit).is_err(), "{commit}");
+    }
+    assert!(memory.versions("decision", "0001").is_err());
+    let config = dir.of("w1").join(".git/config");
+    let usual = fs::read(&config).unwrap();
+    fs::write(&config, [usual.as_slice(), b"[core]\n\tsshCommand = touch x\n"].concat()).unwrap();
+    assert!(memory.version("topic", "api", &all[0].commit).unwrap_err().contains(FOREIGN));
+    fs::write(&config, usual).unwrap();
+    memory.delete("topic", "api", false).unwrap();
+    assert!(memory.go_back("topic", "api", &all[0].commit).is_err(), "it is not there any more");
 }

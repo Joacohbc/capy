@@ -7,6 +7,7 @@
 mod bus;
 mod decisions;
 mod docs;
+mod keep;
 mod note;
 mod place;
 mod repo;
@@ -27,13 +28,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use note::Attached;
 pub use bus::{guest_of, Chat, Cleared, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
+pub use keep::{Version, MAX_ARCHIVED, TAKEN};
 pub use docs::{docs_of, DocFile, Docs, Place};
 pub use place::place_of;
 pub use serve::{asked_seconds, asker_terminal, listen_time, quiet, serve, Around, LISTEN_SLICE};
 pub use view::{Contents, Listed, Shown};
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 12] = ["memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
+pub const COMMANDS: [&str; 14] = ["memory", "remember", "edit", "decide", "archive", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;
@@ -316,6 +318,9 @@ impl Memory {
                     Ok(reply)
                 }
                 Some(DECISIONS) => self.decisions(),
+                Some(keep::ARCHIVED) => self.archived(),
+                Some(id) if id.strip_prefix('D').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())) => self.one_decision(id),
+                Some(id) if id.strip_prefix('T').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())) => self.task(id, None, author),
                 Some(topic) => self.topic(topic),
             },
             "remember" => {
@@ -326,8 +331,10 @@ impl Memory {
             }
             "decide" => match docs().filter(Docs::is_in_repo) {
                 Some(docs) => Err(docs.refusal("the decision, with its reasons,")),
-                None => self.decide(need("title")?, need("text")?, author),
+                None => self.decide(need("title")?, need("text")?, text("replaces"), author),
             },
+            "edit" => self.edit(need("name")?, need("old")?, text("text").unwrap_or_default(), need("version")?, author),
+            "archive" => self.archive(need("name")?, request.args.get("restore") == Some(&Value::Bool(true)), author),
             "tasks" => self.tasks(),
             "task" => self.task(need("task")?, text("state").and_then(state_of), author),
             "messages" => self.messages(request.args.get("all") == Some(&Value::Bool(true)), author),
@@ -543,12 +550,12 @@ impl Memory {
             // One that cannot be read does not hide the rest.
             let start = self.start_of(topic).unwrap_or_else(|e| format!("({e})"));
             let head: String = start.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim().chars().take(100).collect();
-            let updated = self.updated(topic);
+            let updated = self.updated(&self.file_of_topic(topic));
             lines.push(format!("| {topic} ({updated}): {head}"));
             heads.push(json!({ "topic": topic, "start": head, "updated": updated }));
         }
-        lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, add one with decide:", numbers.len()));
-        let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|(_, name)| Some(self.decision(name).ok()??.title)).collect();
+        lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, or one with its id, add one with decide:", numbers.len()));
+        let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|(_, name)| Some(format!("{}: {}", keep::decision_id(name), self.decision(name).ok()??.title))).collect();
         lines.extend(last.iter().map(|title| format!("| {title}")));
         lines.extend(and_more(numbers.len(), SHOWN_TITLES));
         let left: Vec<&Task> = tasks.iter().filter(|task| task.state != State::Done).collect();
@@ -556,6 +563,10 @@ impl Memory {
         lines.extend(left.iter().take(INDEX_LINES).map(|task| shown(task)));
         lines.extend(and_more(left.len(), INDEX_LINES));
         lines.extend(broken);
+        let archived = self.archived_things()?.len();
+        if archived > 0 {
+            lines.push(format!("Archived: {archived}; list them with memory {}.", keep::ARCHIVED));
+        }
         let (commit, changes) = log.map_or((None, vec![]), |(commit, changes)| (Some(commit), changes));
         lines.push("Last changes, the newest first; listen tells you the next one:".into());
         lines.extend(changes.iter().take(SHOWN_CHANGES).map(bus::Event::line));
@@ -566,35 +577,39 @@ impl Memory {
 
     fn topic(&self, topic: &str) -> Result<Reply, String> {
         check_topic(topic)?;
-        let Some(note::Said { text, is_cut, version, .. }) = self.said(topic)? else {
+        let thing = keep::Thing { kind: keep::Kind::Topic, name: topic.into() };
+        let known = self.said(topic)?;
+        let is_archived = known.is_none() && self.is_archived(&thing)?;
+        let Some(note::Said { text, is_cut, version, .. }) = (if is_archived { self.said_by(topic, true)? } else { known }) else {
             return Err(format!("nothing is remembered about {topic}: run memory to see the topics"));
         };
-        let updated = self.updated(topic);
+        let file = self.place_of_thing(&thing, is_archived);
+        let updated = self.updated(&file);
         let text = shown_text(text, is_cut);
         let has_files = text.contains("](assets/");
         let cut = if is_cut { format!("\n(cut: only the first {MAX_TOPIC_BYTES} bytes are shown)") } else { String::new() };
-        let file = self.repo.path(&self.file_of_topic(topic));
+        let file = self.repo.path(&file);
         let place = if has_files { format!("\n(what is in assets/ is inside of {}, which is a zip)", file.display()) } else { String::new() };
-        let message = format!("{topic}, version {version}, last changed {updated}. {NOTICE}\n\n{}{cut}{place}", marked(&text));
-        Ok(reply(message, json!({ "notice": NOTICE_DATA, "version": version, "updated": updated, "file": file, "writtenByAgents": { "topic": topic, "text": text }, "cut": is_cut })))
+        let message = format!("{topic}{}, version {version}, last changed {updated}. {NOTICE}\n\n{}{cut}{place}", if is_archived { " (archived)" } else { "" }, marked(&text));
+        Ok(reply(message, json!({ "notice": NOTICE_DATA, "version": version, "updated": updated, "file": file, "archived": is_archived, "writtenByAgents": { "topic": topic, "text": text }, "cut": is_cut })))
     }
 
     fn decisions(&self) -> Result<Reply, String> {
         let numbers = self.numbered("decisions", "", ".md")?;
         let omitted = numbers.len().saturating_sub(SHOWN_DECISIONS);
-        let last = numbers[omitted..].iter().filter_map(|(_, name)| self.decision(name).transpose()).collect::<Result<Vec<_>, _>>()?;
+        let last = numbers[omitted..].iter().filter_map(|(_, name)| Some(self.decision(name).transpose()?.map(|one| (keep::decision_id(name), one)))).collect::<Result<Vec<_>, _>>()?;
         let mut parts = vec![if numbers.is_empty() { "No decisions yet.".to_string() } else { format!("Decisions, the newest last. {NOTICE}") }];
         if omitted > 0 {
             parts.push(format!("({omitted} older ones are omitted: they are in {})", self.repo.path("decisions").display()));
         }
-        parts.extend(last.iter().map(|d| marked(&format!("{} ({}, {})\n{}", d.title, d.by, d.at, d.text))));
-        let data = json!({ "notice": NOTICE_DATA, "omitted": omitted, "writtenByAgents": last });
+        parts.extend(last.iter().map(|(id, d)| marked(&format!("{id}: {} ({}, {})\n{}", d.title, d.by, d.at, d.text))));
+        let data = json!({ "notice": NOTICE_DATA, "omitted": omitted, "writtenByAgents": last.iter().map(|(id, one)| json!({ "id": id, "title": one.title, "by": one.by, "at": one.at, "text": one.text })).collect::<Vec<_>>() });
         Ok(reply(parts.join("\n\n"), data))
     }
 
     /// When its file changed, by anyone.
-    fn updated(&self, topic: &str) -> String {
-        let changed = self.repo.path(&self.file_of_topic(topic)).symlink_metadata().and_then(|meta| meta.modified());
+    fn updated(&self, file: &str) -> String {
+        let changed = self.repo.path(file).symlink_metadata().and_then(|meta| meta.modified());
         changed.map_or("?".into(), |at| iso(unix(at)))
     }
 
@@ -605,6 +620,9 @@ impl Memory {
         check_topic(topic)?;
         if topic == DECISIONS {
             return Err(format!("{DECISIONS} is not a topic: use decide"));
+        }
+        if topic == keep::ARCHIVED {
+            return Err(format!("{topic} is not a topic: it lists what is archived"));
         }
         let (known, is_same, saved) = self.write_on(Some(topic), || {
             let known = self.said(topic)?;
@@ -621,6 +639,9 @@ impl Memory {
                 }
                 (None, Some(_)) if !add => return Err(format!("{topic} was removed after you read it, so nothing was saved: to write it again, save it without a version")),
                 _ => {}
+            }
+            if known.is_none() && self.is_archived(&keep::Thing { kind: keep::Kind::Topic, name: topic.into() })? {
+                return Err(format!("{topic} is archived, so nothing was saved: to write in it, bring it back with archive {topic} --restore"));
             }
             let topics = self.topics()?;
             let is_known = topics.iter().any(|known| known == topic);
@@ -651,17 +672,30 @@ impl Memory {
         Ok(reply(format!("{message}; it is now version {saved}"), json!({ "topic": topic, "replaced": known && !add && !is_same, "version": saved })))
     }
 
-    fn decide(&self, title: &str, text: &str, author: &Author) -> Result<Reply, String> {
-        self.write(|| {
+    /// `replaces`: the id of the one that is not valid any more, which goes to the archive.
+    fn decide(&self, title: &str, text: &str, replaces: Option<&str>, author: &Author) -> Result<Reply, String> {
+        let old = replaces.map(|id| self.decision_to_replace(id)).transpose()?;
+        let id = self.write(|| {
             let numbers = self.numbered("decisions", "", ".md")?;
             if numbers.len() >= MAX_DECISIONS {
-                return Err(format!("the memory already has {MAX_DECISIONS} decisions: the user can remove old ones from {}", self.repo.path("decisions").display()));
+                return Err(format!("the memory already has {MAX_DECISIONS} decisions: archive old ones"));
             }
             let page = decisions::page(&escaped(title), text, author.name(), &now(), &local(SystemTime::now()));
-            let file = decision_file(&format!("{:04}", numbers.last().map_or(1, |(last, _)| last.saturating_add(1))));
-            Ok(Change { files: vec![(file, Some(page.into_bytes()))], message: signed(&format!("Decide: {title}"), author), result: () })
+            // Also after those that were archived or deleted: others may name them.
+            let archived = self.numbered(keep::ARCHIVE, "", ".md")?;
+            let last = numbers.last().into_iter().chain(archived.last()).map(|(number, _)| *number).max().unwrap_or(0);
+            let next = last.max(self.repo.last_given("decisions")?).saturating_add(1);
+            self.repo.note_given("decisions", next)?;
+            let name = format!("{next:04}");
+            let id = keep::decision_id(&name);
+            let mut files = vec![(decision_file(&name), Some(page.into_bytes()))];
+            if let Some(old) = &old {
+                files.extend(self.replaced(old, &id)?);
+            }
+            Ok(Change { files, message: signed(&format!("Decide: {title}"), author), result: id })
         })?;
-        Ok(reply("the decision was saved".into(), json!({ "title": title })))
+        let replaced = replaces.map_or(String::new(), |old| format!(", and {old} is in the archive, replaced by it"));
+        Ok(reply(format!("the decision was saved as {id}{replaced}"), json!({ "id": id, "title": title })))
     }
 
     fn tasks(&self) -> Result<Reply, String> {
@@ -685,6 +719,11 @@ impl Memory {
         let is_id = id.strip_prefix('T').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
         let known = || self.task_of(&id)?.ok_or(format!("there is no task {id}"));
         if is_id && state.is_none() {
+            if let Some(task) = self.archived_task(&id)? {
+                let mut reply = answer_of(&task);
+                reply.message = format!("{id} is archived:\n{}", reply.message);
+                return Ok(reply);
+            }
             return Ok(answer_of(&known()?));
         }
         let saved = self.write(|| {
@@ -693,10 +732,10 @@ impl Memory {
             } else {
                 let numbers = self.numbered("tasks", "T", ".json")?;
                 if numbers.len() >= MAX_TASKS {
-                    return Err(format!("the memory already has {MAX_TASKS} tasks: the user can remove old ones from {}", self.repo.path("tasks").display()));
+                    return Err(format!("the memory already has {MAX_TASKS} tasks: archive old ones"));
                 }
                 // Someone may still have the id of one that is gone.
-                let next = numbers.last().map_or(0, |(last, _)| *last).max(self.repo.last_given("tasks")?).saturating_add(1);
+                let next = numbers.last().map_or(0, |(last, _)| *last).max(self.numbered(keep::ARCHIVE, "T", ".json")?.last().map_or(0, |(last, _)| *last)).max(self.repo.last_given("tasks")?).saturating_add(1);
                 // Before the task exists, and in its turn: a failed write only skips a number.
                 self.repo.note_given("tasks", next)?;
                 let id = format!("T{next}");
@@ -810,7 +849,11 @@ impl Memory {
 
     /// None if the user removed it meanwhile.
     fn decision(&self, name: &str) -> Result<Option<decisions::Decision>, String> {
-        let Some((page, _)) = self.text(&decision_file(name), MAX_TOPIC_BYTES)? else { return Ok(None) };
+        self.decision_in(&decision_file(name), name)
+    }
+
+    fn decision_in(&self, file: &str, name: &str) -> Result<Option<decisions::Decision>, String> {
+        let Some((page, _)) = self.text(file, MAX_TOPIC_BYTES)? else { return Ok(None) };
         let mut decision = decisions::parse(&page);
         if decision.title.is_empty() {
             decision.title = name.into();

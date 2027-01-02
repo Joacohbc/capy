@@ -29,6 +29,7 @@
     {#if page.data.cut}<p class="none">{canEdit && page.data.isNote ? t("El texto sigue: ábrelo como nota para verlo entero.") : t("El texto sigue: aquí solo se ve el principio.")}</p>{/if}
   {:else if page.kind === "decision"}
     {#if page.data.by}<p class="meta">{page.data.by}</p>{/if}
+    {#if page.data.replaced}<p class="meta">{t("La reemplazó {id}", { id: page.data.replaced })}</p>{/if}
     <ChatText text={page.data.text} {themeTick} {onOpenPath} {onNotice} />
   {:else if page.kind === "task"}
     <p class="meta">{page.name} · {STATES[page.data.state]?.() ?? page.data.state}{whoOf(page.data.by) ? ` · ${whoOf(page.data.by)}` : ""}</p>
