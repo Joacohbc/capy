@@ -6,6 +6,7 @@
   import NoticeBell from "@/notices/NoticeBell.svelte";
   import { placeOf, readSeen, saveSeen, takeNoticeFromUrl, unseenNotices } from "@/notices/notices.js";
   import { isToldByPush, onNoticePressed } from "@/lib/push.js";
+  import { restartPlan } from "@/lib/restart.js";
   import { hasFeature, uploadUrl } from "@/lib/platform.js";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { Channel, invoke, onConnection, onConnectionBack, onNotLinked } from "@/lib/ipc.js";
@@ -1284,35 +1285,28 @@
     }
   }
 
-  /** Restarts into the installed version; terminals survive unless the daemon protocol changed. */
-  function restartForUpdate() {
-    if (update?.state !== "ready") return;
+  /** Into the new version if one is installed; terminals survive unless the daemon protocol changed. */
+  function restart() {
     const pending = W.unsavedPanels(ws, dirtyPanels);
-    if (pending.length) {
-      const names = pending.map(({ space, panel }) => (ws.spaces.length > 1 ? `${nameOf(panel)} (${space.name})` : nameOf(panel))).join(", ");
+    const plan = restartPlan(update, pending.map(({ space, panel }) => (ws.spaces.length > 1 ? `${nameOf(panel)} (${space.name})` : nameOf(panel))));
+    if (plan.refusal) return (notice = plan.refusal);
+    if (plan.save) {
       return askConfirm({
-        message: tn(pending.length, "Hay 1 archivo sin guardar", "Hay {n} archivos sin guardar"),
-        detail: t("{files}. Se guardan antes de reiniciar en la v{version}.", { files: names, version: update.version }),
-        action: t("Guardar y reiniciar"),
+        ...plan.save,
         run: async () => {
           await Promise.all(pending.map(({ panel }) => editorRefs[panel.id]?.saveNow()));
           if (W.unsavedPanels(latestWs, dirtyPanels).length) return (notice = t("No se pudieron guardar todos los archivos: revisa los marcados con ●."));
-          restartForUpdate();
+          restart();
         },
       });
     }
-    const restart = async () => {
+    const run = async () => {
       clearTimeout(saveTimer);
       await invoke("state_save", { name: "workspace", json: W.serialize(ws) }).catch(() => {});
-      await invoke("app_restart", { stopDaemon: update.protocolChanged }).catch((e) => (notice = String(e)));
+      await invoke("app_restart", { stopDaemon: plan.stopDaemon }).catch((e) => (notice = String(e)));
     };
-    if (!update.protocolChanged) return restart();
-    askConfirm({
-      message: t("¿Reiniciar capy en la v{version}?", { version: update.version }),
-      detail: t("Esta versión cambia el protocolo con capyd: al reiniciar se cierran las terminales abiertas."),
-      action: t("Reiniciar"),
-      run: restart,
-    });
+    if (!plan.confirm) return run();
+    askConfirm({ ...plan.confirm, run });
   }
 
   function showNextConfirm() {
@@ -2224,7 +2218,7 @@
   function registerCommands() {
     commands.register("palette.open", t("Paleta: comandos"), () => openPalette(""));
     commands.register("app.checkUpdates", t("capy: buscar actualizaciones"), () => checkUpdates(true));
-    commands.register("app.restartUpdate", t("capy: reiniciar para aplicar la actualización"), restartForUpdate);
+    commands.register("app.restart", t("capy: reiniciar"), restart);
     commands.register("palette.switch", t("Paleta: cambiar de espacio o pestaña"), () => openPalette("@"));
     commands.register("palette.run", t("Paleta: ejecutar comando"), () => openPalette(">"));
     commands.register("palette.files", t("Ir a archivo…"), () => (palette = palette?.filesOnly ? null : { initial: "", filesOnly: true }));
@@ -3443,7 +3437,7 @@
       onToggleGit={() => commands.run("sidebar.right.toggle")}
       onPalette={() => commands.run("palette.open")}
       {update}
-      onUpdate={() => (update?.state === "ready" ? restartForUpdate() : installUpdate())}
+      onUpdate={() => (update?.state === "ready" ? restart() : installUpdate())}
     />
     {/if}
     </div>

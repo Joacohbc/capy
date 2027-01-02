@@ -7,7 +7,7 @@ import { hasFeature } from "@/lib/platform.js";
 
 export const COMMAND_FEATURES = Object.freeze({
   "app.checkUpdates": "updates",
-  "app.restartUpdate": "updates",
+  "app.restart": "window",
   "git.openInVSCode": "desktopApps",
   "space.openInVSCode": "desktopApps",
   "browser.open": "webPanels",

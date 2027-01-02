@@ -89,7 +89,7 @@ En Ajustes -> Apariencia -> «Ícono de la app» se elige entre Asoma (por defec
 
 ### Actualizaciones
 
-Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. Por defecto la instalan solos (mismo reemplazo que `install.sh`) y en la barra de estado aparece «Reiniciar para vX»: reinicia la ventana y las terminales siguen abiertas. Si hay archivos sin guardar, los nombra y ofrece «Guardar y reiniciar». Si la versión nueva cambia el protocolo con `capyd`, avisa antes que al reiniciar se cierran las terminales. `"updates.mode"` en `settings.json` (o Ajustes -> Actualizaciones): `"notify"` solo avisa, `"off"` no busca. La paleta tiene «capy: buscar actualizaciones». Una compilación local (`cargo build`) nunca se actualiza sola.
+Los binarios de los releases buscan una versión nueva al abrir y cada 6 horas. Por defecto la instalan solos (mismo reemplazo que `install.sh`) y en la barra de estado aparece «Reiniciar para vX»: reinicia la ventana y las terminales siguen abiertas. Si hay archivos sin guardar, los nombra y ofrece «Guardar y reiniciar». Si la versión nueva cambia el protocolo con `capyd`, avisa antes que al reiniciar se cierran las terminales. `"updates.mode"` en `settings.json` (o Ajustes -> Actualizaciones): `"notify"` solo avisa, `"off"` no busca. La paleta tiene «capy: buscar actualizaciones» y «capy: reiniciar», que funciona siempre, haya o no una versión nueva. Una compilación local (`cargo build`) nunca se actualiza sola.
 
 ### Variables de entorno
 
