@@ -26,7 +26,7 @@ El script revisa las dependencias y nunca usa `sudo`; si falta algo, muestra el 
 curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --skills
 ```
 
-Instala o actualiza capy y enlaza sus skills (`capy-ui`, `capy-delegate` y `pet-creator`) en `~/.agents/skills` (Codex, opencode y Antigravity) y `~/.claude/skills` (Claude Code). Sin `--skills` no toca esas carpetas.
+Instala o actualiza capy y enlaza sus skills (`capy-ui`, `capy-bus`, `capy-delegate` y `pet-creator`) en `~/.agents/skills` (Codex, opencode y Antigravity) y `~/.claude/skills` (Claude Code). Sin `--skills` no toca esas carpetas.
 
 - **Al día:** los enlaces apuntan a `~/.local/share/capy/skills`, que se reemplaza con cada instalación y cada actualización automática. Si una versión trae una skill nueva, repite `--skills` para enlazarla. Si una desaparece, `--skills` quita su enlace.
 - **Lo tuyo no se toca:** una carpeta, un archivo o un enlace tuyo con el nombre de una skill (por ejemplo, a tu copia del repositorio) queda como está, y el script lo dice.
@@ -547,7 +547,7 @@ capy ui --help                             # todos los comandos
 - Las marcas se ven sobre el árbol del explorador: un clic abre el archivo y `×` quita la marca. Se van también al cerrar la terminal que las puso.
 - Ningún comando ejecuta programas, devuelve el contenido de archivos o terminales (salvo la memoria del Space), borra tus archivos ni cambia ajustes.
 - Funciona en Spaces de este equipo, no en los SSH ni en `capy-web`.
-- La skill [`capy-ui`](../skills/capy-ui/SKILL.md) enseña lo mismo a un agente sin MCP; se instala con `--skills` ([Skills para tus agentes](#skills-para-tus-agentes)).
+- Las skills [`capy-ui`](../skills/capy-ui/SKILL.md) (lo que se muestra en la ventana) y [`capy-bus`](../skills/capy-bus/SKILL.md) (memoria, tareas y mensajes, también con la ventana cerrada) enseñan lo mismo a un agente sin MCP; se instalan con `--skills` ([Skills para tus agentes](#skills-para-tus-agentes)).
 
 > Esta versión cambia el protocolo con `capyd` (v5). Si quedó corriendo un `capyd` anterior, capy lo avisa: cierra sus terminales y ejecuta `pkill capyd`.
 
