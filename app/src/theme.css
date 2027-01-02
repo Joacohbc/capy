@@ -189,6 +189,7 @@ html.web-touch { --list-row: 40px; }
 html.web-touch .spacer > .row { width: calc(100% - 12px); }
 html.web-touch .sidebar > header .title { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 html.web-touch .sidebar > header .actions button { min-width: 36px; }
+html.web-touch .sidebar > .place .actions button { min-width: 40px; height: 40px; }
 html.web-touch .pc-more { color: var(--fg-muted); }
 html.web-touch .status kbd { display: none; }
 /* Small text controls get a finger-sized target. */

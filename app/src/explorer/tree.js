@@ -67,6 +67,23 @@ export function relativeTo(root, path) {
  */
 export const explorerRoot = ({ follow = "space", terminalDir = null, spaceCwd }) => (follow === "terminal" && terminalDir ? terminalDir : spaceCwd);
 
+/** A folder and the branch of its `repo` (a git status, or null), as a side bar names them: short, and whole in `hint`. */
+export function folderPlace(dir, { home = null, repo = null } = {}) {
+  const path = tildify(dir, home);
+  const withBranch = (folder) => (repo ? `${folder} · ${repo.branch ?? "HEAD"}` : folder);
+  return { label: withBranch(path.split("/").findLast(Boolean) ?? "/"), hint: withBranch(path) };
+}
+
+/**
+ * The folder whose skills are shown. Agents read them from the root of a project, so a terminal in a
+ * folder of the Space keeps the Space's, and one in another repository gives the root of that one.
+ */
+export function skillsRoot({ dir, spaceCwd, repoRoot = null }) {
+  const holds = (folder, path) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+  const isOwnRepo = !repoRoot || holds(repoRoot, spaceCwd);
+  return holds(spaceCwd, dir) && isOwnRepo ? spaceCwd : (repoRoot ?? dir);
+}
+
 /** Collapsing a folder also collapses (and forgets) everything below it. */
 export function collapse(expanded, path) {
   return new Set([...expanded].filter((p) => p !== path && !p.startsWith(path + "/")));

@@ -33,6 +33,7 @@
   import Palette from "@/palette/Palette.svelte";
   import { MAX_COMMAND_MRU, MAX_RECENT_RUNS, parseAliases, touch } from "@/palette/sources.js";
   import Sidebar from "@/layout/Sidebar.svelte";
+  import ToolMenu from "@/layout/ToolMenu.svelte";
   import NavSidebar from "@/layout/NavSidebar.svelte";
   import PluginSection from "@/plugins/PluginSection.svelte";
   import { loadPlugins, pluginMountKey, pluginPets, pluginSections, pluginSource, pluginStructures, pluginTilesets } from "@/plugins/host.js";
@@ -67,12 +68,12 @@
   import { afterState, shownState } from "@/agents/reports.js";
   import { agentProfile, panelTitle, parseWebPanels, withoutWebPanel, withWebPanel } from "@/browser/webPanels.js";
   import { fileSource } from "@/palette/files.js";
-  import { explorerRoot, relativeTo } from "@/explorer/tree.js";
+  import { explorerRoot, folderPlace, relativeTo, skillsRoot } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import SkillsView from "@/skills/SkillsView.svelte";
   import BoardsView from "@/boards/BoardsView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
-  import { compareLabel, createGitModel, fileDecorations, fileDiffState, dateTimeAgo, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
+  import { compareLabel, createGitModel, fileDecorations, fileDiffState, dateTimeAgo, repoForDir, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import { clearQuestion, conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
@@ -143,6 +144,8 @@
   let settings = $state(parseSettings(null));
   let ui = $state({ mode: "normal", nav: { open: true, width: 240, sections: {} }, left: { open: true, width: 260, view: "explorer" }, right: { open: false, width: 300 } });
   let gitStatuses = $state.raw([]);
+  /** The folders that `gitStatuses` answers for: of another one, it is not known yet if it has a repository. */
+  let gitFolders = $state.raw([]);
   let gitScanning = $state(false);
   let gitSeq = 0;
   let gitTick = $state(0);
@@ -910,7 +913,8 @@
       const seq = ++gitSeq;
       const followed = W.spaceUi(sp, ui).gitFollow === "terminal" ? followDirs[sp.id] : null;
       const targets = [dir, ...(sp.gitRepos ?? []), ...(followed ? [followed] : [])];
-      const results = await Promise.all(targets.map((d) => invoke("git_status", { dir: d, host }).catch(() => null)));
+      // null: it has no repository. undefined: git could not tell.
+      const results = await Promise.all(targets.map((d) => invoke("git_status", { dir: d, host }).catch(() => undefined)));
       if (seq !== gitSeq) return;
       const seen = new Set();
       const next = [];
@@ -920,6 +924,7 @@
         next.push(st);
       }
       gitStatuses = next;
+      gitFolders = targets.filter((_, i) => results[i] !== undefined);
       invoke("git_watch", { roots: next.map((s) => s.root), host });
       gitTick++;
     }, delay);
@@ -1466,7 +1471,7 @@
   // capy's own picker for local and SSH folders: { title, action, host, home, start, run(dir) }.
   let folderPicker = $state(null);
   /** Home folder of each connected SSH host, for the picker's «~». */
-  const remoteHomes = {};
+  const remoteHomes = $state({});
 
   function pickFolder({ title, action, host = null, home: pickerHome = home, start = null }, run) {
     folderPicker = { title, action, host, home: pickerHome, start, run };
@@ -1564,7 +1569,36 @@
   const filesRoot = $derived(space ? explorerRoot({ follow: spUi.gitFollow, terminalDir: followDirs[space.id] ?? null, spaceCwd: space.cwd }) : null);
   const filesFollowing = $derived(!!space && filesRoot !== space.cwd);
 
-  /** One toggle for Changes and Files: both follow the focused terminal, or both show the Space. */
+  /** The last folder of each Space, kept until the repository of the next one is known: each change reads the skills again. */
+  const lastSkillsFolders = {};
+  const skillsFolder = $derived.by(() => {
+    if (!space) return null;
+    // A repository that holds it may not be its own: there can be another one inside.
+    const isKnown = !filesFollowing || gitFolders.includes(filesRoot);
+    if (!isKnown) return lastSkillsFolders[space.id] ?? space.cwd;
+    return (lastSkillsFolders[space.id] = skillsRoot({ dir: filesRoot, spaceCwd: space.cwd, repoRoot: repoForDir(gitStatuses, filesRoot)?.root }));
+  });
+
+  /** The folder that the left side bar is about, and its branch. The boards are of the whole Space. */
+  const leftPlace = $derived.by(() => {
+    if (!space || leftView === "boards") return null;
+    const dir = { explorer: filesRoot, skills: skillsFolder }[leftView] ?? space.cwd;
+    return folderPlace(dir, { home: space.host ? remoteHomes[space.host] : home, repo: repoForDir(gitStatuses, dir) });
+  });
+  /** What the title of the left side bar offers. */
+  const leftViews = $derived.by(() => {
+    const why = space?.host ? t("Solo en los espacios de esta máquina") : null;
+    const view = (id, icon, label, run, more = {}) => ({ id, icon, label, run, choice: true, active: leftView === id, ...more });
+    return [
+      view("explorer", "files", t("Explorador"), () => showLeftView("explorer")),
+      view("search", "search", t("Buscar"), () => commands.run("search.open")),
+      view("skills", "skills", t("Skills y agentes"), showSkills),
+      view("boards", "board", t("Tableros"), showBoards, { why }),
+      { id: "memory", icon: "archive", label: t("Memoria del espacio"), why, separated: true, run: () => openMemory() },
+    ];
+  });
+
+  /** One toggle for Changes, Files and Skills: all follow the focused terminal, or all show the Space. */
   function toggleFollowTerminal() {
     const on = spUi.gitFollow !== "terminal";
     setSpaceUi({ gitFollow: on ? "terminal" : "space" });
@@ -1577,9 +1611,9 @@
     if (spUi.gitFollow === "terminal") trackTerminalDir();
   });
 
-  // A `cd` changes no file, so nothing else would notice it: poll while Changes or Files is open and following.
+  // A `cd` changes no file, so nothing else would notice it: poll while Changes or the left side bar is open and following.
   $effect(() => {
-    if (!((view.compact ? gitVisible || explorerVisible : spUi.gitOpen || spUi.filesOpen) && spUi.gitFollow === "terminal")) return;
+    if (!((gitVisible || explorerVisible) && spUi.gitFollow === "terminal")) return;
     const timer = setInterval(() => { if (!document.hidden) trackTerminalDir(); }, FOLLOW_TERMINAL_POLL_MS);
     return () => clearInterval(timer);
   });
@@ -2383,7 +2417,9 @@
       if (!space?.host) return (notice = t("El espacio actual es local"));
       sshStatuses = { ...sshStatuses, [space.host]: "reconnecting" };
       try {
-        await invoke("ssh_reconnect", { host: space.host });
+        const { host } = space;
+        const res = await invoke("ssh_reconnect", { host });
+        if (res?.home) remoteHomes[host] = res.home;
         sshStatuses = { ...sshStatuses, [space.host]: "connected" };
         notice = t("Reconectado a {host}", { host: space.host });
       } catch (e) {
@@ -2521,6 +2557,7 @@
     if (!spaceGitKey) return;
     gitSeq++;
     gitStatuses = [];
+    gitFolders = [];
     refreshGit(0);
   });
 
@@ -3187,23 +3224,28 @@
     <ConnectionBar state={connection} onReload={reloadPage} />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : leftView === "boards" ? t("Tableros") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
-        {#snippet actions()}
-          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? showLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
-          <button title={leftView === "skills" ? t("Volver al explorador") : t("Skills y agentes")} aria-pressed={leftView === "skills"} class:on={leftView === "skills"} onclick={() => (leftView === "skills" ? showLeftView("explorer") : commands.run("skills.open"))}><Icon name="skills" /></button>
-          {#if leftView === "boards"}
-            <button class="on" title={t("Volver al explorador")} aria-pressed="true" onclick={() => showLeftView("explorer")}><Icon name="board" /></button>
-          {/if}
+      <Sidebar side="left" width={ui.left.width} place={leftPlace} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+        {#snippet heading()}
+          <ToolMenu heading label={leftViews.find((one) => one.active)?.label ?? ""} title={t("Elegir qué se ve aquí")} entries={leftViews} />
+        {/snippet}
+        {#snippet placeActions()}
           {#if leftView === "explorer"}
-            <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
-            <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
             <button title={t("Colapsar todo")} onclick={() => explorer?.collapseAll()}><Icon name="collapse" /></button>
+          {/if}
+          {#if leftView === "explorer" || leftView === "skills"}
             <button
               class:on={spUi.gitFollow === "terminal"}
               aria-pressed={spUi.gitFollow === "terminal"}
               title={spUi.gitFollow === "terminal" ? t("Siguiendo a la terminal con foco (también en Cambios): clic para dejar de seguirla") : t("Seguir a la terminal con foco: muestra su carpeta aquí y su repositorio en Cambios")}
               onclick={toggleFollowTerminal}
             ><Icon name="terminal" /></button>
+          {/if}
+        {/snippet}
+        {#snippet actions()}
+          <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? showLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
+          {#if leftView === "explorer"}
+            <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
+            <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
           {/if}
           {#if spUi.mode !== "editor" || view.compact}
             <span class="sep"></span>
@@ -3213,7 +3255,7 @@
         {#if leftView === "search"}
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else if leftView === "skills"}
-          <SkillsView bind:this={skillsView} root={space.cwd} remoteHost={space.host ?? null} onOpen={(path) => openFile(path)} />
+          <SkillsView bind:this={skillsView} root={skillsFolder} remoteHost={space.host ?? null} onOpen={(path) => openFile(path)} />
         {:else if leftView === "boards"}
           {#key space.id}<BoardsView bind:this={boardsView} boards={space.host ? null : boardsOf(space)} shown={shownBoards} onOpen={(board) => openBoard(board)} />{/key}
         {:else}

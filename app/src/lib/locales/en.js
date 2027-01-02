@@ -527,6 +527,7 @@ export default {
   "keys.json: conflicto en {keys}": "keys.json: conflict in {keys}",
   "keys.json inválido, se mantienen los atajos anteriores: {error}": "invalid keys.json, keeping the previous shortcuts: {error}",
   "Volver al explorador": "Back to the explorer",
+  "Elegir qué se ve aquí": "Choose what to show here",
   "Buscar (Ctrl+Shift+F)": "Search (Ctrl+Shift+F)",
   "Ocultar archivos ocultos": "Hide hidden files",
   "Nuevo archivo": "New file",

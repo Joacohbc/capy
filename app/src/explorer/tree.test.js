@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, expand, explorerRoot, flatten, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
+import { collapse, expand, explorerRoot, folderPlace, skillsRoot, flatten, formatSearchHits, MAX_EXPANDED, singleChildDir, parentOf, prune, relativeTo, resolveDir, spaceNameFor, tildify } from "@/explorer/tree.js";
 
 const dir = (path) => ({ name: path.split("/").pop(), path, is_dir: true });
 const file = (path) => ({ name: path.split("/").pop(), path, is_dir: false });
@@ -120,6 +120,35 @@ describe("compact folders", () => {
       { path: "/r/src/app.js", name: "app.js", baseName: "app.js", dir: "src", relative: "src/app.js", is_dir: false },
       { path: "/r/README.md", name: "README.md", baseName: "README.md", dir: "", relative: "README.md", is_dir: false },
     ]);
+  });
+});
+
+describe("folderPlace", () => {
+  it("names a folder and its branch", () => {
+    const home = "/home/u";
+    expect(folderPlace("/home/u/projects/capy", { home, repo: { branch: "main" } })).toEqual({ label: "capy · main", hint: "~/projects/capy · main" });
+    expect(folderPlace("/home/u/capy", { home, repo: { branch: null } }).label, "a detached HEAD").toBe("capy · HEAD");
+    expect(folderPlace("/home/u/capy", { home }).label).toBe("capy");
+    expect(folderPlace("/home/u", { home })).toEqual({ label: "~", hint: "~" });
+    expect(folderPlace("/home/u2", { home })).toEqual({ label: "u2", hint: "/home/u2" });
+    expect(folderPlace("/", {})).toEqual({ label: "/", hint: "/" });
+    expect(folderPlace("/srv/app", { home: undefined }).hint).toBe("/srv/app");
+  });
+});
+
+describe("skillsRoot", () => {
+  it("is the project that the terminal is in, not the folder inside of it", () => {
+    const root = (dir, repoRoot, spaceCwd = "/ws") => skillsRoot({ dir, repoRoot, spaceCwd });
+    expect(root("/ws", "/ws")).toBe("/ws");
+    expect(root("/ws/src/lib", "/ws")).toBe("/ws");
+    expect(root("/ws/src", null)).toBe("/ws");
+    expect(root("/ws/vendor/x/src", "/ws/vendor/x")).toBe("/ws/vendor/x");
+    expect(root("/opt/x/src", "/opt/x")).toBe("/opt/x");
+    expect(root("/opt/plain", null)).toBe("/opt/plain");
+    expect(root("/wsx/src", null)).toBe("/wsx/src");
+    expect(root("/mono/app/src", "/mono", "/mono/app"), "the Space is a folder of the repository").toBe("/mono/app");
+    expect(root("/mono/api", "/mono", "/mono/app")).toBe("/mono");
+    expect(root("/etc/x", null, "/")).toBe("/");
   });
 });
 
