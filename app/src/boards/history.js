@@ -3,7 +3,7 @@ import { panels, replacePanel } from "@/layout/model.js";
 
 export const MAX_BOARDS = 30;
 /** More than the boards that another window could still have. */
-const MAX_DELETED = 100;
+const MAX_DELETED = 1000;
 const MAX_DESCRIPTION = 200;
 const BOARD_ID = /^(\d{13})-[0-9a-f]{8}-\d+$/i;
 

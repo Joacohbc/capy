@@ -431,6 +431,17 @@ export function closePanel(ws, panelId) {
   return { ws: updateTabById(ws, tab.id, (t) => withTree(t, tree)), tabClosed: false };
 }
 
+/** The tabs without the panels of those boards, and without the tabs that only had them. */
+function withoutBoards(tabs, ids) {
+  const isGone = (panel) => panel.kind === "board" && ids.includes(panel.state?.id);
+  return tabs.flatMap((tab) => {
+    const gone = panels(tab.tree).filter(isGone);
+    if (!gone.length) return [tab];
+    const tree = gone.reduce((rest, panel) => rest && remove(rest, panel.id), tab.tree);
+    return tree ? [withTree(tab, tree)] : [];
+  });
+}
+
 /** Deletes a board of an agent in every Space of this machine that has it: its terminal may have moved. */
 export function deleteBoard(ws, id) {
   const isIt = (panel) => panel.kind === "board" && panel.state?.id === id;
@@ -444,8 +455,8 @@ export function deleteBoard(ws, id) {
     const tree = shown.reduce((rest, panel) => rest && remove(rest, panel.id), tab.tree);
     next = tree ? updateTabById(next, tab.id, (one) => withTree(one, tree)) : closeTab(next, tab.id);
   }
-  // It could not be shown if its tab was opened again.
-  return { ...next, closedTabs: next.closedTabs.filter(({ tab }) => !panels(tab.tree).every(isIt)) };
+  // It could not be shown if its tab was opened again. The list of before: closing its own tab took a place in it.
+  return { ...next, closedTabs: ws.closedTabs.flatMap((closed) => withoutBoards([closed.tab], [id]).map((tab) => ({ ...closed, tab }))) };
 }
 
 /** Where `movePanel` takes a panel: its Space and its tab, with no tab when a new one is needed. */
@@ -667,19 +678,20 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
     const floats = Object.fromEntries(Object.entries(localFloats.get(tab.id) ?? {}).filter(([id]) => findPanel(tab.tree, id)));
     return Object.keys(floats).length && panels(tab.tree).some((p) => !floats[p.id]) ? { ...tab, floats } : tab;
   };
-  const tabs = [...remote.tabs.map((t) => withFloats(t === remoteBar ? joinBar(t) : t)), ...addedTabs];
+  const joinedTabs = [...remote.tabs.map((t) => withFloats(t === remoteBar ? joinBar(t) : t)), ...addedTabs];
   if (rescued.length) {
     const [first, ...rest] = rescued;
     const tree = rest.reduce((t, p, i) => split(t, rescued[i].id, p, "row"), first);
-    tabs.push({ id: newId("t"), title: rescuedTitle, tree, focus: first.id, zoom: false });
+    joinedTabs.push({ id: newId("t"), title: rescuedTitle, tree, focus: first.id, zoom: false });
   }
+  const deletedBoards = local.host ? [] : cleanDeleted([...(local.deletedBoards ?? []), ...(remote.deletedBoards ?? [])]);
+  const tabs = withoutBoards(joinedTabs, deletedBoards);
   const hasTab = (id) => barTabs({ tabs }).some((t) => t.id === id);
   const activeTab = hasTab(local.activeTab) ? local.activeTab : remote.activeTab;
   const mru = [...new Set([...(local.mru ?? []), ...(remote.mru ?? [])])].filter(hasTab).slice(0, MAX_MRU);
   // Where the Space runs is this client's: the host's copy never moves it to another machine.
   const { host: _h, boards: _b, deletedBoards: _d, ...shared } = remote;
   // One that is open may not be in the list any more.
-  const deletedBoards = local.host ? [] : cleanDeleted([...(local.deletedBoards ?? []), ...(remote.deletedBoards ?? [])]);
   const open = local.host ? [] : withoutDeleted([...boardsOf(local), ...boardsOf(remote)], deletedBoards);
   const boards = local.host ? [] : withChanges(mergeBoards(withoutDeleted(local.boards ?? [], deletedBoards), withoutDeleted(remote.boards ?? [], deletedBoards)), open);
   const merged = { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), ...(boards.length ? { boards } : {}), ...(deletedBoards.length ? { deletedBoards } : {}), tabs, activeTab, mru };

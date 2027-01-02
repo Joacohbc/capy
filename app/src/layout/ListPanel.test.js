@@ -18,7 +18,8 @@ it("gives the keyboard to its filter, and on a phone or without one to itself", 
   show({ focused: true });
   expect(document.activeElement.tagName).toBe("INPUT");
   await unmount(shown);
-  expect(document.activeElement).not.toBe(show({ focused: false }));
+  show({ focused: false });
+  expect(document.activeElement).toBe(document.body);
   await unmount(shown);
   const onPhone = show({ focused: true, touch: true });
   expect(document.activeElement).toBe(onPhone);

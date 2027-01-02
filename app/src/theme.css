@@ -182,7 +182,7 @@ html.web-touch .space-steps button { width: 32px !important; height: 40px !impor
 html.web-touch :is(aside.nav, aside.sidebar) { --row-h: 40px; }
 html.web-touch :is(.menu, .pc-menu) button { min-height: 40px; }
 html.web-touch .sidebar > header { height: 48px; }
-html.web-touch :is(.sidebar > header .actions, .brand, .head-actions, .frame > header .controls) button { min-width: 40px; height: 40px; }
+html.web-touch :is(.sidebar > header .actions, .brand, .head-actions, .frame > header .controls) button, html.web-touch .sidebar > header .titles .beside { min-width: 40px; height: 40px; }
 html.web-touch .frame > header { height: 40px; }
 html.web-touch { --list-row: 40px; }
 /* Long names end in an ellipsis: a drawer has no room to scroll sideways. */

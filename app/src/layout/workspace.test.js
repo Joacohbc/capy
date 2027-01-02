@@ -559,7 +559,16 @@ describe("boards", () => {
     expect([left.tabs.at(-1).tree.id, left.tabs.at(-1).focus]).toEqual(["p3", "p3"]);
     expect(after.closedTabs).toEqual([]);
 
-    for (const merged of [mergeSpace(before.spaces[0], left), mergeSpace(left, before.spaces[0])]) expect(merged.boards.map((one) => one.id)).toEqual([kept.id]);
+    for (const merged of [mergeSpace(before.spaces[0], left), mergeSpace(left, before.spaces[0])]) {
+      expect(merged.boards.map((one) => one.id)).toEqual([kept.id]);
+      expect(merged.tabs.flatMap((tab) => panels(tab.tree)).filter((panel) => panel.kind === "board").map((panel) => panel.id)).toEqual(["p3"]);
+    }
+    const older = Array.from({ length: 10 }, (_, i) => ({ spaceId: space.id, tab: { ...space.tabs[0], id: `c${i}` } }));
+    const reopened = deleteBoard({ ...before, closedTabs: [{ spaceId: space.id, tab: shared }, ...older.slice(1)] }, gone.id);
+    expect(reopened.closedTabs).toHaveLength(10);
+    expect(panels(reopened.closedTabs[0].tab.tree).map((panel) => panel.id)).toEqual(["p3"]);
+    const onlyIt = { ...space, tabs: [own], activeTab: "own", boards: [gone] };
+    expect(mergeSpace({ ...left, tabs: [own], activeTab: "own" }, onlyIt).tabs.length, "never a Space without tabs").toBeGreaterThan(0);
     const saved = deserialize(serialize(after), "/home/u").spaces[0];
     expect(mergeSpace(saved, before.spaces[0]).boards.map((one) => one.id)).toEqual([kept.id]);
     const elsewhere = { ...before, spaces: [{ ...before.spaces[0], host: "prod" }] };
