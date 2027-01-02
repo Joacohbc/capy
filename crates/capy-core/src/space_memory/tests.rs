@@ -674,10 +674,12 @@ fn neither_hooks_nor_the_configuration_of_the_user_are_used() {
     plant(&home.join("git/hooks"));
     fs::write(home.join("git/mine"), "*.md\n*.json\n").unwrap();
     fs::write(home.join("git/config"), format!("[user]\nname=Real\nemail=real@x\n[core]\nhooksPath={0}/git/hooks\nexcludesFile={0}/git/mine\n[init]\ntemplateDir={0}/git\n[commit]\ngpgSign=true\n[i18n]\ncommitEncoding=latin1\n", home.display())).unwrap();
+    // Git reads this one and the one above, and so does capy.
+    fs::write(home.join(".gitconfig"), "[user]\nname=Real\n").unwrap();
     // Only in a process of its own can the environment change without touching the other tests.
     let me = std::env::current_exe().unwrap();
     let out = Command::new(me).args(["--exact", "space_memory::tests::writes_in_the_folder_of_the_environment", "--ignored"])
-        .env("CAPY_TEST_MEMORY", &dir.0).env("XDG_CONFIG_HOME", &home).env("GIT_DIR", "/nowhere").env("GIT_AUTHOR_NAME", "Real").env("GIT_INDEX_FILE", "/nowhere").output().unwrap();
+        .env("CAPY_TEST_MEMORY", &dir.0).env("XDG_CONFIG_HOME", &home).env("HOME", &home).env("GIT_DIR", "/nowhere").env("GIT_AUTHOR_NAME", "Real").env("GIT_INDEX_FILE", "/nowhere").output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Update the index", "capy capy@localhost Make a note of mine", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
     assert!(git(&dir.of("w1"), &["ls-files"]).contains("instructions.md\nmemory/api.carpi\nmemory/mine.carpi\n"), "what the user ignores elsewhere counts here");
