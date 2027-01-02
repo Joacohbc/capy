@@ -54,7 +54,7 @@ describe("capy ui catalogue", () => {
 });
 
 describe("the memory of a Space", () => {
-  const COMMANDS = ["memory", "remember", "edit", "decide", "archive", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
+  const COMMANDS = ["memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
 
   it("is always the one of the caller's terminal", () => {
     for (const command of COMMANDS) {

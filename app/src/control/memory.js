@@ -13,6 +13,7 @@ export const memoryOf = (space) => ({
     edit: t("Para escribirlas, ábrelas y pulsa «Raw» arriba en el panel; si es angosto, «Ver texto (raw)» en el menú «⋯»."),
     instructions: t("Tus instrucciones para los agentes de este espacio"),
     config: t("Datos de este espacio, que capy mantiene al día"),
+    plans: t("Planes"),
     topics: t("Temas"),
     none: t("Los agentes todavía no guardaron ningún tema."),
     decisions: t("Decisiones: {n}"),

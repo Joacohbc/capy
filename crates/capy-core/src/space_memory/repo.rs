@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 const EMAIL: &str = "capy@localhost";
 const LOCK_WAIT: Duration = Duration::from_secs(20);
 const GIT_TIME: Duration = Duration::from_secs(15);
-const FOLDERS: [&str; 5] = ["memory", "decisions", "tasks", "sessions", super::keep::ARCHIVE];
+const FOLDERS: [&str; 6] = ["memory", super::plans::FOLDER, "decisions", "tasks", "sessions", super::keep::ARCHIVE];
 /// Every write leaves whole copies of its files until git packs them together.
 const MAX_LOOSE_KIB: u64 = 64 * 1024;
 /// What git leaves in its folder while the user is in the middle of something.

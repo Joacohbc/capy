@@ -5,11 +5,14 @@ import { t } from "@/lib/i18n.js";
 
 /** `about`: the question that each kind answers, under its title. */
 export const KINDS = [
+  { kind: "plan", one: () => t("Plan"), list: "plans", title: () => t("Planes"), about: () => t("Hacia dónde va el trabajo y qué sigue") },
   { kind: "topic", one: () => t("Tema"), list: "topics", title: () => t("Temas"), about: () => t("Lo que conviene saber del proyecto") },
   { kind: "decision", one: () => t("Decisión"), list: "decisions", more: "moreDecisions", title: () => t("Decisiones"), about: () => t("Qué se decidió y por qué") },
   { kind: "task", one: () => t("Tarea"), list: "tasks", title: () => t("Tareas"), about: () => t("Quién hace qué") },
   { kind: "conversation", one: () => t("Resultado"), list: "conversations", more: "moreConversations", title: () => t("Resultados"), about: () => t("Qué terminó cada agente") },
 ];
+
+export const PLAN_STATES = { active: () => t("En curso"), paused: () => t("En pausa"), done: () => t("Terminado") };
 
 export const STATES = { open: () => t("Pendiente"), doing: () => t("En curso"), done: () => t("Hecha") };
 
@@ -32,8 +35,8 @@ function decoded(text) {
 
 /** `{ kind, name }` of a file of the memory, from its path; null for the pages that capy writes. */
 export function entryOf(path) {
-  const [, folder, name] = /\/(memory|decisions|tasks|sessions)\/([^/]+)\.[a-z]+$/.exec(path) ?? [];
-  const kind = { memory: "topic", decisions: "decision", tasks: "task", sessions: "conversation" }[folder];
+  const [, folder, name] = /\/(memory|plans|decisions|tasks|sessions)\/([^/]+)\.[a-z]+$/.exec(path) ?? [];
+  const kind = { memory: "topic", plans: "plan", decisions: "decision", tasks: "task", sessions: "conversation" }[folder];
   return kind ? { kind, name } : null;
 }
 
@@ -42,7 +45,7 @@ export const idOf = (kind, name) => (kind === "decision" ? `D${name.replace(/^0+
 
 /** What to call it in the list and over its content. */
 export function labelOf(kind, one) {
-  if (kind === "topic") return one.name;
+  if (kind === "topic" || kind === "plan") return one.name;
   if (kind !== "conversation") return one.about || one.name;
   return (!one.broken && plainText(one.about ?? "")) || one.by || t("Un agente");
 }
