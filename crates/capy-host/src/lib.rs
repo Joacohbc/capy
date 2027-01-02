@@ -29,7 +29,7 @@ pub mod re {
     pub use capy_core::gh::{GithubMarkdown, PrInfo, PullRequest};
     pub use capy_core::git::{Commit, CommitFile, CommitMode, CompareSummary, Diff, DiffTarget, FileAction, Hunk, HunkAction, Stash, StashAction, StashMode, Status, Worktree};
     pub use capy_core::search::Options as SearchOptions;
-    pub use capy_core::space_memory::{Chat, Cleared, Near, Open, Room, Contents as MemoryContents, Shown as MemoryShown, Space as MemorySpace, Texts as MemoryTexts};
+    pub use capy_core::space_memory::{Chat, Cleared, Near, Open, Room, Contents as MemoryContents, Docs as ProjectDocs, Shown as MemoryShown, Space as MemorySpace, Texts as MemoryTexts};
     pub use capy_core::space_state::{SaveOutcome, StoredSpace};
     pub use capy_core::push::Subscription;
     pub use capy_core::browser::{Input as BrowserInput, Size as BrowserSize};
@@ -98,6 +98,8 @@ macro_rules! host_commands {
             json fn space_memory_contents(space: $crate::re::MemorySpace) -> $crate::re::MemoryContents, String;
             json fn space_memory_show(space: $crate::re::MemorySpace, kind: String, name: String) -> $crate::re::MemoryShown, String;
             bytes fn space_memory_picture(space: $crate::re::MemorySpace, topic: String, name: String) -> Vec<u8>, String;
+            json fn space_memory_to_repo(space: $crate::re::MemorySpace, topic: String, folder: String) -> String, String;
+            json fn project_docs(folders: Vec<String>) -> Vec<$crate::re::ProjectDocs>, String;
             json fn space_events(space: $crate::re::MemorySpace) -> $crate::re::SpaceEvents, String;
             json fn web_devices_list() -> Vec<$crate::re::WebDevice>, String;
             json fn web_device_revoke(id: String) -> (), String;

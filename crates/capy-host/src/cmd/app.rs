@@ -2,6 +2,7 @@
 //! each Space on its host (D41).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -9,11 +10,14 @@ use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
-use capy_core::space_memory::{self, Chat, Cleared, Contents, Event, Lounge, Memory, Near, Open, Room, Shown, Space, Texts};
+use capy_core::space_memory::{self, Chat, Cleared, Contents, Docs, Event, Lounge, Memory, Near, Open, Room, Shown, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
 use crate::state::HostState;
+
+/// Each one may list a whole folder of documentation.
+const MAX_FOLDERS: usize = 30;
 
 /// Version, `home` and what the transport knows about its display; filled in by the transport.
 pub fn app_info(st: &HostState) -> Result<Value, String> {
@@ -93,6 +97,26 @@ pub fn space_memory_show(_st: &HostState, space: Space, kind: String, name: Stri
 
 pub fn space_memory_picture(_st: &HostState, space: Space, topic: String, name: String) -> Result<Vec<u8>, String> {
     read_memory(space, |memory| memory.picture(&topic, &name))
+}
+
+/// Moves a topic to the documentation of its project (D86). Returns the new file.
+pub fn space_memory_to_repo(_st: &HostState, space: Space, topic: String, folder: String) -> Result<String, String> {
+    let (root, place) = (space_memory::root(), space_memory::root().join(&space.id));
+    let moved = Memory::new(&root, space, space_memory::last_texts(&root)).and_then(|memory| memory.topic_to_repo(&topic, Path::new(&folder)));
+    moved.map(|path| path.to_string_lossy().into_owned()).map_err(|e| in_spanish(&e, &place.to_string_lossy()))
+}
+
+/// Where each project that these folders are in keeps its documentation (D86), once each.
+pub fn project_docs(st: &HostState, folders: Vec<String>) -> Result<Vec<Docs>, String> {
+    let mut all: Vec<Docs> = vec![];
+    for folder in folders.iter().take(MAX_FOLDERS) {
+        if let Some(docs) = space_memory::docs_of(Path::new(folder), &st.config) {
+            if all.iter().all(|known| known.root != docs.root) {
+                all.push(docs);
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// The browsers that may open this machine with `capy-web` (D75), the last used first.
@@ -268,6 +292,9 @@ fn in_spanish(e: &str, folder: &str) -> String {
         ("cannot be read and was left as it is", "el archivo de este tema está dañado; corrígelo o bórralo"),
         ("is not valid and was left as it is", "este archivo está dañado; corrígelo o bórralo"),
         ("is too large", "este archivo es demasiado grande para mostrarlo"),
+        ("only the user can change it", "este tema es demasiado grande para eso"),
+        ("has more than", "este tema es demasiado grande para eso"),
+        ("could not be made a note", "este tema no se pudo convertir en una nota"),
         ("it is not a note", "el archivo de este tema está dañado; corrígelo o bórralo"),
         (space_memory::NOT_PLAIN, "hay un enlace u otra cosa donde debería haber un archivo o una carpeta normal"),
     ];

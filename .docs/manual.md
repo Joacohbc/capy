@@ -368,6 +368,8 @@ Acepta comentarios y se recarga al guardar:
   "explorer.compactFolders": true,  // une src/main/java/com en una fila, como VS Code
   "explorer.exclude": ["node_modules", "*.pyc", "target"],
   "git.scanDepth": 3,               // niveles de subcarpetas al buscar repositorios desde Cambios (1–8)
+  "memory.docs": null,              // documentación de los proyectos: null (automático), "repo" o "capy"
+  "memory.docsFolder": null,        // su carpeta en cada repositorio; null usa ".docs"
   "pets.enabled": false,            // mascotas que pasean sobre los paneles
   "pets.size": 1,                   // tamaño de las mascotas y los tiles, 0.5-3x
   "webPanels.list": ["Gemini | https://gemini.google.com/app", "Claude | https://claude.ai | window"], // paneles web de la paleta: «Nombre | dirección | opciones»
@@ -525,6 +527,8 @@ capy ui --help                             # todos los comandos
 - **Memoria de un Space:** lo que los agentes de un Space se dejan entre sí: temas, decisiones, tareas y qué hizo cada conversación. Se guarda sola, sin pedirte permiso.
   - Ábrela con **Espacio: abrir su memoria** en la paleta, o desde la lista que también tiene las skills y los tableros. A un lado están los temas, las decisiones, las tareas y los resultados (qué terminó cada agente), también cuando no hay nada; al otro, lo que dice lo que elijas. Las horas son las tuyas. Se pone al día sola. También funciona en un navegador y en el teléfono, solo para leer.
   - **Tus instrucciones para los agentes**, arriba en la lista, es lo que quieres que sepan todos los agentes de ese Space.
+  - **Documentación:** lo que conviene saber de un proyecto puede estar en su repositorio o en la memoria de capy, pero no en los dos. Si el repositorio ya tiene una carpeta `.docs/`, los agentes escriben ahí, y si no, en los temas. Debajo de tus instrucciones están los proyectos abiertos en el Space: despliega uno para elegir otro lugar u otra carpeta, y para abrir sus archivos. El valor para todos está en Ajustes -> Memoria de los espacios. Cada elección se guarda en `~/.config/capy/projects.json`.
+  - **Pasar un tema al repositorio:** el botón de la carpeta, arriba del tema, lo guarda en esa carpeta con sus imágenes y lo quita de la memoria. capy no hace el commit, y nunca reemplaza un archivo.
   - Cada tema es una nota: pulsa **Abrir como nota** y edítala como cualquier otra, con imágenes, video y audio. Los agentes leen su texto. Si un agente la cambia mientras la editas, capy te pregunta antes de guardar encima, y su versión queda en el historial. Los temas que ya tenías se convierten solos cuando un agente vuelve a escribir.
   - Los agentes también pueden poner archivos en un tema, de hasta 50 MB cada uno. Lo que no es imagen, video ni audio se ve como una tarjeta con su nombre. Tú puedes poner archivos más grandes en la nota, pero el historial guarda cada versión: si pasa de 512 MB, los agentes dejan de escribir hasta que lo reduzcas.
   - Son archivos normales en una carpeta de capy, fuera de tu proyecto: puedes corregirlos o borrarlos. `README.md` y `space.json` los escribe capy. Están en `~/.local/state/capy/space-memory/<id del Space>/`.

@@ -196,8 +196,12 @@ impl Drop for Borrowed<'_> {
 
 /// What the user told git to ignore in every project. This configuration is theirs, not the project's.
 fn ignored_everywhere() -> Option<Vec<u8>> {
-    let args = ["config", "--global", "--type=path", "--get", "core.excludesFile"].map(String::from);
+    let args = ["config", "--type=path", "--get", "core.excludesFile"].map(String::from);
     let mut cmd = exec::command(&exec::resolve_program("git")?, &args);
+    for (key, _) in std::env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("GIT_")) {
+        cmd.env_remove(key);
+    }
+    // From here there is no project, and git joins all the files of the user: `--global` reads only one.
     cmd.current_dir("/");
     let named = exec::capture(cmd, "git", TIME).ok().filter(|out| out.code == Some(0)).map(|out| PathBuf::from(out.stdout.trim_end()));
     let usual = || Some(crate::config::config_dir().parent()?.join("git/ignore"));

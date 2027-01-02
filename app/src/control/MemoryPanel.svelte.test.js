@@ -18,15 +18,18 @@ import MemoryPanel from "@/control/MemoryPanel.svelte";
 const space = { id: "w1", name: "One", folder: "/w" };
 const entry = (name, more = {}) => ({ name, about: `about ${name}`, by: null, state: null, at: 1, broken: false, ...more });
 let contents;
+let projects;
 let texts;
 let shown;
 /** The properties of the panel, to change them while it is shown. */
 let current;
 
 beforeEach(() => {
+  projects = [];
   contents = { topics: [entry("api"), entry("ui")], decisions: [entry("0001", { by: "claude" })], moreDecisions: 3, tasks: [entry("T1", { state: "doing", by: "codex" })], conversations: [], moreConversations: 0 };
   texts = { api: "See ![The menu](assets/the menu.png) and [Video: x](assets/x.mp4)", ui: "The **ui**" };
   mocks.invoke.mockReset().mockImplementation(async (command, { kind, name }) => {
+    if (command === "project_docs") return projects;
     if (command === "space_memory_contents") return contents;
     if (command === "space_memory_picture") return new Uint8Array([1, 2]);
     if (kind === "topic") return { path: `/m/memory/${name}.carpi`, at: 1, data: { text: texts[name], cut: false, isNote: true } };
@@ -38,6 +41,8 @@ afterEach(async () => {
   await unmount(shown);
   document.body.replaceChildren();
 });
+
+const project = (more = {}) => ({ repo: "/w", root: "/w", folder: ".docs", ownFolder: null, place: "repo", chosen: null, exists: true, problem: null, files: [{ path: ".docs/api.md", title: "The API" }], more: 0, ...more });
 
 const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
@@ -119,6 +124,7 @@ it("changes from one kind of thing to another, and never shows one under the nam
   const plain = mocks.invoke.getMockImplementation();
   const waiting = [];
   mocks.invoke.mockImplementation((command, args) => {
+    if (command === "project_docs") return Promise.resolve([]);
     if (args.kind === "conversation") return Promise.resolve({ path: "/m/sessions/c-1.json", at: 1, data: { results: [{ at: "2027-01-01T10:00:00Z", summary: "All done", files: ["a.js"] }] } });
     return args.space.id === "w1" && args.name === "api" ? new Promise((done) => waiting.push(() => done(plain(command, args)))) : plain(command, args);
   });
@@ -201,4 +207,44 @@ it("says why the memory cannot be read", async () => {
   mocks.invoke.mockRejectedValue("git no está instalado");
   await show();
   expect(text("[role=alert]")).toBe("git no está instalado");
+});
+
+it("says where the documentation of a project is, opens it and takes a topic there", async () => {
+  projects = [project(), project({ repo: "/x", root: "/x", place: "capy", files: [] })];
+  const [onOpenPath, onChooseDocs, onMoveTopic] = [vi.fn(), vi.fn(), vi.fn()];
+  await show({ foldersOf: async () => ["/w", "/x"], onOpenPath, onChooseDocs, onMoveTopic });
+  expect(calls("project_docs")[0][1]).toEqual({ folders: ["/w", "/x"] });
+  expect([...document.querySelectorAll("summary")].map((one) => one.textContent)).toEqual(["w En .docs/, con el repositorio", "x En los temas de abajo"]);
+  document.querySelector("nav details button[title='.docs/api.md']").click();
+  expect(onOpenPath).toHaveBeenCalledWith("/w/.docs/api.md");
+  const input = document.querySelector("nav details input");
+  const write = (text) => {
+    input.value = text;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+  };
+  write("../out");
+  expect([onChooseDocs.mock.calls.length, input.getAttribute("aria-invalid")]).toEqual([0, "true"]);
+  write("docs");
+  expect(onChooseDocs).toHaveBeenCalledWith("/w", { docsFolder: "docs" });
+  // Before the list tells the folder.
+  document.querySelector("nav details .choice button").click();
+  await settle();
+  [...document.querySelectorAll("[role=option], .popup button, .popup .item")].find((one) => one.textContent.includes("En el repositorio")).click();
+  expect(onChooseDocs).toHaveBeenLastCalledWith("/w", { docs: "repo", docsFolder: "docs" });
+  const move = [...document.querySelectorAll("header .action")].filter((one) => one.title.startsWith("Pasar a"));
+  expect(move.map((one) => one.title), "only to a project that has it in its repository").toEqual(["Pasar a w/.docs"]);
+  move[0].click();
+  expect(onMoveTopic).toHaveBeenCalledWith("api", projects[0]);
+});
+
+it("does not offer the projects of one Space to the topics of another", async () => {
+  projects = [project()];
+  await show({ foldersOf: async () => ["/w"] });
+  expect(document.querySelectorAll("nav details")).toHaveLength(1);
+  mocks.invoke.mockImplementation((command) => (command === "project_docs" ? new Promise(() => {}) : Promise.resolve(command === "space_memory_contents" ? contents : { path: "/m/api.carpi", at: 1, data: { text: "x", isNote: true } })));
+  current.space = { ...space, id: "w2" };
+  flushSync();
+  await settle();
+  expect(document.querySelectorAll("nav details")).toHaveLength(0);
 });

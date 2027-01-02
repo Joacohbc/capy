@@ -465,8 +465,7 @@
   async function focusedCwd() {
     const p = findPanel(tab.tree, tab.focus);
     if (p?.kind !== "terminal") return space.cwd;
-    if (p.state.sessionId == null) return p.state.cwd ?? space.cwd;
-    return (await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null)) ?? p.state.cwd ?? space.cwd;
+    return (await cwdOfTerminal(p)) ?? space.cwd;
   }
 
   async function startHandoff() {
@@ -543,6 +542,41 @@
     if (!open) return openInNewTab(makePanel("memory", selected ? { selected } : {}));
     goToPanel(open.tb.id, open.panel.id);
     if (selected) patchPanelState(open.panel.id, { selected });
+  }
+
+  /** Another value when where a project keeps its documentation may have changed. */
+  let docsNews = $state(0);
+  /** Where the terminals of the Space are now, which is not where they started. */
+  async function memoryFolders() {
+    if (!space || space.host) return [];
+    const terminals = space.tabs.flatMap((tb) => panels(tb.tree)).filter((p) => p.kind === "terminal");
+    const now = await Promise.all(terminals.map(cwdOfTerminal));
+    return [...new Set([space.cwd, ...now].filter(Boolean))];
+  }
+
+  async function cwdOfTerminal(p) {
+    const live = p.state.sessionId == null ? null : await invoke("term_cwd", { host: space.host ?? null, id: p.state.sessionId }).catch(() => null);
+    return live ?? p.state.cwd;
+  }
+
+  async function chooseDocs(repo, choice) {
+    const value = Object.keys(choice).length ? choice : null;
+    await invoke("config_set_key", { name: "projects", key: repo, value }).catch((e) => (notice = String(e)));
+    docsNews++;
+  }
+
+  function moveTopic(topic, { root, folder }) {
+    const from = spaceOfMemory(space);
+    askConfirm({
+      message: t("¿Pasar «{topic}» al repositorio?", { topic }),
+      detail: t("Se guarda en {path}, sin commit, y deja de estar en la memoria del espacio. Revisa que no diga nada privado si el repositorio es público.", { path: `${root}/${folder}/${topic}.md` }),
+      action: t("Pasar al repositorio"),
+      run: async () => {
+        const path = await invoke("space_memory_to_repo", { space: from, topic, folder: root }).catch((e) => void (notice = String(e)));
+        docsNews++;
+        if (path && space.id === from.id) openFile(path);
+      },
+    });
   }
 
   /** What the user wants every agent of the Space to know. */
@@ -2663,6 +2697,7 @@
       if (event.payload === "aliases") loadAliases();
       if (event.payload === "settings") loadSettings();
       if (event.payload === "agents") loadAgents();
+      if (event.payload === "projects" || event.payload === "settings") docsNews++;
     });
     const live = new Set(allPanels().map(({ panel: p }) => p.id));
     for (const key of await invoke("backup_keys").catch(() => [])) if (!live.has(key)) invoke("backup_delete", { key });
@@ -2978,6 +3013,10 @@
       onSelect={(selected) => patchPanelState(p.id, { selected })}
       onOpen={(path) => openFile(path)}
       onInstructions={openInstructions}
+      foldersOf={memoryFolders}
+      {docsNews}
+      onChooseDocs={chooseDocs}
+      onMoveTopic={moveTopic}
       onOpenPath={openFromChat}
       onNotice={(text) => (notice = text)}
       onFocusRequest={() => takeKeyboard(p, tb)}

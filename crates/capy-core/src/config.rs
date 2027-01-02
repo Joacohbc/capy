@@ -7,7 +7,7 @@ use std::time::Duration;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 /// Documents the UI may read; anything else is rejected to keep the surface small.
-pub const DOCUMENTS: &[&str] = &["settings", "keys", "aliases", "agents"];
+pub const DOCUMENTS: &[&str] = &["settings", "keys", "aliases", "agents", "projects"];
 const DEBOUNCE: Duration = Duration::from_millis(150);
 
 pub fn config_dir() -> PathBuf {

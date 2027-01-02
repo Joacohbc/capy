@@ -179,7 +179,7 @@
     },
     {
       "name": "memory",
-      "description": "Read what this Space remembers: the user's instructions, topics, latest decisions, tasks to do and last changes. With a topic, its text and its version. Call it when you start a task.",
+      "description": "Read what this Space remembers: the user's instructions, where the documentation is, topics, decisions, tasks and last changes. With a topic, its text and version. Call it when you start a task.",
       "readOnly": true,
       "ownSpace": true,
       "args": [
@@ -188,7 +188,7 @@
     },
     {
       "name": "remember",
-      "description": "Save what the others should know about a topic, as Markdown; the user sees it as a note. To replace a text, give the version you read: if it changed, nothing is saved. Never secrets: git keeps them.",
+      "description": "Save a topic for the others, as Markdown. Refused if the project documents itself in its repository: write there. To replace a text, give the version you read. Never secrets: git keeps them.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
@@ -201,7 +201,7 @@
     },
     {
       "name": "decide",
-      "description": "Save a decision and its reasons, so that the other agents of this Space respect it. Never secrets: git keeps every version.",
+      "description": "Save a decision and its reasons, so that the others respect it. Refused if the project documents itself in its repository: write it there. Never secrets: git keeps every version.",
       "readOnly": false,
       "ownSpace": true,
       "args": [

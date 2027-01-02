@@ -29,6 +29,8 @@ describe("settings", () => {
   });
 
   it("reads capy-web remote access only from known modes; Cloudflare's config is not a setting", () => {
+    expect(parseSettings('{"memory.docs": "repo", "memory.docsFolder": "docs/dev"}')).toMatchObject({ "memory.docs": "repo", "memory.docsFolder": "docs/dev" });
+    for (const folder of ["/etc", "../x", ".git", "a/../b", " "]) expect(parseSettings(JSON.stringify({ "memory.docsFolder": folder }))["memory.docsFolder"], folder).toBe(null);
     expect(DEFAULT_SETTINGS["web.access"]).toBe(null);
     expect(parseSettings('{"web.access": "cloudflare"}')["web.access"]).toBe("cloudflare");
     expect(parseSettings('{"web.access": "funnel"}')["web.access"]).toBe(null);

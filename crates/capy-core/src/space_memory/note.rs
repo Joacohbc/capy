@@ -120,6 +120,20 @@ fn check_opens(note: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The text of a note and all its attachments, by name. In Spanish, like [`super::Docs::add`].
+pub fn unpacked(note: &[u8]) -> Result<(String, Vec<(String, Vec<u8>)>), String> {
+    check_opens(note)?;
+    let opened = carpinote_core::open(note)?;
+    let assets = opened.assets.iter().map(|asset| {
+        if !is_plain_name(&asset.asset_name) {
+            return Err(format!("El nombre del adjunto {} no sirve para un archivo", super::one_line(&asset.asset_name)));
+        }
+        Ok((asset.asset_name.clone(), carpinote_core::asset_bytes(note, asset.entry_index)?))
+    });
+    let assets = assets.collect::<Result<_, String>>()?;
+    Ok((opened.markdown, assets))
+}
+
 /// The note `known`, or a new one, once `text` is written in it.
 pub fn written(title: &str, known: Option<&[u8]>, text: &str, how: How, files: &[Attached], now_ms: u64) -> Result<Vec<u8>, String> {
     let known_bytes = known.unwrap_or_default();

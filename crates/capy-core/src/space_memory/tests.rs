@@ -674,10 +674,12 @@ fn neither_hooks_nor_the_configuration_of_the_user_are_used() {
     plant(&home.join("git/hooks"));
     fs::write(home.join("git/mine"), "*.md\n*.json\n").unwrap();
     fs::write(home.join("git/config"), format!("[user]\nname=Real\nemail=real@x\n[core]\nhooksPath={0}/git/hooks\nexcludesFile={0}/git/mine\n[init]\ntemplateDir={0}/git\n[commit]\ngpgSign=true\n[i18n]\ncommitEncoding=latin1\n", home.display())).unwrap();
+    // Git reads this one and the one above, and so does capy.
+    fs::write(home.join(".gitconfig"), "[user]\nname=Real\n").unwrap();
     // Only in a process of its own can the environment change without touching the other tests.
     let me = std::env::current_exe().unwrap();
     let out = Command::new(me).args(["--exact", "space_memory::tests::writes_in_the_folder_of_the_environment", "--ignored"])
-        .env("CAPY_TEST_MEMORY", &dir.0).env("XDG_CONFIG_HOME", &home).env("GIT_DIR", "/nowhere").env("GIT_AUTHOR_NAME", "Real").env("GIT_INDEX_FILE", "/nowhere").output().unwrap();
+        .env("CAPY_TEST_MEMORY", &dir.0).env("XDG_CONFIG_HOME", &home).env("HOME", &home).env("GIT_DIR", "/nowhere").env("GIT_AUTHOR_NAME", "Real").env("GIT_INDEX_FILE", "/nowhere").output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Update the index", "capy capy@localhost Make a note of mine", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
     assert!(git(&dir.of("w1"), &["ls-files"]).contains("instructions.md\nmemory/api.carpi\nmemory/mine.carpi\n"), "what the user ignores elsewhere counts here");
@@ -2073,4 +2075,101 @@ fn measure_a_video_and_twenty_changes_of_text() {
     let _ = run(&memory, &claude, "remember", json!({ "topic": "db", "text": "x" }));
     std::thread::sleep(Duration::from_secs(8));
     println!("at the end {:?} MB; at most {most} MB; slowest write {slowest:?}", size());
+}
+
+#[test]
+fn what_belongs_in_the_repository_is_not_saved_here() {
+    let dir = Dir::new();
+    let config = ConfigStore::new(dir.0.join("config"));
+    let memory = Memory { config, ..dir.memory("w1") };
+    let who = agent("claude", 1, None);
+    let repo = dir.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let ask = |cwd: &Path, command: &str, args: Value| {
+        let Value::Object(args) = args else { panic!() };
+        memory.run(&Request { v: 1, command: command.into(), args, space: None, cwd: Some(cwd.into()), guest: None }, &[], &who)
+    };
+    ask(&repo, "remember", json!({ "topic": "old", "text": "x" })).unwrap();
+    let index = ask(&repo, "memory", json!({})).unwrap();
+    assert!(index.message.contains("in the topics below") && index.data["documentation"]["place"] == "capy", "{}", index.message);
+    fs::create_dir_all(repo.join(".docs")).unwrap();
+    fs::write(repo.join(".docs/api.md"), "# The API").unwrap();
+    let index = ask(&repo, "memory", json!({})).unwrap();
+    assert!(index.message.contains("| .docs/api.md: The API") && index.data["documentation"]["place"] == "repo", "{}", index.message);
+    for (command, args) in [("remember", json!({ "topic": "new", "text": "x" })), ("remember", json!({ "topic": "new", "text": "x", "add": true })), ("decide", json!({ "title": "One", "text": "x" }))] {
+        let why = ask(&repo, command, args).unwrap_err();
+        assert!(why.contains(&*repo.join(".docs").to_string_lossy()), "{why}");
+    }
+    ask(&repo, "remember", json!({ "topic": "old", "text": "y", "add": true })).unwrap();
+    assert!(ask(&repo, "memory", json!({ "topic": "old" })).unwrap().message.contains("| y"), "what was here goes on");
+    assert!(!ask(&dir.0, "memory", json!({})).unwrap().message.contains("Documentation"), "not in a project");
+    ask(&dir.0, "remember", json!({ "topic": "new", "text": "x" })).unwrap();
+}
+
+#[test]
+fn a_topic_goes_to_the_repository_with_its_files_or_stays_whole() {
+    let dir = Dir::new();
+    let memory = Memory { config: ConfigStore::new(dir.0.join("config")), ..dir.memory("w1") };
+    let who = agent("claude", 1, None);
+    let repo = dir.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    give(&memory, &who, "remember", json!({ "topic": "menu", "text": "See ![It](a menu.png)" }), &[Attached { path: "a menu.png".into(), bytes: b"png".to_vec() }]).unwrap();
+    assert!(memory.topic_to_repo("menu", &repo).unwrap_err().contains("no está en su repositorio"));
+    fs::create_dir_all(repo.join(".docs")).unwrap();
+
+    fs::write(repo.join(".docs/menu.md"), "mine").unwrap();
+    assert!(memory.topic_to_repo("menu", &repo).unwrap_err().contains("no se reemplaza"));
+    assert_eq!(fs::read(repo.join(".docs/menu.md")).unwrap(), b"mine");
+    fs::remove_file(repo.join(".docs/menu.md")).unwrap();
+    // The text is written first: it goes away when an attachment cannot be.
+    let name = note::unpacked(&fs::read(dir.of("w1").join("memory/menu.carpi")).unwrap()).unwrap().1[0].0.clone();
+    let beside = repo.join(".docs/assets/menu");
+    fs::create_dir_all(&beside).unwrap();
+    fs::write(beside.join(&name), "mine").unwrap();
+    assert!(memory.topic_to_repo("menu", &repo).is_err());
+    assert!(!repo.join(".docs/menu.md").exists() && read(&dir, "memory/menu.carpi").contains("See"));
+    assert_eq!(fs::read(beside.join(&name)).unwrap(), b"mine");
+    fs::remove_file(beside.join(&name)).unwrap();
+
+    let page = memory.topic_to_repo("menu", &repo).unwrap();
+    assert_eq!(page, repo.join(".docs/menu.md"));
+    let text = fs::read_to_string(page).unwrap();
+    assert!(text.starts_with("# menu\n\nSee ![It](assets/menu/") && !text.contains("](assets/menu/a menu"), "{text}");
+    assert_eq!(fs::read(beside.join(&name)).unwrap(), b"png");
+    assert!(!dir.of("w1").join("memory/menu.carpi").exists());
+    assert!(dir.log()[0].ends_with("Move menu to the repository of its project"));
+    assert!(memory.topic_to_repo("menu", &repo).is_err(), "it is gone");
+
+    // Folders that it made go away too: an empty one would look like a choice of the user.
+    memory.config.set_key("projects", repo.to_str().unwrap(), json!({ "docs": "repo", "docsFolder": "new/docs" })).unwrap();
+    let docs = docs_of(&repo, &memory.config).unwrap();
+    drop(docs.add("menu", "x", &[("a.png".into(), vec![1])]).unwrap());
+    assert!(!repo.join("new").exists());
+    memory.config.set_key("projects", repo.to_str().unwrap(), Value::Null).unwrap();
+
+    symlink(&dir.0, repo.join(".docs/assets/out")).unwrap();
+    run(&memory, &who, "remember", json!({ "topic": "out", "text": "x" })).unwrap();
+    assert!(memory.topic_to_repo("out", &repo).unwrap_err().contains("dentro del repositorio"));
+}
+
+#[test]
+fn a_topic_that_just_went_to_the_repository_does_not_come_back() {
+    let dir = Dir::new();
+    let repo = dir.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let mut memory = Memory { config: ConfigStore::new(dir.0.join("config")), ..dir.memory("w1") };
+    memory.space.folder = repo.to_string_lossy().into_owned();
+    let who = agent("claude", 1, None);
+    run(&memory, &who, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    fs::create_dir_all(repo.join(".docs")).unwrap();
+    std::thread::scope(|scope| {
+        let turn = memory.repo.lock().unwrap();
+        let adding = scope.spawn(|| run(&memory, &who, "remember", json!({ "topic": "api", "text": "more", "add": true })));
+        // It has read what it reads before its turn.
+        std::thread::sleep(Duration::from_millis(200));
+        fs::remove_file(dir.of("w1").join("memory/api.carpi")).unwrap();
+        drop(turn);
+        assert!(adding.join().unwrap().unwrap_err().contains("is in its repository"));
+    });
+    assert!(!dir.of("w1").join("memory/api.carpi").exists());
 }
