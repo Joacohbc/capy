@@ -46,11 +46,16 @@ export const DEFAULT_SETTINGS = {
   "explorer.exclude": [],
   "git.scanDepth": 3,
   "plugins.disabled": [],
+  "memory.docs": null,
+  "memory.docsFolder": null,
   "pets.enabled": false,
   "pets.size": 1,
   "web.access": null,
   "webPanels.list": DEFAULT_WEB_PANELS,
 };
+
+/** A folder of a repository, from its root. Rust also looks at its links. */
+export const isFolderInside = (text) => text.trim() !== "" && !text.trim().startsWith("/") && !text.split("/").some((part) => ["..", ".", ".git"].includes(part.trim()));
 
 const RANGES = { "ui.fontSize": [9, 24], "terminal.fontSize": [8, 32], "terminal.lineHeight": [1, 2], "editor.fontSize": [8, 32], "editor.tabSize": [1, 8], "git.scanDepth": [1, 8], "pets.size": [0.5, 3] };
 
@@ -61,6 +66,8 @@ const DEFAULT_NAMES = { "ui.appIcon": "peek" };
 /** Strings that must be one of a list, or pass a check; anything else falls back to the default. */
 const STRING_CHECKS = {
   "web.access": (v) => ["tailscale", "tailscale-ip", "cloudflare"].includes(v),
+  "memory.docs": (v) => ["repo", "capy"].includes(v),
+  "memory.docsFolder": isFolderInside,
   "markdown.tableCells": (v) => ["wrap", "truncate"].includes(v),
 };
 
@@ -154,6 +161,8 @@ export const settingsSchema = () => [
   { section: t("Explorador"), key: "explorer.compactFolders", label: t("Compactar carpetas"), type: "boolean", description: t("Une en una sola fila las carpetas cuyo único contenido es otra carpeta, como src/main/java/com.") },
   { section: t("Explorador"), key: "explorer.showHidden", label: t("Mostrar archivos ocultos"), type: "boolean", description: t("Archivos y carpetas que empiezan con «.».") },
   { section: "Plugins", key: "plugins.disabled", label: t("Plugins desactivados"), type: "list", description: t("Ids de plugins a no cargar: system-monitor, ports-monitor, docker-monitor, ai-usage, pets. Se aplica al reiniciar.") },
+  { section: t("Memoria de los espacios"), key: "memory.docs", label: t("Documentación de los proyectos"), type: "choice", options: [{ value: "", label: t("Automático") }, { value: "repo", label: t("En el repositorio") }, { value: "capy", label: t("En capy") }], description: t("Dónde guardan los agentes lo que conviene saber de un proyecto. Automático: en el repositorio si ya tiene esa carpeta, y si no en capy. Cada proyecto puede elegir otra cosa en el panel Memoria.") },
+  { section: t("Memoria de los espacios"), key: "memory.docsFolder", label: t("Carpeta de la documentación"), type: "text", placeholder: ".docs", validate: isFolderInside, description: t("Desde la raíz de cada repositorio. Vacío usa .docs.") },
   { section: t("Mascotas"), key: "pets.enabled", label: t("Mostrar mascotas"), type: "boolean", description: t("Mascotas que pasean sobre los paneles. Agrégalas desde la paleta («Mascotas: agregar…»), arrástralas o lánzalas con el mouse y haz clic para que salten. Animan a 30 fps mientras se mueven y nunca con la ventana oculta.") },
   { section: t("Mascotas"), key: "pets.size", label: t("Tamaño de las mascotas"), type: "number", min: 0.5, max: 3, step: 0.25, unit: "×", description: t("Multiplica el tamaño de las mascotas y de los tiles; se aplica al instante.") },
   { section: t("Explorador"), key: "explorer.exclude", label: t("Excluir"), type: "list", description: t("Nombres o patrones: node_modules, *.pyc, build*.") },

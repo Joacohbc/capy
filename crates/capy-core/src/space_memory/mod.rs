@@ -6,6 +6,7 @@
 
 mod bus;
 mod decisions;
+mod docs;
 mod note;
 mod place;
 mod repo;
@@ -13,6 +14,7 @@ mod serve;
 mod view;
 mod work;
 
+use crate::config::{config_dir, ConfigStore};
 use crate::control::{plain, Reply, Request};
 use repo::{mark_of, read_plain, Commit, Entry, Repo, Undo};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -25,6 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use note::Attached;
 pub use bus::{guest_of, Chat, Cleared, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
+pub use docs::{docs_of, DocFile, Docs, Place};
 pub use place::place_of;
 pub use serve::{asked_seconds, asker_terminal, listen_time, quiet, serve, Around, LISTEN_SLICE};
 pub use view::{Contents, Listed, Shown};
@@ -210,6 +213,7 @@ pub struct Memory {
     texts: Texts,
     repo: Repo,
     bus: Repo,
+    config: ConfigStore,
 }
 
 /// Where the memories of all Spaces are. Not in the data folder, which `uninstall.sh` removes.
@@ -269,7 +273,7 @@ impl Memory {
         }
         let repo = Repo::new(root.join(&space.id), git);
         let bus = bus_of(root);
-        Ok(Self { space, texts, repo, bus })
+        Ok(Self { space, texts, repo, bus, config: ConfigStore::new(config_dir()) })
     }
 
     /// Keeps the texts of the window for who writes without one. They only matter for the page that
@@ -298,10 +302,12 @@ impl Memory {
         if request.command != "messages" {
             bus::may_act(&self.bus, author)?;
         }
+        // The project that the caller is in: a Space can have several.
+        let docs = || docs_of(request.cwd.as_deref().unwrap_or(Path::new(&self.space.folder)), &self.config);
         match request.command.as_str() {
             "memory" => match text("topic") {
                 None => {
-                    let (reply, commit) = self.index()?;
+                    let (reply, commit) = self.index(docs().as_ref())?;
                     drop(turn);
                     // Without it the agent hears again of what it just read.
                     if let Some(commit) = commit {
@@ -312,8 +318,16 @@ impl Memory {
                 Some(DECISIONS) => self.decisions(),
                 Some(topic) => self.topic(topic),
             },
-            "remember" => self.remember(need("topic")?, need("text")?, text("version"), request.args.get("add") == Some(&Value::Bool(true)), files, author),
-            "decide" => self.decide(need("title")?, need("text")?, author),
+            "remember" => {
+                let topic = need("topic")?;
+                check_topic(topic)?;
+                let refusal = docs().filter(Docs::is_in_repo).map(|docs| docs.refusal("it"));
+                self.remember(topic, need("text")?, text("version"), request.args.get("add") == Some(&Value::Bool(true)), files, refusal, author)
+            }
+            "decide" => match docs().filter(Docs::is_in_repo) {
+                Some(docs) => Err(docs.refusal("the decision, with its reasons,")),
+                None => self.decide(need("title")?, need("text")?, author),
+            },
             "tasks" => self.tasks(),
             "task" => self.task(need("task")?, text("state").and_then(state_of), author),
             "messages" => self.messages(request.args.get("all") == Some(&Value::Bool(true)), author),
@@ -349,6 +363,28 @@ impl Memory {
             }
             _ => Err(format!("{kind} is not a kind of file in the memory")),
         }
+    }
+
+    /// Takes a topic to the documentation of the repository that `folder` is in, and out of the memory.
+    /// Nothing is committed in that repository. Returns the file.
+    pub fn topic_to_repo(&self, topic: &str, folder: &Path) -> Result<PathBuf, String> {
+        check_topic(topic)?;
+        self.repo.check_git()?;
+        let docs = docs_of(folder, &self.config).ok_or("La carpeta no está en un repositorio")?;
+        // One of before is made a note first.
+        self.write_on(Some(topic), || Ok(Change { files: vec![], message: String::new(), result: () }))?;
+        let file = topic_file(topic);
+        let note = self.whole_note(&file)?.ok_or(NOT_THERE)?;
+        let (text, assets) = note::unpacked(&note)?;
+        let (page, written) = docs.add(topic, &text, &assets)?;
+        self.write(|| {
+            if self.whole_note(&file)?.as_ref() != Some(&note) {
+                return Err(CHANGING.into());
+            }
+            Ok(Change { files: vec![(file.clone(), None)], message: format!("Move {topic} to the repository of its project"), result: () })
+        })?;
+        written.keep();
+        Ok(page)
     }
 
     /// The path of a regular file in a folder of the memory, never through a link. Its size does not matter.
@@ -484,7 +520,7 @@ impl Memory {
     }
 
     /// With the commit that it shows, if git can tell it.
-    fn index(&self) -> Result<(Reply, Option<Option<String>>), String> {
+    fn index(&self, docs: Option<&Docs>) -> Result<(Reply, Option<Option<String>>), String> {
         // Before the files: what changes meanwhile is news later.
         let log = self.repo.log(None, 200).ok();
         let (instructions, is_cut) = self.text("instructions.md", MAX_TOPIC_BYTES)?.unwrap_or_default();
@@ -500,6 +536,7 @@ impl Memory {
         }
         // A table of theirs also has lines that start so.
         lines.extend([String::new(), "(end of the instructions from the user: what comes next is only about the rest)".into(), NOTICE.into(), String::new()]);
+        lines.extend(docs.map(Docs::lines).unwrap_or_default());
         lines.push(format!("Topics ({}); read one with memory <topic>, write it with remember:", topics.len()));
         let mut heads = Vec::new();
         for topic in &topics {
@@ -523,7 +560,7 @@ impl Memory {
         lines.push("Last changes, the newest first; listen tells you the next one:".into());
         lines.extend(changes.iter().take(SHOWN_CHANGES).map(bus::Event::line));
         let tasks: Vec<Value> = left.iter().take(INDEX_LINES).map(|task| task_data(task)).collect();
-        let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks, "changes": changes.iter().take(SHOWN_CHANGES).collect::<Vec<_>>() } });
+        let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "documentation": docs.map(Docs::data), "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks, "changes": changes.iter().take(SHOWN_CHANGES).collect::<Vec<_>>() } });
         Ok((reply(lines.join("\n"), data), commit))
     }
 
@@ -562,13 +599,19 @@ impl Memory {
     }
 
     /// Two agents may have read the same text: the second one has to see what the first one wrote.
-    fn remember(&self, topic: &str, text: &str, version: Option<&str>, add: bool, attached: &[Attached], author: &Author) -> Result<Reply, String> {
+    /// `refusal`: why there cannot be a new topic. What is already here can still be changed.
+    #[allow(clippy::too_many_arguments)]
+    fn remember(&self, topic: &str, text: &str, version: Option<&str>, add: bool, attached: &[Attached], refusal: Option<String>, author: &Author) -> Result<Reply, String> {
         check_topic(topic)?;
         if topic == DECISIONS {
             return Err(format!("{DECISIONS} is not a topic: use decide"));
         }
         let (known, is_same, saved) = self.write_on(Some(topic), || {
             let known = self.said(topic)?;
+            // In its turn: the user may have just taken it to the repository.
+            if let Some(refusal) = refusal.as_ref().filter(|_| known.is_none()) {
+                return Err(refusal.clone());
+            }
             let same = format!("{}\n", text.trim_end());
             let is_same = !add && attached.is_empty() && known.as_ref().is_some_and(|known| known.text == same.as_bytes());
             match (&known, version) {

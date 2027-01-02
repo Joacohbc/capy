@@ -3,6 +3,7 @@
   // the other. It only reads; the user edits a topic in the note editor.
   import { onDestroy, tick, untrack } from "svelte";
   import { dateTimeAgo, relativeTime } from "@/git/model.js";
+  import DocsList from "@/control/DocsList.svelte";
   import MemoryPage from "@/control/MemoryPage.svelte";
   import { assetOf, chosen, KINDS, labelOf, pictureType, STATES } from "@/control/memoryView.js";
   import { plainText } from "@/control/spaceEvents.js";
@@ -26,6 +27,13 @@
     /** Opens a file of the memory: a topic as a note, and the rest as text. */
     onOpen = () => {},
     onInstructions = () => {},
+    /** Gives the folders whose projects are shown; and another value when their choice changed. */
+    foldersOf = async () => [],
+    docsNews = null,
+    /** `{ docs, folder }` of a repository, as it is saved; null for the usual. */
+    onChooseDocs = () => {},
+    /** Asks, and then takes a topic to the repository of `docs`. */
+    onMoveTopic = () => {},
     onOpenPath = () => {},
     onNotice = () => {},
     onFocusRequest = () => {},
@@ -38,12 +46,14 @@
   let contents = $state.raw(null);
   let shown = $state.raw(null);
   let error = $state("");
+  let projects = $state.raw([]);
   let now = $state(Date.now() / 1000);
   /** In a narrow panel there is only room for the list or for the content. */
   let isListing = $state(untrack(() => !selected));
   const keyOf = (kind, name) => `${spaceId}/${kind}/${name}`;
   let listTurn = 0;
   let showTurn = 0;
+  let docsTurn = 0;
   let isReading = false;
   let isStale = false;
 
@@ -63,17 +73,34 @@
     void focusTick;
     if (isFocused && root && !root.contains(document.activeElement)) untrack(() => root.focus({ preventScroll: true }));
   });
-  onDestroy(() => (listTurn++, showTurn++));
+  onDestroy(() => (listTurn++, showTurn++, docsTurn++));
+
+  async function loadDocs() {
+    const mine = ++docsTurn;
+    const folders = await foldersOf();
+    if (mine !== docsTurn) return;
+    const read = await invoke("project_docs", { folders }).catch((e) => void onNotice(String(e)));
+    if (read && mine === docsTurn && JSON.stringify(read) !== JSON.stringify(projects)) projects = read;
+  }
 
   $effect(() => {
     void spaceId;
     untrack(() => {
       listTurn++;
       showTurn++;
+      docsTurn++;
+      // Those of another Space would take its topics to their repository.
+      projects = [];
       isReading = isStale = false;
       contents = shown = null;
       error = "";
     });
+  });
+  $effect(() => {
+    void docsNews;
+    void news;
+    void focusTick;
+    if (spaceId) untrack(loadDocs);
   });
   $effect(() => {
     void news;
@@ -155,6 +182,7 @@
     <nav aria-label={t("Memoria")}>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <button class="instructions" onclick={onInstructions}><Icon name="pencil" size={14} /><span>{t("Tus instrucciones para los agentes")}</span></button>
+      <DocsList {projects} onChoose={onChooseDocs} {onOpenPath} />
       {#each KINDS as { kind, list, more, title, about } (kind)}
         <h3>{title()} <span>{contents[list].length + (contents[more] ?? 0)}</span></h3>
         <p class="about">{about()}</p>
@@ -184,6 +212,12 @@
             <b>{labelOf(current.kind, listed)}</b>
             <span class="status">{t("Cambió {when}", { when: relativeTime(listed.at, now) })}</span>
           </div>
+          {#if current.kind === "topic" && page?.path}
+            {#each projects.filter((one) => one.place === "repo") as project (project.root)}
+              {@const label = t("Pasar a {folder}", { folder: `${project.root.split("/").pop()}/${project.folder}` })}
+              <button class="action" title={label} aria-label={label} onclick={() => onMoveTopic(current.name, project)}><Icon name="folder" size={14} /></button>
+            {/each}
+          {/if}
           {#if page?.path && (current.kind !== "topic" || canEdit || !page.data.isNote)}
             {@const label = current.kind === "topic" && page.data.isNote ? t("Abrir como nota") : t("Abrir el archivo")}
             <button class="action" title={label} aria-label={label} onclick={() => onOpen(page.path, current.kind)}><Icon name="pencil" size={14} /><span class="action-text">{label}</span></button>
