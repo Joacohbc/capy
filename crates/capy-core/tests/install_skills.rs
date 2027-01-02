@@ -93,6 +93,8 @@ impl Fixture {
         write_exec(&bin.join("gh"), "#!/bin/sh\necho \"$*\" >> \"$TMPDIR/gh.log\"\nif [ \"$1\" = auth ]; then exit 0; fi\ndir=\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = --dir ]; then shift; dir=$1; fi\n  shift\ndone\ncp \"$TMPDIR\"/release/* \"$dir/\"\n");
         write_exec(&bin.join("curl"), "#!/bin/sh\necho \"$*\" >> \"$TMPDIR/curl.log\"\nexit 1\n");
         write_exec(&bin.join("pgrep"), "#!/bin/sh\nexit 1\n");
+        // The releases of these tests are for x86_64, whatever machine runs them.
+        write_exec(&bin.join("uname"), "#!/bin/sh\nif [ \"$1\" = -m ]; then echo x86_64; else echo Linux; fi\n");
         write_exec(&bin.join("update-desktop-database"), "#!/bin/sh\nexit 0\n");
         write_exec(&bin.join("gtk-update-icon-cache"), "#!/bin/sh\nexit 0\n");
         Fixture { dir, home }
