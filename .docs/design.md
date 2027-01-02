@@ -40,7 +40,7 @@ Detrás de la fuente elegida siempre van las Nerd Font de respaldo (`NERD_FALLBA
 | `--line-focus` | `#ffffff38` | Borde de la tarjeta con foco |
 | `--fg` / `--fg-muted` / `--fg-faint` | `#e4e4e7` / `#8b8b93` / `#5c5c63` | Texto principal / secundario y encabezados / metadatos y barra de estado |
 | `--accent` | `#7aa2f7` | Foco de inputs, selección activa, botón activo, progreso |
-| `--kind-chat` / `--kind-activity` / `--kind-question` / `--kind-board` | `#4fd6c8` / `#f5a97f` / `#c084fc` / `#f78fc4` | Ícono del Chat, la Actividad, la Pregunta y el Tablero (D73). Solo en el ícono, nunca como estado |
+| `--kind-chat` / `--kind-activity` / `--kind-memory` / `--kind-question` / `--kind-board` | `#4fd6c8` / `#f5a97f` / `#a6d189` / `#c084fc` / `#f78fc4` | Ícono del Chat, la Actividad, la Memoria, la Pregunta y el Tablero (D73). Solo en el ícono, nunca como estado |
 | `--danger` / `--warning` / `--success` | `#ef6b73` / `#e8b964` / `#7fc787` | Estados, con la saturación baja para no competir con el acento |
 | `--radius-card` / `--radius-ctl` / `--radius-chip` | `8px` / `6px` / `4px` | Tarjetas / botones, pestañas e inputs / chips y tags |
 | `--gap` | `6px` | Separación entre tarjetas y con el borde de la ventana |

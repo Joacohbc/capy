@@ -42,7 +42,7 @@ flowchart LR
 | Feature | En `capy-web` | Qué se oculta |
 | --- | --- | --- |
 | `ssh` | no | Espacios SSH, botón de servidor, comandos `SSH: …` |
-| `notes` | no | Crear notas; un `.carpi` no abre el visor de notas |
+| `notes` | no | Crear notas; un `.carpi` no abre el visor de notas. Los temas de la memoria se leen, con sus imágenes, en el panel Memoria (D85) |
 | `updates` | no | Búsqueda e instalación de actualizaciones |
 | `window` | no | Controles y bordes de ventana, ícono de la app |
 | `agentPanels` | sí | Preguntas (D68) y tableros (D69) de los agentes, también en un teléfono (D77). Una `capy-web` anterior no la tiene, y el panel dice «Ábrelo en capy de escritorio» |

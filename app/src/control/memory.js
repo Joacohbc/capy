@@ -3,8 +3,10 @@
 
 import { t } from "@/lib/i18n.js";
 
-export const memoryOf = ({ id, name, cwd }) => ({
-  space: { id, name, folder: cwd },
+export const spaceOfMemory = ({ id, name, cwd }) => ({ id, name, folder: cwd });
+
+export const memoryOf = (space) => ({
+  space: spaceOfMemory(space),
   texts: {
     title: t("Memoria de «{name}»"),
     generated: t("capy genera esta página cada vez que un agente guarda algo: lo que escribas aquí se reemplaza y queda en el historial de git. Los demás archivos sí puedes editarlos, salvo space.json."),

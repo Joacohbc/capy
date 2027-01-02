@@ -1,0 +1,174 @@
+// @vitest-environment happy-dom
+import { flushSync, mount, unmount } from "svelte";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isWebMode: () => false, isTauriRuntime: () => true, listen: async () => () => {} }));
+import MemoryPanel from "@/control/MemoryPanel.svelte";
+
+const space = { id: "w1", name: "One", folder: "/w" };
+const entry = (name, more = {}) => ({ name, about: `about ${name}`, by: null, state: null, at: 1, broken: false, ...more });
+let contents;
+let texts;
+let shown;
+/** The properties of the panel, to change them while it is shown. */
+let current;
+
+beforeEach(() => {
+  contents = { topics: [entry("api"), entry("ui")], decisions: [entry("0001", { by: "claude" })], moreDecisions: 3, tasks: [entry("T1", { state: "doing", by: "codex" })], conversations: [], moreConversations: 0 };
+  texts = { api: "See ![The menu](assets/the menu.png) and [Video: x](assets/x.mp4)", ui: "The **ui**" };
+  mocks.invoke.mockReset().mockImplementation(async (command, { kind, name }) => {
+    if (command === "space_memory_contents") return contents;
+    if (command === "space_memory_picture") return new Uint8Array([1, 2]);
+    if (kind === "topic") return { path: `/m/memory/${name}.carpi`, at: 1, data: { text: texts[name], cut: false, isNote: true } };
+    if (kind === "task") return { path: "/m/tasks/T1.json", at: 1, data: { text: "Do it", state: "doing", by: { agent: "codex" } } };
+    return { path: "/m/decisions/0001.md", at: 1, data: { title: "about 0001", by: "claude", text: "why" } };
+  });
+});
+afterEach(async () => {
+  await unmount(shown);
+  document.body.replaceChildren();
+});
+
+const settle = async () => {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+  await new Promise((done) => setTimeout(done));
+  flushSync();
+};
+const show = async (props = {}) => {
+  const all = $state({ space, onSelect: () => {}, ...props });
+  current = all;
+  shown = mount(MemoryPanel, { target: document.body, props: all });
+  await settle();
+
+};
+const calls = (command) => mocks.invoke.mock.calls.filter(([name]) => name === command);
+const text = (selector) => document.querySelector(selector)?.textContent ?? "";
+
+it("lists everything and shows a topic with its pictures", async () => {
+  const onNotice = vi.fn();
+  await show({ onNotice });
+  expect([...document.querySelectorAll("nav .title")].map((one) => one.textContent)).toEqual(["api", "ui", "about 0001", "about T1"]);
+  expect(text("nav")).toContain("codex");
+  expect(calls("space_memory_picture")[0][1]).toEqual({ space, topic: "api", name: "the menu.png" });
+  expect(document.querySelector(".content img").src).toMatch(/^blob:/);
+  document.querySelector(".content a").click();
+  expect(onNotice).toHaveBeenCalledOnce();
+});
+
+it("gives the pictures back when it goes away", async () => {
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  await show();
+  const { src } = document.querySelector(".content img");
+  await unmount(shown);
+  flushSync();
+  expect(revoke).toHaveBeenCalledWith(src);
+  shown = mount(MemoryPanel, { target: document.body, props: { space: null } });
+});
+
+it("only offers to edit a topic where there is a note editor", async () => {
+  await show({ canEdit: false });
+  expect(document.querySelector(".action")).toBeNull();
+  await unmount(shown);
+  const onOpen = vi.fn();
+  await show({ canEdit: true, onOpen });
+  document.querySelector(".action").click();
+  expect(onOpen).toHaveBeenCalledWith("/m/memory/api.carpi", "topic");
+});
+
+it("shows what was chosen, and tells the choice", async () => {
+  const onSelect = vi.fn();
+  await show({ selected: { kind: "task", name: "T1" }, onSelect });
+  expect(text(".content")).toContain("Do it");
+  document.querySelectorAll("nav .entry")[1].click();
+  expect(onSelect).toHaveBeenCalledWith({ kind: "topic", name: "ui" });
+});
+
+it("changes from one kind of thing to another, and never shows one under the name of another", async () => {
+  contents.conversations = [entry("c-1", { by: "claude" })];
+  const plain = mocks.invoke.getMockImplementation();
+  const waiting = [];
+  mocks.invoke.mockImplementation((command, args) => {
+    if (args.kind === "conversation") return Promise.resolve({ path: "/m/sessions/c-1.json", at: 1, data: { results: [{ at: "2027-01-01T10:00:00Z", summary: "All done", files: ["a.js"] }] } });
+    return args.space.id === "w1" && args.name === "api" ? new Promise((done) => waiting.push(() => done(plain(command, args)))) : plain(command, args);
+  });
+  await show({ selected: { kind: "conversation", name: "c-1" } });
+  expect(text(".content")).toContain("All done");
+  current.selected = { kind: "topic", name: "api" };
+  await settle();
+  expect(text(".content")).not.toContain("All done");
+  current.selected = { kind: "topic", name: "ui" };
+  await settle();
+  waiting.forEach((done) => done());
+  await settle();
+  expect(text(".content")).toContain("The ui");
+
+  current.selected = { kind: "topic", name: "api" };
+  await settle();
+  texts.api = "of the other Space";
+  current.space = { ...space, id: "w2" };
+  await settle();
+  texts.api = "of the first one";
+  waiting.forEach((done) => done());
+  await settle();
+  expect(text(".content")).toContain("of the other Space");
+});
+
+it("reads again what changed, once however many times it is told", async () => {
+  await show({ news: {} });
+  const content = document.querySelector(".content");
+  const before = calls("space_memory_contents").length;
+  texts.api = "changed";
+  contents = { ...contents, topics: [entry("api", { at: 2 })] };
+  current.news = {};
+  flushSync();
+  for (let i = 0; i < 5; i++) {
+    current.news = {};
+    flushSync();
+  }
+  await settle();
+  expect(calls("space_memory_contents").length - before).toBe(2);
+  expect(text(".content")).toContain("changed");
+  expect(document.querySelector(".content")).toBe(content);
+});
+
+it("leaves the list when something is chosen from outside", async () => {
+  await show();
+  expect(document.querySelector(".memory").className).toContain("is-listing");
+  current.selected = { kind: "topic", name: "ui" };
+  await settle();
+  expect(document.querySelector(".memory").className).not.toContain("is-listing");
+});
+
+it("watches while it is shown, and asks for nothing of a Space of another machine", async () => {
+  const stop = vi.fn();
+  const onWatch = vi.fn(() => stop);
+  await show({ onWatch });
+  expect(onWatch).toHaveBeenCalledOnce();
+  await unmount(shown);
+  flushSync();
+  expect(stop).toHaveBeenCalledOnce();
+  mocks.invoke.mockClear();
+  await show({ space: null, onWatch });
+  expect(onWatch).toHaveBeenCalledOnce();
+  expect(mocks.invoke).not.toHaveBeenCalled();
+});
+
+it("shows the last reason when something broken changes", async () => {
+  let why = "one";
+  const plain = mocks.invoke.getMockImplementation();
+  mocks.invoke.mockImplementation((command, args) => (command === "space_memory_show" ? Promise.reject(why) : plain(command, args)));
+  await show({ news: {} });
+  expect(text(".content")).toContain("one");
+  why = "two";
+  contents = { ...contents };
+  current.news = {};
+  await settle();
+  expect(text(".content")).toContain("two");
+});
+
+it("says why the memory cannot be read", async () => {
+  mocks.invoke.mockRejectedValue("git no está instalado");
+  await show();
+  expect(text("[role=alert]")).toBe("git no está instalado");
+});

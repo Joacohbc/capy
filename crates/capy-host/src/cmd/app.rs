@@ -9,7 +9,7 @@ use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
-use capy_core::space_memory::{self, Chat, Cleared, Event, Lounge, Memory, Near, Open, Room, Space, Texts};
+use capy_core::space_memory::{self, Chat, Cleared, Contents, Event, Lounge, Memory, Near, Open, Room, Shown, Space, Texts};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -75,6 +75,24 @@ pub fn space_memory_file(_st: &HostState, space: Space, texts: Texts, kind: Stri
         .and_then(|memory| memory.file_of(&kind, &what))
         .map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+fn read_memory<T>(space: Space, read: impl FnOnce(&Memory) -> Result<T, String>) -> Result<T, String> {
+    let folder = space_memory::root().join(&space.id);
+    Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| read(&memory)).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))
+}
+
+/// What the Memory panel lists.
+pub fn space_memory_contents(_st: &HostState, space: Space) -> Result<Contents, String> {
+    read_memory(space, |memory| memory.contents())
+}
+
+pub fn space_memory_show(_st: &HostState, space: Space, kind: String, name: String) -> Result<Shown, String> {
+    read_memory(space, |memory| memory.shown(&kind, &name))
+}
+
+pub fn space_memory_picture(_st: &HostState, space: Space, topic: String, name: String) -> Result<Vec<u8>, String> {
+    read_memory(space, |memory| memory.picture(&topic, &name))
 }
 
 /// The browsers that may open this machine with `capy-web` (D75), the last used first.
@@ -247,6 +265,10 @@ fn in_spanish(e: &str, folder: &str) -> String {
         (space_memory::NESTED, "hay otro repositorio de git dentro de la memoria del espacio; sácalo de ahí"),
         (space_memory::CHANGING, "un archivo de la memoria cambia sin parar; prueba otra vez en unos segundos"),
         (space_memory::TOO_LARGE, "el historial de la memoria es demasiado grande, y hay que reducirlo"),
+        ("cannot be read and was left as it is", "el archivo de este tema está dañado; corrígelo o bórralo"),
+        ("is not valid and was left as it is", "este archivo está dañado; corrígelo o bórralo"),
+        ("is too large", "este archivo es demasiado grande para mostrarlo"),
+        ("it is not a note", "el archivo de este tema está dañado; corrígelo o bórralo"),
         (space_memory::NOT_PLAIN, "hay un enlace u otra cosa donde debería haber un archivo o una carpeta normal"),
     ];
     match known.iter().find(|(english, _)| e.contains(english)) {
@@ -277,6 +299,9 @@ mod tests {
         }
         assert!(in_spanish(&format!("{}: /m/w1/a", space_memory::NESTED), "/m/w1").ends_with("sácalo de ahí (carpeta /m/w1/a)"));
         assert_eq!(in_spanish("could not write /m/w1/.git/capy-write.json: x", "/m/w1"), "no se pudo escribir /m/w1/.git/capy-write.json: x");
+        for english in ["/m/w1/memory/a.carpi cannot be read and was left as it is; the user has to correct it: x", "/m/w1/tasks/T1.json is not valid and was left as it is; the user has to correct it: x", "/m/w1/tasks/T1.json is too large", "it is not a note: x"] {
+            assert!(in_spanish(english, "/m/w1").contains(" archivo "), "{english}");
+        }
         assert_eq!(in_spanish(space_memory::NO_GIT, "/m/w1"), "git no está instalado, y la memoria del espacio lo necesita");
     }
 }

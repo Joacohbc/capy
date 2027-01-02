@@ -9,7 +9,15 @@
   import { linkOf, showDrawing } from "@/viewers/drawing.js";
   import { drawDiagram } from "@/chat/diagrams.js";
 
-  let { text, themeTick = 0, onOpenPath = () => {}, onNotice = () => {} } = $props();
+  let {
+    text,
+    themeTick = 0,
+    /** `(address)`: the picture that it names, as a promise of a Blob, or of null to leave a link. */
+    pictureOf = null,
+    /** An address inside of the document itself, like `assets/a.mp4`. */
+    onAsset = null,
+    onOpenPath = () => {}, onNotice = () => {},
+  } = $props();
 
   let root = $state(null);
   let run = 0;
@@ -20,15 +28,34 @@
     void themeTick;
     if (root) enhance();
   });
-  onDestroy(() => run++);
+  /** The pictures that are shown, which the browser keeps until they are given back. */
+  let pictures = [];
+  /** Gives back those that no image of `root` shows now. */
+  function dropPictures(root = null) {
+    const used = new Set([...(root?.querySelectorAll("img") ?? [])].map((image) => image.src));
+    pictures = pictures.filter((url) => used.has(url) || URL.revokeObjectURL(url));
+  }
+  onDestroy(() => {
+    run++;
+    dropPictures();
+  });
 
   async function enhance() {
     const mine = ++run;
     await tick();
     // The headings of one message could take the id of something else in the window.
     for (const element of root?.querySelectorAll("[id]") ?? []) element.removeAttribute("id");
+    dropPictures(root);
     for (const image of root?.querySelectorAll("img") ?? []) {
+      if (pictures.includes(image.src)) continue;
       const address = image.dataset.src ?? "";
+      const picture = await pictureOf?.(address)?.catch((e) => void console.error("picture", e));
+      if (mine !== run) return;
+      if (picture) {
+        image.src = URL.createObjectURL(picture);
+        pictures.push(image.src);
+        continue;
+      }
       const link = Object.assign(document.createElement("a"), { textContent: image.alt || address });
       link.setAttribute("href", address);
       image.replaceWith(image.closest("a") ? link.textContent : link);
@@ -71,6 +98,7 @@
     if (/^https?:/i.test(address)) return void openLink(secureLink(address)).catch((error) => onNotice(String(error?.message ?? error)));
     const path = safeDecode(address.split("#")[0]);
     if (path.startsWith("/")) onOpenPath(path);
+    else if (onAsset && path.startsWith("assets/")) onAsset(path);
     else if (path) onNotice(t("Ese enlace no tiene la ruta completa del archivo"));
   }
 
@@ -92,6 +120,7 @@
   .text > :global(:last-child) { margin-bottom: 0; }
   .text :global(:is(h1, h2, h3, h4, h5, h6)) { margin: 8px 0 4px; font-size: 1.08em; font-weight: 600; }
   .text :global(:is(ul, ol)) { padding-left: 20px; }
+  .text :global(img) { max-width: 100%; height: auto; border-radius: 6px; }
   .text :global(a) { color: var(--accent); cursor: pointer; }
   .text :global(code) { font-family: var(--font-mono); font-size: 0.92em; }
   .text :global(:not(pre) > code) { padding: 1px 4px; border-radius: 4px; background: var(--bg-hover); }

@@ -42,7 +42,8 @@
   import { emptyWorld, eraseDrawn, foodSpots, liquidFloors, worldArea, migrateWorld, restSpots, scaleSpots, parseStructures, parseWorld, project, serializeStructures, serializeWorld, tileFloors } from "@/pets/world.js";
   import { handlePetRequest } from "@/pets/control.js";
   import { handleControl } from "@/control/handlers.js";
-  import { memoryOf } from "@/control/memory.js";
+  import { memoryOf, spaceOfMemory } from "@/control/memory.js";
+  import { entryOf } from "@/control/memoryView.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
   import { boards, hearBoards } from "@/boards/boards.js";
   import { boardKey, boardTime, boardsOf, neighbours, showBoard } from "@/boards/history.js";
@@ -199,6 +200,8 @@
   let chatModule = null;
   const loadChatPanel = () => (chatModule ??= import("@/chat/ChatPanel.svelte"));
   let activityModule = null;
+  let memoryModule = null;
+  const loadMemoryPanel = () => (memoryModule ??= import("@/control/MemoryPanel.svelte"));
   const loadActivityPanel = () => (activityModule ??= import("@/control/ActivityPanel.svelte"));
   let boardModule = null;
   const loadBoard = () => (boardModule ??= import("@/boards/BoardPanel.svelte"));
@@ -531,13 +534,23 @@
     openBeside(editor);
   }
 
-  async function openMemory() {
-    const { host, id } = space;
-    if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
+  /** `selected`: `{ kind, name }` of what to show; null leaves what its panel had. */
+  function openMemory(selected = null) {
+    closeDrawer();
+    if (space.host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
+    const open = space.tabs.flatMap((tb) => panels(tb.tree).map((panel) => ({ tb, panel }))).find(({ panel }) => panel.kind === "memory");
+    if (!open) return openInNewTab(makePanel("memory", selected ? { selected } : {}));
+    goToPanel(open.tb.id, open.panel.id);
+    if (selected) patchPanelState(open.panel.id, { selected });
+  }
+
+  /** What the user wants every agent of the Space to know. */
+  async function openInstructions() {
+    const { id } = space;
     const opened = await invoke("space_memory_open", memoryOf(space)).catch((e) => void (notice = String(e)));
     // It can wait for the agents that are writing: the page of a Space does not open in another.
     if (!opened || space.id !== id) return;
-    openFile(opened.path);
+    openFile(opened.path.replace(/[^/]+$/, "instructions.md"), null, { as: "editor" });
     if (opened.notice) notice = opened.notice;
   }
 
@@ -547,6 +560,9 @@
   let seenEvents = $state({});
 
   const eventsSignals = $derived(spaceEvents.id === space?.id ? spaceEvents.signals.join("\n") : "");
+  /** For the Memory panel: the same one while the Space is the same, whatever else changes in it. */
+  const memorySpaceKey = $derived(space && !space.host ? JSON.stringify(spaceOfMemory(space)) : null);
+  const memorySpace = $derived(memorySpaceKey && JSON.parse(memorySpaceKey));
   const unseenEvents = $derived(unseenCount(spaceEvents.events, seenEvents[spaceEvents.id]));
   const spaceHistory = createHistory({
     spaceOf: () => space,
@@ -734,8 +750,7 @@
       if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
       const path = await invoke("space_memory_file", { ...memoryOf(space), kind: event.kind, what: event.what }).catch((e) => void (notice = String(e)));
       if (!path || space?.id !== id) return;
-      openFile(path);
-      return;
+      return openMemory(entryOf(path));
     }
     return openMemory();
   }
@@ -2026,7 +2041,7 @@
     const focusedKind = tab && findPanel(tab.tree, tab.focus)?.kind;
     return [
       { id: "skills", icon: "skills", label: t("Skills y agentes"), active: isLeftViewShown("skills"), run: () => toggleLeftView("skills", showSkills) },
-      { id: "memory", icon: "archive", label: t("Memoria del espacio"), why, run: openMemory },
+      { id: "memory", icon: "archive", label: t("Memoria del espacio"), why, active: focusedKind === "memory", run: () => openMemory() },
       { id: "boards", icon: "board", label: t("Tableros del espacio"), why, active: isLeftViewShown("boards"), run: () => toggleLeftView("boards", showBoards) },
       { id: "history", icon: "activity", label: t("Ver histórico"), why, separated: true, active: focusedKind === "activity", run: openActivity },
     ];
@@ -2323,7 +2338,7 @@
     commands.register("chat.orchestrator", t("Agentes: hablar con el orquestador"), openOrchestratorChat);
     commands.register("activity.open", t("Actividad: ver todo"), openActivity);
     commands.register("board.list", t("Tableros del espacio: mostrar"), showBoards);
-    commands.register("space.memory", t("Espacio: abrir su memoria"), openMemory);
+    commands.register("space.memory", t("Espacio: abrir su memoria"), () => openMemory());
     commands.register("space.setRoot", t("Espacio: usar la carpeta de la terminal como raíz"), async () => {
       const cwd = await focusedCwd();
       setWs(W.updateSpace(ws, space.id, (s) => ({ ...s, cwd, name: cwd.split("/").filter(Boolean).pop() ?? s.name, explorer: [] })));
@@ -2355,7 +2370,7 @@
       // The compact view already shows one panel; the zoom is shared with the other clients (D45).
       if (!view.compact) setTab((t) => ({ ...t, zoom: !t.zoom }));
     });
-    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board", "chat", "activity"].includes(p.kind)) zoomPanel(p, steps); };
+    const zoomFocused = (steps) => { const p = findPanel(tab.tree, tab.focus); if (p && ["terminal", "editor", "note", "markdown", "browser", "question", "board", "chat", "activity", "memory"].includes(p.kind)) zoomPanel(p, steps); };
     commands.register("pane.textZoomIn", t("Panel: agrandar texto (Ctrl+rueda)"), () => zoomFocused(1));
     commands.register("pane.textZoomOut", t("Panel: achicar texto (Ctrl+rueda)"), () => zoomFocused(-1));
     commands.register("pane.textZoomReset", t("Panel: texto al 100%"), () => zoomFocused(0));
@@ -2471,6 +2486,7 @@
     if (focused?.kind === "board") return focused.state.title;
     if (focused?.kind === "chat") return t("Chat de agentes");
     if (focused?.kind === "activity") return t("Actividad");
+    if (focused?.kind === "memory") return t("Memoria");
     if (focused?.kind === "diff") {
       const s = focused.state;
       const tag = s.prNumber != null ? `PR #${s.prNumber}` : s.baseRef && s.headRef ? compareLabel(s.baseRef, s.headRef, s.threeDot ?? true) : s.short || "diff";
@@ -2941,6 +2957,36 @@
       onTerminal={goToAgentTerminal}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={openFromChat}
+    />
+    {/await}
+    </PanelFrame>
+  {:else if p.kind === "memory"}
+    <PanelFrame
+      title={t("Memoria")}
+      icon={panelIcon(p, { agent: null, iconsReady: areFileIconsReady() })}
+      focused={hasKeyboard(p, tb)}
+      zoom={p.state.zoom ?? 1}
+      onZoom={(steps) => zoomPanel(p, steps)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
+    >
+      {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
+    {#await loadMemoryPanel() then { default: MemoryPanel }}
+    <MemoryPanel
+      space={memorySpace}
+      news={spaceEvents}
+      selected={p.state.selected ?? null}
+      canEdit={hasFeature("notes")}
+      onWatch={spaceHistory.watch}
+      focused={hasKeyboard(p, tb)}
+      {focusTick}
+      zoom={p.state.zoom ?? 1}
+      {themeTick}
+      onSelect={(selected) => patchPanelState(p.id, { selected })}
+      onOpen={(path) => openFile(path)}
+      onInstructions={openInstructions}
+      onOpenPath={openFromChat}
+      onNotice={(text) => (notice = text)}
+      onFocusRequest={() => takeKeyboard(p, tb)}
     />
     {/await}
     </PanelFrame>
