@@ -1,14 +1,14 @@
 ---
-name: capy-delegate
-description: Move the work you are doing in a git project to a machine reachable by SSH, and bring it back later, with the git state, this conversation and a hand-off note. Use when the user asks to delegate, migrate, hand off or continue this work on a server or another computer, or to bring delegated work back. Works with Claude Code, Codex, opencode and Antigravity CLI.
+name: capy-move-to-machine
+description: Move the work you are doing in a git project to a machine reachable by SSH, and bring it back later, with the git state, this conversation and a hand-off note. Use when the user asks to move, migrate, hand off or continue this work on a server or another computer, or to bring it back. It is not for giving a task to another agent. It was called capy-delegate. Works with Claude Code, Codex, opencode and Antigravity CLI.
 ---
 
-# capy-delegate
+# capy-move-to-machine
 
 You know the task; the script knows how to move it safely. Analyze first, propose a plan, and act only after the user approves it.
 
 ```bash
-D=<this skill's folder>/scripts/capy-delegate.mjs   # needs Node 20.11+ here; run it from the project
+D=<this skill's folder>/scripts/capy-move-to-machine.mjs   # needs Node 20.11+ here; run it from the project
 node "$D" help
 ```
 
@@ -94,7 +94,7 @@ Then finish your turn. Give the user the two steps it prints: close this agent, 
 
 ## 6. Bring it back
 
-On the original machine, with the agent closed on the destination, run `back`. It shows what would come and changes nothing: show that to the user, ask, and after their yes repeat it with the `--confirmed <code>` it printed. The code is for exactly what was shown: if anything changed there in the meantime, it gives another one, and you ask again. If this same conversation comes back, the agent has to be closed here too, so the user runs it in a terminal. If it stops because of you, an agent with another conversation, add `--agent-closed`; `--agent-closed-there` skips the check on the destination, only when the user says that agent is not the delegated one.
+On the original machine, with the agent closed on the destination, run `back`. It shows what would come and changes nothing: show that to the user, ask, and after their yes repeat it with the `--confirmed <code>` it printed. The code is for exactly what was shown: if anything changed there in the meantime, it gives another one, and you ask again. If this same conversation comes back, the agent has to be closed here too, so the user runs it in a terminal. If it stops because of you, an agent with another conversation, add `--agent-closed`; `--agent-closed-there` skips the check on the destination, only when the user says that agent is not the one that was moved.
 
 - **This copy did not change:** it is updated to match, and the previous state is kept in `refs/capy-delegate/backup`.
 - **It changed too, or history was rewritten:** nothing here is touched. The work arrives in the branch `delegate/<id>` (`-2`, `-3`… if repeated), with what was only staged in `delegate/<id>-staged-changes`; help the user merge it.

@@ -186,6 +186,7 @@ fn main() {
             app.manage(std::sync::Arc::new(focus::Replies::<capy_core::petctl::PetReply>::default()));
             app.manage(std::sync::Arc::new(focus::Replies::<capy_core::control::Reply>::default()));
             focus::listen(app.handle().clone());
+            update::relink_skills();
             app.manage(std::sync::Arc::new(capy_core::recovery::TerminalRecoveryStore::new(state_dir().join("terminals"))));
             let config = ConfigStore::new(config_dir());
             let handle = app.handle().clone();

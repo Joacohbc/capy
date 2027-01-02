@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CATALOG } from "@/agents/catalog.js";
-import { ID, planLib } from "@/agents/delegate-skill.fixture.js";
+import { ID, planLib } from "@/agents/move-skill.fixture.js";
 
 describe("agent catalogue", () => {
-  it("matches the agents, programs, session env and resume argv known to capy-delegate", () => {
+  it("matches the agents, programs, session env and resume argv known to capy-move-to-machine", () => {
     expect(Object.keys(planLib.AGENTS).sort()).toEqual(CATALOG.map((agent) => agent.id).sort());
     for (const agent of CATALOG) {
       const spec = planLib.AGENTS[agent.id];

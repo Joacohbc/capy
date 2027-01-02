@@ -1,12 +1,12 @@
 // @vitest-environment node
-// capy-delegate: what stops a delegation, the approval and the pure decisions.
+// capy-move-to-machine: what stops a move, the approval and the pure decisions.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ID, PLAN, planLib, read, returnPlan, separateRefs, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
+import { ID, PLAN, planLib, read, returnPlan, separateRefs, withClaude, world, write } from "@/agents/move-skill.fixture.js";
 
-describe("capy-delegate: destination checks", () => {
+describe("capy-move-to-machine: destination checks", () => {
   it.each([
     ["the agent is missing", { remoteAgents: ["codex"] }, () => {}, /Claude Code \(claude\) is not installed on the destination/],
     ["nobody signed in", {}, (w) => rmSync(join(w.remote, ".signed-in")), /not signed in on the destination: run there "claude auth login"/],
@@ -65,7 +65,7 @@ describe("capy-delegate: destination checks", () => {
   });
 });
 
-describe("capy-delegate: what would travel by surprise", () => {
+describe("capy-move-to-machine: what would travel by surprise", () => {
   const approved = (w, ...extra) => {
     w.ok([...PLAN, ...extra]);
     w.ok(["approve"], { answer: "server" });
@@ -145,7 +145,7 @@ describe("capy-delegate: what would travel by surprise", () => {
   });
 });
 
-describe("capy-delegate: approval", () => {
+describe("capy-move-to-machine: approval", () => {
   it("does nothing without the user's approval", () => {
     const w = world();
     withClaude(w);
@@ -217,7 +217,7 @@ describe("capy-delegate: approval", () => {
   });
 });
 
-describe("capy-delegate: pure decisions", () => {
+describe("capy-move-to-machine: pure decisions", () => {
   it("replaces only an untouched copy", () => {
     const sent = { head_ref: "refs/heads/main", head_oid: "1", index_tree: "i", work_tree: "w" };
     const base = { sent, sentRefs: "1 refs/heads/main\n", nowState: sent, nowRefs: "1 refs/heads/main\n", remoteRefs: "2 refs/heads/main\n", rewritten: new Set(), head: { ref: "refs/heads/main", oid: "2" } };

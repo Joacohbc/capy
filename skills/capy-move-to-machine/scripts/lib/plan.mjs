@@ -1,4 +1,4 @@
-// Pure decisions of a delegation: argument parsing, validation, the plan's text and its hash.
+// Pure decisions of a move: argument parsing, validation, the plan's text and its hash.
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -112,7 +112,7 @@ export function compareVersions(a, b) {
 }
 
 /**
- * Whether the destination can take the work. `blockers` stop the delegation; `warnings` are shown.
+ * Whether the destination can take the work. `blockers` stop the move; `warnings` are shown.
  * `remote` and `local` are the probes of `agent.sh`; `target` the state of the folder.
  */
 export function assess({ agent, local, remote, target, dir, root, needBytes, conversation, skipLogin }) {
@@ -132,7 +132,7 @@ export function assess({ agent, local, remote, target, dir, root, needBytes, con
   }
   if (target.startsWith("blocked:")) blockers.push(`the folder ${dir} cannot be used: ${target.slice(8)}`);
   else if (target === "clone") warnings.push(`${dir} is an existing clone: its files and branches will match this one, and what they replace is kept in refs/capy-delegate/backup`);
-  else if (target === "ours") warnings.push(`${dir} holds an earlier delegation: anything different there is kept in refs/capy-delegate/backup`);
+  else if (target === "ours") warnings.push(`${dir} holds an earlier move: anything different there is kept in refs/capy-delegate/backup`);
   if (remote.writable === false) blockers.push(`no permission to write ${dir}`);
   if (remote.free_kb === null) warnings.push("could not tell the free space on the destination");
   else if (remote.free_kb * 1024 < needBytes * 2) blockers.push(`not enough free space: ${size(remote.free_kb * 1024)} free, about ${size(needBytes * 2)} needed`);

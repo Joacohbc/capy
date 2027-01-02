@@ -52,7 +52,7 @@ Descarga el último release, verifica el `sha256`, instala `capy` y `capyd` en `
 
 ### Skills para tus agentes de IA
 
-capy trae skills que enseñan a tus agentes a usarlo: `capy-ui` (mostrarte archivos, diffs y tableros), `capy-bus` (compartir memoria, tareas y mensajes con los otros agentes), `capy-delegate` (mudar trabajo a otra máquina) y `pet-creator`. Para enlazarlas en Claude Code, Codex, opencode y Antigravity:
+capy trae skills que enseñan a tus agentes a usarlo: `capy-ui` (mostrarte archivos, diffs y tableros), `capy-bus` (compartir memoria, tareas y mensajes con los otros agentes), `capy-move-to-machine` (mudar trabajo a otra máquina) y `pet-creator`. Para enlazarlas en Claude Code, Codex, opencode y Antigravity:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Joacohbc/capy/main/install.sh | sh -s -- --skills
@@ -156,7 +156,7 @@ El binario compilado queda en `target/release/capy`.
 | `app/src-tauri` | Proceso UI Tauri v2 (binario `capy`) |
 | `crates/` | Crates Rust del núcleo (`capy-term`, `capy-proto`, `capy-rpc`, `capyd`, `capy-core`, `capy-note`, `capy-host`, `capy-web`) |
 | `plugins/` | Plugins incluidos (System, Ports, Docker, AI Usage, Pets) |
-| `skills/` | Skills para usuarios de capy (`pet-creator`, `capy-delegate`, `capy-ui`, `capy-bus`) |
+| `skills/` | Skills para usuarios de capy (`pet-creator`, `capy-move-to-machine`, `capy-ui`, `capy-bus`) |
 | `bench/` | Puertas de rendimiento (`bench.sh`) y capturas bajo Xvfb (`drive.sh`) |
 | `assets/` | Logo, íconos de la app y fuentes incluidas |
 | `.docs/` | Manual de uso y documentación técnica |

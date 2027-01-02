@@ -1,7 +1,7 @@
 # Installs and runs capy-web on the destination, as `sh -s -- <command> <args>`. It lives in a folder
 # of its own, with its own capyd and interface: a capy already installed there is never touched.
 
-die() { printf 'capy-delegate: %s\n' "$*" >&2; exit 1; }
+die() { printf 'capy-move-to-machine: %s\n' "$*" >&2; exit 1; }
 protocol() { timeout 5 "$1" --protocol-version 2>/dev/null </dev/null || :; }
 
 # The process $1, only if it is a capy-web that this skill installed.

@@ -1,6 +1,6 @@
-// The `capy-delegate` skill, end to end: two "machines" are two home folders, and `ssh` is a stand-in
+// The `capy-move-to-machine` skill, end to end: two "machines" are two home folders, and `ssh` is a stand-in
 // that joins its arguments and hands them to a shell exactly as OpenSSH does. The tests are split in
-// several files so they run in parallel; `delegate-skill.ssh` uses a real sshd.
+// several files so they run in parallel; `move-skill.ssh` uses a real sshd.
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,9 +11,9 @@ import { afterEach, expect, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-export const SCRIPTS = join(import.meta.dirname, "../../../skills/capy-delegate/scripts");
+export const SCRIPTS = join(import.meta.dirname, "../../../skills/capy-move-to-machine/scripts");
 const load = (file) => import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, file)).href);
-export const command = await load("capy-delegate.mjs");
+export const command = await load("capy-move-to-machine.mjs");
 export const { main, returnPlan, separateRefs } = command;
 export const planLib = await load("lib/plan.mjs");
 export const remoteLib = await load("lib/remote.mjs");
@@ -90,7 +90,7 @@ export function world({ agents = ["claude", "codex", "opencode", "agy"], remoteA
     run(args, { answer = null, cwd = root, extra = {} } = {}) {
       w.output = "";
       w.errors = "";
-      return main(args, { env: { ...env, ...extra }, cwd, out: (t) => (w.output += `${t}\n`), err: (t) => (w.errors += `${t}\n`), ask: answer === null ? null : () => (typeof answer === "function" ? answer() : answer), now: () => (clock += 1000), self: "capy-delegate", answers: () => w.answers });
+      return main(args, { env: { ...env, ...extra }, cwd, out: (t) => (w.output += `${t}\n`), err: (t) => (w.errors += `${t}\n`), ask: answer === null ? null : () => (typeof answer === "function" ? answer() : answer), now: () => (clock += 1000), self: "capy-move-to-machine", answers: () => w.answers });
     },
     ok(args, options) {
       const code = w.run(args, options);

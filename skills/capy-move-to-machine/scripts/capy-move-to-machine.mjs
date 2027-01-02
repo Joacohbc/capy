@@ -21,7 +21,7 @@ const CACHES = /^(node_modules|target|dist|build|out|\.venv|venv|__pycache__|\.n
 const LOCKFILES = [["pnpm-lock.yaml", "pnpm install --frozen-lockfile"], ["package-lock.json", "npm ci"], ["yarn.lock", "yarn install --immutable"], ["bun.lock", "bun install --frozen-lockfile"], ["Cargo.lock", "cargo fetch --locked"], ["uv.lock", "uv sync --frozen"], ["poetry.lock", "poetry install"], ["go.sum", "go mod download"], ["Gemfile.lock", "bundle install"], ["composer.lock", "composer install"]];
 const COMPOSE = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 
-const USAGE = `usage: capy-delegate <command>
+const USAGE = `usage: capy-move-to-machine <command>
 
   check <host> [--dir <folder>] [--agent <name>] [--conversation <id>]
         look at this project and the destination; writes nothing on either side
@@ -90,7 +90,7 @@ function allStates(env) {
 
 function repoRoot(ctx) {
   const out = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: ctx.cwd, env: ctx.env, encoding: "utf8" });
-  if (out.status !== 0) fail("this folder is not a git repository: only git projects can be delegated");
+  if (out.status !== 0) fail("this folder is not a git repository: only git projects can be moved");
   return realpathSync(out.stdout.replace(/\n$/, ""));
 }
 
@@ -98,18 +98,18 @@ const CLOSED = ["returned", "superseded"];
 
 const agentEnv = (env) => Object.fromEntries(["CLAUDE_CONFIG_DIR", "CODEX_HOME"].filter((k) => env[k]).map((k) => [k, env[k]]));
 
-/** The delegation of this repository that is not finished, or the one named by `id`. */
+/** The move of this repository that is not finished, or the one named by `id`. */
 function current(ctx, id = null) {
   const root = repoRoot(ctx);
   const found = allStates(ctx.env).find((s) => s.root === root && (id ? s.id === id : !CLOSED.includes(s.phase)));
-  if (!found) fail(id ? `there is no delegation ${id} for ${root}` : `there is no delegation in progress for ${root}; start with: capy-delegate plan <host>`);
+  if (!found) fail(id ? `there is no move ${id} for ${root}` : `there is no move in progress for ${root}; start with: capy-move-to-machine plan <host>`);
   // The user finishes in another terminal, which may not have the agent's own folder settings.
   ctx.env = { ...ctx.env, ...found.agentEnv };
   return found;
 }
 
 /**
- * Runs `work` while no other command touches the same delegation. It gets the state as it is once
+ * Runs `work` while no other command touches the same move. It gets the state as it is once
  * the lock is held: another command may have changed it since `state` was read.
  */
 function locked(ctx, state, phases, work) {
@@ -119,7 +119,7 @@ function locked(ctx, state, phases, work) {
     mine();
   } catch {
     const pid = Number(readFileSync(file, "utf8"));
-    if (pid && existsSync(`/proc/${pid}`)) fail(`another command of this delegation is running (pid ${pid})`);
+    if (pid && existsSync(`/proc/${pid}`)) fail(`another command of this move is running (pid ${pid})`);
     rmSync(file, { force: true });
     mine();
   }
@@ -133,8 +133,8 @@ function locked(ctx, state, phases, work) {
 }
 
 function requireApproved(state, phases) {
-  if (!state.approved || state.approved !== planHash(state.plan)) fail("the user has not approved this plan: ask them, and then use: capy-delegate approve");
-  if (!phases.includes(state.phase)) fail(state.phase === "remote" ? "the work is on the destination; bring it back first with: capy-delegate back" : `not possible while the delegation is "${state.phase}"`);
+  if (!state.approved || state.approved !== planHash(state.plan)) fail("the user has not approved this plan: ask them, and then use: capy-move-to-machine approve");
+  if (!phases.includes(state.phase)) fail(state.phase === "remote" ? "the work is on the destination; bring it back first with: capy-move-to-machine back" : `not possible while the move is "${state.phase}"`);
 }
 
 const remoteDir = (state) => `${state.remoteHome}/${REMOTE_STATE}/${state.id}`;
@@ -317,7 +317,7 @@ function plan(ctx, argv) {
   const task = options.task?.trim() || fail("describe the task with --task: what is done and what is left");
   const root = repoRoot(ctx);
   const open = allStates(ctx.env).filter((s) => s.root === root && !CLOSED.includes(s.phase));
-  if (open.some((s) => s.phase === "remote")) fail("the work is already on another machine; bring it back first with: capy-delegate back");
+  if (open.some((s) => s.phase === "remote")) fail("the work is already on another machine; bring it back first with: capy-move-to-machine back");
   const include = options.include.map(insidePath);
   includedFiles(root, include);
   for (const path of include) {
@@ -326,7 +326,7 @@ function plan(ctx, argv) {
 
   const s = survey(ctx, options._[0], options);
   if (s.blockers.length) {
-    ctx.err(["The work cannot be delegated:", ...s.blockers.map((b) => `  - ${b}`)].join("\n"));
+    ctx.err(["The work cannot be moved:", ...s.blockers.map((b) => `  - ${b}`)].join("\n"));
     return 3;
   }
   const state = {
@@ -356,7 +356,7 @@ function plan(ctx, argv) {
       summary: { branches: s.project.branches, stashes: s.project.stashes, changed: s.project.changed, untracked: s.project.untracked, bytes: s.project.bytes, secrets: s.project.secrets, stashed: s.project.stashed, staysHere: s.project.ignored.filter((p) => !include.includes(p.replace(/\/$/, ""))).slice(0, 12) },
     },
   };
-  for (const old of open) locked(ctx, old, null, (fresh) => (fresh.phase === "remote" ? fail("the work is already on another machine; bring it back first with: capy-delegate back") : save(ctx, { ...fresh, phase: "superseded" })));
+  for (const old of open) locked(ctx, old, null, (fresh) => (fresh.phase === "remote" ? fail("the work is already on another machine; bring it back first with: capy-move-to-machine back") : save(ctx, { ...fresh, phase: "superseded" })));
   save(ctx, state);
   ctx.out(options.json ? JSON.stringify({ id: state.id, plan: state.plan }, null, 2) : `${renderPlan(state.plan)}\n\nShow this to the user and ask whether they approve it. Only after they say yes, run in ${root}:\n  ${ctx.self} approve ${state.id} --confirmed ${confirmationCode(approvalSubject(state))}`);
   return 0;
@@ -587,7 +587,7 @@ function readNote(path) {
 }
 
 function handoffNote(ctx, state, options) {
-  if (state.plan.verify.length && !state.verified && !options.unverified) fail("the destination is not verified: run capy-delegate run until it passes, or ask the user and use --unverified");
+  if (state.plan.verify.length && !state.verified && !options.unverified) fail("the destination is not verified: run capy-move-to-machine run until it passes, or ask the user and use --unverified");
   const note = readNote(resolve(ctx.cwd, options.note));
   writeFileSync(join(stateDir(ctx.env), state.id, "note.md"), `${note}\n`, { mode: 0o600 });
   save(ctx, { ...state, phase: "ready" });
@@ -891,7 +891,7 @@ function back(ctx, argv) {
     const there = machine(ctx.env, p.host);
     checkBackIncludes(ctx, there, state, include);
     const marker = there.repo("marker", p.dir);
-    if (marker.id !== state.id) fail(`${p.host}:${p.dir} holds another delegation (${marker.id || "none"})`);
+    if (marker.id !== state.id) fail(`${p.host}:${p.dir} holds another move (${marker.id || "none"})`);
     requireClosed(there, p.agent, p.dir, { "agent-closed": options["agent-closed-there"] }, `on ${p.host}`, "--agent-closed-there");
     requireClosed(here, p.agent, state.root, options, "on this machine");
     if (!probe(here, p.agent, state.root).agent) fail(`${AGENTS[p.agent].name} is not installed on this machine`);
@@ -951,7 +951,7 @@ function status(ctx, argv) {
   const root = repoRoot(ctx);
   const state = allStates(ctx.env).find((s) => s.root === root);
   if (!state) {
-    ctx.out(options.json ? "null" : "This project has no delegations.");
+    ctx.out(options.json ? "null" : "This project has no moves.");
     return 0;
   }
   const same = (now) => Object.keys(state.sent).every((k) => state.sent[k] === now[k]);
@@ -965,7 +965,7 @@ function status(ctx, argv) {
     }
   }
   const word = (v) => (v === null ? "unknown" : v ? "yes" : "no");
-  ctx.out(options.json ? JSON.stringify(report, null, 2) : [`Delegation ${report.id}: ${report.phase}`, `${AGENTS[report.agent].name} -> ${report.host}:${report.dir}`, ...(state.sent ? [`Changed since it was sent: here ${word(report.changedHere)}, there ${word(report.changedThere)}`] : []), ...(report.error ? [report.error] : [])].join("\n"));
+  ctx.out(options.json ? JSON.stringify(report, null, 2) : [`Move ${report.id}: ${report.phase}`, `${AGENTS[report.agent].name} -> ${report.host}:${report.dir}`, ...(state.sent ? [`Changed since it was sent: here ${word(report.changedHere)}, there ${word(report.changedThere)}`] : []), ...(report.error ? [report.error] : [])].join("\n"));
   return 0;
 }
 
@@ -984,7 +984,7 @@ export function main(argv, given) {
     return (Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : fail(`unknown command ${name}`))(ctx, rest);
   } catch (e) {
     if (!(e instanceof DelegateError)) throw e;
-    ctx.err(`capy-delegate: ${e.message}`);
+    ctx.err(`capy-move-to-machine: ${e.message}`);
     return 1;
   }
 }

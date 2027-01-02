@@ -345,6 +345,34 @@ fn new_version_drops_a_skill() {
 }
 
 #[test]
+fn a_plain_update_changes_the_link_of_a_renamed_skill_and_nothing_of_the_user() {
+    let fx = Fixture::new();
+    let (old, new) = ("capy-delegate", "capy-move-to-machine");
+    fx.desktop_release(Some(&[(old, "v1")]));
+    fx.install(&["--skills"]).assert_success("install --skills");
+    let mine = fx.agent_folder(".agents").join(new);
+    fs::create_dir_all(&mine).unwrap();
+    fs::write(mine.join("SKILL.md"), "mine").unwrap();
+    fx.desktop_release(Some(&[(new, "v2")]));
+    let run = fx.install(&[]);
+    run.assert_success("plain update");
+    assert_link(&fx.home, ".claude", new);
+    assert_eq!(snapshot(&fx.agent_folder(".claude")).len(), 1, "the old link stayed:\n{}", run.all());
+    assert_eq!(fs::read_to_string(mine.join("SKILL.md")).unwrap(), "mine");
+    assert!(fs::symlink_metadata(fx.agent_folder(".agents").join(old)).is_err());
+    assert!(run.all().contains("is now capy-move-to-machine"), "{}", run.all());
+
+    let other = Fixture::new();
+    other.desktop_release(Some(&[(new, "v2")]));
+    fs::create_dir_all(other.agent_folder(".claude")).unwrap();
+    let own = other.agent_folder(".claude").join(old);
+    std::os::unix::fs::symlink(other.home.join("repo/capy-delegate"), &own).unwrap();
+    other.install(&[]).assert_success("with a link of the user");
+    assert!(fs::read_link(&own).unwrap().ends_with("repo/capy-delegate"), "a link of the user");
+    assert!(fs::symlink_metadata(other.agent_folder(".claude").join(new)).is_err());
+}
+
+#[test]
 fn update_without_option_keeps_links_and_reports_missing_skill() {
     let fx = Fixture::new();
     fx.desktop_release(Some(&[("alpha", "alpha v1")]));
