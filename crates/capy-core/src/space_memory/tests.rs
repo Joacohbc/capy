@@ -1656,3 +1656,19 @@ fn file_of_rejects_a_topic_that_is_a_link_outside_the_memory() {
     symlink(&secret, &topic).unwrap();
     assert!(memory.file_of("topic", "api").is_err());
 }
+
+#[test]
+fn without_a_window_the_page_keeps_the_last_texts_or_stays_as_it_is() {
+    let dir = Dir::new();
+    let root = dir.0.join("memories");
+    let alone = |id: &str| Memory::new(&root, space(id, "Home"), last_texts(&root)).unwrap();
+    let save = |memory: &Memory, topic: &str| run(memory, &agent("claude", 1, None), "remember", json!({ "topic": topic, "text": "x" })).unwrap();
+    let page = |id: &str| fs::read_to_string(dir.of(id).join("README.md")).unwrap();
+    save(&alone("w2"), "api");
+    assert_eq!(page("w2"), "# Home\n");
+    let window = Memory::new(&root, space("w1", "Work"), Texts { title: "Memory of «{name}»".into(), ..texts() }).unwrap();
+    window.open().unwrap();
+    assert!(page("w1").starts_with("# Memory of «Work»\n"));
+    save(&alone("w2"), "web");
+    assert!(page("w2").starts_with("# Memory of «Home»\n") && page("w2").contains("[web]"));
+}

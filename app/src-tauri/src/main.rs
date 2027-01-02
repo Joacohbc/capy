@@ -8,6 +8,7 @@ mod files;
 mod focus;
 mod host;
 mod git;
+mod headless;
 mod notes;
 mod notices;
 mod plugins;

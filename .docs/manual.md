@@ -508,6 +508,7 @@ capy ui --help                             # todos los comandos
 ```
 
 - `--json` devuelve datos para scripts y `--space <nombre>` elige el Space cuando no se llama desde una terminal de capy. Termina con 0 si salió bien, 1 si capy lo rechazó o está cerrado y 2 si el comando está mal escrito.
+- **Con la ventana cerrada** los agentes siguen usando la memoria, las tareas y los mensajes: al abrir capy los ves en el chat. Lo que se muestra en la ventana (archivos, tableros, preguntas, informes) sí necesita que esté abierta.
 - Pídele a tu agente, por ejemplo, «muéstrame dónde se valida el token»: abre el archivo, te lleva a esa parte y la resalta hasta que hagas clic.
 - Solo `focus` y la opción `--focus` cambian lo que miras. Si estabas escribiendo, tus teclas no van a la pestaña nueva: haz clic en ella, o usa un atajo de capy, para escribir.
 - Con el MCP conectado, cada agente recibe la indicación de informar su tarea, sus preguntas y sus subagentes, que ves en la lista de agentes. Si no lo hace, pídeselo: capy sigue detectando su estado como siempre.

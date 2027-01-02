@@ -94,10 +94,10 @@ describe("the memory of a Space", () => {
   });
 
   it("gives the texts of its page in the language of the window", () => {
-    expect(run("memory").reply.data.memory.texts).toMatchObject({ title: "Memoria de «Work»", tasks: "Tareas pendientes: {n}" });
+    expect(run("memory").reply.data.memory.texts).toMatchObject({ title: "Memoria de «{name}»", tasks: "Tareas pendientes: {n}" });
     setLang("en");
     try {
-      expect(run("memory").reply.data.memory.texts).toMatchObject({ title: "Memory of “Work”", tasks: "Tasks to do: {n}" });
+      expect(run("memory").reply.data.memory.texts).toMatchObject({ title: "Memory of “{name}”", tasks: "Tasks to do: {n}" });
     } finally {
       setLang("es");
     }

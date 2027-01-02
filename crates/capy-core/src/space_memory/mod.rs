@@ -6,7 +6,9 @@
 
 mod bus;
 mod decisions;
+mod place;
 mod repo;
+mod serve;
 mod work;
 
 use crate::control::{plain, Reply, Request};
@@ -19,6 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use bus::{guest_of, Chat, Cleared, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
+pub use place::place_of;
+pub use serve::{asked_seconds, asker_terminal, listen_time, quiet, serve, Around, LISTEN_SLICE};
 pub use work::{work_of, Work};
 
 pub const COMMANDS: [&str; 12] = ["memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
@@ -56,9 +60,11 @@ pub struct Space {
     pub folder: String,
 }
 
-/// Texts of `README.md`, in the language of the window. `{n}` is a number.
-#[derive(Clone, Debug, Default, Deserialize)]
+/// Texts of `README.md`, in the language of the window. `{n}` is a number. Without a window, the
+/// ones that it used last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Texts {
+    /// `{name}` is the one of the Space.
     pub title: String,
     pub generated: String,
     /// How to write in a file.
@@ -184,6 +190,14 @@ pub fn root() -> PathBuf {
     crate::state::state_dir().join("space-memory")
 }
 
+const TEXTS: &str = "texts";
+
+/// The texts that the window used last, or none.
+pub fn last_texts(root: &Path) -> Texts {
+    let kept = read_plain(&bus_of(root).beside(TEXTS), MAX_FILE).ok().flatten();
+    kept.and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
 /// There is one bus for all the memories. It has no repository, only the files next to it.
 fn bus_of(root: &Path) -> Repo {
     Repo::new(root.with_file_name("agent-bus").join("bus"), PathBuf::new())
@@ -201,6 +215,20 @@ impl Memory {
         let repo = Repo::new(root.join(&space.id), git);
         let bus = bus_of(root);
         Ok(Self { space, texts, repo, bus })
+    }
+
+    /// Keeps the texts of the window for who writes without one. They only matter for the page that
+    /// the user reads, so a failure stops nothing.
+    pub fn keep_texts(&self) {
+        let keep = || {
+            let bytes = serde_json::to_vec(&self.texts).map_err(|e| e.to_string())?;
+            if read_plain(&self.bus.beside(TEXTS), MAX_FILE).ok().flatten().is_some_and(|(kept, _)| kept == bytes) {
+                return Ok(());
+            }
+            let _turn = self.bus.lock()?;
+            self.bus.write_beside(TEXTS, &bytes)
+        };
+        let _: Result<(), String> = keep();
     }
 
     /// Runs one of [`COMMANDS`], already checked against the catalogue.
@@ -278,6 +306,7 @@ impl Memory {
     /// `README.md` as it should be now, for the user to open. Creates the memory if there is none.
     /// If it cannot be updated, the last one, and why.
     pub fn open(&self) -> Result<(PathBuf, Option<String>), String> {
+        self.keep_texts();
         let updated = self.write(|| Ok(Change { files: vec![], message: String::new(), result: () }));
         match updated {
             Err(e) if !matches!(self.repo.read("README.md", 0), Ok(Some(_))) => Err(e),
@@ -621,10 +650,16 @@ impl Memory {
 
     fn readme(&self) -> Result<String, String> {
         let t = &self.texts;
+        let title = escaped(&t.title.replace("{name}", &self.space.name));
+        if title.is_empty() {
+            // No window ever gave them: the next one writes the page.
+            let last = self.repo.read("README.md", MAX_FILE)?.map(|(bytes, _)| String::from_utf8_lossy(&bytes).into_owned());
+            return Ok(last.unwrap_or_else(|| format!("# {}\n", escaped(&self.space.name))));
+        }
         let count = |text: &str, n: usize| text.replace("{n}", &n.to_string());
         let more = |all: usize| if all > README_LINES { format!("- {}\n", count(&t.more, all - README_LINES)) } else { String::new() };
         let broken = |file: &str| format!("- {}\n", t.broken.replace("{file}", &format!("[{file}]({file})")));
-        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n- [{}](space.json)\n- {}\n", escaped(&t.title), t.generated, t.instructions, t.edit, t.config, t.place.replace("{folder}", &format!("`{}`", self.repo.path("").display())));
+        let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n- [{}](space.json)\n- {}\n", title, t.generated, t.instructions, t.edit, t.config, t.place.replace("{folder}", &format!("`{}`", self.repo.path("").display())));
 
         let numbers = self.numbered("tasks", "T", ".json")?;
         let tasks: Vec<(String, Option<Task>)> = numbers.into_iter().map(|(_, id)| (id.clone(), self.task_of(&id).ok().flatten())).collect();

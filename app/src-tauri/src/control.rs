@@ -1,14 +1,14 @@
 //! `capy ui …` and `capy mcp` (`capy_core::control`): the client side, and the window's side of
 //! `ctl` requests from `ui.sock`.
 
+use crate::headless::{self, conversation_of, UNKNOWN_TERMINAL};
 use crate::focus::{connect_own, Replies, Turn, MAX_WAITING, NO_ANSWER};
 use capy_core::browser::{self, Action, Outcome, Pool};
 use capy_core::control::asker::{in_front_of, Process};
 use capy_core::control::shelf::Shelf;
 use capy_core::control::{self, Parsed, Reply, Request};
-use capy_core::recovery::TerminalRecoveryStore;
 use capy_core::screens::Screen;
-use capy_core::space_memory::{self, Author, BusTarget, Memory, Near, Open, Target};
+use capy_core::space_memory::{self, Around, Author, Memory, Near, Open, Target, LISTEN_SLICE};
 use capy_host::cmd;
 use capy_host::HostState;
 use capy_proto::SessionInfo;
@@ -30,12 +30,6 @@ const MEMORY_TIMEOUT: Duration = Duration::from_secs(40);
 /// Several agents may save something at the same moment.
 const ADMIT_TIME: Duration = Duration::from_secs(5);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
-/// Seconds of one request of `listen`: less than what the clients of MCP give to a tool.
-const LISTEN_SLICE: u64 = 50;
-/// How often a listening guest checks that its inviting terminal is still open.
-const GUEST_CHECK: Duration = Duration::from_secs(5);
-/// How long `capy ui listen` waits for a capy that restarts.
-const RESTART_TIME: Duration = Duration::from_secs(120);
 static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, serde::Serialize)]
@@ -196,99 +190,29 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
         },
         None => None,
     };
-    let terminal = asker_terminal(session, guest.as_ref());
+    let terminal = space_memory::asker_terminal(session, guest.as_ref());
     let mut told = replies.send(app, "ui-control", Asked::new(request.clone(), terminal, None), REPLY_TIMEOUT)?;
     if !told.ok {
         return Ok(told);
     }
     let memory = take_memory(&mut told)?.ok_or("the window did not tell the Space")?;
-    let terminal = terminal.ok_or("this terminal is unknown: an invited agent uses --as <code> or CAPY_INVITE")?;
+    let terminal = terminal.ok_or(UNKNOWN_TERMINAL)?;
     let author = match guest {
         Some(author) => author,
         None => author_of(app, terminal)?.0,
     };
-    let text = |name: &str| request.args.get(name).and_then(|text| text.as_str());
-    let many = |name: &str| request.args.get(name).and_then(|list| list.as_array()).into_iter().flatten().filter_map(|text| text.as_str()).collect::<Vec<_>>();
-    let mut reply = match request.command.as_str() {
-        "invite" => {
-            let name = text("name").unwrap_or_default();
-            if request.args.get("end").and_then(|end| end.as_bool()) == Some(true) {
-                memory.dismiss(name, &author)?
-            } else {
-                memory.invite(name, &many("topics"), &many("global-topics"), &author, &open_terminals(app)?)?
-            }
-        }
-        "connect" => {
-            memory.connect(text("name").unwrap_or_default(), &topics_of(&request.args, "topics")?, &topics_of(&request.args, "global-topics")?, &author, &open_terminals(app)?)?
-        }
-        "topic" => {
-            let is = |name: &str| request.args.get(name).is_some_and(|value| value == true);
-            if is("end") == is("leave") {
-                return Err("choose one: end, when its work is done, or leave, to hear it no more".into());
-            }
-            memory.topic_done(text("name").unwrap_or_default(), is("global"), is("end"), &author)?
-        }
-        "peers" => memory.peers(&near(&mut told)?, &author, &open_terminals(app)?)?,
-        "tell" => {
-            let target = target_of(text("to"), text("topic"), request.args.get("global").is_some_and(|global| global == true))?;
-            memory.tell(target, text("text").unwrap_or_default(), &many("files"), request.args.get("reply-to").and_then(|number| number.as_u64()), &near(&mut told)?, &author, &open_terminals(app)?)?
-        }
-        "listen" => {
-            let _turn = Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents listen at once; try again when one ends")?;
-            let mut checked = Instant::now();
-            let mut heard = memory.listen(listen_time(&request), &author, || {
-                if is_gone(stream) {
-                    return true;
-                }
-                if author.guest.is_none() || checked.elapsed() < GUEST_CHECK {
-                    return false;
-                }
-                checked = Instant::now();
-                !open_terminals(app).is_ok_and(|open| open.contains(&(author.terminal, author.started)))
-            })?;
-            heard.message += memory.name_reminder(&author);
-            return Ok(heard);
-        }
-        _ => memory.run(&request, &author)?,
+    let _turn = match request.command.as_str() {
+        "listen" => Some(Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents listen at once; try again when one ends")?),
+        _ => None,
     };
-    reply.message += &if request.command == "messages" { memory.name_reminder(&author).into() } else { memory.reminders(&author) };
-    Ok(reply)
-}
-
-/// An empty list could be read as leaving them all, and as not changing them.
-fn topics_of<'a>(args: &'a serde_json::Map<String, serde_json::Value>, name: &str) -> Result<Vec<&'a str>, String> {
-    match args.get(name).and_then(|list| list.as_array()) {
-        Some(list) if list.is_empty() => Err(format!("{name} is empty: leave it out to keep the topics you have, or use topic with leave to hear one no more")),
-        list => Ok(list.into_iter().flatten().filter_map(|topic| topic.as_str()).collect()),
-    }
-}
-
-fn target_of<'a>(to: Option<&'a str>, topic: Option<&'a str>, is_global: bool) -> Result<BusTarget<'a>, String> {
-    match (to, topic, is_global) {
-        (Some(to), None, false) => Ok(BusTarget::One(to)),
-        (None, Some(topic), false) => Ok(BusTarget::Topic(topic)),
-        (None, Some(topic), true) => Ok(BusTarget::GlobalTopic(topic)),
-        (None, None, true) => Ok(BusTarget::Global),
-        (None, None, false) => Ok(BusTarget::Space),
-        _ => Err("choose only one: an agent, or a topic, or global".into()),
-    }
-}
-
-/// The agents of the Space, which the window told.
-fn near(told: &mut Reply) -> Result<Vec<Near>, String> {
-    serde_json::from_value(told.data["near"].take()).map_err(|e| e.to_string())
+    let near: Option<Vec<Near>> = serde_json::from_value(told.data["near"].take()).map_err(|e| e.to_string())?;
+    let around = Around { near: near.unwrap_or_default(), open: &|| open_terminals(app), is_gone: &|| is_gone(stream) };
+    memory.keep_texts();
+    space_memory::serve(&memory, &request, &author, &around)
 }
 
 fn open_terminals(app: &tauri::AppHandle) -> Result<Vec<Open>, String> {
     cmd::open_terminals(&app.state::<Arc<HostState>>())
-}
-
-fn listen_time(request: &Request) -> Duration {
-    Duration::from_secs(asked_seconds(request).unwrap_or(LISTEN_SLICE))
-}
-
-fn asked_seconds(request: &Request) -> Option<u64> {
-    request.args.get("seconds").and_then(|seconds| seconds.as_u64())
 }
 
 /// The client closed its side, or was stopped.
@@ -327,19 +251,10 @@ fn take_memory(reply: &mut Reply) -> Result<Option<Memory>, String> {
     Memory::new(&space_memory::root(), space, texts).map(Some)
 }
 
-/// The terminal whose Space and agents the request asks about.
-fn asker_terminal(caller: Option<u64>, guest: Option<&Author>) -> Option<u64> {
-    match guest {
-        Some(author) => Some(author.terminal),
-        None => caller,
-    }
-}
-
 /// The agent of a terminal with its conversation, and the folder where the terminal is.
 fn author_of(app: &tauri::AppHandle, terminal: u64) -> Result<(Author, Option<PathBuf>), String> {
     let info = terminal_of(app, terminal)?.ok_or("the terminal was closed")?;
-    let saved = TerminalRecoveryStore::new(capy_core::state::state_dir().join("terminals")).get(terminal);
-    let conversation = saved.filter(|saved| saved.agent.is_some() && saved.agent == info.agent).and_then(|saved| saved.conversation_id);
+    let conversation = conversation_of(&info);
     let host = app.state::<Arc<HostState>>();
     let folder = cmd::term_cwd(&host, None, terminal).ok().flatten().map(PathBuf::from).or(info.cwd);
     Ok((Author { agent: info.agent, conversation, guest: None, code: None, terminal, started: info.started_unix }, folder))
@@ -456,7 +371,7 @@ fn caller_and_capyd(stream: &UnixStream) -> Option<(i32, i32)> {
 /// How long the command line waits for an answer.
 fn wait_of(request: &Request) -> Duration {
     match request.command.as_str() {
-        "listen" => listen_time(request) + MEMORY_TIMEOUT,
+        "listen" => space_memory::listen_time(request) + MEMORY_TIMEOUT,
         "report" => MEMORY_TIMEOUT,
         // A change asks the window twice.
         "board" => 2 * REPLY_TIMEOUT + Duration::from_secs(1),
@@ -475,27 +390,66 @@ fn no_answer(command: &str) -> &'static str {
     }
 }
 
-fn send(request: &Request) -> Reply {
-    exchange(request).unwrap_or_else(Reply::refused)
+/// Why there is no answer.
+enum Silence {
+    /// No window took the request.
+    Closed,
+    /// The window went away with the request: it may have done it.
+    Cut,
+    Failed(String),
 }
 
-fn exchange(request: &Request) -> Result<Reply, String> {
-    let stopped = "capy is not running, or this sandbox cannot reach it";
-    let mut stream = connect_own().ok_or(stopped)?;
-    let _ = stream.set_read_timeout(Some(wait_of(request)));
+fn send(request: &Request) -> Reply {
+    let asked_at = Instant::now();
+    let is_shared = space_memory::COMMANDS.contains(&request.command.as_str());
+    match exchange(request) {
+        // Its window is still loading: it takes requests, but has done nothing with this one.
+        Ok(reply) if is_shared && !reply.ok && reply.message == NO_ANSWER => headless::answer(request),
+        Ok(reply) => reply,
+        Err(Silence::Closed) if is_shared => headless::answer(request),
+        // What it told and nobody got is not repeated, but nothing new is lost.
+        Err(Silence::Cut) if request.command == "listen" => {
+            let asked = space_memory::listen_time(request);
+            let left = seconds(asked.saturating_sub(asked_at.elapsed()));
+            let mut rest = request.clone();
+            rest.args.insert("seconds".into(), left.into());
+            waited(headless::answer(&rest), left, asked.as_secs())
+        }
+        Err(Silence::Closed) => Reply::refused(format!("capy is not open, or this sandbox cannot reach it: {} needs its window. Only the memory and the messages of the agents work without it", request.command)),
+        Err(Silence::Cut) => Reply::refused(no_answer(&request.command)),
+        Err(Silence::Failed(why)) => Reply::refused(why),
+    }
+}
+
+/// At least one, and never less than what is left.
+fn seconds(left: Duration) -> u64 {
+    (left.as_secs_f64().ceil() as u64).max(1)
+}
+
+/// A `listen` in several parts that heard nothing tells its whole time, not the one of the last part.
+fn waited(mut reply: Reply, last: u64, all: u64) -> Reply {
+    if reply.data.get("quiet").is_some() {
+        reply.message = reply.message.replacen(&space_memory::quiet(last).message, &space_memory::quiet(all).message, 1);
+    }
+    reply
+}
+
+fn exchange(request: &Request) -> Result<Reply, Silence> {
     let line = control::request_line(request);
     if line.len() > control::MAX_REQUEST {
-        return Err("the request is too large".into());
+        return Err(Silence::Failed("the request is too large".into()));
     }
+    let mut stream = connect_own().ok_or(Silence::Closed)?;
+    let _ = stream.set_read_timeout(Some(wait_of(request)));
     // A window that refuses a request may answer before it has read all of it.
-    let sent = stream.write_all(line.as_bytes());
+    let _ = stream.write_all(line.as_bytes());
     let mut reply = String::new();
     let read = BufReader::new(stream).take(MAX_REPLY).read_line(&mut reply);
-    if reply.is_empty() {
-        sent.map_err(|_| stopped)?;
+    match read {
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Err(Silence::Failed(no_answer(&request.command).into())),
+        Ok(_) if !reply.is_empty() => serde_json::from_str(&reply).map_err(|_| Silence::Failed("capy did not answer; it may be an older version: restart it".into())),
+        _ => Err(Silence::Cut),
     }
-    read.map_err(|_| no_answer(&request.command))?;
-    serde_json::from_str(&reply).map_err(|_| "capy did not answer; it may be an older version: restart it".into())
 }
 
 fn invite_code() -> Option<String> {
@@ -534,36 +488,20 @@ pub fn cli(args: &[String]) -> i32 {
     }
 }
 
-/// capy is closed, or its window is still loading: it already takes requests, but nobody answers.
-fn is_away(answer: &Result<Reply, String>) -> bool {
-    answer.as_ref().map_or(true, |reply| !reply.ok && reply.message == NO_ANSWER)
-}
-
-/// `capy ui listen`: one request after another, so that a capy that restarts is only a pause. What
-/// comes in between is not lost: capy knows what this terminal already heard.
+/// `capy ui listen`: one request after another, each to the window if it is open. What comes in
+/// between is not lost: the bus knows what this terminal already heard.
 fn listen(mut request: Request, json: bool) -> i32 {
     let is_once = request.args.remove("once").is_some_and(|once| once == true);
-    let end = asked_seconds(&request).map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let mut heard_at = None;
+    let asked = space_memory::asked_seconds(&request);
+    let end = asked.map(|seconds| Instant::now() + Duration::from_secs(seconds));
     loop {
-        let left = end.map_or(LISTEN_SLICE, |end| end.saturating_duration_since(Instant::now()).as_secs().clamp(1, LISTEN_SLICE));
+        let left = end.map_or(LISTEN_SLICE, |end| seconds(end.saturating_duration_since(Instant::now())).min(LISTEN_SLICE));
         request.args.insert("seconds".into(), left.into());
-        let asked_at = Instant::now();
-        let answer = exchange(&request);
-        // Cut in its first wait: capy was there. One that is closed or too old answers at once.
-        if heard_at.is_none() && asked_at.elapsed() > Duration::from_secs(1) {
-            heard_at = Some(Instant::now());
-        }
-        if is_away(&answer) && heard_at.is_some_and(|at: Instant| at.elapsed() < RESTART_TIME) {
-            std::thread::sleep(Duration::from_secs(2));
-            continue;
-        }
-        let reply = answer.unwrap_or_else(Reply::refused);
+        let reply = waited(send(&request), left, asked.unwrap_or(left));
         if !reply.ok {
             eprintln!("{}", reply.message);
             return 1;
         }
-        heard_at = Some(Instant::now());
         let is_quiet = reply.data.get("quiet").is_some();
         let is_over = end.is_some_and(|end| Instant::now() >= end);
         if !is_quiet || (is_over && is_once) {
@@ -629,44 +567,10 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_list_of_topics_is_not_taken_for_one_that_is_missing() {
-        let args = serde_json::json!({ "topics": [], "global-topics": ["api"] });
-        let args = args.as_object().unwrap();
-        assert!(topics_of(args, "topics").unwrap_err().contains("leave it out"));
-        assert_eq!((topics_of(args, "global-topics"), topics_of(args, "other")), (Ok(vec!["api"]), Ok(vec![])));
-    }
-
-    #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
             assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect" | "topic"), "{command}");
         }
-    }
-
-    #[test]
-    fn who_listens_waits_for_a_capy_that_restarts_but_not_after_a_refusal() {
-        assert!(is_away(&Err("capy is not running".into())));
-        assert!(is_away(&Ok(Reply::refused(NO_ANSWER))));
-        assert!(!is_away(&Ok(Reply::refused("too many agents listen at once"))));
-    }
-
-    #[test]
-    fn a_guest_asks_about_the_terminal_that_invited_it() {
-        let guest = Author { terminal: 9, guest: Some("tester".into()), ..Author::default() };
-        assert_eq!(asker_terminal(Some(7), None), Some(7));
-        assert_eq!(asker_terminal(None, None), None);
-        assert_eq!(asker_terminal(Some(7), Some(&guest)), Some(9));
-        assert_eq!(asker_terminal(None, Some(&guest)), Some(9));
-    }
-
-    #[test]
-    fn a_message_has_one_kind_of_target() {
-        assert_eq!(target_of(None, None, false), Ok(BusTarget::Space));
-        assert_eq!(target_of(Some("api"), None, false), Ok(BusTarget::One("api")));
-        assert_eq!(target_of(None, Some("api"), false), Ok(BusTarget::Topic("api")));
-        assert_eq!(target_of(None, Some("api"), true), Ok(BusTarget::GlobalTopic("api")));
-        assert_eq!(target_of(None, None, true), Ok(BusTarget::Global));
-        assert!(target_of(Some("api"), None, true).is_err() && target_of(Some("a"), Some("b"), false).is_err());
     }
 
     #[test]
@@ -679,7 +583,7 @@ mod tests {
             let args = seconds.map(|n| ("seconds".to_string(), n.into())).into_iter().collect();
             Request { v: 1, command: "listen".into(), args, space: None, cwd: None, guest: None }
         };
-        assert_eq!(listen_time(&wait(None)), Duration::from_secs(50));
+        assert_eq!(space_memory::listen_time(&wait(None)), Duration::from_secs(50));
         assert!(wait_of(&Request { command: "board".into(), ..wait(None) }) > 2 * REPLY_TIMEOUT, "a change of a board asks twice");
         assert!(wait_of(&wait(Some(3600))) > Duration::from_secs(3600), "the client outlasts the wait");
     }
