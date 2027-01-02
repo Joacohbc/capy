@@ -213,11 +213,18 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
             if request.args.get("end").and_then(|end| end.as_bool()) == Some(true) {
                 memory.dismiss(name, &author)?
             } else {
-                memory.invite(name, &many("topics"), &author, &open_terminals(app)?)?
+                memory.invite(name, &many("topics"), &many("global-topics"), &author, &open_terminals(app)?)?
             }
         }
         "connect" => {
-            memory.connect(text("name").unwrap_or_default(), &many("topics"), &author, &open_terminals(app)?)?
+            memory.connect(text("name").unwrap_or_default(), &topics_of(&request.args, "topics")?, &topics_of(&request.args, "global-topics")?, &author, &open_terminals(app)?)?
+        }
+        "topic" => {
+            let is = |name: &str| request.args.get(name).is_some_and(|value| value == true);
+            if is("end") == is("leave") {
+                return Err("choose one: end, when its work is done, or leave, to hear it no more".into());
+            }
+            memory.topic_done(text("name").unwrap_or_default(), is("global"), is("end"), &author)?
         }
         "peers" => memory.peers(&near(&mut told)?, &author, &open_terminals(app)?)?,
         "tell" => {
@@ -227,7 +234,7 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
         "listen" => {
             let _turn = Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents listen at once; try again when one ends")?;
             let mut checked = Instant::now();
-            return memory.listen(listen_time(&request), &author, || {
+            let mut heard = memory.listen(listen_time(&request), &author, || {
                 if is_gone(stream) {
                     return true;
                 }
@@ -236,22 +243,21 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
                 }
                 checked = Instant::now();
                 !open_terminals(app).is_ok_and(|open| open.contains(&(author.terminal, author.started)))
-            });
+            })?;
+            heard.message += memory.name_reminder(&author);
+            return Ok(heard);
         }
         _ => memory.run(&request, &author)?,
     };
-    if request.command != "messages" {
-        mention_messages(&memory, &author, &mut reply);
-    }
+    reply.message += &if request.command == "messages" { memory.name_reminder(&author).into() } else { memory.reminders(&author) };
     Ok(reply)
 }
 
-/// An agent that does not wait learns here that there is something for it.
-fn mention_messages(memory: &Memory, author: &Author, reply: &mut Reply) {
-    match memory.unheard(author) {
-        0 => {}
-        1 => reply.message += "\n(1 new message for you: run messages)",
-        n => reply.message += &format!("\n({n} new messages for you: run messages)"),
+/// An empty list could be read as leaving them all, and as not changing them.
+fn topics_of<'a>(args: &'a serde_json::Map<String, serde_json::Value>, name: &str) -> Result<Vec<&'a str>, String> {
+    match args.get(name).and_then(|list| list.as_array()) {
+        Some(list) if list.is_empty() => Err(format!("{name} is empty: leave it out to keep the topics you have, or use topic with leave to hear one no more")),
+        list => Ok(list.into_iter().flatten().filter_map(|topic| topic.as_str()).collect()),
     }
 }
 
@@ -259,9 +265,10 @@ fn target_of<'a>(to: Option<&'a str>, topic: Option<&'a str>, is_global: bool) -
     match (to, topic, is_global) {
         (Some(to), None, false) => Ok(BusTarget::One(to)),
         (None, Some(topic), false) => Ok(BusTarget::Topic(topic)),
+        (None, Some(topic), true) => Ok(BusTarget::GlobalTopic(topic)),
         (None, None, true) => Ok(BusTarget::Global),
         (None, None, false) => Ok(BusTarget::Space),
-        _ => Err("choose only one: an agent, a topic or global".into()),
+        _ => Err("choose only one: an agent, or a topic, or global".into()),
     }
 }
 
@@ -302,7 +309,7 @@ fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
         let (author, folder) = author_of(app, terminal)?;
         let work = folder.or(cwd).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
         memory.finished(&author, &summary, work)?;
-        mention_messages(&memory, &author, &mut reply);
+        reply.message += &memory.reminders(&author);
         Ok(())
     };
     if let Err(e) = keep() {
@@ -593,9 +600,17 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_list_of_topics_is_not_taken_for_one_that_is_missing() {
+        let args = serde_json::json!({ "topics": [], "global-topics": ["api"] });
+        let args = args.as_object().unwrap();
+        assert!(topics_of(args, "topics").unwrap_err().contains("leave it out"));
+        assert_eq!((topics_of(args, "global-topics"), topics_of(args, "other")), (Ok(vec!["api"]), Ok(vec![])));
+    }
+
+    #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
-            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect"), "{command}");
+            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect" | "topic"), "{command}");
         }
     }
 
@@ -620,6 +635,7 @@ mod tests {
         assert_eq!(target_of(None, None, false), Ok(BusTarget::Space));
         assert_eq!(target_of(Some("api"), None, false), Ok(BusTarget::One("api")));
         assert_eq!(target_of(None, Some("api"), false), Ok(BusTarget::Topic("api")));
+        assert_eq!(target_of(None, Some("api"), true), Ok(BusTarget::GlobalTopic("api")));
         assert_eq!(target_of(None, None, true), Ok(BusTarget::Global));
         assert!(target_of(Some("api"), None, true).is_err() && target_of(Some("a"), Some("b"), false).is_err());
     }

@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use bus::{guest_of, Chat, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
+pub use bus::{guest_of, Chat, Cleared, Event, Lounge, Near, Open, Room, Target as BusTarget, GONE};
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 11] = ["memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "messages", "listen"];
+pub const COMMANDS: [&str; 12] = ["memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;

@@ -362,3 +362,99 @@ it("offers a guest neither to lead the Space nor a terminal that is not its own"
   expect(target.querySelectorAll("header .action")).toHaveLength(0);
   expect(target.querySelector("header").textContent).toContain("No está escuchando");
 });
+
+it("changes between this Space and all of them, and shows what the user was taken to", () => {
+  const onView = vi.fn();
+  const spaces = [{ id: "s1", name: "Shop" }, { id: "s2", name: "Api" }];
+  const [here, there] = [agentRoom("here", { terminal: 1 }), agentRoom("there", { terminal: 2, spaceId: "s2" })];
+  const listed = ({ target }) => [...target.querySelectorAll("nav .title")].map((one) => one.textContent);
+  const pressed = ({ target }) => target.querySelector(".views [aria-pressed=true]").textContent;
+  let view = show([here, { ...there, unread: 2 }], { currentSpace: "s1", spaces, onView });
+  expect([listed(view), pressed(view)]).toEqual([["here"], "Este espacio"]);
+  expect(view.target.querySelector(".views .unread").textContent).toBe("2");
+  buttonWith(view.target, "Todos los espacios").click();
+  expect(onView).toHaveBeenLastCalledWith("all", true);
+  unmount(shown);
+  document.body.replaceChildren();
+
+  view = show([here, there], { selected: there.key, currentSpace: "s1", spaces, onView });
+  expect([listed(view), pressed(view)]).toEqual([["here", "there"], "Todos los espacios"]);
+  buttonWith(view.target, "Este espacio").click();
+  expect(onView, "it is not in that view").toHaveBeenLastCalledWith(null, false);
+});
+
+it("says who each agent is, and asks for the orchestrator that is missing", () => {
+  const onPickLead = vi.fn();
+  const room = agentRoom("claude", { listens: true });
+  Object.assign(room.members[0], { isNamed: false, tab: "Fix the login", space: "Shop" });
+  const { target } = show([room], { currentSpace: "s1", spaces: [{ id: "s1", name: "Shop" }], onPickLead });
+  const row = target.querySelector("nav .room");
+  expect(row.textContent).toContain("Sin nombre");
+  expect(row.textContent).toContain("claude, Shop, Fix the login");
+  expect(row.querySelector(".ear").getAttribute("aria-label")).toBe("Escucha ahora");
+  buttonWith(target, "Elegir orquestador").click();
+  expect(onPickLead).toHaveBeenCalledWith([room.members[0]]);
+});
+
+it("keeps what ended folded, and asks before it clears", () => {
+  const onClear = vi.fn();
+  const live = roomOf("topic:api@s1", [said(1, { text: "**Done** with `a_b`" })], { kind: "topic", title: "#api", spaceId: "s1", spaceName: "Shop", followers: ["backend"], isOver: false });
+  const old = { ...live, key: "topic:old", title: "#old", spaceId: null, spaceName: null, followers: [], isOver: true, endedBy: null };
+  const gone = roomOf("gone", [said(2)], { room: null });
+  const { target } = show([live, old, gone], { onClear });
+  expect(target.querySelector("nav").textContent).toContain("Tema de Shop");
+  expect(target.querySelector("nav").textContent).toContain("claude: Done with a_b");
+  expect(target.querySelector("header").textContent).toContain("Lo siguen backend");
+  target.querySelector("nav .clear").click();
+  expect(onClear).toHaveBeenLastCalledWith([live]);
+  expect(buttonWith(target, "Limpiar todos")).toBeUndefined();
+  const fold = target.querySelector(".fold");
+  expect([fold.textContent, fold.getAttribute("aria-expanded")]).toEqual(["Anteriores (2)", "false"]);
+  fold.click();
+  flushSync();
+  expect(target.querySelector("nav").textContent).toContain("Tema global · Ya nadie lo sigue");
+  buttonWith(target, "Limpiar todos").click();
+  expect(onClear).toHaveBeenLastCalledWith([old, gone]);
+});
+
+it("stays in the list of a phone when the view changes, and keeps the view while the user chooses", () => {
+  const spaces = [{ id: "s1", name: "Shop" }, { id: "s2", name: "Api" }];
+  const [lead, there] = [agentRoom("lead", { leads: "s1", terminal: 1 }), agentRoom("there", { terminal: 2, spaceId: "s2" })];
+  const state = writable({ selected: there.key, view: null });
+  const live = fromStore(state);
+  const onView = vi.fn((view, isKept) => state.update((now) => ({ view, selected: isKept ? now.selected : null })));
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(ChatPanel, { target, props: { rooms: [lead, there], currentSpace: "s1", spaces, onView, onSelect: (selected) => state.update((now) => ({ ...now, selected })), get selected() { return live.current.selected; }, get view() { return live.current.view; } } });
+  flushSync();
+  const pressed = () => target.querySelector(".views [aria-pressed=true]").textContent;
+  target.querySelector(".back").click();
+  flushSync();
+  buttonWith(target, "Este espacio").click();
+  flushSync();
+  expect([pressed(), target.querySelector(".chat").classList.contains("is-listing")]).toEqual(["Este espacio", true]);
+  state.set({ selected: there.key, view: null });
+  flushSync();
+  [...target.querySelectorAll("nav .room")].find((one) => one.textContent.includes("lead")).click();
+  flushSync();
+  expect(pressed(), "the list does not change under the pointer").toBe("Todos los espacios");
+});
+
+it("unfolds what ended for the conversation that is shown, and cuts a preview without marks", () => {
+  const live = roomOf("live", [said(1, { text: `Intro **${"a".repeat(500)}** end` })]);
+  const gone = roomOf("gone", [said(2)], { room: null });
+  const state = writable("live");
+  const current = fromStore(state);
+  const target = document.body.appendChild(document.createElement("div"));
+  shown = mount(ChatPanel, { target, props: { rooms: [live, gone], get selected() { return current.current; } } });
+  flushSync();
+  expect(target.querySelector("nav .room").textContent).not.toContain("**");
+  const fold = () => target.querySelector(".fold");
+  fold().click();
+  flushSync();
+  fold().click();
+  flushSync();
+  expect(fold().getAttribute("aria-expanded")).toBe("false");
+  state.set("gone");
+  flushSync();
+  expect(fold().getAttribute("aria-expanded")).toBe("true");
+});

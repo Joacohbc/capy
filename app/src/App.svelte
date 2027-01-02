@@ -73,7 +73,7 @@
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
   import SpaceEvents from "@/control/SpaceEvents.svelte";
-  import { conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
+  import { clearQuestion, conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
   import { unseenCount } from "@/control/spaceEvents.js";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
@@ -672,7 +672,7 @@
     if (!chat) await loadChat();
     const key = space?.id ? orchestratorRoom(rooms, space.id) : null;
     if (!key) {
-      hint(t("Este espacio no tiene orquestador: abre la conversación de un agente y elígelo"));
+      hint(t("Este espacio no tiene orquestador: elígelo en la lista del chat"));
       return openChat();
     }
     return openChat(null, { conversation: key });
@@ -685,6 +685,33 @@
     } catch (e) {
       notice = String(e);
     }
+  }
+
+  /** Which of these agents leads the current Space. */
+  function pickOrchestrator(agents) {
+    const spaceId = space.id;
+    palette = {
+      initial: "",
+      picker: {
+        placeholder: t("¿Qué agente dirige {space}?", { space: space.name }),
+        items: agents.map((one) => ({ key: one.key, label: one.isNamed ? one.name : t("Sin nombre"), detail: [one.agent, one.tab].filter(Boolean).join(" · "), iconUrl: agentIcon(one.agent) })),
+        onPick: ({ key }) => {
+          const { terminal, started } = agents.find((one) => one.key === key);
+          leadOrchestrator(spaceId, [terminal, started]);
+        },
+      },
+    };
+  }
+
+  function clearChat(list) {
+    const { rooms: cleared, ...question } = clearQuestion(list);
+    askConfirm({
+      ...question,
+      run: async () => {
+        await invoke("chat_clear", { rooms: cleared }).catch((e) => (notice = String(e)));
+        loadChat();
+      },
+    });
   }
 
   function openActivity() {
@@ -2882,7 +2909,11 @@
       onSelect={(conversation) => patchPanelState(p.id, { conversation })}
       onChanged={loadChat}
       onNotice={(text) => (notice = text)}
+      view={p.state.view ?? null}
+      onView={(view, isKept) => patchPanelState(p.id, { view, ...(isKept ? {} : { conversation: null }) })}
       onLead={leadOrchestrator}
+      onPickLead={pickOrchestrator}
+      onClear={clearChat}
       onTerminal={goToAgentTerminal}
       onFocusRequest={() => takeKeyboard(p, tb)}
       onOpenPath={openFromChat}

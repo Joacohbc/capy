@@ -156,10 +156,10 @@ fn tell_orchestrator_reaches_only_the_one_of_its_space_even_if_not_connected() {
     let (claude, codex, agy, far) = (agent("claude", 1), agent("codex", 2), agent("agy", 3), agent("far", 4));
     let one = dir.memory("w1");
     let other = dir.memory("w2");
-    one.connect("backend", &[], &claude, &OPEN).unwrap();
-    one.connect("worker", &[], &codex, &OPEN).unwrap();
-    other.connect("front", &[], &agy, &OPEN).unwrap();
-    other.connect("far", &[], &far, &OPEN).unwrap();
+    one.connect("backend", &[], &[], &claude, &OPEN).unwrap();
+    one.connect("worker", &[], &[], &codex, &OPEN).unwrap();
+    other.connect("front", &[], &[], &agy, &OPEN).unwrap();
+    other.connect("far", &[], &[], &far, &OPEN).unwrap();
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
     lounge.lead("w2", Some((3, 5)), &OPEN).unwrap();
 
@@ -178,7 +178,7 @@ fn tell_orchestrator_reaches_only_the_one_of_its_space_even_if_not_connected() {
     let quiet = dir.memory("w3");
     let sender = agent("sender", 4);
     let chosen = agent("chosen", 2);
-    quiet.connect("sender", &[], &sender, &OPEN).unwrap();
+    quiet.connect("sender", &[], &[], &sender, &OPEN).unwrap();
     lounge.lead("w3", Some((2, 5)), &OPEN).unwrap();
     let near = vec![Near { agent: "sender".into(), terminal: 4 }, Near { agent: "chosen".into(), terminal: 2 }];
     quiet.tell(BusTarget::One("orchestrator"), "for chosen", &[], &near, &sender, &OPEN).unwrap();
@@ -199,7 +199,7 @@ fn peers_marks_the_orchestrator_in_line_and_data_connected_or_not() {
     let lounge = dir.lounge();
     let (claude, codex) = (agent("claude", 1), agent("codex", 2));
     let memory = dir.memory("w1");
-    memory.connect("backend", &[], &claude, &OPEN).unwrap();
+    memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
     let peers = memory.peers(&near(), &codex, &OPEN).unwrap();
     let line = peers.message.lines().find(|line| line.contains("terminal 1")).unwrap();
@@ -225,13 +225,13 @@ fn the_orchestrator_is_told_and_cannot_be_a_connection_name() {
     let (claude, codex) = (agent("claude", 1), agent("codex", 2));
     let memory = dir.memory("w1");
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
-    let refused = memory.connect("orchestrator", &[], &codex, &OPEN).unwrap_err();
+    let refused = memory.connect("orchestrator", &[], &[], &codex, &OPEN).unwrap_err();
     assert!(refused.contains("orchestrator"), "{refused}");
 
-    let reply = memory.connect("backend", &[], &claude, &OPEN).unwrap();
+    let reply = memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
     assert!(reply.message.contains("You are the orchestrator of this Space"), "{}", reply.message);
     assert_eq!(reply.data["isOrchestrator"], json!(true));
-    let reply = memory.connect("worker", &[], &codex, &OPEN).unwrap();
+    let reply = memory.connect("worker", &[], &[], &codex, &OPEN).unwrap();
     assert!(!reply.message.contains("You are the orchestrator of this Space"), "{}", reply.message);
     assert_ne!(reply.data["isOrchestrator"], json!(true));
     assert_eq!(orchestrators(&chat(&lounge, &OPEN)).get("w1"), Some(&json!("1:5")));
@@ -244,8 +244,8 @@ fn messages_and_listen_offer_the_notice_only_to_the_orchestrator() {
     let (claude, codex) = (agent("claude", 1), agent("codex", 2));
     let memory = dir.memory("w1");
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
-    memory.connect("backend", &[], &claude, &OPEN).unwrap();
-    memory.connect("worker", &[], &codex, &OPEN).unwrap();
+    memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
+    memory.connect("worker", &[], &[], &codex, &OPEN).unwrap();
 
     memory.tell(BusTarget::One("orchestrator"), "to orchestrator", &[], &near(), &codex, &OPEN).unwrap();
     let news = memory.messages(false, &claude).unwrap();
@@ -370,7 +370,7 @@ fn a_quiet_listen_stays_for_grace_and_does_not_change_the_signal() {
     let lounge = dir.lounge();
     let (claude, codex) = (agent("claude", 1), agent("codex", 2));
     let memory = dir.memory("w1");
-    memory.connect("backend", &[], &claude, &OPEN).unwrap();
+    memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
     let quiet = Duration::from_millis(30);
     assert!(memory.listen(quiet, &codex, || false).unwrap().message.starts_with("Nothing new"));
     let before = now_unix();
@@ -384,7 +384,7 @@ fn a_quiet_listen_stays_for_grace_and_does_not_change_the_signal() {
 }
 
 fn guest(dir: &Dir, name: &str, boss: &Author) -> Author {
-    let code = dir.memory("w1").invite(name, &[], boss, &OPEN).unwrap().data["code"].as_str().unwrap().to_string();
+    let code = dir.memory("w1").invite(name, &[], &[], boss, &OPEN).unwrap().data["code"].as_str().unwrap().to_string();
     guest_of(&dir.0.join("memories"), &code, &OPEN).unwrap()
 }
 
@@ -392,7 +392,7 @@ fn guest(dir: &Dir, name: &str, boss: &Author) -> Author {
 fn a_guest_of_the_orchestrator_is_not_it_and_can_write_to_it() {
     let dir = Dir::new();
     let (lounge, memory, claude) = (dir.lounge(), dir.memory("w1"), agent("claude", 1));
-    memory.connect("boss", &[], &claude, &OPEN).unwrap();
+    memory.connect("boss", &[], &[], &claude, &OPEN).unwrap();
     let tester = guest(&dir, "tester", &claude);
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
 
@@ -402,7 +402,7 @@ fn a_guest_of_the_orchestrator_is_not_it_and_can_write_to_it() {
     let marked: Vec<_> = peers.data["connected"].as_array().unwrap().iter().filter(|one| one["orchestrator"] == json!(true)).map(|one| one["name"].clone()).collect();
     assert_eq!(marked, ["boss"]);
 
-    let connected = memory.connect("tester", &[], &tester, &OPEN).unwrap();
+    let connected = memory.connect("tester", &[], &[], &tester, &OPEN).unwrap();
     assert!(!connected.message.contains("You are the orchestrator"), "{}", connected.message);
     memory.tell(BusTarget::One("tester"), "go", &[], &near(), &claude, &OPEN).unwrap();
     let news = memory.messages(false, &tester).unwrap();
@@ -411,7 +411,7 @@ fn a_guest_of_the_orchestrator_is_not_it_and_can_write_to_it() {
     memory.tell(BusTarget::One("orchestrator"), "done", &[], &near(), &tester, &OPEN).unwrap();
     assert_eq!(hear(&memory, &claude), ["done"]);
     assert!(memory.tell(BusTarget::One("orchestrator"), "me", &[], &near(), &claude, &OPEN).unwrap_err().contains("you are the orchestrator"));
-    assert!(memory.invite("orchestrator", &[], &claude, &OPEN).is_err(), "a guest cannot take that name");
+    assert!(memory.invite("orchestrator", &[], &[], &claude, &OPEN).is_err(), "a guest cannot take that name");
 }
 
 #[test]
@@ -439,4 +439,204 @@ fn a_guest_listens_apart_from_its_terminal_and_leaves_nothing_when_it_ends() {
     });
     assert!(left.is_err());
     assert!(!fs::read_to_string(dir.bus_file()).unwrap().contains("1:5:tester"));
+}
+
+fn tell(memory: &Memory, target: BusTarget, text: &str, who: &Author) -> String {
+    memory.tell(target, text, &[], &near(), who, &OPEN).unwrap().message
+}
+
+fn clear(lounge: &Lounge, rooms: Value) -> Result<(), String> {
+    lounge.clear(&serde_json::from_value::<Vec<_>>(rooms).unwrap())
+}
+
+fn texts_of(chat: &Value) -> Vec<&str> {
+    chat["messages"].as_array().unwrap().iter().map(|one| one["text"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn an_earlier_name_reaches_its_agent_and_is_taken_while_it_is_open() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    memory.connect("backend", &["api"], &["all"], &claude, &OPEN).unwrap();
+    memory.connect("tests", &[], &[], &claude, &OPEN).unwrap();
+    let again = memory.connect("docs", &["ui"], &[], &claude, &OPEN).unwrap();
+    assert!(again.message.contains("Your earlier names still reach you: backend, tests"), "{}", again.message);
+    assert_eq!((&again.data["topics"], &again.data["globalTopics"]), (&json!(["ui"]), &json!(["all"])), "a list that is not given stays");
+
+    assert!(tell(&memory, BusTarget::One("backend"), "to the old name", &codex).contains("docs (terminal 1)"));
+    assert_eq!(hear(&memory, &claude), ["to the old name"]);
+    assert!(memory.connect("backend", &[], &[], &codex, &OPEN).unwrap_err().contains("backend is an earlier name of docs"));
+    assert!(memory.invite("tests", &[], &[], &codex, &OPEN).is_err());
+    memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
+    assert!(tell(&memory, BusTarget::One("backend"), "once", &codex).matches("terminal 1").count() == 1);
+    assert!(memory.connect("docs", &[], &[], &codex, &[(2, 5)]).is_ok(), "its terminal was closed");
+}
+
+#[test]
+fn a_reply_reminds_who_has_no_name_and_who_has_messages() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    assert!(memory.reminders(&claude).contains("run connect") && memory.name_reminder(&claude).contains("run connect"));
+    memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
+    assert_eq!(memory.reminders(&claude), "");
+    tell(&memory, BusTarget::One("backend"), "hi", &codex);
+    assert_eq!((memory.reminders(&claude).as_str(), memory.name_reminder(&claude)), ("\n(1 new message for you: run messages)", ""));
+}
+
+#[test]
+fn no_agent_can_be_called_like_the_orchestrator() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    for name in ["orchestrator", "orquestador", "Orquestador", "ORCHESTRATOR-2", "-orquestador-", "orquestadora1", "2-orchestrator"] {
+        assert!(memory.connect(name, &[], &[], &agent("claude", 1), &OPEN).unwrap_err().contains("the user chooses"), "{name}");
+    }
+    assert!(memory.connect("orchestrator-tests", &[], &[], &agent("claude", 1), &OPEN).is_ok());
+}
+
+#[test]
+fn two_spaces_have_the_same_topic_without_mixing_and_there_is_a_global_one() {
+    let dir = Dir::new();
+    let (one, two) = (dir.memory("w1"), dir.memory("w2"));
+    let (claude, codex, far) = (agent("claude", 1), agent("codex", 2), agent("far", 4));
+    one.connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
+    two.connect("front", &["api"], &["api"], &far, &OPEN).unwrap();
+    assert!(tell(&one, BusTarget::Topic("api"), "of w1", &codex).contains("heard by backend,"));
+    assert!(tell(&two, BusTarget::Topic("api"), "of w2", &codex).contains("heard by front,"));
+    assert!(tell(&one, BusTarget::GlobalTopic("api"), "of all", &codex).contains("the global topic api: heard by front,"));
+    assert_eq!((hear(&one, &claude), hear(&two, &far)), (vec!["of w1".to_string()], vec!["of w2".into(), "of all".into()]));
+    let old = one.messages(true, &claude).unwrap().message;
+    assert!(old.contains("of w1") && old.contains("of all") && !old.contains("of w2"), "{old}");
+    assert!(tell(&dir.memory("w3"), BusTarget::Topic("api"), "x", &codex).contains("A global topic api has followers"));
+
+    let events = |memory: &Memory| memory.events().unwrap().0.into_iter().map(|event| (event.what, event.to)).collect::<Vec<_>>();
+    assert!(!events(&one).iter().any(|(what, _)| what == "of w2"));
+    assert!(events(&one).contains(&("of w1".into(), vec!["api".into()])));
+    let shown = chat(&dir.lounge(), &OPEN);
+    assert_eq!(shown["topics"]["api@w1"], json!({ "name": "api", "space": "w1", "followers": ["backend"], "isOver": false, "endedBy": null }));
+    assert_eq!((&shown["topics"]["api"]["space"], &shown["messages"][0]["target"]), (&Value::Null, &json!("api@w1")));
+}
+
+#[test]
+fn a_topic_ends_when_nobody_follows_it_or_who_follows_it_says_so() {
+    let dir = Dir::new();
+    let (memory, lounge) = (dir.memory("w1"), dir.lounge());
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    let state = |open: &[Open]| {
+        let shown = chat(&lounge, open);
+        (shown["topics"]["api@w1"]["isOver"] == true, shown["topics"]["api@w1"]["endedBy"].clone())
+    };
+    // Nobody follows it yet, and who wrote is there.
+    tell(&memory, BusTarget::Topic("api"), "anyone?", &codex);
+    assert_eq!(state(&OPEN), (false, Value::Null));
+    assert_eq!(state(&[(1, 5)]), (true, Value::Null), "who wrote has gone");
+    memory.connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
+    assert!(!state(&OPEN).0);
+    assert!(state(&[(2, 5)]).0, "its only follower was closed");
+
+    assert!(memory.topic_done("api", false, true, &codex).unwrap_err().contains("only who follows it"));
+    assert!(memory.topic_done("api", true, true, &claude).is_err(), "it follows the one of the Space");
+    memory.topic_done("api", false, true, &claude).unwrap();
+    assert_eq!(state(&OPEN), (true, json!("backend")));
+    assert_eq!(texts_of(&chat(&lounge, &OPEN)), ["anyone?"], "ending deletes nothing");
+    tell(&memory, BusTarget::Topic("api"), "one more", &codex);
+    assert_eq!((state(&OPEN), hear(&memory, &claude)), ((false, Value::Null), vec!["one more".to_string()]));
+    memory.topic_done("api", false, true, &claude).unwrap();
+    memory.connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
+    assert!(!state(&OPEN).0, "following it opens it again");
+
+    memory.topic_done("api", false, false, &claude).unwrap();
+    assert!(state(&OPEN).0, "its only follower left");
+    lounge.say(serde_json::from_value(json!({ "topic": "api@w1" })).unwrap(), "from the user", &[], &near(), &OPEN).unwrap();
+    assert!(!state(&OPEN).0 && !state(&[]).0, "the user is always there");
+    tell(&memory, BusTarget::Topic("api"), "me too", &codex);
+    assert!(!state(&[]).0, "what the user wrote still waits");
+    assert!(lounge.say(serde_json::from_value(json!({ "topic": "api@../x" })).unwrap(), "x", &[], &near(), &OPEN).is_err());
+}
+
+#[test]
+fn only_what_the_user_saw_of_a_conversation_is_cleared() {
+    let dir = Dir::new();
+    let (memory, lounge) = (dir.memory("w1"), dir.lounge());
+    let (claude, codex, agy) = (agent("claude", 1), agent("codex", 2), agent("agy", 3));
+    memory.connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
+    tell(&memory, BusTarget::One("user"), "1 to the user", &claude);
+    tell(&memory, BusTarget::One("codex"), "2 between them", &claude);
+    tell(&memory, BusTarget::Space, "3 to the space", &codex);
+    tell(&memory, BusTarget::Topic("api"), "4 on api", &codex);
+    lounge.say(serde_json::from_value(json!({ "direct": [[1, 5]] })).unwrap(), "5 from the user", &[], &near(), &OPEN).unwrap();
+    let before = chat(&lounge, &OPEN);
+    let waiting: Vec<_> = before["messages"].as_array().unwrap().iter().map(|one| one["waiting"].clone()).collect();
+    assert_eq!(waiting, [json!([]), json!(["codex"]), json!([]), json!(["backend"]), json!(["backend"])]);
+
+    // One more arrives while the user confirms.
+    tell(&memory, BusTarget::One("user"), "6 late", &claude);
+    clear(&lounge, json!([{ "room": { "direct": [[1, 5]] }, "until": 5 }])).unwrap();
+    assert_eq!(texts_of(&chat(&lounge, &OPEN)), ["2 between them", "3 to the space", "4 on api", "6 late"]);
+    assert_eq!(hear(&memory, &claude), ["3 to the space", "4 on api"], "what was not delivered went too");
+
+    tell(&memory, BusTarget::Topic("api"), "7 late on api", &agy);
+    clear(&lounge, json!([{ "room": { "topic": "api@w1" }, "until": 6 }])).unwrap();
+    assert_eq!(chat(&lounge, &OPEN)["topics"]["api@w1"]["followers"], json!(["backend"]), "it goes on with what came later");
+    clear(&lounge, json!([{ "room": { "topic": "api@w1" }, "until": 7 }, { "room": { "direct": [[2, 5], [1, 5]] }, "until": 7 }])).unwrap();
+    let after = chat(&lounge, &OPEN);
+    assert_eq!((texts_of(&after), &after["topics"]), (vec!["3 to the space", "6 late"], &json!({})));
+    assert!(memory.topic_done("api", false, false, &claude).is_err(), "nobody follows it");
+    assert!(!memory.events().unwrap().0.iter().any(|event| event.what.contains("on api")));
+    for room in [json!("global"), json!({ "space": "w1" })] {
+        assert!(clear(&lounge, json!([{ "room": room, "until": 99 }])).is_err());
+    }
+    assert_eq!(texts_of(&chat(&lounge, &OPEN)).len(), 2);
+}
+
+#[test]
+fn clearing_while_agents_write_loses_none_of_the_new_ones() {
+    let dir = Dir::new();
+    let (memory, lounge) = (dir.memory("w1"), dir.lounge());
+    let claude = agent("claude", 1);
+    tell(&memory, BusTarget::One("codex"), "old", &claude);
+    std::thread::scope(|scope| {
+        for n in 0..10 {
+            let (dir, claude) = (&dir, &claude);
+            scope.spawn(move || tell(&dir.memory("w1"), BusTarget::One("codex"), &format!("new {n}"), claude));
+        }
+        scope.spawn(|| clear(&lounge, json!([{ "room": { "direct": [[1, 5], [2, 5]] }, "until": 1 }])).unwrap());
+    });
+    assert_eq!(hear(&memory, &agent("codex", 2)).len(), 10);
+}
+
+#[test]
+fn a_bus_from_before_keeps_its_topics_as_global_and_an_older_capy_reads_the_new_one() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1));
+    memory.connect("backend", &["ui"], &["api"], &claude, &OPEN).unwrap();
+    memory.connect("server", &[], &[], &claude, &OPEN).unwrap();
+    tell(&memory, BusTarget::Topic("ui"), "new", &claude);
+    let mut file: Value = serde_json::from_slice(&fs::read(dir.bus_file()).unwrap()).unwrap();
+    // What a version before this one knows: a text for the topic, and no other kind of channel.
+    assert_eq!(file["messages"][0]["to"], json!({ "topic": "ui@w1" }));
+    assert_eq!(file["heard"]["1:5"]["connection"]["topics"], json!({ "api": 0, "ui@w1": 0 }));
+
+    file.as_object_mut().unwrap().remove("topics");
+    file["heard"]["1:5"]["connection"].as_object_mut().unwrap().remove("before");
+    file["messages"][0]["to"] = json!({ "topic": "api" });
+    fs::write(dir.bus_file(), file.to_string()).unwrap();
+    let shown = chat(&dir.lounge(), &OPEN);
+    assert_eq!(shown["topics"]["api"], json!({ "name": "api", "space": null, "followers": ["server"], "isOver": false, "endedBy": null }));
+    tell(&memory, BusTarget::GlobalTopic("api"), "still there", &agent("codex", 2));
+    assert_eq!(hear(&memory, &claude), ["still there"]);
+}
+
+#[test]
+fn a_topic_does_not_wait_for_a_guest_that_was_dismissed() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1));
+    let code = memory.invite("tester", &[], &[], &claude, &OPEN).unwrap().data["code"].as_str().unwrap().to_string();
+    let tester = guest_of(&dir.0.join("memories"), &code, &OPEN).unwrap();
+    tell(&memory, BusTarget::Topic("api"), "anyone?", &tester);
+    let is_over = || chat(&dir.lounge(), &OPEN)["topics"]["api@w1"]["isOver"] == true;
+    assert!(!is_over());
+    memory.dismiss("tester", &claude).unwrap();
+    assert!(is_over());
 }

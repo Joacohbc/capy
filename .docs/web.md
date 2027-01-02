@@ -202,7 +202,7 @@ Los tests automáticos cubren la lógica pura, no un dispositivo real: lo que ha
 
 ### Chat y orquestador (D78)
 
-El chat de los agentes es el mismo que en el escritorio (`chat_read`, `chat_say`, `chat_see`, `chat_lead`), también para elegir el orquestador de un Space. En un teléfono se abre directo en su conversación, si hay uno.
+El chat de los agentes es el mismo que en el escritorio (`chat_read`, `chat_say`, `chat_see`, `chat_lead`, `chat_clear`), también para elegir el orquestador de un Space. En un teléfono se abre directo en su conversación, si hay uno.
 
 ### Paneles de navegador (D61)
 
