@@ -1958,6 +1958,52 @@ fn a_small_note_with_a_lot_inside_is_not_opened_to_write_in_it() {
     }
 }
 
+#[test]
+fn the_panel_lists_what_there_is_and_shows_each_thing() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, Some("c-1")));
+    assert!(memory.contents().unwrap().topics.is_empty());
+    assert!(!dir.of("w1").exists(), "looking creates nothing");
+    give(&memory, &claude, "remember", json!({ "topic": "api", "text": "# The API\n\n![a](a.png)" }), &[file("/w/a.png", b"png"), file("/w/b.mp4", b"video")]).unwrap();
+    for title in ["Postgres", "Redis"] {
+        run(&memory, &claude, "decide", json!({ "title": title, "text": "why" })).unwrap();
+    }
+    for task in ["first", "second"] {
+        run(&memory, &claude, "task", json!({ "task": task })).unwrap();
+    }
+    run(&memory, &claude, "task", json!({ "task": "T2", "state": "doing" })).unwrap();
+    run(&memory, &claude, "task", json!({ "task": "T2", "state": "done" })).unwrap();
+    memory.finished(&claude, "All **done**", Work::default()).unwrap();
+    fs::write(dir.of("w1").join("memory/old.md"), "- of before\n").unwrap();
+    fs::write(dir.of("w1").join("memory/broken.carpi"), "x").unwrap();
+    fs::write(dir.of("w1").join("tasks/T3.json"), "{").unwrap();
+
+    let all = memory.contents().unwrap();
+    let names = |list: &[Listed]| list.iter().map(|one| one.name.clone()).collect::<Vec<_>>();
+    assert_eq!((names(&all.topics), names(&all.decisions), names(&all.tasks)), (vec!["api".into(), "broken".into(), "old".into()], vec!["0002".into(), "0001".into()], vec!["T3".into(), "T1".into(), "T2".into()]));
+    assert_eq!((all.topics[0].about.as_str(), all.topics[2].about.as_str(), all.decisions[0].about.as_str()), ("The API", "of before", "Redis"));
+    assert!(all.topics[1].broken && all.tasks[0].broken && !all.topics[0].broken);
+    assert_eq!((all.tasks[2].state, all.tasks[2].by.as_deref()), (Some("done"), Some("claude")));
+    assert_eq!((all.conversations[0].about.as_str(), all.conversations[0].by.as_deref()), ("All **done**", Some("claude")));
+
+    let shown = |kind: &str, name: &str| memory.shown(kind, name);
+    let topic = shown("topic", "api").unwrap();
+    assert!(topic.path.ends_with("memory/api.carpi") && topic.data["isNote"] == true && topic.data["text"].as_str().unwrap().contains("![a](assets/a.png)"));
+    assert_eq!(shown("topic", "old").unwrap().data["isNote"], false);
+    assert_eq!((&shown("decision", "0001").unwrap().data["title"], &shown("task", "T1").unwrap().data["text"]), (&json!("Postgres"), &json!("first")));
+    assert_eq!(shown("conversation", &all.conversations[0].name).unwrap().data["results"][0]["summary"], "All **done**");
+    for (kind, name) in [("topic", "../space"), ("topic", "none"), ("decision", "9"), ("decision", "../../x"), ("task", "T9"), ("task", "x"), ("conversation", "../space"), ("other", "api")] {
+        assert!(shown(kind, name).is_err(), "{kind} {name}");
+    }
+    assert!(shown("topic", "broken").is_err() && shown("task", "T3").is_err());
+
+    assert_eq!(memory.picture("api", "a.png").unwrap(), b"png");
+    for name in ["b.mp4", "none.png", "../doc.json", "../../x.png"] {
+        assert!(memory.picture("api", name).is_err(), "{name}");
+    }
+    assert!(memory.picture("old", "a.png").is_err());
+}
+
 /// `CAPY_MEASURE=<MB of the video> cargo test --release -p capy-core --lib -- --ignored --nocapture measure_a_video`.
 #[test]
 #[ignore = "it measures, and takes a while"]

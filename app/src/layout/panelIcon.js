@@ -8,11 +8,12 @@ const KIND_ICONS = {
   browser: { name: "globe", tone: null },
   chat: { name: "chat", tone: "--kind-chat" },
   activity: { name: "activity", tone: "--kind-activity" },
+  memory: { name: "archive", tone: "--kind-memory" },
   question: { name: "question", tone: "--kind-question" },
   board: { name: "board", tone: "--kind-board" },
 };
 
-const KINDS_WITH_OWN_ICON = new Set(["chat", "activity", "question", "board"]);
+const KINDS_WITH_OWN_ICON = new Set(["chat", "activity", "memory", "question", "board"]);
 
 const fileName = (path) => path.split("/").pop();
 

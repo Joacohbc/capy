@@ -85,6 +85,7 @@ pub fn mark_of(bytes: &[u8]) -> u64 {
 }
 
 /// A file of a folder, without its extension.
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub changed: SystemTime,

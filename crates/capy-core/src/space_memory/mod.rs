@@ -10,6 +10,7 @@ mod note;
 mod place;
 mod repo;
 mod serve;
+mod view;
 mod work;
 
 use crate::control::{plain, Reply, Request};
@@ -26,6 +27,7 @@ pub use bus::{guest_of, Chat, Cleared, Event, Lounge, Near, Open, Room, Target a
 pub use repo::{BUSY, FOREIGN, LOCKED, NESTED, NOT_PLAIN, NO_GIT, OLD_COMMIT, SLOW, TOO_LARGE};
 pub use place::place_of;
 pub use serve::{asked_seconds, asker_terminal, listen_time, quiet, serve, Around, LISTEN_SLICE};
+pub use view::{Contents, Listed, Shown};
 pub use work::{work_of, Work};
 
 pub const COMMANDS: [&str; 12] = ["memory", "remember", "decide", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];

@@ -68,6 +68,19 @@ pub fn start(note: impl Read + Seek, max: usize) -> Result<(Vec<u8>, bool), Stri
     Ok((text, is_cut))
 }
 
+/// A picture of the note. None: it has none with that name, or it is not a picture.
+pub fn picture(note: impl Read + Seek, name: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
+    if !is_plain_name(name) || !IMAGE_EXTS.contains(&extension(name).as_str()) {
+        return Ok(None);
+    }
+    let mut zip = zip::ZipArchive::new(note).map_err(|e| format!("it is not a note: {e}"))?;
+    let bytes = part(&mut zip, &format!("assets/{name}"), max + 1)?;
+    if bytes.as_ref().is_some_and(|bytes| bytes.len() as u64 > max) {
+        return Err(format!("{name} has more than {} MB", max / 1024 / 1024));
+    }
+    Ok(bytes)
+}
+
 fn part<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
     let entry = match zip.by_name(name) {
         Ok(entry) => entry,

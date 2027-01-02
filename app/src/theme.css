@@ -36,6 +36,7 @@
   --success: #7fc787;
   --kind-chat: #4fd6c8;
   --kind-activity: #f5a97f;
+  --kind-memory: #a6d189;
   --kind-question: #c084fc;
   --kind-board: #f78fc4;
   --radius-card: 8px;
@@ -112,6 +113,7 @@
   --success: #3f9a4f;
   --kind-chat: #0c736d;
   --kind-activity: #b45309;
+  --kind-memory: #3d7a1f;
   --kind-question: #7a3bc9;
   --kind-board: #b32d7b;
   --shadow-pop: 0 8px 24px #0002;
