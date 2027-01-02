@@ -367,6 +367,12 @@ impl Repo {
         read_plain(&path, max)
     }
 
+    /// A file of the memory to read by parts. Never through a link.
+    pub fn open(&self, file: &str) -> Result<Option<File>, String> {
+        self.folder(file.rsplit_once('/').map_or("", |(folder, _)| folder))?;
+        open_plain(&self.path(file))
+    }
+
     /// Writes or removes a file as a whole, unless it is already so. False: the user changed it after
     /// [`Self::save_outside_changes`], and what they wrote stays.
     pub fn put(&self, file: &str, bytes: Option<&[u8]>, undo: &mut Undo) -> Result<bool, String> {
@@ -556,8 +562,8 @@ fn write_whole(draft: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
     written.and_then(|()| fs::rename(draft, path)).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
-/// A regular file, up to `max` bytes, and whether it holds more. None if there is none.
-pub fn read_plain(path: &Path, max: usize) -> Result<Option<(Vec<u8>, bool)>, String> {
+/// A regular file, never through a link. None if there is none.
+pub fn open_plain(path: &Path) -> Result<Option<File>, String> {
     let failed = |e: io::Error| format!("could not read {}: {e}", path.display());
     // Without waiting: a pipe has no end.
     let opened = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
@@ -569,6 +575,13 @@ pub fn read_plain(path: &Path, max: usize) -> Result<Option<(Vec<u8>, bool)>, St
     if !opened.metadata().map_err(failed)?.is_file() {
         return Err(not_plain(path));
     }
+    Ok(Some(opened))
+}
+
+/// A regular file, up to `max` bytes, and whether it holds more. None if there is none.
+pub fn read_plain(path: &Path, max: usize) -> Result<Option<(Vec<u8>, bool)>, String> {
+    let failed = |e: io::Error| format!("could not read {}: {e}", path.display());
+    let Some(opened) = open_plain(path)? else { return Ok(None) };
     let mut bytes = Vec::new();
     opened.take((max as u64).saturating_add(1)).read_to_end(&mut bytes).map_err(failed)?;
     let is_cut = bytes.len() > max;

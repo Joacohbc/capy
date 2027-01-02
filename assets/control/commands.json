@@ -188,14 +188,15 @@
     },
     {
       "name": "remember",
-      "description": "Save what the others should know about a topic, as Markdown. To replace a text, read it and give its version: if someone changed it meanwhile, nothing is saved. Never secrets: git keeps them.",
+      "description": "Save what the others should know about a topic, as Markdown; the user sees it as a note. To replace a text, give the version you read: if it changed, nothing is saved. Never secrets: git keeps them.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
         { "name": "topic", "type": "text", "positional": true, "required": true, "max": 60, "description": "Its name: up to 60 lowercase letters, digits and dashes." },
         { "name": "text", "type": "lines", "required": true, "maxBytes": 60000, "description": "Everything the topic says from now on, or what to add, in Markdown. Up to 60000 bytes in all." },
         { "name": "version", "type": "text", "max": 32, "description": "The version that memory <topic> told you. Only for a topic that already has a text." },
-        { "name": "add", "type": "boolean", "description": "Write at the end of what the topic says, without replacing it. Needs no version." }
+        { "name": "add", "type": "boolean", "description": "Write at the end of what the topic says, without replacing it. Needs no version." },
+        { "name": "files", "type": "path", "many": true, "maxItems": 10, "description": "Pictures, videos, sounds or other files to copy into the topic, which is a note the user sees. Name them in the text to choose their place, like ![The menu](menu.png); the others go at the end. Up to 50 MB each. A text that replaces another keeps the attachments it still names." }
       ]
     },
     {

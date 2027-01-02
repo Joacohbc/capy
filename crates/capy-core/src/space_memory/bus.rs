@@ -401,7 +401,7 @@ impl Event {
     /// From a commit of the memory. None: one that only keeps the index.
     pub fn of_commit(id: &str, at: u64, is_capy: bool, message: &str) -> Option<Self> {
         let subject = message.lines().next().unwrap_or_default();
-        if is_capy && matches!(subject, "Create the memory" | "Update the index") {
+        if is_capy && (matches!(subject, "Create the memory" | "Update the index") || subject.starts_with(super::MOVED)) {
             return None;
         }
         let signature = message.lines().rev().find_map(|line| line.strip_prefix("By ")).filter(|_| is_capy);

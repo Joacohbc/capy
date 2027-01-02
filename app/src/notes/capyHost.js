@@ -290,6 +290,9 @@ function minimalDocJson() {
   return JSON.stringify({ version: 3, title: "", blocks: [] });
 }
 
+/** Of the file behind a draft that does not tell it: no file has it, so saving asks first. */
+const UNKNOWN_VERSION = "unknown";
+
 export function createCapyHost(options = {}) {
   const {
     token,
@@ -310,6 +313,10 @@ export function createCapyHost(options = {}) {
   let stageDir = "";
   let meta = "{}";
   let sourceVersion = 3;
+  /** What the file said when it was read or saved; null: nobody else could have changed it. */
+  let diskVersion = null;
+  /** The same, but `diskVersion` is the one of a recovered draft while the user goes on with it. */
+  let knownVersion = null;
   let savedJson = "";
   let savedDocJson = "";
   let savedMarkdown = "";
@@ -496,6 +503,14 @@ export function createCapyHost(options = {}) {
     });
   }
 
+  /** What is saved from a draft replaces the version it was made from, and nothing newer without asking. */
+  async function readDraft() {
+    const raw = await invoke("note_draft_read", { token: draftToken });
+    const base = raw && diskVersion ? parseDraft(raw)?.fileVersion : null;
+    if (base) diskVersion = base;
+    return raw;
+  }
+
   async function restoreDraftAsset({ key, name } = {}) {
     if (!key) return null;
     const raw = await invoke("note_draft_asset_read", { token: draftToken, name: key });
@@ -584,7 +599,7 @@ export function createCapyHost(options = {}) {
         docJson: snapshot.docJson,
         meta: typeof snapshot.meta === "string" ? snapshot.meta : JSON.stringify(snapshot.meta ?? {}),
         sourceVersion: Number(snapshot.sourceVersion) || sourceVersion,
-        fileVersion: null,
+        fileVersion: UNKNOWN_VERSION,
         assets: descriptors,
       };
       try {
@@ -618,10 +633,12 @@ export function createCapyHost(options = {}) {
     const opened = await invoke("note_open", { token, path: currentPath, host: remoteHost });
     stageDir = opened?.stageDir ?? "";
     sourceVersion = Number(opened?.sourceVersion) || 3;
+    knownVersion = diskVersion = opened?.version ?? null;
     if (opened?.historyError) openHistoryError = String(opened.historyError);
     if (opened?.draft) {
       const draft = parseDraft(opened.draft);
       if (!draft) throw new Error(t("borrador inválido"));
+      knownVersion = diskVersion = UNKNOWN_VERSION;
       const bytes = await restoreDraftArchive(draft);
       onDirty(true);
       return { path: currentPath || null, bytes };
@@ -644,8 +661,16 @@ export function createCapyHost(options = {}) {
       registerStaged(asset?.stagedName, asset);
     }
     const raw = await invoke("note_archive_bytes", { token });
-    return { path: currentPath || null, bytes: toBytes(raw) };
+    return { path: currentPath || null, bytes: toBytes(raw), version: knownVersion ?? undefined };
   }
+
+  const conflictRequest = (isKept) => ({
+    message: t("La nota cambió en el disco"),
+    detail: isKept
+      ? t("Un agente u otra ventana la guardó mientras la editabas. Si guardas la tuya, la otra queda en el historial de la memoria.")
+      : t("Otro programa la guardó mientras la editabas. Si guardas la tuya, lo que cambió se pierde."),
+    action: t("Guardar la mía"),
+  });
 
   async function saveFile(file) {
     let succeeded = false;
@@ -686,7 +711,12 @@ export function createCapyHost(options = {}) {
       };
       let statusRaw;
       try {
-        statusRaw = await invoke("note_save", { token, path: target, payload, host: remoteHost });
+        let expected = target === currentPath ? diskVersion : null;
+        while ((statusRaw = await invoke("note_save", { token, path: target, payload, host: remoteHost, expected }))?.conflict) {
+          if (!(await confirmRequest(conflictRequest(statusRaw.kept)))) return { cancelled: true };
+          expected = statusRaw.version;
+        }
+        knownVersion = diskVersion = statusRaw?.version ?? null;
       } finally {
         if (staged.length) {
           invoke("note_discard_staged", { token, names: staged.map((item) => item.stagedName) }).catch(() => {});
@@ -712,7 +742,7 @@ export function createCapyHost(options = {}) {
       savedMeta = opened.meta ?? "{}";
       onDirty(false);
       succeeded = true;
-      const result = { path: target };
+      const result = { path: target, version: diskVersion };
       if (statusRaw) result.history = normalizeStatus(statusRaw);
       return result;
     } finally {
@@ -903,8 +933,11 @@ export function createCapyHost(options = {}) {
   ];
 
   const drafts = {
-    write: (snapshot, assets = []) => writeDraft(snapshot, assets),
-    read: () => invoke("note_draft_read", { token: draftToken }),
+    write: (snapshot, assets = []) => {
+      if (snapshot == null) diskVersion = knownVersion;
+      return writeDraft(snapshot, assets);
+    },
+    read: readDraft,
     restoreAsset: (descriptor) => restoreDraftAsset(descriptor),
   };
 

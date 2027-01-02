@@ -30,7 +30,7 @@ fn words(line: &str) -> Vec<String> {
 fn each_command_is_taught_in_one_skill_with_an_example_that_works() {
     let folder = std::env::temp_dir().join(format!("capy-skills-{}", std::process::id()));
     std::fs::create_dir_all(folder.join("src")).unwrap();
-    for file in ["src/main.rs", "src/a.rs", "src/b.rs", "plan.md"] {
+    for file in ["src/main.rs", "src/a.rs", "src/b.rs", "plan.md", "menu.png"] {
         std::fs::write(folder.join(file), "").unwrap();
     }
     let mut taught: BTreeMap<String, Vec<&str>> = BTreeMap::new();

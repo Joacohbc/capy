@@ -491,6 +491,7 @@ capy ui memory                             # lo que recuerda este Space; memory 
 capy ui remember api --text - < api.md     # guarda un tema; decide "Usar Postgres" --text "…" guarda una decisión
 capy ui task "Probar el login"             # una tarea común; task T1 --state doing la toma y tasks las lista
 capy ui remember api --add --text "Usa JSON"  # agrega al final; para reemplazar: --version <la que da memory api>
+capy ui remember api --add --text "La pantalla:" --files captura.png  # copia imágenes, video u otros archivos en el tema
 capy ui connect backend --topics api       # entra al bus con un nombre propio y sigue un tema; peers dice quién hay
 capy ui invite tester --topics api         # da un código para un subagente u otro agente que lances; --end lo retira
 capy ui tell boss --text "Listo" --as <código>  # quien tiene el código actúa como ese invitado (o con CAPY_INVITE)
@@ -523,6 +524,8 @@ capy ui --help                             # todos los comandos
 - **Pantallas (`screens`):** un agente puede saber si estás mirando capy en la ventana o en el teléfono, y de qué tamaño es, para mostrarte algo que quepa.
 - **Memoria de un Space:** lo que los agentes de un Space se dejan entre sí: temas, decisiones, tareas y qué hizo cada conversación. Se guarda sola, sin pedirte permiso.
   - Ábrela con **Espacio: abrir su memoria** en la paleta. Escribe en `instructions.md` lo que quieres que sepan todos los agentes de ese Space: ábrelo desde la página y pulsa **Raw** arriba en el panel (si es angosto, **Ver texto (raw)** en el menú **⋯**).
+  - Cada tema es una nota: ábrela desde la página y edítala como cualquier otra, con imágenes, video y audio. Los agentes leen su texto. Si un agente la cambia mientras la editas, capy te pregunta antes de guardar encima, y su versión queda en el historial. Los temas que ya tenías se convierten solos cuando un agente vuelve a escribir.
+  - Los agentes también pueden poner archivos en un tema, de hasta 50 MB cada uno. Lo que no es imagen, video ni audio se ve como una tarjeta con su nombre. Tú puedes poner archivos más grandes en la nota, pero el historial guarda cada versión: si pasa de 512 MB, los agentes dejan de escribir hasta que lo reduzcas.
   - Son archivos normales en una carpeta de capy, fuera de tu proyecto: puedes corregirlos o borrarlos. `README.md` y `space.json` los escribe capy. La página dice en qué carpeta están: `~/.local/state/capy/space-memory/<id del Space>/`.
   - Cada cambio es un commit de git en esa carpeta, así que puedes ver el historial y deshacer uno solo (`git revert`). Si después cambió el mismo tema, tarea o conversación, git avisa de un conflicto: `git revert --abort` lo deja como estaba, y hasta entonces los agentes no pueden escribir. Los commits «Update the index» son de la página y no hace falta deshacerlos. Nunca se envía a ningún sitio.
   - Cerrar o archivar el Space no la borra. Se necesita git, y no existe en los Spaces SSH.

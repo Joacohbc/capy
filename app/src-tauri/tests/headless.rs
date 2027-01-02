@@ -120,6 +120,18 @@ fn the_memory_and_the_bus_work_without_a_window() {
     let out = machine.run("c", "far", "capy ui memory api; capy ui messages");
     assert!(!out.contains("Uses JSON") && !out.contains("hello"), "another Space: {out}");
 
+    std::fs::write(machine.dir.join("a/menu.png"), "a picture").unwrap();
+    let out = machine.run("a", "attach", "capy ui remember api --add --text 'See ![Our menu](menu.png)' --files menu.png --files plan.txt; echo plan > plan.txt; capy ui remember api --add --text Plan --files plan.txt && capy ui memory api");
+    assert!(out.contains("plan.txt: No such file") && out.contains("Uses JSON") && out.contains("](assets/plan.txt.svg)") && out.ends_with("exit 0\n"), "{out}");
+    assert!(!out.contains("Our menu"), "nothing of a write without all its files: {out}");
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "remember", "arguments": { "topic": "api", "text": "See ![Our menu](menu.png)", "add": true, "files": [machine.dir.join("a/menu.png")] } } });
+    let out = machine.run("a", "attach-mcp", &format!("printf '%s\\n' '{call}' | capy mcp; capy ui memory api"));
+    assert!(out.contains("![Our menu](assets/menu.png)"), "{out}");
+
+    std::fs::write(machine.dir.join("secret"), "x").unwrap();
+    let out = machine.run("a", "attach-secret", &format!("printf '%s\\n' '{}' | capy mcp", call.to_string().replace("a/menu.png", "secret")));
+    assert!(out.contains("only takes files from there"), "{out}");
+
     let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory","arguments":{"topic":"api"}}}"#;
     let out = machine.run("b", "mcp", &format!("printf '%s\\n' '{call}' | capy mcp"));
     assert!(out.contains("Uses JSON"), "{out}");

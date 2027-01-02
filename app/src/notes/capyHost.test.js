@@ -352,7 +352,7 @@ describe("capyHost open", () => {
       docJson: draftDoc,
       meta: JSON.stringify({ version: 3, title: "Borrador", custom: 1 }),
       sourceVersion: 3,
-      fileVersion: null,
+      fileVersion: "unknown",
       assets: [{ exportName: "01-foto.png", kind: "host", assetName: "01-foto.png", key: "staged-foto.png", sizeBytes: 4 }],
     });
     expect(durableAssets.get("staged-foto.png")).toEqual(Array.from(stagedBytes));
@@ -460,6 +460,7 @@ describe("capyHost save", () => {
     const saved = await host.bytes.saveFile({ path: "/notes/guardar.capynote", bytes: archive });
     expect(saved).toEqual({
       path: "/notes/guardar.capynote",
+      version: null,
       history: {
         current: "h1",
         undo: null,
@@ -554,6 +555,40 @@ describe("capyHost save", () => {
     expect(callsOf("note_save")).toHaveLength(0);
     expect(onSaveSettled).toHaveBeenCalledWith(false);
     expect(onDirty).not.toHaveBeenCalledWith(false);
+  });
+
+  it("asks before replacing a note that changed on disk, and keeps both when the user cancels", async () => {
+    const archive = makeArchive({ title: "Api" });
+    const path = "/h/.local/state/capy/space-memory/s1/memory/api.carpi";
+    const answers = [{ conflict: true, kept: true, version: "v2" }, { conflict: true, version: "v3" }, rustStatus({ version: "v4", conflict: false }), rustStatus({ version: "v5", conflict: false })];
+    mockInvoke({ note_open: () => ({ ...openedContents(), version: "v1" }), note_archive_bytes: () => archive, note_save: () => answers.shift(), note_inspect: () => null });
+    let accept = false;
+    const onConfirm = vi.fn((request) => (accept ? request.run() : request.cancel()));
+    const onDirty = vi.fn();
+    const host = createCapyHost({ token: TOKEN, path, onConfirm, onDirty });
+    expect((await host.bytes.openFile()).version).toBe("v1");
+    expect(await host.bytes.saveFile({ path, bytes: archive })).toEqual({ cancelled: true });
+    expect(onConfirm.mock.calls[0][0].detail).toContain("historial de la memoria");
+    expect(onDirty).not.toHaveBeenCalledWith(false);
+    accept = true;
+    expect((await host.bytes.saveFile({ path, bytes: archive })).version).toBe("v4");
+    await host.bytes.saveFile({ path, bytes: archive });
+    expect(onConfirm.mock.calls.at(-1)[0].detail).toContain("se pierde");
+    expect(callsOf("note_save").map((call) => call.args.expected)).toEqual(["v1", "v1", "v3", "v4"]);
+  });
+
+  it("asks before a recovered draft replaces what was saved after it, unless it is discarded", async () => {
+    const archive = makeArchive({ title: "Api" });
+    const path = "/notes/api.carpi";
+    mockInvoke({ note_open: () => ({ ...openedContents(), version: "v2" }), note_archive_bytes: () => archive, note_save: () => rustStatus({ version: "v3", conflict: false }), note_inspect: () => null, note_draft: () => null, note_draft_read: () => JSON.stringify({ version: 2, docJson: "{}", fileVersion: "v1" }) });
+    for (const [isKept, expected] of [[true, "v1"], [false, "v2"]]) {
+      const host = createCapyHost({ token: TOKEN, path });
+      expect((await host.bytes.openFile()).version).toBe("v2");
+      await host.drafts.read();
+      if (!isKept) await host.drafts.write(null);
+      await host.bytes.saveFile({ path, bytes: archive });
+      expect(callsOf("note_save").at(-1).args.expected).toBe(expected);
+    }
   });
 
   it("surfaces note_save errors and settles the save", async () => {
@@ -683,7 +718,7 @@ describe("capyHost staging and drafts", () => {
       }),
       meta: "{}",
       sourceVersion: 3,
-      fileVersion: null,
+      fileVersion: "unknown",
       assets: [{ exportName: "01-foto.png", kind: "archive", assetName: "01-foto.png", archivePath: "assets/01-foto.png", index: 2, sizeBytes: 4 }],
     });
     await host.drafts.write(snapshot);

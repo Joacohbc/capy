@@ -448,6 +448,7 @@ dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "capy-agents",
+ "carpinote-core",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
@@ -462,6 +463,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "trash",
+ "zip",
 ]
 
 [[package]]
