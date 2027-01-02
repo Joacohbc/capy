@@ -39,7 +39,7 @@ pub mod re {
     pub use capy_core::exec::ExecResult;
     pub use capy_core::handoff::Summary as HandoffSummary;
     pub use capy_core::sysinfo::{Port, Snapshot};
-    pub use crate::cmd::{Asker, Delivery, NoticeList, OpenedMemory, PanelBrowser, SpaceEvents};
+    pub use crate::cmd::{Asker, Delivery, NoticeList, OpenedMemory, PanelBrowser, SpaceEvents, TasksProgress};
     pub use crate::plugins::{PluginInfo, WatchSpec};
     pub use serde_json::Value;
 }
@@ -106,6 +106,7 @@ macro_rules! host_commands {
             json fn space_memory_to_repo(space: $crate::re::MemorySpace, topic: String, folder: String) -> String, String;
             json fn project_docs(folders: Vec<String>) -> Vec<$crate::re::ProjectDocs>, String;
             json fn space_events(space: $crate::re::MemorySpace) -> $crate::re::SpaceEvents, String;
+            json fn tasks_progress() -> $crate::re::TasksProgress, String;
             json fn web_devices_list() -> Vec<$crate::re::WebDevice>, String;
             json fn web_device_revoke(id: String) -> (), String;
             json fn web_devices_revoke_all() -> (), String;

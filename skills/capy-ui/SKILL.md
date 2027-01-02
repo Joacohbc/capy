@@ -1,6 +1,6 @@
 ---
 name: capy-ui
-description: Show your work to the user inside capy, the terminal manager you may be running in - open files at a line, show diffs and branch comparisons, mark files with a note, ask a question with context and options, show a board with diagrams and a live part, report your task and progress, send a notice, or leave a command ready in a new terminal. Use when the user asks to see, open or point out something in capy, or for a long task whose result they will review there.
+description: Show your work to the user inside capy, the terminal manager you may be running in - open files at a line, show diffs and branch comparisons, mark files with a note, ask a question with context and options, show a board with diagrams and a live part, report your task, send a notice, or leave a command ready in a new terminal. Use when the user asks to see, open or point out something in capy, or for a long task whose result they will review there.
 ---
 
 # capy-ui
@@ -26,7 +26,6 @@ capy ui mark src/a.rs src/b.rs --color warning --note "Check the error path"
 capy ui unmark                                  # remove your marks
 capy ui report working "Migrate the login"      # your task; later: report asking "Which database?", report done "Login fixed, 12 tests pass"
 capy ui report working "unit tests" --subagent codex  # a subagent, or another agent you started
-capy ui progress 60 "running tests"             # then: capy ui progress done
 capy ui notify "The migration needs your answer"
 capy ui web-open localhost:3000                 # a page in your own web panel
 capy ui web-read                                # its text, and its links, buttons and fields with numbers

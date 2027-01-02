@@ -296,7 +296,14 @@ impl Memory {
             let title = format!("{} {id}", if is_back { "Restore" } else { "Archive" });
             let message = author.map_or(title.clone(), |author| signed(&title, author));
             Ok(Change { files: vec![(to, Some(bytes)), (from, None)], message, result: () })
-        })
+        })?;
+        if thing.kind == Kind::Task {
+            match self.task_of(&thing.name) {
+                Ok(Some(task)) if is_back => self.follow_task(&task, None),
+                _ => self.forget_progress(&thing.name),
+            }
+        }
+        Ok(())
     }
 
     fn check_room(&self, kind: Kind) -> Result<(), String> {
@@ -374,7 +381,11 @@ impl Memory {
                 return Err(NOT_THERE.into());
             }
             Ok(Change { files, message: format!("Delete {}", thing.id()), result: () })
-        })
+        })?;
+        if thing.kind == Kind::Task && !archived {
+            self.forget_progress(name);
+        }
+        Ok(())
     }
 
     /// Brings back what the user deleted, as it was.
@@ -394,7 +405,13 @@ impl Memory {
             let (commit, file) = self.repo.last_deleted(&files)?.ok_or(NOT_THERE)?;
             let bytes = self.repo.file_at(&format!("{commit}^"), &file, MAX_OPEN)?.ok_or(NOT_THERE)?;
             Ok(Change { files: vec![(file, Some(bytes))], message: format!("Bring back {}", thing.id()), result: () })
-        })
+        })?;
+        if thing.kind == Kind::Task && !archived {
+            if let Ok(Some(task)) = self.task_of(name) {
+                self.follow_task(&task, None);
+            }
+        }
+        Ok(())
     }
 
     /// The files that a text with versions has had, the one of now first.

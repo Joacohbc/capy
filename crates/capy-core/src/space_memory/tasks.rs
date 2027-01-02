@@ -69,6 +69,12 @@ pub(super) struct Task {
     pub other: Map<String, Value>,
 }
 
+impl Task {
+    pub fn is_doing(&self, author: &Author) -> bool {
+        self.state == State::Doing && self.by.as_ref().is_some_and(|by| by.is_same(author))
+    }
+}
+
 /// What an agent asks to change in a task. None or empty: it stays.
 #[derive(Default)]
 pub(super) struct Asked<'a> {
@@ -153,6 +159,7 @@ impl Memory {
             let message = signed(&format!("Task {}, {}: {}", saved.id, saved.state.name(), one_line(&saved.text)), author);
             Ok(Change { files: vec![(task_file(&saved.id), Some(pretty(&saved)))], message, result: saved })
         })?;
+        self.follow_task(&saved, Some(author));
         Ok(answer_of(&saved))
     }
 
@@ -285,7 +292,7 @@ impl Memory {
     /// For `report done`: what this agent still has in progress, or nothing.
     pub fn still_doing(&self, author: &Author) -> String {
         let Ok((tasks, _)) = self.task_list() else { return String::new() };
-        let mine: Vec<String> = tasks.iter().filter(|task| task.state == State::Doing && task.by.as_ref().is_some_and(|by| by.is_same(author))).map(|task| task.id.clone()).collect();
+        let mine: Vec<String> = tasks.iter().filter(|task| task.is_doing(author)).map(|task| task.id.clone()).collect();
         match mine.as_slice() {
             [] => String::new(),
             all => format!("\n(You still have in progress: {}. End each one with task <id> --state done --result <what came out>, or free it with --state open)", all.join(", ")),
@@ -307,6 +314,15 @@ fn move_task(task: &mut Task, state: State, author: &Author) -> Result<(), Strin
 
 fn who_has(task: &Task) -> String {
     task.by.as_ref().filter(|_| task.state != State::Open).map_or(String::new(), |by| format!(", {} in terminal {}", one_line(by.name()), by.terminal))
+}
+
+/// How far it is, when its steps say it.
+pub(super) fn percent(task: &Task) -> Option<u8> {
+    (ready(task) * 100).checked_div(task.steps.len()).and_then(|percent| u8::try_from(percent).ok())
+}
+
+pub(super) fn next_step(task: &Task) -> String {
+    task.steps.iter().find(|step| !step.done).map(|step| one_line(&step.text)).unwrap_or_default()
 }
 
 fn ready(task: &Task) -> usize {

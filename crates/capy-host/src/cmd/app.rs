@@ -10,7 +10,7 @@ use capy_core::notices::{self, Kind, Notice};
 use capy_core::push::{self, Subscription};
 use capy_core::screens::Screen;
 use capy_core::web_devices::Device;
-use capy_core::space_memory::{self, Chat, Cleared, Contents, Docs, Event, Lounge, Memory, Near, Open, Room, Shown, Space, Texts, Version};
+use capy_core::space_memory::{self, Chat, Cleared, Contents, Docs, Event, Lounge, Memory, Near, Open, Room, Shown, Space, TaskProgress, Texts, Version};
 use capy_core::space_state::{SaveOutcome, StoredSpace};
 use serde_json::Value;
 
@@ -260,6 +260,19 @@ pub fn space_events(_st: &HostState, space: Space) -> Result<SpaceEvents, String
     let folder = space_memory::root().join(&space.id);
     let (events, signals) = Memory::new(&space_memory::root(), space, Texts::default()).and_then(|memory| memory.events()).map_err(|e| in_spanish(&e, &folder.to_string_lossy()))?;
     Ok(SpaceEvents { signals, events: events.into_iter().map(|event| WindowEvent { terminal: event.terminal(), event }).collect() })
+}
+
+/// How far the tasks in progress of every Space are. `signal` changes with each news: `file_watch`
+/// tells when.
+#[derive(serde::Serialize)]
+pub struct TasksProgress {
+    signal: String,
+    tasks: Vec<TaskProgress>,
+}
+
+pub fn tasks_progress(st: &HostState) -> Result<TasksProgress, String> {
+    let (signal, tasks) = space_memory::progress_of_tasks(&space_memory::root(), || super::open_terminals(st)).map_err(|e| chat_error(&e))?;
+    Ok(TasksProgress { signal: signal.to_string_lossy().into_owned(), tasks })
 }
 
 /// The bus of the agents as a chat, for the user to read and to write in it (D71).

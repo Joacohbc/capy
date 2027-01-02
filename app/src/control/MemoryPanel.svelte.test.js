@@ -331,8 +331,14 @@ it("shows a plan with what comes next, and a task with how it goes", async () =>
   await show({ selected: { kind: "plan", name: "hub" } });
   expect(text("nav [aria-current]")).toContain("En curso · Write it");
   expect(text(".content")).toMatch(/Qué sigue: Write it.*Free text/s);
+  contents.tasks = [entry("T1", { about: "Do it", state: "doing" })];
+  current.progress = { T1: { percent: 50, text: "two" } };
+  current.news = { id: "w1", signals: ["x"], events: [{}] };
+  await settle();
   current.selected = { kind: "task", name: "T1" };
   await settle();
+  expect(text("nav [aria-current]")).toContain("50 %");
+  expect(document.querySelector("[role=progressbar]").getAttribute("aria-valuenow")).toBe("50");
   const said = text(".content");
   for (const part of ["Plan: hub", "Después de: T3", "Rama: feat/x", "Fine"]) expect(said).toContain(part);
   expect([...document.querySelectorAll(".content li")].map((one) => one.classList.contains("done"))).toEqual([true, false]);

@@ -1434,4 +1434,5 @@ export default {
   "Después de": "After",
   "Rama": "Branch",
   "cambió el plan «{plan}»": "changed the plan “{plan}”",
+  "Avance": "Progress",
 };

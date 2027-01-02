@@ -12,7 +12,7 @@ import { boardOf } from "@/boards/boards.js";
 import { expiryOf } from "@/boards/expiry.js";
 import { addBoard, boardKey, boardsOf, nextChange, updateBoard } from "@/boards/history.js";
 import { isHalfAnswered, questionOf } from "@/questions/questions.js";
-import { addMarks, MAX_MARKS, parseProgress, removeMarks } from "@/control/marks.js";
+import { addMarks, MAX_MARKS, removeMarks } from "@/control/marks.js";
 import { memoryOf } from "@/control/memory.js";
 import { compareLabel, LOCAL_REF } from "@/git/model.js";
 
@@ -354,23 +354,11 @@ function notify({ request, notified = {}, now, labelFor, agentOf }, caller) {
   return ok("the user was notified", null, change);
 }
 
-/** The terminal a progress or report belongs to: the caller's, else the only agent of its Space. */
+/** The terminal a report belongs to: the caller's, else the only agent of its Space. */
 function agentTerminal({ request, agentEntries }, caller) {
   if (caller.panel) return request.session;
   const here = agentEntries.filter((entry) => entry.spaceId === caller.space.id && !entry.host);
   return here.length === 1 ? here[0].sessionId : null;
-}
-
-function progress(context, caller) {
-  const { request, progress: current = {} } = context;
-  const percent = parseProgress(request.args.value);
-  if (percent === undefined) return fail("progress needs a number from 0 to 100, or done");
-  const terminal = agentTerminal(context, caller);
-  if (terminal == null) return fail("cannot tell which agent this progress is for: run it in its terminal");
-  const { [terminal]: _, ...others } = current;
-  const text = request.args.text ?? "";
-  if (percent === null) return ok("done", { terminal, progress: null }, { progress: others });
-  return ok(`${percent}%`, { terminal, progress: { percent, text } }, { progress: { ...others, [terminal]: { percent, text } } });
 }
 
 function report(context, caller) {
@@ -604,10 +592,10 @@ function run({ request, paletteCommands }) {
 }
 
 /** One function per command of `assets/control/commands.json`; other `web-…` ones never reach the window. */
-export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress, report, memory, remember: memory, edit: memory, decide: memory, archive: memory, plan: memory, tasks: memory, task: memory, invite: memory, connect: memory, peers: withAgents, tell: withAgents, topic: memory, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
+export const HANDLERS = { status, screens, open, spaces, agents, diff, compare, mark, unmark, notify, progress: memory, report, memory, remember: memory, edit: memory, decide: memory, archive: memory, plan: memory, tasks: memory, task: memory, invite: memory, connect: memory, peers: withAgents, tell: withAgents, topic: memory, messages: memory, listen: memory, ask, board, "board-log": boardLog, "board-components": boardComponents, dock, focus, note, "web-open": webOpen, terminal, commands, run };
 
 /** Commands about the whole window, or that look for their Space themselves. */
-const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"]);
+const ANYWHERE = new Set(["spaces", "screens", "agents", "commands", "run", "unmark", "focus", "board-components", "memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "progress", "invite", "connect", "peers", "tell", "topic", "messages", "listen"]);
 
 /**
  * Handles one request. `context` holds what the window shows:

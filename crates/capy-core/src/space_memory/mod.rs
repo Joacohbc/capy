@@ -11,6 +11,7 @@ mod keep;
 mod note;
 mod place;
 mod plans;
+mod progress;
 mod repo;
 mod serve;
 mod tasks;
@@ -37,10 +38,11 @@ pub use place::place_of;
 pub use serve::{asked_seconds, asker_terminal, listen_time, quiet, serve, Around, LISTEN_SLICE};
 pub use view::{Contents, Listed, Shown};
 pub use plans::MAX_PLANS;
+pub use progress::{progress_of_tasks, TaskProgress};
 pub use tasks::State;
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 15] = ["memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
+pub const COMMANDS: [&str; 16] = ["memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "progress", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;
@@ -187,6 +189,7 @@ pub struct Memory {
     texts: Texts,
     repo: Repo,
     bus: Repo,
+    progress: Repo,
     config: ConfigStore,
 }
 
@@ -246,8 +249,8 @@ impl Memory {
             return Err("this Space has an invalid id".into());
         }
         let repo = Repo::new(root.join(&space.id), git);
-        let bus = bus_of(root);
-        Ok(Self { space, texts, repo, bus, config: ConfigStore::new(config_dir()) })
+        let (bus, progress) = (bus_of(root), progress::store_of(root));
+        Ok(Self { space, texts, repo, bus, progress, config: ConfigStore::new(config_dir()) })
     }
 
     /// Keeps the texts of the window for who writes without one. They only matter for the page that
@@ -310,6 +313,7 @@ impl Memory {
             "plan" => self.plan(text("name"), plans::Asked { text: text("text"), next: text("next"), state: text("state"), version: text("version") }, author),
             "tasks" => self.tasks(request.args.get("next") == Some(&Value::Bool(true)), text("plan")),
             "task" => self.task(need("task")?, &tasks::Asked::of(&request.args), author),
+            "progress" => self.tell_progress(need("value")?, text("text").unwrap_or_default(), text("task"), author),
             "messages" => self.messages(request.args.get("all") == Some(&Value::Bool(true)), author),
             other => Err(format!("{other} is not a command of the memory")),
         }

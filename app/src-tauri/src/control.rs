@@ -584,7 +584,7 @@ mod tests {
     #[test]
     fn a_write_without_an_answer_may_be_saved() {
         for command in space_memory::COMMANDS {
-            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect" | "topic"), "{command}");
+            assert_eq!(no_answer(command).contains("it may still"), !matches!(command, "memory" | "tasks" | "messages" | "listen" | "peers" | "invite" | "connect" | "topic" | "progress"), "{command}");
         }
     }
 

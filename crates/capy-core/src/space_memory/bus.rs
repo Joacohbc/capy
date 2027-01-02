@@ -775,6 +775,12 @@ pub fn guest_of(root: &Path, code: &str, open: &[Open]) -> Result<Author, String
     Ok(Author { agent: None, conversation: None, guest: who.guest, code: Some(code.into()), terminal: who.terminal, started: who.started })
 }
 
+/// The name and the terminal of the guests that are still invited.
+pub(super) fn guests_now(repo: &Repo, open: &[Open]) -> Vec<(String, u64)> {
+    let bus = load(repo).unwrap_or_default();
+    bus.guests.values().filter(|guest| guest.who().is_open(open)).map(|guest| (guest.name.clone(), guest.terminal)).collect()
+}
+
 /// Reads the bus with the turn taken, checking that the author may act.
 fn locked<T>(repo: &Repo, how: impl FnOnce(&Bus) -> Result<T, String>) -> Result<T, String> {
     let _turn = repo.lock()?;

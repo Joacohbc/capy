@@ -18,6 +18,8 @@
     space = null,
     /** Another value each time that something changed. */
     news = null,
+    /** `{ [task]: { percent, text } }` of the tasks in progress. */
+    progress = {},
     selected = null,
     canEdit = false,
     focused = false,
@@ -191,6 +193,9 @@
     return !why && spaceId === from;
   }
 
+  /** Only of a task that someone does. */
+  const progressOf = (one) => (one?.state === "doing" && progress[one.name]) || null;
+
   const placeOf = (kind, name, archived) => ({ kind, name, ...(archived ? { archived } : {}) });
 
   async function archive({ kind, name, archived = false }) {
@@ -259,7 +264,7 @@
             </span>
             {#if one.broken}<span class="last">{t("No se puede leer")}</span>
             {:else if kind === "plan"}<span class="last">{PLAN_STATES[one.state]()}{one.about ? ` · ${plainText(one.about)}` : ""}</span>
-            {:else if kind === "task"}<span class="last">{one.name} · {STATES[one.state]()}{one.by ? ` · ${one.by}` : ""}</span>
+            {:else if kind === "task"}<span class="last">{one.name} · {STATES[one.state]()}{progressOf(one) ? ` · ${progressOf(one).percent} %` : ""}{one.by ? ` · ${one.by}` : ""}</span>
             {:else if kind === "decision"}<span class="last">{idOf(kind, one.name)}{one.by ? ` · ${one.by}` : ""}</span>
             {:else if kind === "conversation"}{#if one.by && one.by !== labelOf(kind, one)}<span class="last">{one.by}</span>{/if}
             {:else if one.about}<span class="last">{plainText(one.about)}</span>{/if}
@@ -319,7 +324,7 @@
         {#key currentKey}
           <div class="content">
             {#if page}
-              <MemoryPage {page} {canEdit} {themeTick} {pictureOf} onAsset={noteHint} {onOpenPath} {onNotice} />
+              <MemoryPage {page} progress={current.kind === "task" ? progressOf(listed) : null} {canEdit} {themeTick} {pictureOf} onAsset={noteHint} {onOpenPath} {onNotice} />
             {:else}
               <p class="none">{t("Cargando…")}</p>
             {/if}

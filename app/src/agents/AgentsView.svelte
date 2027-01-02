@@ -36,10 +36,10 @@
         {#each e.report?.subagents ?? [] as s (s.name)}
           <span class="meta sub" title={s.text ? `${s.name} · ${s.text}` : s.name}><span class="mark {s.state}"></span>{s.name} · {s.text || SUBAGENT_LABELS[s.state]}<span class="hidden">{SUBAGENT_LABELS[s.state]}</span></span>
         {/each}
-        {#if e.progress}
-          <span class="progress" role="progressbar" aria-valuenow={e.progress.percent} aria-valuemin="0" aria-valuemax="100"><span style="width:{e.progress.percent}%"></span></span>
-          <span class="meta">{e.progress.percent} %{e.progress.text ? ` · ${e.progress.text}` : ""}</span>
-        {/if}
+        {#each e.progress ?? [] as one (`${one.space}-${one.name}-${one.task}`)}
+          <span class="progress" role="progressbar" aria-label={one.task} aria-valuenow={one.percent} aria-valuemin="0" aria-valuemax="100"><span style="width:{one.percent}%"></span></span>
+          <span class="meta">{[one.name, one.task, `${one.percent} %`, one.text].filter(Boolean).join(" · ")}</span>
+        {/each}
       </span>
     </button>
       {#if !e.host && hasBoards(e)}
