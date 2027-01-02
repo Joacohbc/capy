@@ -5,8 +5,7 @@ use super::*;
 
 /// The newest decisions and conversations of the list; the rest are counted.
 const LISTED: usize = 200;
-/// `capy-web` ends the connection of a browser with more than 8 MB waiting to be sent.
-const MAX_PICTURE: u64 = 6 * 1024 * 1024;
+const MAX_PICTURE: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

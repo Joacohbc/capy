@@ -427,7 +427,32 @@ fn a_browser_that_only_listens_is_asked_while_there_is_news_and_stays() {
         is_done.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(ended.is_none(), "put out after {news} news and {asked} questions: {ended:?}");
     });
-    assert!(news > 5 && asked > 1, "{news} news, {asked} questions");
+    assert!(news > 5 && asked > 1, "{news} news, {asked} questions; with 1, the user has no inotify instance left (fs.inotify.max_user_instances)");
+    srv.stop();
+}
+
+#[test]
+fn a_file_larger_than_what_the_socket_takes_at_once_arrives_whole() {
+    let tmp = TempDir::new("capy-web-large");
+    let token = "large-secret-token-0000";
+    let srv = start_server(tmp.path(), tmp.path().join("unused.sock"), token);
+    let path = tmp.path().join("large.bin");
+    let large: Vec<u8> = (0..12_000_000u32).map(|n| (n % 251) as u8).collect();
+    fs::write(&path, &large).unwrap();
+    let mut ws = connect_ws(srv.addr, token);
+    next_json(&mut ws);
+    for id in [1, 2] {
+        ws.send(Message::Text(json!({ "type": "invoke", "id": id, "cmd": "file_bytes", "args": { "path": path } }).to_string())).unwrap();
+    }
+    // Both wait for a browser that is slow to read.
+    std::thread::sleep(Duration::from_millis(300));
+    let mut ids: Vec<u8> = (0..2).map(|_| {
+        let Message::Binary(reply) = ws.read().unwrap() else { panic!("not the file") };
+        assert!(reply[4..] == large[..]);
+        reply[0]
+    }).collect();
+    ids.sort();
+    assert_eq!(ids, [1, 2]);
     srv.stop();
 }
 

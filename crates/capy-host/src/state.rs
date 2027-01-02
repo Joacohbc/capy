@@ -90,13 +90,12 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One watcher shared by every client of a transport: each client sets its own folders and the
 /// watcher follows their union, so one browser tab never drops another's watches.
 pub struct SharedWatcher {
-    watcher: Option<DirWatcher>,
+    watcher: DirWatcher,
     sets: Mutex<HashMap<String, Vec<PathBuf>>>,
 }
 
 impl SharedWatcher {
-    /// `None` when inotify is unavailable: every call is then a no-op.
-    pub fn new(watcher: Option<DirWatcher>) -> Self {
+    pub fn new(watcher: DirWatcher) -> Self {
         Self { watcher, sets: Mutex::default() }
     }
 
@@ -111,6 +110,11 @@ impl SharedWatcher {
         self.apply(&sets)
     }
 
+    /// False also when inotify had no instance left.
+    pub fn is_watching(&self) -> bool {
+        self.watcher.count() > 0
+    }
+
     /// A client that left: its folders stop being watched (unless another client has them).
     pub fn forget(&self, client: &str) -> Vec<PathBuf> {
         self.set(client, Vec::new())
@@ -120,9 +124,7 @@ impl SharedWatcher {
         let mut union: Vec<PathBuf> = sets.values().flatten().cloned().collect();
         union.sort();
         union.dedup();
-        if let Some(w) = &self.watcher {
-            w.set(&union);
-        }
+        self.watcher.set(&union);
         union
     }
 }
@@ -135,7 +137,7 @@ pub struct RepoWatcher {
 }
 
 impl RepoWatcher {
-    pub fn new(watcher: Option<DirWatcher>) -> Self {
+    pub fn new(watcher: DirWatcher) -> Self {
         Self { watch: SharedWatcher::new(watcher), roots: Mutex::default() }
     }
 
@@ -191,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_shared_watcher_follows_the_union_of_its_clients() {
-        let w = SharedWatcher::new(None);
+        let w = SharedWatcher::new(DirWatcher::new(|_, _| {}));
         let p = |s: &str| PathBuf::from(s);
         assert_eq!(w.set("1", vec![p("/a"), p("/b")]), vec![p("/a"), p("/b")]);
         assert_eq!(w.set("2", vec![p("/b"), p("/c")]), vec![p("/a"), p("/b"), p("/c")]);
