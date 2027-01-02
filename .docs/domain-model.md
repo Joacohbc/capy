@@ -160,9 +160,12 @@ Lógica en `crates/capy-core/src/git.rs`, siempre con el CLI de `git` (D11) y `-
 
 **Skills y agentes** (`app/src/skills/`, `capy_core::agent_files`): lista de solo lectura de los archivos que leen los agentes de código, para abrirlos como cualquier otro.
 
-- Busca en `.agents`, `.claude` y `.codex`, primero del espacio y después de la carpeta personal de esa máquina (también por SSH): cada `skills/<nombre>/SKILL.md` y cada `agents/<nombre>.md`.
-- Un archivo enlazado desde varias carpetas sale una vez, con la primera ruta. Dos archivos distintos con el mismo nombre salen los dos.
-- Solo interpreta `name` y `description`, lee como máximo 16 KiB por archivo y 500 archivos por carpeta. Uno ilegible no impide ver el resto.
+- Busca solo en las carpetas que lee algún agente del catálogo, según su documentación oficial: `files` en `assets/agents/<id>.json` (D67), primero del espacio y después de la carpeta personal de esa máquina (también por SSH). No mira las carpetas que están por encima del espacio.
+- Una skill es `<nombre>/SKILL.md`. Un subagente es `<nombre>.md`; en Codex, `<nombre>.toml`, y en Antigravity también `<nombre>/agent.md`. En Claude Code y OpenCode se buscan además en las carpetas de dentro, hasta 4 niveles y sin seguir enlaces a carpetas.
+- Cada archivo lleva sus lectores (`readers`): qué agentes lo leen y desde qué carpeta o plugin. La vista los muestra con su ícono y filtra por agente.
+- `scope: "bundled"`, en un grupo plegado: las skills y los subagentes de los plugins activos de Claude Code (`installed_plugins.json` y `enabledPlugins`, donde el espacio manda sobre la carpeta personal; si un plugin está instalado para los dos, vale el del espacio) y las skills que trae Antigravity. La carpeta de estas últimas no está en su documentación: se vio en el disco.
+- Un archivo enlazado desde varias carpetas sale una vez, con todos sus lectores. Cuenta como del primer ámbito donde está (espacio, carpeta personal, incluidas) y, dentro de él, lleva la ruta de `.agents` si la tiene. Dos archivos distintos con el mismo nombre salen los dos.
+- Solo interpreta `name` y `description`, lee como máximo 16 KiB de cada skill o subagente, y 500 archivos por carpeta contando los de dentro. La lista de plugins y los ajustes se leen hasta 1 MiB. Uno ilegible no impide ver el resto.
 - Se vuelve a leer al mostrar la vista, al cambiar de espacio y al recuperar el foco de la ventana; no vigila las carpetas.
 
 ## 6. Mascotas

@@ -30,6 +30,12 @@
     "add": ["codex", "mcp", "add", "capy", "--", "{capy}", "mcp"],
     "remove": ["codex", "mcp", "remove", "capy"]
   },
+  "files": {
+    "skills": { "project": [".agents/skills"], "home": [".agents/skills"] },
+    "agents": { "project": [".codex/agents"], "home": [".codex/agents"], "format": "toml", "nested": false },
+    "bundledSkills": [],
+    "plugins": null
+  },
   "rulesVersion": "2026-12-29",
   "rules": [
     {
