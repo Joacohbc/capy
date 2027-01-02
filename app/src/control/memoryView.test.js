@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetOf, chosen, entryOf, pictureType, withAddresses } from "@/control/memoryView.js";
+import { assetOf, chosen, entryOf, labelOf, pictureType, resultsOf, withAddresses } from "@/control/memoryView.js";
 
 describe("memoryView", () => {
   it("makes an address of the name of an attachment, and the name back", () => {
@@ -17,6 +17,19 @@ describe("memoryView", () => {
     expect(entryOf("/s/capy/space-memory/w1/memory/api.carpi")).toEqual({ kind: "topic", name: "api" });
     expect(entryOf("/s/capy/space-memory/w1/tasks/T3.json")).toEqual({ kind: "task", name: "T3" });
     expect(entryOf("/s/capy/space-memory/w1/README.md")).toBeNull();
+  });
+
+  it("calls a conversation by what it did last, and else by its agent", () => {
+    expect(labelOf("conversation", { about: "All **done**", by: "agy" })).toBe("All done");
+    expect(labelOf("conversation", { about: "", by: "agy" })).toBe("agy");
+    expect(labelOf("conversation", { about: "expected value at line 1", by: "agy", broken: true })).toBe("agy");
+    expect(labelOf("conversation", { about: "", by: null })).toBe("Un agente");
+  });
+
+  it("leaves out the results that say nothing, the newest first", () => {
+    const results = [{ summary: "one" }, { summary: " ", files: [] }, { summary: "", files: ["a.js"] }, { summary: "two" }];
+    expect(resultsOf({ results })).toEqual([results[3], results[0]]);
+    expect(resultsOf({})).toEqual([]);
   });
 
   it("keeps what is open while it exists, and else opens the first thing", () => {

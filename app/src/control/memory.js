@@ -17,7 +17,7 @@ export const memoryOf = (space) => ({
     none: t("Los agentes todavía no guardaron ningún tema."),
     decisions: t("Decisiones: {n}"),
     tasks: t("Tareas pendientes: {n}"),
-    sessions: t("Conversaciones: {n}"),
+    sessions: t("Resultados: {n}"),
     more: t("y {n} más, en la misma carpeta"),
     place: t("Todos los archivos están en {folder}"),
     broken: t("{file} no es válido: corrígelo para que los agentes puedan usarlo"),
