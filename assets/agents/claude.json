@@ -37,6 +37,12 @@
     "add": ["claude", "mcp", "add", "--scope", "user", "capy", "--", "{capy}", "mcp"],
     "remove": ["claude", "mcp", "remove", "--scope", "user", "capy"]
   },
+  "files": {
+    "skills": { "project": [".claude/skills"], "home": [".claude/skills"] },
+    "agents": { "project": [".claude/agents"], "home": [".claude/agents"], "format": "markdown", "nested": true },
+    "bundledSkills": [],
+    "plugins": ".claude/plugins/installed_plugins.json"
+  },
   "rulesVersion": "2026-12-29",
   "rules": [
     {
