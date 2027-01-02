@@ -474,7 +474,7 @@ fn an_old_request_line_without_a_guest_is_still_read() {
 fn the_catalogue_has_the_invite_command() {
     let invite = control::find("invite").expect("invite command");
     assert!(invite.own_space);
-    assert_eq!(invite.args.len(), 3);
+    assert_eq!(invite.args.len(), 4);
     let arg = |name: &str| invite.args.iter().find(|a| a.name == name).unwrap_or_else(|| panic!("invite has no {name}"));
     let name = arg("name");
     assert!(name.positional && name.required);

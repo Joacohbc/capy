@@ -232,18 +232,20 @@
       "ownSpace": true,
       "args": [
         { "name": "name", "type": "text", "positional": true, "required": true, "max": 40, "description": "What the guest does, like backend: lowercase letters, digits and dashes. Nobody else can have it meanwhile." },
-        { "name": "topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "Topics the guest hears, of any Space." },
+        { "name": "topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "Topics of this Space that the guest hears." },
+        { "name": "global-topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "Topics that all Spaces share and the guest hears." },
         { "name": "end", "type": "boolean", "description": "The guest leaves and its code stops working." }
       ]
     },
     {
       "name": "connect",
-      "description": "Join the message bus with a name of your own, so that agents of any Space can write to you, and choose the topics you hear. Call it again to change them. It ends when your terminal closes.",
+      "description": "Join the message bus with a name that says what you do now. Call it again when your task changes: agents still reach you by the earlier names. It ends when your terminal closes.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
         { "name": "name", "type": "text", "positional": true, "required": true, "max": 40, "description": "What you do, like backend: lowercase letters, digits and dashes. Nobody else can have it meanwhile." },
-        { "name": "topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "Topics to hear, of any Space. These replace the ones you had." }
+        { "name": "topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "Topics of this Space to hear. They replace the ones you had; without it, you keep them." },
+        { "name": "global-topics", "type": "text", "many": true, "max": 60, "maxItems": 20, "description": "The same, for topics that all Spaces share." }
       ]
     },
     {
@@ -262,8 +264,20 @@
         { "name": "to", "type": "text", "positional": true, "max": 60, "description": "One agent: its connected name, user for the user, orchestrator for this Space's, or an agent of this Space by name or terminal. Without it, and without topic or global: every agent of this Space." },
         { "name": "text", "type": "lines", "required": true, "maxBytes": 4000, "description": "What to tell them, in Markdown, up to 4000 bytes. The user sees it in a chat, with its mermaid diagrams drawn. Longer things go in a file or the memory." },
         { "name": "files", "type": "file", "many": true, "maxItems": 10, "description": "Files to point at, like a plan in Markdown. Only their paths are sent." },
-        { "name": "topic", "type": "text", "max": 60, "description": "Send it to those who connected to this topic, in any Space." },
-        { "name": "global", "type": "boolean", "description": "Send it to everyone who is connected, in any Space." }
+        { "name": "topic", "type": "text", "max": 60, "description": "Send it to those who follow this topic of the Space; with global, the topic that all Spaces share." },
+        { "name": "global", "type": "boolean", "description": "Send it to everyone who is connected, in any Space; with topic, to a global topic." }
+      ]
+    },
+    {
+      "name": "topic",
+      "description": "Say that the work of a topic you follow is done, with end, or stop hearing it, with leave. The user sees an ended topic apart, and a new message opens it again.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "The topic. This is one of the messages, not of the memory." },
+        { "name": "end", "type": "boolean", "description": "Its work is done, for everyone who follows it." },
+        { "name": "leave", "type": "boolean", "description": "Only you stop hearing it." },
+        { "name": "global", "type": "boolean", "description": "The global topic with that name. Default: the one of this Space that you follow, or else the other." }
       ]
     },
     {

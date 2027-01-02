@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersElsewhere, conversationOf, conversations, isFollowUp, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
+import { answersElsewhere, candidates, canClear, clearing, clearQuestion, conversationOf, conversations, endOf, isFollowUp, listing, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
 
 let number = 0;
 const message = (from, extra) => ({ number: ++number, at: 100, from, agent: from === "user" ? null : from, isUser: from === "user", channel: "global", target: null, members: {}, space: null, text: "hi", files: [], heard: [], ...extra });
@@ -212,5 +212,98 @@ describe("the orchestrator in the chat", () => {
     expect(orchestratorRoom(rooms, "s9")).toBeNull();
     expect(orchestratorRoom(conversations(roomChat({ orchestrators: {} }), world), "s1")).toBeNull();
     expect(orchestratorRoom(conversations(roomChat({ open: [[1, 5], [3, 5]] }), world), "s1")).toBeNull();
+  });
+});
+
+describe("the list of the chat", () => {
+  const spaces = [{ id: "s1", name: "Shop" }, { id: "s2", name: "Api" }];
+  const agents = [
+    { agent: "claude", sessionId: 1, spaceId: "s1", space: "Shop", label: "Backend work" },
+    { agent: "codex", sessionId: 2, spaceId: "s2", space: "Api", label: "server" },
+  ];
+  const world = { spaces, agents, currentSpace: "s1" };
+  const topic = (name, space, extra = {}) => ({ name, space, followers: [], isOver: false, endedBy: null, ...extra });
+  const topics = { "api@s1": topic("api", "s1", { followers: ["backend"] }), "api@s2": topic("api", "s2"), api: topic("api", null), "old@s1": topic("old", "s1", { isOver: true, endedBy: "backend" }) };
+  const closed = message("gone", { channel: "direct", members: { "9:5": "gone" }, space: { id: "s1", name: "Shop" }, waiting: [] });
+  const messages = [...Object.keys(topics).map((target) => message("codex", { channel: "topic", target, waiting: target === "old@s1" ? ["backend"] : [] })), closed];
+  const all = (extra = {}) => conversations(chat(messages, { connected: [{ name: "backend", agent: "claude", terminal: 1, started: 5, space: spaces[0], topics: ["api@s1"] }], topics, ...extra }), world);
+  const shown = (groups) => groups.map((group) => [group.title, group.rooms.map((room) => room.key)]);
+
+  it("has only what is of the Space and what all of them share, and what ended apart", () => {
+    expect(shown(listing(all(), { spaceId: "s1", currentSpace: "s1", spaces }))).toEqual([
+      ["General", ["global", "space:s1"]],
+      ["Temas", ["topic:api", "topic:api@s1"]],
+      ["Directos", ["direct:1:5"]],
+      ["Anteriores", ["topic:old@s1", "direct:9:5"]],
+    ]);
+  });
+
+  it("groups every Space, the current one first, and the global ones", () => {
+    const rooms = all({ orchestrators: { s1: "1:5" } });
+    expect(shown(listing(rooms, { currentSpace: "s2", spaces }))).toEqual([
+      ["Api", ["space:s2", "topic:api@s2", "direct:2:5"]],
+      ["Shop", ["direct:1:5", "space:s1", "topic:api@s1"]],
+      ["Global", ["global", "topic:api"]],
+      ["Anteriores", ["topic:old@s1", "direct:9:5"]],
+    ]);
+    expect(shown(listing(rooms, { spaceId: "s1", currentSpace: "s1", spaces }))[0]).toEqual(["Orquestador", ["direct:1:5"]]);
+  });
+
+  it("loses no conversation, also of an agent or a Space that nobody knows", () => {
+    const lost = [message("user", { channel: "direct", members: { "8:5": "x" } }), message("far", { channel: "space", target: "s9", space: { id: "s9", name: "Far" } })];
+    const rooms = conversations(chat([...messages, ...lost], { topics, open: [[1, 5], [2, 5], [7, 5]], connected: [{ name: "loose", agent: null, terminal: 7, started: 5, space: {}, topics: [] }] }), world);
+    const groups = listing(rooms, { currentSpace: "s1", spaces });
+    expect(groups.flatMap((group) => group.rooms.map((room) => room.key)).sort()).toEqual(rooms.map((room) => room.key).sort());
+    expect(groups.map((group) => group.title)).toEqual(["Shop", "Api", "Far", "Global", "Sin espacio", "Anteriores"]);
+  });
+
+  it("keeps in every Space an agent that closed before it wrote anything", () => {
+    const rooms = conversations(chat([message("user", { channel: "direct", members: { "8:5": "x" } })]), world);
+    expect(shown(listing(rooms, { spaceId: "s2", currentSpace: "s2", spaces })).at(-1)).toEqual(["Anteriores", ["direct:8:5"]]);
+  });
+
+  it("does not call the Space of a topic like the one where its follower is now", () => {
+    const rooms = conversations(chat([], { topics: { "api@s9": topic("api", "s9") }, connected: [{ name: "moved", agent: "codex", terminal: 2, started: 5, space: spaces[1], topics: ["api@s9"] }] }), world);
+    expect(rooms.find((room) => room.key === "topic:api@s9").spaceName).toBe("Otro espacio");
+  });
+
+  it("tells of an answer to a topic only if who wrote it is of that Space", () => {
+    const only = (key, space) => ({ channel: "direct", members: { [key]: "x" }, space: { id: space, name: space } });
+    const asked = message("user", { channel: "topic", target: "api@s1" });
+    const rooms = conversations(chat([asked, message("codex", only("2:5", "s2")), message("claude", only("1:5", "s1"))], { topics }), world);
+    expect(answersElsewhere(rooms, rooms.find((room) => room.key === "topic:api@s1")).map((room) => room.key)).toEqual(["direct:1:5"]);
+  });
+
+  it("tells who has no name, its tab, and who can lead", () => {
+    const rooms = all();
+    expect(rooms.find((room) => room.key === "direct:1:5").members[0]).toMatchObject({ isNamed: true, name: "backend", tab: "Backend work", space: "Shop" });
+    expect(rooms.find((room) => room.key === "direct:2:5").members[0]).toMatchObject({ isNamed: false, tab: "server" });
+    expect(candidates(rooms, "s2").map((one) => one.terminal)).toEqual([2]);
+    expect(candidates(rooms, "s9")).toEqual([]);
+  });
+
+  it("says why a topic ended", () => {
+    const rooms = all({ topics: { ...topics, api: topic("api", null, { isOver: true }) } });
+    const end = (key) => endOf(rooms.find((room) => room.key === key));
+    expect([end("topic:old@s1"), end("topic:api"), end("topic:api@s1")]).toEqual(["backend lo dio por terminado", "Ya nadie lo sigue", ""]);
+  });
+
+  it("clears up to what the user sees, and tells what is lost", () => {
+    const rooms = all();
+    const of = (...keys) => keys.map((key) => rooms.find((room) => room.key === key));
+    expect(rooms.filter(canClear).map((room) => room.kind)).toEqual(["topic", "topic", "topic", "topic", "direct"]);
+    const [old, gone] = of("topic:old@s1", "direct:9:5");
+    expect(clearing([old, gone])).toEqual({ rooms: [{ room: { topic: "old@s1" }, until: old.last }, { room: { direct: [[9, 5]] }, until: closed.number }], messages: 2, undelivered: 1, followers: [] });
+    expect(clearQuestion([old, gone])).toMatchObject({ message: "¿Eliminar 2 conversaciones anteriores?", action: "Eliminar" });
+    expect(clearQuestion([gone])).toMatchObject({ message: "¿Vaciar la conversación con gone?", action: "Vaciar" });
+    const question = clearQuestion(of("topic:api@s1"));
+    expect(question.message).toBe("¿Eliminar el tema #api de Shop?");
+    expect(question.detail).toContain("Lo siguen backend");
+    expect(clearQuestion([old]).detail).toContain("1 aún no llegó a su destinatario");
+  });
+
+  it("clears a guest as a guest", () => {
+    const rooms = conversations(chat([message("user", { channel: "direct", members: { "1:5:tester": "tester" } })], guests("tester")), world);
+    expect(clearing(rooms.filter((room) => room.messages.length)).rooms[0].room).toEqual({ direct: [[1, 5, "tester"]] });
   });
 });

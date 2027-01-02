@@ -10,7 +10,8 @@
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
-  import { answersElsewhere, isFollowUp, nameOf, orchestratorRoom } from "@/chat/chat.js";
+  import { answersElsewhere, canClear, candidates, endOf, isFollowUp, isInSpace, listing, nameOf, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
+  import { plainText } from "@/control/spaceEvents.js";
   import ChatFile from "@/chat/ChatFile.svelte";
   import ChatText from "@/chat/ChatText.svelte";
 
@@ -32,7 +33,15 @@
     onSelect = () => {},
     onChanged = () => {},
     onNotice = () => {},
+    /** "all" for the conversations of every Space; else only those of the current one. */
+    view = null,
+    /** `(view, isKept)`: whether the conversation that is open is in that view too. */
+    onView = () => {},
     onLead = () => {},
+    /** Asks the user which of these agents leads the current Space. */
+    onPickLead = () => {},
+    /** Asks the user before it clears these conversations. */
+    onClear = () => {},
     onTerminal = () => {},
     onFocusRequest = () => {},
     onOpenPath = () => {},
@@ -45,20 +54,18 @@
   const NEAR_END_PX = 40;
   const TARGET_MARK_MS = 2000;
   const EMPTY = { text: "", files: [] };
-  const GROUPS = () => [
-    [t("General"), ["global", "space"]],
-    [t("Temas"), ["topic"]],
-    [t("Directos"), ["direct"]],
-  ];
-
   const leadKey = $derived(currentSpace ? orchestratorRoom(rooms, currentSpace) : null);
   /** The conversation that it opened by itself: it stays if the user changes the orchestrator from there. */
   let opened = $state(null);
   const room = $derived(rooms.find((one) => one.key === selected) ?? rooms.find((one) => one.key === opened) ?? rooms.find((one) => one.key === leadKey) ?? rooms[0] ?? null);
-  const groups = $derived([
-    ...(leadKey ? [{ title: t("Orquestador"), icon: "crown", rooms: rooms.filter((one) => one.key === leadKey) }] : []),
-    ...GROUPS().map(([title, kinds]) => ({ title, rooms: rooms.filter((one) => kinds.includes(one.kind) && one.key !== leadKey) })),
-  ].filter((group) => group.rooms.length));
+  // What the user was taken to is always in the list.
+  const isAll = $derived(!currentSpace || view === "all" || Boolean(room && !isInSpace(room, currentSpace)));
+  const groups = $derived(listing(rooms, { spaceId: isAll ? null : currentSpace, currentSpace, spaces }));
+  const choices = $derived(!isAll && !leadKey ? candidates(rooms, currentSpace) : []);
+  const unreadOutside = $derived(currentSpace ? unreadForUser(rooms.filter((one) => !isInSpace(one, currentSpace))).count : 0);
+  /** Null: open only if it has the conversation that is shown. */
+  let isPastShown = $state(null);
+  const isOpenGroup = (group) => group.key !== "past" || (isPastShown ?? group.rooms.some((one) => one.key === key));
   const elsewhere = $derived(answersElsewhere(rooms, room));
   const agentRoom = $derived(room?.kind === "direct" && room.members.length === 1 && room.members[0].isOpen ? room.members[0] : null);
   const agentSpaceName = $derived(agentRoom ? (spaces.find((one) => one.id === agentRoom.spaceId)?.name ?? agentRoom.space ?? "") : "");
@@ -108,6 +115,8 @@
     draft = drafts.get(key) ?? EMPTY;
     untrack(() => {
       isAdding = false;
+      // Folded, it would hide the one that is shown.
+      if (isPastShown === false) isPastShown = null;
       path = error = "";
       isAtEnd = true;
       letGo();
@@ -171,6 +180,8 @@
 
   function choose(next) {
     isListing = false;
+    // It was shown for a conversation of another Space: the list does not change under the pointer.
+    if (currentSpace && isAll && view !== "all") onView("all", true);
     onSelect(next);
   }
 
@@ -230,11 +241,25 @@
   const iconOf = (one) => (one.kind === "direct" && one.members.length === 1 && one.members[0].agent ? agentIcon(one.members[0].agent) : null);
   const previewOf = (one) => {
     const last = one.messages.at(-1);
-    return last ? `${nameOf(last.from)}: ${last.text.replace(/\s+/g, " ").slice(0, 120) || last.files[0]}` : "";
+    return last ? `${nameOf(last.from)}: ${plainText(last.text.length > 400 ? `${last.text.slice(0, 400)}…` : last.text).slice(0, 120) || last.files[0] || ""}` : "";
   };
-  const leadsOther = (one) => one.kind === "direct" && one.leads && one.leads !== currentSpace;
+  const isOneAgent = (one) => one.kind === "direct" && one.members.length === 1;
+  const isNameless = (one) => isOneAgent(one) && one.members[0].isNamed === false;
+  const labelOf = (one) => (isNameless(one) ? t("Sin nombre") : one.title);
+  /** Who it is, or of which Space. */
+  const aboutOf = (one) => {
+    if (one.kind === "direct") return metaOf(one);
+    if (one.kind === "topic") return [one.spaceId ? t("Tema de {space}", { space: one.spaceName }) : t("Tema global"), endOf(one)].filter(Boolean).join(" · ");
+    return "";
+  };
+  function changeView(next) {
+    const isKept = next === "all" || !room || isInSpace(room, currentSpace);
+    // The list stays: nothing else opens by itself.
+    if (!isKept) opened = leadKey;
+    onView(next, isKept);
+  }
   const spaceNameOf = (one) => spaces.find((space) => space.id === one.leads)?.name ?? one.members.find((member) => member.spaceId === one.leads && member.space)?.space ?? one.leads;
-  const metaOf = (one) => one.members.map((member) => [member.agent, member.guest ? t("invitado") : null, member.space].filter(Boolean).join(", ")).filter(Boolean).join(" · ");
+  const metaOf = (one) => one.members.map((member) => [member.agent, member.guest ? t("invitado") : null, member.space, member.tab].filter(Boolean).join(", ")).filter(Boolean).join(" · ");
 </script>
 
 <svelte:window onfocus={() => (isWindowActive = true)} onblur={() => (isWindowActive = false)} />
@@ -242,20 +267,44 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="chat" class:is-listing={isListing} style="font-size:{13 * zoom}px" onmousedown={onFocusRequest}>
   <nav aria-label={t("Conversaciones")}>
-    {#each groups as group (group.title)}
-      <h3>{#if group.icon}<Icon name={group.icon} size={14} />{/if}{group.title}</h3>
-      {#each group.rooms as one (one.key)}
+    {#if currentSpace}
+      <div class="views" role="group" aria-label={t("Qué conversaciones se ven")}>
+        <button aria-pressed={!isAll} onclick={() => changeView(null)}>{t("Este espacio")}</button>
+        <button aria-pressed={isAll} onclick={() => changeView("all")}>{t("Todos los espacios")}{#if !isAll && unreadOutside}<span class="unread" aria-label={t("Sin leer: {n}", { n: unreadOutside })}>{unreadOutside}</span>{/if}</button>
+      </div>
+    {/if}
+    {#if choices.length}
+      <button class="pick-lead" onclick={() => onPickLead(choices)}><Icon name="crown" size={14} />{t("Elegir orquestador")}</button>
+    {/if}
+    {#each groups as group (group.key)}
+      {#if group.key === "past"}
+        <div class="past">
+          <button class="fold" aria-expanded={isOpenGroup(group)} onclick={() => (isPastShown = !isOpenGroup(group))}><Icon name={isOpenGroup(group) ? "chevronDown" : "chevronRight"} size={14} />{group.title} ({group.rooms.length})</button>
+          {#if isOpenGroup(group)}<button class="clear-all" onclick={() => onClear(group.rooms)}>{t("Limpiar todos")}</button>{/if}
+        </div>
+      {:else}
+        <h3>{#if group.icon}<Icon name={group.icon} size={14} />{/if}{group.title}</h3>
+      {/if}
+      {#each isOpenGroup(group) ? group.rooms : [] as one (one.key)}
+        <div class="row">
         <button class="room" class:selected={one.key === key} aria-current={one.key === key} onclick={() => choose(one.key)}>
           {#if iconOf(one)}<img src={iconOf(one)} alt="" width="16" height="16" />{:else}<Icon name={{ global: "globe", space: "panel", topic: "chat", direct: "agents" }[one.kind]} size={16} />{/if}
           <span class="about">
             <span class="title-row">
-              <span class="title">{one.title}</span>
-              {#if leadsOther(one)}<span class="crown"><Icon name="crown" size={12} title={t("Orquestador de {space}", { space: spaceNameOf(one) })} /></span>{/if}
+              <span class="title" class:is-nameless={isNameless(one)}>{labelOf(one)}</span>
+              {#if one.leads}<span class="crown"><Icon name="crown" size={12} title={t("Orquestador de {space}", { space: spaceNameOf(one) })} /></span>{/if}
+              {#if isOneAgent(one) && one.room}<span class="ear" class:listens={one.listens} role="img" aria-label={one.listens ? t("Escucha ahora") : t("No está escuchando")} title={one.listens ? t("Escucha ahora") : t("No está escuchando")}></span>{/if}
             </span>
+            {#if aboutOf(one)}<span class="last">{aboutOf(one)}</span>{/if}
             {#if previewOf(one)}<span class="last">{previewOf(one)}</span>{/if}
           </span>
           {#if one.unread}<span class="unread" aria-label={t("Sin leer: {n}", { n: one.unread })}>{one.unread}</span>{/if}
         </button>
+        {#if canClear(one)}
+          {@const label = one.kind === "topic" ? t("Eliminar el tema {name}", { name: one.title }) : t("Vaciar la conversación con {name}", { name: one.title })}
+          <button class="clear" aria-label={label} title={label} onclick={() => onClear([one])}><Icon name="trash" size={14} /></button>
+        {/if}
+        </div>
       {/each}
     {/each}
   </nav>
@@ -264,13 +313,13 @@
       <header>
         <button class="back" aria-label={t("Conversaciones")} onclick={() => (isListing = true)}><Icon name="chevronLeft" size={14} /></button>
         <div class="heading">
-          <b>{room.title}</b>
+          <b>{labelOf(room)}</b>
           <span class="status">
             {#if agentRoom}
-              {agentRoom.guest ? `${metaOf(room)} · ` : ""}{room.listens ? t("Escucha ahora") : t("No está escuchando: lo leerá cuando revise sus mensajes")}
+              {room.listens ? t("Escucha ahora") : t("No está escuchando: lo leerá cuando revise sus mensajes")}{metaOf(room) ? ` · ${metaOf(room)}` : ""}
             {:else if room.kind === "direct"}{metaOf(room)}
             {:else if room.kind === "global"}{t("Los agentes conectados de todos los espacios")}
-            {:else if room.kind === "topic"}{t("Los agentes que siguen este tema")}
+            {:else if room.kind === "topic"}{aboutOf(room)}{#if room.followers?.length}{` · ${t("Lo siguen {names}", { names: room.followers.join(", ") })}`}{:else if !room.isOver}{` · ${t("Nadie lo sigue todavía")}`}{/if}{#if room.isOver}{` · ${t("Si escribes, se abre de nuevo")}`}{/if}
             {:else}{t("Los agentes de este espacio")}{/if}
           </span>
         </div>
@@ -346,9 +395,30 @@
 
 <style>
   .chat { position: absolute; inset: 0; display: flex; container: chat / inline-size; color: var(--fg); }
-  nav { width: 220px; flex-shrink: 0; padding: 6px; border-right: 1px solid var(--line); overflow-y: auto; }
+  nav { width: 250px; flex-shrink: 0; padding: 6px; border-right: 1px solid var(--line); overflow-y: auto; }
   h3 { display: flex; align-items: center; gap: 5px; margin: 8px 8px 4px; font-size: 0.85em; font-weight: 600; color: var(--fg-muted); }
   button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .views { display: flex; gap: 2px; margin: 2px 2px 8px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-ctl); }
+  .views button { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 5px; color: var(--fg-muted); font-size: 0.9em; }
+  .views button:hover { color: var(--fg); }
+  .views button[aria-pressed="true"] { background: var(--bg-raised); color: var(--fg); }
+  .pick-lead { display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%; padding: 6px 8px; border-radius: 6px; color: var(--fg-muted); text-align: left; }
+  .pick-lead:hover { background: var(--bg-hover); color: var(--fg); }
+  .past { display: flex; align-items: center; margin-top: 8px; }
+  .fold { display: inline-flex; flex: 1; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 6px; color: var(--fg-muted); font-size: 0.85em; font-weight: 600; }
+  .fold:hover, .clear-all:hover { background: var(--bg-hover); color: var(--fg); }
+  .clear-all { padding: 4px 8px; border-radius: 6px; color: var(--fg-muted); font-size: 0.85em; }
+  .row { position: relative; }
+  .clear { position: absolute; top: calc(50% - 11px); right: 6px; display: flex; padding: 4px; border-radius: 5px; background: var(--bg-raised); color: var(--fg-muted); opacity: 0; }
+  .row:hover .clear, .clear:focus-visible { opacity: 1; }
+  @media (pointer: fine) {
+    .row:has(.clear):is(:hover, :has(.clear:focus-visible)) .unread { visibility: hidden; }
+  }
+  .clear:hover { color: var(--danger); }
+  .views button:focus-visible, .pick-lead:focus-visible, .fold:focus-visible, .clear-all:focus-visible, .clear:focus-visible, .room:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+  .is-nameless { color: var(--fg-muted); font-style: italic; }
+  .ear { flex-shrink: 0; box-sizing: border-box; width: 8px; height: 8px; border: 1.5px solid var(--fg-muted); border-radius: 50%; }
+  .ear.listens { border-color: var(--success); background: var(--success); }
   .room { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; }
   .room:hover { background: var(--bg-hover); }
   .room.selected { background: var(--bg-raised); }
@@ -413,6 +483,10 @@
     .action { padding: 4px; }
   }
   @media (pointer: coarse) {
+    .row { display: flex; align-items: center; }
+    .room { flex: 1; min-width: 0; }
+    .clear { position: static; align-items: center; justify-content: center; background: none; opacity: 1; }
+    .clear, .views button, .pick-lead, .fold, .clear-all { min-width: 40px; min-height: 40px; }
     .action, .back { min-width: 40px; min-height: 40px; justify-content: center; }
     .elsewhere { min-height: 40px; }
   }
