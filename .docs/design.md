@@ -61,6 +61,7 @@ Tokens de código que el tema de VS Code puede reemplazar (valores por defecto d
 
 ## 4. Componentes
 
+- **Menús de la barra superior (`ToolMenu.svelte`):** botón con ícono, `chevronDown` y su menú. Agrupan lo que abre una misma cosa (**Agentes**, capy-web). Una entrada que no se puede usar se ve atenuada y dice por qué; no desaparece. Flechas, `Inicio`/`Fin` y `Esc`, que devuelve el foco al botón.
 - **Pestañas:** la activa es una píldora (`--radius-ctl`, `--bg-selected`, borde `--line`); las inactivas son solo texto `--fg-muted`. Llevan el ícono del panel con foco si es un Chat, la Actividad, una Pregunta o un Tablero; si no, el logo de su agente más urgente, y si no hay, el del panel (`tabIcon`). El punto de estado del agente aparece siempre. Cierran con × al hacer hover.
 - **Botones del header:** ghost con ícono y texto; el activo usa `--bg-selected` y texto `--fg`.
 - **Barra fijada (D74):** sus paneles son tarjetas iguales a las de la pestaña, con el mismo gap; solo el panel con el teclado lleva el borde de foco, esté en la barra o en la pestaña. Su botón usa `pin` y va entre Archivos y Git.

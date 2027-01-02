@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addBoard, boardTime, boardsOf, neighbours, showBoard } from "@/boards/history.js";
+import { addBoard, boardKey, boardTime, boardsOf, cleanBoards, mergeBoards, neighbours, refreshBoards, showBoard, updateBoard } from "@/boards/history.js";
 
 const BASE = 1767225600000;
 
@@ -117,5 +117,59 @@ describe("boarding history", () => {
     const ws = { version: 1, activeSpace: "s1", closedTabs: [], spaces: [space([], [tab])] };
     const earlier = board(BASE + 1000, 2, { terminal: 7, started: 5 });
     expect(showBoard(ws, "s1", earlier)).toEqual({ ws, tabId: null });
+  });
+
+  const panelOf = (b, id = "p1") => ({ type: "panel", id, kind: "board", state: { ...b, agent: undefined, zoom: 1.5 } });
+  const tabOf = (tree) => ({ id: "t1", title: "Board 1", tree, focus: tree.id, zoom: false });
+
+  it("keeps description, change and expiry, and nothing of them for a board of before", () => {
+    const old = board(BASE, 1);
+    const full = board(BASE, 2, { description: "x".repeat(300), updated: BASE + 5, expires: BASE + 9 });
+    const wrong = board(BASE, 3, { description: 4, updated: "1", liveAt: 0, expires: -1 });
+    const [a, b, c] = cleanBoards([old, full, wrong]);
+    expect(Object.keys(a)).toEqual(Object.keys(old));
+    expect(b).toMatchObject({ updated: BASE + 5, expires: BASE + 9 });
+    expect(b.description).toHaveLength(200);
+    expect(cleanBoards([{ ...full, description: "😀".repeat(200) }])[0].description).toBe("😀".repeat(200));
+    expect(Object.keys(c)).toEqual(Object.keys(old));
+  });
+
+  it("merges two windows by the newest change, whichever had it", () => {
+    const old = board(BASE, 1);
+    const changed = { ...old, title: "Changed", updated: BASE + 10 };
+    const again = { ...old, title: "Again", updated: BASE + 20 };
+    expect(mergeBoards([old], [changed])).toEqual([changed]);
+    expect(mergeBoards([again], [changed])).toEqual([again]);
+    expect(mergeBoards([changed], [old, board(BASE + 1, 2)]).map((b) => b.title)).toEqual(["Board 2", "Changed"]);
+  });
+
+  it("changes a board in its list and its panel, with another key and the same zoom", () => {
+    const old = board(BASE, 1);
+    const ws = { spaces: [space([old], [tabOf(panelOf(old))]), { ...space([old]), id: "s2", host: "pi" }] };
+    const changed = { ...old, title: "Changed", updated: BASE + 10, liveAt: BASE + 10 };
+    const next = updateBoard(ws, changed);
+    expect(next.spaces[0].boards).toEqual([changed]);
+    expect(next.spaces[0].tabs[0]).toMatchObject({ title: "Changed", tree: { id: "p1", state: { id: old.id, title: "Changed", zoom: 1.5 } } });
+    expect(boardKey(next.spaces[0].tabs[0].tree.state)).not.toBe(boardKey(old));
+    expect(next.spaces[1]).toBe(ws.spaces[1]);
+  });
+
+  it("brings a panel up to its list, and never back", () => {
+    const old = board(BASE, 1);
+    const changed = { ...old, title: "Changed", updated: BASE + 10 };
+    expect(refreshBoards(space([changed], [tabOf(panelOf(old))])).tabs[0].tree.state.title).toBe("Changed");
+    expect(refreshBoards(space([old], [tabOf(panelOf(changed))])).tabs[0].tree.state.title).toBe("Changed");
+  });
+
+  it("lists an open board as its panel has it when an older capy took its change from the list", () => {
+    const old = board(BASE, 1);
+    const changed = { ...old, title: "Changed", updated: BASE + 10, liveAt: BASE + 10 };
+    expect(boardsOf(space([old], [tabOf(panelOf(changed))]))).toEqual([changed]);
+  });
+
+  it("leaves nothing of the board that was in the panel", () => {
+    const changed = board(BASE, 1, { description: "Old", updated: BASE + 10, expires: BASE + 20 });
+    const { ws } = showBoard({ spaces: [space([], [tabOf(panelOf(changed))])] }, "s1", board(BASE + 1, 2));
+    expect(Object.keys(ws.spaces[0].tabs[0].tree.state).sort()).toEqual(["html", "id", "started", "terminal", "text", "title", "zoom"]);
   });
 });

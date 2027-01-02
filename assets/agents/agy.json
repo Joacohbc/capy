@@ -27,6 +27,12 @@
     "add": ["agy", "mcp", "add", "capy", "{capy}", "mcp"],
     "remove": ["agy", "mcp", "remove", "capy"]
   },
+  "files": {
+    "skills": { "project": [".agents/skills", ".agent/skills", "_agents/skills", "_agent/skills"], "home": [".agents/skills", ".gemini/config/skills", ".gemini/antigravity-cli/skills", ".gemini/skills"] },
+    "agents": { "project": [".agents/agents", ".agent/agents", "_agents/agents", "_agent/agents"], "home": [".gemini/config/agents"], "format": "markdown", "nested": false },
+    "bundledSkills": [".gemini/antigravity-cli/builtin/skills"],
+    "plugins": null
+  },
   "rulesVersion": "2026-12-29",
   "rules": [
     {

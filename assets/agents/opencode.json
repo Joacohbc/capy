@@ -26,6 +26,12 @@
     "add": ["opencode", "mcp", "add", "--global", "capy", "--", "{capy}", "mcp"],
     "remove": null
   },
+  "files": {
+    "skills": { "project": [".agents/skills", ".claude/skills", ".opencode/skills"], "home": [".agents/skills", ".claude/skills", ".config/opencode/skills"] },
+    "agents": { "project": [".opencode/agents"], "home": [".config/opencode/agents"], "format": "markdown", "nested": true },
+    "bundledSkills": [],
+    "plugins": null
+  },
   "rulesVersion": "2026-12-29",
   "rules": [
     {

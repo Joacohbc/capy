@@ -513,6 +513,15 @@ describe("boards", () => {
     expect(space.boards).toBeUndefined();
   });
 
+  it("keeps the change of an open board that is not in the list when another window saved the older one", () => {
+    const old = board(T + 1000, 1);
+    const openIn = (state) => ({ ...base().spaces[0], tabs: [{ id: "tb", title: "B", tree: { type: "panel", id: "pb", kind: "board", state }, focus: "pb", zoom: false }] });
+    const merged = mergeSpace(openIn({ ...old, title: "New", updated: T + 5000 }), openIn(old));
+    expect(merged.tabs[0].tree.state).toMatchObject({ title: "New", updated: T + 5000 });
+    const listed = mergeSpace(openIn({ ...old, title: "New", updated: T + 5000 }), { ...openIn(old), boards: [old] });
+    expect(listed.boards).toMatchObject([{ id: old.id, title: "New", agent: old.agent }]);
+  });
+
   it("drops invalid boards and keeps 30, with a title that is not text set to empty", () => {
     const many = Array.from({ length: 40 }, (_, i) => board(T + (39 - i) * 1000, 39 - i));
     many[0] = { ...many[0], title: 42 };
