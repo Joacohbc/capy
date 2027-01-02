@@ -72,9 +72,8 @@
   import { compareLabel, createGitModel, fileDecorations, fileDiffState, dateTimeAgo, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
   import AgentsView from "@/agents/AgentsView.svelte";
-  import SpaceEvents from "@/control/SpaceEvents.svelte";
   import { conversationOf, conversations, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
-  import { unseenCount } from "@/control/spaceEvents.js";
+  import { createHistory, unseenCount } from "@/control/spaceEvents.js";
   import { binaryViewer, extensionOf, previewFor, viewerFor } from "@/viewers/kinds.js";
   import { launchCommand, launchMenu, launchPrograms, machineKey, recordAgentUse } from "@/agents/launch.js";
   import { agentIconUrl, closeAgentsPrompt, DEFAULT_AGENTS, mostUrgent, normalizeState, parseAgents, shouldNotify, toSpecs } from "@/agents/agents.js";
@@ -545,18 +544,16 @@
 
   const eventsSignals = $derived(spaceEvents.id === space?.id ? spaceEvents.signals.join("\n") : "");
   const unseenEvents = $derived(unseenCount(spaceEvents.events, seenEvents[spaceEvents.id]));
-  let eventsSeq = 0;
-  let eventsTimer;
-  async function loadSpaceEvents() {
-    const seq = ++eventsSeq;
-    const { host, id, name, cwd } = space ?? {};
-    if (!id || host) return (spaceEvents = { id: null, signals: [], events: [] });
-    const loaded = await invoke("space_events", { space: { id, name, folder: cwd } }).catch((e) => void console.error("space_events", e));
-    if (!loaded || seq !== eventsSeq || space?.id !== id) return;
-    // What was there before opening capy is not news.
-    if (!(id in seenEvents)) seenEvents = { ...seenEvents, [id]: loaded.events[0]?.id ?? null };
-    spaceEvents = { id, ...loaded };
-  }
+  const spaceHistory = createHistory({
+    spaceOf: () => space,
+    read: (of) => invoke("space_events", { space: of }),
+    onChange: (loaded) => {
+      const { id, events } = loaded;
+      // What was there before opening capy is not news.
+      if (id && !(id in seenEvents)) seenEvents = { ...seenEvents, [id]: events[0]?.id ?? null };
+      spaceEvents = loaded;
+    },
+  });
 
   /** What the agents of this machine and the user write to each other. */
   let chat = $state.raw(null);
@@ -1979,7 +1976,6 @@
       badge: `(${agentListEntries.length})`,
       actions: [{ icon: "chat", title: t("Abrir el chat de los agentes"), label: unreadChat.count ? String(unreadChat.count) : "", active: unreadChat.count > 0, run: () => openChat() }],
     },
-    ...(eventsSignals && spaceEvents.events.length ? [{ key: "activity", title: t("Actividad"), badge: unseenEvents ? `(${unseenEvents})` : "" }] : []),
     ...pluginSections(loadedPlugins).map((s) => ({
       ...s,
       badge: pluginHeaders[s.key]?.badge ?? "",
@@ -1987,6 +1983,21 @@
       source: pluginSource(s.plugin, space?.host, hasRemoteSpaces),
     })),
   ]);
+  const agentMenu = $derived.by(() => {
+    const why = space?.host ? t("Solo en los espacios de esta máquina") : null;
+    const focusedKind = tab && findPanel(tab.tree, tab.focus)?.kind;
+    return [
+      { id: "skills", icon: "skills", label: t("Skills y agentes"), active: explorerVisible && leftView === "skills", run: toggleSkills },
+      { id: "memory", icon: "archive", label: t("Memoria del espacio"), why, run: openMemory },
+      { id: "boards", icon: "board", label: t("Tableros del espacio"), why, run: () => pickBoard() },
+      { id: "history", icon: "activity", label: t("Ver histórico"), why, separated: true, active: focusedKind === "activity", run: openActivity },
+    ];
+  });
+  const openWebServe = (isPhone) => { webServePhone = isPhone; webServeOpen = true; };
+  const webMenu = $derived(hasFeature("desktopApps") ? [
+    { id: "browser", icon: "globe", label: t("Abrir en un navegador"), run: () => openWebServe(false) },
+    ...(settings["web.access"] ? [{ id: "phone", icon: "qr", label: t("Conectar un teléfono (QR)"), run: () => openWebServe(true) }] : []),
+  ] : []);
   function patchNavSection(key, patch) {
     const sections = ui.nav.sections ?? {};
     saveUi({ ...ui, nav: { ...ui.nav, sections: { ...sections, [key]: { ...sections[key], ...patch } } } });
@@ -2454,7 +2465,7 @@
   });
   const eventsSpaceKey = $derived(space ? `${space.id}\0${space.host ?? ""}` : null);
   $effect(() => {
-    if (eventsSpaceKey) untrack(() => { loadSpaceEvents(); loadChat(); loadNotices(); });
+    if (eventsSpaceKey) untrack(() => { spaceHistory.load(); loadChat(); loadNotices(); });
   });
 
   const spaceGitKey = $derived(space ? `${space.id}\0${space.cwd}\0${space.host ?? ""}` : null);
@@ -2583,9 +2594,7 @@
         clearTimeout(noticesTimer);
         noticesTimer = setTimeout(loadNotices, 100);
       }
-      if (!eventsSignals.split("\n").includes(ev.payload)) return;
-      clearTimeout(eventsTimer);
-      eventsTimer = setTimeout(loadSpaceEvents, 100);
+      if (eventsSignals.split("\n").includes(ev.payload)) spaceHistory.loadSoon();
     });
     const noticeFromUrl = takeNoticeFromUrl();
     if (noticeFromUrl) openNoticeById(noticeFromUrl);
@@ -2613,7 +2622,7 @@
     mark("ready");
   });
 
-  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); clearTimeout(eventsTimer); clearTimeout(noticesTimer); });
+  onDestroy(() => { stopConfigWatch?.(); stopGitWatch?.(); stopSshEvents?.(); clearTimeout(gitTimer); spaceHistory.stop(); clearTimeout(noticesTimer); });
 </script>
 
 <svelte:window onkeydowncapture={(e) => { newTab.record(e); onKeyDown(e); }} onkeyup={onKeyUp} onmousedowncapture={(e) => { releaseKeyboard(); newTab.record(e); }} onclickcapture={newTab.record} />
@@ -2905,6 +2914,7 @@
       unseen={unseenEvents}
       filter={spUi.activityFilter}
       isLocal={!space.host}
+      onWatch={spaceHistory.watch}
       focused={hasKeyboard(p, tb)}
       {focusTick}
       zoom={p.state.zoom ?? 1}
@@ -3038,8 +3048,6 @@
         {#snippet body(section, mode)}
           {#if section.key === "agents"}
             {#if mode !== "compact"}<AgentsView entries={agentListEntries.map((e) => ({ ...e, progress: e.host ? null : controlProgress[e.sessionId], report: reportOf(e.host, e.sessionId) }))} iconFor={agentIcon} onSelect={(entry) => { selectAgent(entry); drawer = null; }} hasBoards={(entry) => boardsOfAgent(entry).length > 0} onBoards={(entry) => { drawer = null; pickBoard(boardsOfAgent(entry), entry.spaceId); }} rail={mode === "rail"} />{/if}
-          {:else if section.key === "activity"}
-            {#if mode !== "rail"}{#key space?.id}<SpaceEvents events={spaceEvents.events} unseen={unseenEvents} isFolded={mode === "compact"} filter={spUi.activityFilter} limit={5} onFilter={(activityFilter) => setSpaceUi({ activityFilter })} onSeen={markEventsSeen} onOpen={(event) => { drawer = null; openActivityEvent(event); }} onAll={() => { drawer = null; openActivity(); }} />{/key}{/if}
           {:else}
             {#key pluginMountKey(section.plugin, space.host, sshStatuses)}
               <PluginSection {section} visible={navVisible} {mode} hooks={pluginHooks} header={headerFor(section.key)} />
@@ -3056,8 +3064,8 @@
       bind:this={tabBar}
       onOpenSessions={detachedCount ? pickSession : null}
       bell={bellButton}
-      onWebServe={hasFeature("desktopApps") ? () => { webServePhone = false; webServeOpen = true; } : null}
-      onWebPhone={hasFeature("desktopApps") && settings["web.access"] ? () => { webServePhone = true; webServeOpen = true; } : null}
+      agentEntries={agentMenu}
+      webEntries={webMenu}
       {webServing}
       detachedCount={detachedCount}
       tabs={W.barTabs(space)}
@@ -3086,8 +3094,6 @@
       editorMode={spUi.mode === "editor" && !view.compact}
       filesOpen={explorerVisible && leftView !== "skills"}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
-      skillsOpen={explorerVisible && leftView === "skills"}
-      onToggleSkills={toggleSkills}
       sideOpen={sideTab ? sideVisible : null}
       onToggleSide={() => commands.run("sidebar.pinned.toggle")}
     />

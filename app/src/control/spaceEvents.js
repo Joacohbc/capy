@@ -122,3 +122,46 @@ export function groupText({ events }) {
   if (isAll("decision")) return t("{n} decisiones: {names}", { n: names.length, ...list });
   return t("{n} cambios: {names}", { n: names.length, ...list });
 }
+
+const NO_HISTORY = { id: null, signals: [], events: [] };
+
+/** Reads the history of the active Space, only while something shows it: `watch` starts it and returns how to stop it. */
+export function createHistory({ spaceOf, read, onChange }) {
+  let shown = 0;
+  let seq = 0;
+  let timer;
+
+  async function load() {
+    clearTimeout(timer);
+    const mine = ++seq;
+    if (!shown) return;
+    const { id, host, name, cwd } = spaceOf() ?? {};
+    if (!id || host) return onChange(NO_HISTORY);
+    const loaded = await read({ id, name, folder: cwd }).catch((e) => void console.error("space_events", e));
+    if (loaded && mine === seq && spaceOf()?.id === id) onChange({ id, ...loaded });
+  }
+
+  function stop() {
+    clearTimeout(timer);
+    seq++;
+  }
+
+  return {
+    load,
+    stop,
+    /** For a file that changes several times in a row. */
+    loadSoon() {
+      clearTimeout(timer);
+      timer = setTimeout(load, 100);
+    },
+    watch() {
+      shown++;
+      load();
+      return () => {
+        if (--shown) return;
+        stop();
+        onChange(NO_HISTORY);
+      };
+    },
+  };
+}
