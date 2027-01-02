@@ -115,7 +115,7 @@ jobs:
           for s in 32 128 256 512; do cp "app/src-tauri/icons/app/peek/$s.png" "dist/$name/icons/${s}x$s.png"; done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-          tar -tzf "dist/$name.tar.gz" | grep -Fx "$name/skills/capy-ui/SKILL.md"
+          tar -tzf "dist/$name.tar.gz" | grep -Fx -e "$name/skills/capy-ui/SKILL.md" -e "$name/skills/capy-bus/SKILL.md" | wc -l | grep -qx 2
 
       - uses: actions/upload-artifact@v4
         if: inputs.upload
