@@ -4,13 +4,14 @@
   import PanelIcon from "@/layout/PanelIcon.svelte";
   import logo from "@assets/capy.svg?url";
   import testingLogo from "@assets/capy-testing.svg?url";
+  import ToolMenu from "@/layout/ToolMenu.svelte";
   import WindowControls from "@/layout/WindowControls.svelte";
   import { hasFeature } from "@/lib/platform.js";
   import { MAX_TAB_TITLE } from "@/layout/workspace.js";
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, skillsOpen = false, onToggleSkills = null, sideOpen = null, onToggleSide = () => {}, onWebServe = null, webServing = false, bell = null, onWebPhone = null, compact = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, sideOpen = null, onToggleSide = () => {}, agentEntries = [], webEntries = [], webServing = false, bell = null, compact = false } = $props();
 
   // The tabs scroll sideways on a phone: keep the active one in sight.
   $effect(() => {
@@ -221,25 +222,16 @@
   </nav>
   <span class="fill" data-tauri-drag-region></span>
   {@render bell?.()}
-  {#if onWebServe}
-    <button class="tool" class:on={webServing} title={webServing ? t("capy-web activo: ver la URL o detenerlo") : t("Abrir esta máquina en un navegador (capy-web)")} aria-label="capy-web" onclick={onWebServe}>
-      <Icon name="globe" size={14} />{#if webServing}<span class="live"></span>{/if}
-    </button>
+  {#if webEntries.length}
+    <ToolMenu icon="globe" title={webServing ? t("capy-web activo: ver la URL o detenerlo") : t("Abrir capy en un navegador o un teléfono")} entries={webEntries} live={webServing} active={webServing} {compact} />
   {/if}
-  {#if onWebPhone}
-    <button class="tool" title={t("Conectar un teléfono con QR")} aria-label={t("Conectar un teléfono con QR")} onclick={onWebPhone}>
-      <Icon name="qr" size={14} />
-    </button>
+  {#if agentEntries.length}
+    <ToolMenu icon="skills" label={t("Agentes")} title={t("Skills, memoria y tableros de los agentes")} entries={agentEntries} active={agentEntries.some((entry) => entry.active)} {compact} />
   {/if}
   {#if !editorMode}
     <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} aria-label={t("Archivos")} onclick={onToggleFiles}>
       <Icon name="files" size={compact ? 18 : 14} />{#if !compact}{t("Archivos")}{/if}
     </button>
-    {#if onToggleSkills && !compact}
-      <button class="tool" class:on={skillsOpen} title={t("Skills y agentes")} aria-label={t("Skills y agentes")} aria-pressed={skillsOpen} onclick={onToggleSkills}>
-        <Icon name="skills" size={14} />
-      </button>
-    {/if}
   {/if}
   {#if sideOpen !== null}
     <button class="tool pinned" class:on={sideOpen} data-drop-pinned="" title={t("Mostrar u ocultar los paneles fijados de este espacio")} aria-label={t("Fijado")} aria-pressed={sideOpen} onclick={onToggleSide}>
@@ -304,7 +296,6 @@
 {/if}
 
 <style>
-  .live { width: 6px; height: 6px; border-radius: 50%; background: var(--success); margin-left: 4px; }
   .bar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 0 0 var(--gap); background: var(--bg-app); flex-shrink: 0; }
   /* Without window controls (capy-web) the last button would touch the edge. */
   .bar.bare { padding-right: var(--gap); }

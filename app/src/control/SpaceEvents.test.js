@@ -41,13 +41,11 @@ function mountWith(props) {
 }
 
 function showWithHandlers(props = {}) {
-  const handlers = { onFilter: vi.fn(), onSeen: vi.fn(), onOpen: vi.fn(), onAll: vi.fn() };
+  const handlers = { onFilter: vi.fn(), onSeen: vi.fn(), onOpen: vi.fn() };
   const target = mountWith({
     events: [],
     unseen: 0,
-    isFolded: false,
     filter: "all",
-    limit: null,
     ...handlers,
     ...props,
   });
@@ -56,16 +54,14 @@ function showWithHandlers(props = {}) {
 
 function showReactive(eventsStore, props = {}) {
   const current = fromStore(eventsStore);
-  const handlers = { onFilter: vi.fn(), onSeen: vi.fn(), onOpen: vi.fn(), onAll: vi.fn() };
+  const handlers = { onFilter: vi.fn(), onSeen: vi.fn(), onOpen: vi.fn() };
   const target = document.body.appendChild(document.createElement("div"));
   shown = mount(SpaceEvents, {
     target,
     props: {
       get events() { return current.current; },
       unseen: 0,
-      isFolded: false,
       filter: "all",
-      limit: null,
       ...handlers,
       ...props,
     },
@@ -88,20 +84,9 @@ afterEach(() => {
   setLang("es");
 });
 
-it("shows at most the limit and offers a button for the whole list", () => {
-  const { target, onAll } = showWithHandlers({ events: twentyGroups(), limit: 5 });
-  expect(rows(target)).toHaveLength(5);
-  const all = buttonWithText(target, "Ver todo (50)");
-  expect(all).not.toBeNull();
-  all.click();
-  expect(onAll).toHaveBeenCalledTimes(1);
-});
-
-it("shows every group with no limit and no Ver todo button", () => {
-  const { target } = showWithHandlers({ events: twentyGroups(), limit: null });
+it("shows every group", () => {
+  const { target } = showWithHandlers({ events: twentyGroups() });
   expect(rows(target)).toHaveLength(20);
-  expect(buttonWithText(target, "Ver todo (50)")).toBeNull();
-  expect([...target.querySelectorAll("button")].some((b) => b.textContent.includes("Ver todo"))).toBe(false);
 });
 
 it("opens a group of one and marks it seen", () => {
@@ -163,13 +148,6 @@ it("says there is nothing yet when a filter hides every event", () => {
   const { target } = showWithHandlers({ events: [event("t", { kind: "task", what: "T1" })], filter: "messages" });
   expect(rows(target)).toHaveLength(0);
   expect(target.textContent).toContain("Nada por aquí todavía");
-});
-
-it("shows one group, no chips and no Ver todo when folded", () => {
-  const { target } = showWithHandlers({ events: twentyGroups(), isFolded: true, limit: 5 });
-  expect(rows(target)).toHaveLength(1);
-  expect(target.querySelectorAll("button[aria-pressed]")).toHaveLength(0);
-  expect([...target.querySelectorAll("button")].some((b) => b.textContent.includes("Ver todo"))).toBe(false);
 });
 
 it("marks the groups with one of the newest events, even when a filter hides some", () => {

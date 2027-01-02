@@ -7,15 +7,10 @@
   let {
     events,
     unseen = 0,
-    isFolded = false,
     filter = "all",
-    limit = null,
-    /** The title of each day over its groups. */
-    hasDays = false,
     onFilter = () => {},
     onSeen = () => {},
     onOpen = () => {},
-    onAll = () => {},
   } = $props();
 
   const TICK_MS = 30_000;
@@ -24,11 +19,8 @@
   /** Events of the open groups: a group can lose its oldest one, which gives it its id. */
   let expanded = $state.raw(new Set());
 
-  const filtered = $derived(filterEvents(events, filter));
-  const groups = $derived(groupEvents(filtered));
+  const groups = $derived(groupEvents(filterEvents(events, filter)));
   const newSet = $derived(new Set(events.slice(0, unseen).map((event) => event.id)));
-  const shown = $derived(isFolded ? groups.slice(0, 1) : limit == null ? groups : groups.slice(0, limit));
-  const showAll = $derived(!isFolded && limit != null && filtered.length > 0);
   const isNewGroup = (group) => group.events.some((event) => newSet.has(event.id));
   const isExpanded = (group) => group.count > 1 && group.events.some((event) => expanded.has(event.id));
 
@@ -57,17 +49,15 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="activity-events" onpointerenter={() => { if (unseen) onSeen(); }}>
-  {#if !isFolded}
-    <div class="chips" role="group" aria-label={t("Filtrar la actividad")}>
-      {#each filters as { value, label } (value)}
-        <button class="chip" class:on={filter === value} aria-pressed={filter === value ? "true" : "false"} onclick={() => onFilter(value)}>{label}</button>
-      {/each}
-    </div>
-  {/if}
+  <div class="chips" role="group" aria-label={t("Filtrar la actividad")}>
+    {#each filters as { value, label } (value)}
+      <button class="chip" class:on={filter === value} aria-pressed={filter === value ? "true" : "false"} onclick={() => onFilter(value)}>{label}</button>
+    {/each}
+  </div>
   <div class="events" role="presentation">
-    {#each shown as group, i (group.id)}
+    {#each groups as group, i (group.id)}
       <div class="group">
-        {#if hasDays && group.day !== shown[i - 1]?.day}<h3>{dayTitle(group.events[0].at, now)}</h3>{/if}
+        {#if group.day !== groups[i - 1]?.day}<h3>{dayTitle(group.events[0].at, now)}</h3>{/if}
         <button
           class="row"
           class:is-new={isNewGroup(group)}
@@ -93,13 +83,10 @@
         {/each}
       </div>
     {/each}
-    {#if !shown.length}
+    {#if !groups.length}
       <p class="empty">{t("Nada por aquí todavía")}</p>
     {/if}
   </div>
-  {#if showAll}
-    <button class="all" onclick={onAll}>{t("Ver todo ({n})", { n: filtered.length })}</button>
-  {/if}
 </div>
 
 <style>
@@ -119,9 +106,6 @@
   .what { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
   h3 { margin: 12px 12px 4px; font-size: 1em; font-weight: 600; color: var(--fg-faint); }
   .empty { margin: 0; padding: 8px 12px; color: var(--fg-faint); }
-  /* In sight when the section is shorter than its rows. */
-  .all { position: sticky; bottom: 0; display: block; width: 100%; padding: 5px 12px; border: 0; background: var(--bg-app); color: var(--accent); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
-  .all:hover { background: var(--bg-hover); }
   :global(html.web-touch) .row, :global(html.web-touch) .event { min-height: 36px; justify-content: center; }
   :global(html.web-touch) .chip { min-height: 32px; }
 </style>
