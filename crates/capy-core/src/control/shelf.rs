@@ -76,6 +76,14 @@ impl Shelf {
         }
     }
 
+    /// Like `remove`, and tells if a file stayed. One that was already gone is fine.
+    pub fn delete(&self, id: &str) -> io::Result<()> {
+        for extension in self.extensions.iter().chain(&[MARK]) {
+            fs::remove_file(self.file(id, extension)?).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+        }
+        Ok(())
+    }
+
     /// Takes the turn to act on `id`: false when it was already taken, by this window or another.
     pub fn claim(&self, id: &str) -> io::Result<bool> {
         DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
@@ -194,6 +202,20 @@ mod tests {
         assert_eq!(shelf.replace(&id, &[("html", "late")]).unwrap_err().kind(), ErrorKind::NotFound);
         assert!(shelf.replace("../a", &[("md", "x")]).is_err());
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0, "no draft is left");
+    }
+
+    #[test]
+    fn deleting_takes_every_file_of_that_entry_only() {
+        let folder = Folder::new("delete");
+        let shelf = Shelf::new(folder.0.clone(), &["md", "html"], 5);
+        let (one, other) = (shelf.add(&["a", "b"]).unwrap(), shelf.add(&["c", "d"]).unwrap());
+        shelf.delete(&one).unwrap();
+        shelf.delete(&one).unwrap();
+        assert!(!shelf.path(&one, "md").unwrap().exists() && !shelf.path(&one, "html").unwrap().exists());
+        assert!(shelf.path(&other, "md").unwrap().exists() && shelf.path(&other, "html").unwrap().exists());
+        assert!(shelf.delete("../x").is_err() && shelf.delete("").is_err());
+        fs::create_dir(shelf.path(&one, "md").unwrap()).unwrap();
+        assert!(shelf.delete(&one).is_err(), "what stays is told");
     }
 
     #[test]

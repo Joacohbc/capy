@@ -11,7 +11,7 @@
   import { fitMenu } from "@/lib/menuPosition.js";
   import { t, tn } from "@/lib/i18n.js";
 
-  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, sideOpen = null, onToggleSide = () => {}, agentEntries = [], webEntries = [], webServing = false, bell = null, compact = false } = $props();
+  let { tabs, activeTab, labelFor, iconOf = () => null, agentOf = () => null, onSelectTab, onCloseTab, onNewTab, launchOptions = null, agentIcon = () => null, onLaunchAgent = () => {}, onOpenSessions = null, detachedCount = 0, onRenameTab = () => {}, onRenameDone = () => {}, onMoveTab = () => {}, gitCount = 0, gitBranch = null, hasRepo = false, gitOpen = false, onToggleGit = () => {}, showLogo = true, testing = false, onShowNav = () => {}, editorMode = false, filesOpen = true, onToggleFiles = () => {}, sideOpen = null, onToggleSide = () => {}, webEntries = [], webServing = false, bell = null, compact = false } = $props();
 
   // The tabs scroll sideways on a phone: keep the active one in sight.
   $effect(() => {
@@ -224,9 +224,6 @@
   {@render bell?.()}
   {#if webEntries.length}
     <ToolMenu icon="globe" title={webServing ? t("capy-web activo: ver la URL o detenerlo") : t("Abrir capy en un navegador o un teléfono")} entries={webEntries} live={webServing} active={webServing} {compact} />
-  {/if}
-  {#if agentEntries.length}
-    <ToolMenu icon="skills" label={t("Agentes")} title={t("Skills, memoria y tableros de los agentes")} entries={agentEntries} active={agentEntries.some((entry) => entry.active)} {compact} />
   {/if}
   {#if !editorMode}
     <button class="tool" class:on={filesOpen} title={t("Mostrar u ocultar archivos (Ctrl+Shift+E)")} aria-label={t("Archivos")} onclick={onToggleFiles}>

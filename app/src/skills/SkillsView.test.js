@@ -109,8 +109,8 @@ it("asks for the files of the root and host when mounted", async () => {
 it("shows each group with its title, count and aria-expanded, and rows with name, description and tooltip", async () => {
   const { target } = await showReady();
   const groups = [
-    ["Skills del espacio", 2, ["revisar", "pruebas"]],
-    ["Agentes del espacio", 1, ["tester"]],
+    ["Skills de esta carpeta", 2, ["revisar", "pruebas"]],
+    ["Agentes de esta carpeta", 1, ["tester"]],
     ["Tus skills", 1, ["diario"]],
     ["Tus agentes", 1, ["revisor"]],
   ];
@@ -136,17 +136,17 @@ it("shows each group with its title, count and aria-expanded, and rows with name
 it("folds a group on click, keeping its count, and opens it again", async () => {
   const { target } = await showReady();
   const first = files[0];
-  groupButton(target, "Skills del espacio").click();
+  groupButton(target, "Skills de esta carpeta").click();
   flushSync();
-  expect(groupButton(target, "Skills del espacio").getAttribute("aria-expanded")).toBe("false");
+  expect(groupButton(target, "Skills de esta carpeta").getAttribute("aria-expanded")).toBe("false");
   expect(rowOf(target, first.path)).toBeNull();
   expect(rowOf(target, files[2].path)).not.toBeNull();
-  expect(groupButton(target, "Skills del espacio").textContent).toContain("Skills del espacio");
-  expect(groupButton(target, "Skills del espacio").textContent).toContain("2");
+  expect(groupButton(target, "Skills de esta carpeta").textContent).toContain("Skills de esta carpeta");
+  expect(groupButton(target, "Skills de esta carpeta").textContent).toContain("2");
 
-  groupButton(target, "Skills del espacio").click();
+  groupButton(target, "Skills de esta carpeta").click();
   flushSync();
-  expect(groupButton(target, "Skills del espacio").getAttribute("aria-expanded")).toBe("true");
+  expect(groupButton(target, "Skills de esta carpeta").getAttribute("aria-expanded")).toBe("true");
   expect(rowOf(target, first.path)).not.toBeNull();
 });
 
@@ -161,17 +161,17 @@ it("opens a row with its path", async () => {
 it("filters by name and description and updates the counts, even in a folded group", async () => {
   const { target } = await showReady();
   const input = target.querySelector("input");
-  groupButton(target, "Skills del espacio").click();
+  groupButton(target, "Skills de esta carpeta").click();
   flushSync();
-  expect(groupButton(target, "Skills del espacio").getAttribute("aria-expanded")).toBe("false");
+  expect(groupButton(target, "Skills de esta carpeta").getAttribute("aria-expanded")).toBe("false");
 
   write(input, "revisar codigo");
   await vi.waitFor(() => expect(rows(target).map((r) => r.dataset.path)).toEqual([files[0].path]));
-  const group = groupButton(target, "Skills del espacio");
+  const group = groupButton(target, "Skills de esta carpeta");
   expect(group).not.toBeNull();
   expect(group.textContent).toContain("1");
   expect(group.textContent).not.toContain("2");
-  expect(groupButton(target, "Agentes del espacio")).toBeNull();
+  expect(groupButton(target, "Agentes de esta carpeta")).toBeNull();
   expect(groupButton(target, "Tus skills")).toBeNull();
   expect(groupButton(target, "Tus agentes")).toBeNull();
 });
@@ -230,7 +230,7 @@ it("clears with Escape in the field without the event reaching the window", asyn
 it("shows the empty message when there are no files", async () => {
   mocks.invoke.mockResolvedValueOnce([]);
   const { target } = show();
-  await vi.waitFor(() => expect(target.textContent).toContain("No hay skills ni agentes en este espacio ni en tu carpeta personal"));
+  await vi.waitFor(() => expect(target.textContent).toContain("No hay skills ni agentes en esta carpeta ni en tu carpeta personal"));
   expect(rows(target)).toHaveLength(0);
 });
 

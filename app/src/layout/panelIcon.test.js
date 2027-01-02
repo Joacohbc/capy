@@ -116,6 +116,8 @@ describe("icon pairs and tokens", () => {
       panel("chat"),
       panel("question"),
       panel("board"),
+      panel("skills"),
+      panel("boards"),
       panel("diff", { multi: true }),
     ];
     const pairs = kinds
