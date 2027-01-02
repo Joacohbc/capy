@@ -155,26 +155,25 @@
     <nav aria-label={t("Memoria")}>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <button class="instructions" onclick={onInstructions}><Icon name="pencil" size={14} /><span>{t("Tus instrucciones para los agentes")}</span></button>
-      {#each KINDS as { kind, list, more, title, none } (kind)}
-        {#if contents[list].length || none}
-          <h3>{title()} <span>{contents[list].length + (contents[more] ?? 0)}</span></h3>
-          {#each contents[list] as one (one.name)}
-            {@const isOn = currentKey === keyOf(kind, one.name)}
-            <button class="entry" class:selected={isOn} class:broken={one.broken} aria-current={isOn ? "true" : undefined} onclick={() => choose(kind, one.name)}>
-              <span class="title-row">
-                <span class="title" class:done={one.state === "done"}>{labelOf(kind, one)}</span>
-                <time title={dateTimeAgo(one.at, now)}>{relativeTime(one.at, now)}</time>
-              </span>
-              {#if one.broken}<span class="last">{t("No se puede leer")}</span>
-              {:else if kind === "task"}<span class="last">{one.name} · {STATES[one.state]()}{one.by ? ` · ${one.by}` : ""}</span>
-              {:else if kind === "decision"}{#if one.by}<span class="last">{one.by}</span>{/if}
-              {:else if one.about}<span class="last">{plainText(one.about)}</span>{/if}
-            </button>
-          {:else}
-            <p class="none">{none()}</p>
-          {/each}
-          {#if contents[more]}<p class="none">{t("y {n} más, en la misma carpeta", { n: contents[more] })}</p>{/if}
-        {/if}
+      {#each KINDS as { kind, list, more, title, about } (kind)}
+        <h3>{title()} <span>{contents[list].length + (contents[more] ?? 0)}</span></h3>
+        <p class="about">{about()}</p>
+        {#each contents[list] as one (one.name)}
+          {@const isOn = currentKey === keyOf(kind, one.name)}
+          <button class="entry" class:selected={isOn} class:broken={one.broken} aria-current={isOn ? "true" : undefined} onclick={() => choose(kind, one.name)}>
+            <span class="title-row">
+              <span class="title" class:done={one.state === "done"}>{labelOf(kind, one)}</span>
+              <time title={dateTimeAgo(one.at, now)}>{relativeTime(one.at, now)}</time>
+            </span>
+            {#if one.broken}<span class="last">{t("No se puede leer")}</span>
+            {:else if kind === "task"}<span class="last">{one.name} · {STATES[one.state]()}{one.by ? ` · ${one.by}` : ""}</span>
+            {:else if kind === "decision" || kind === "conversation"}{#if one.by && one.by !== labelOf(kind, one)}<span class="last">{one.by}</span>{/if}
+            {:else if one.about}<span class="last">{plainText(one.about)}</span>{/if}
+          </button>
+        {:else}
+          <p class="none">{t("Nada todavía")}</p>
+        {/each}
+        {#if contents[more]}<p class="none">{t("y {n} más, en la misma carpeta", { n: contents[more] })}</p>{/if}
       {/each}
     </nav>
     {#if current && listed}
@@ -208,13 +207,14 @@
 <style>
   .memory { position: absolute; inset: 0; display: flex; container: memory / inline-size; background: var(--bg-card); color: var(--fg); font-size: 12px; outline: none; }
   nav { width: 250px; flex-shrink: 0; box-sizing: border-box; padding: 6px; border-right: 1px solid var(--line); overflow-y: auto; }
-  h3 { margin: 12px 8px 4px; font-size: 0.9em; font-weight: 600; color: var(--fg-muted); }
+  h3 { margin: 12px 8px 0; font-size: 0.9em; font-weight: 600; color: var(--fg-muted); }
   h3 span { font-weight: 400; }
+  .about { margin: 0 8px 4px; color: var(--fg-muted); font-size: 0.85em; }
   button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .instructions, .entry { display: flex; box-sizing: border-box; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; }
   .instructions { align-items: center; gap: 6px; color: var(--fg-muted); }
-  .entry { flex-direction: column; gap: 1px; }
+  .entry { flex-direction: column; align-items: stretch; gap: 1px; }
   .instructions:hover, .entry:hover { background: var(--bg-hover); color: var(--fg); }
   .entry.selected { background: var(--bg-raised); }
   .title-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
@@ -241,6 +241,7 @@
     .is-listing nav, .memory.is-listing > nav { display: block; flex: 1; width: auto; border: 0; }
     .is-listing section { display: none; }
     header { padding: 8px 10px; }
+    .action-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   }
   @media (pointer: coarse) {
     .instructions, .entry, .action, .back { min-height: 40px; }

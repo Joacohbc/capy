@@ -1,12 +1,14 @@
 // What the Memory panel shows of each thing, and how the text of a topic names its attachments.
 
+import { plainText } from "@/control/spaceEvents.js";
 import { t } from "@/lib/i18n.js";
 
+/** `about`: the question that each kind answers, under its title. */
 export const KINDS = [
-  { kind: "topic", list: "topics", title: () => t("Temas"), none: () => t("Los agentes todavía no guardaron ningún tema.") },
-  { kind: "decision", list: "decisions", more: "moreDecisions", title: () => t("Decisiones") },
-  { kind: "task", list: "tasks", title: () => t("Tareas") },
-  { kind: "conversation", list: "conversations", more: "moreConversations", title: () => t("Conversaciones") },
+  { kind: "topic", list: "topics", title: () => t("Temas"), about: () => t("Lo que conviene saber del proyecto") },
+  { kind: "decision", list: "decisions", more: "moreDecisions", title: () => t("Decisiones"), about: () => t("Qué se decidió y por qué") },
+  { kind: "task", list: "tasks", title: () => t("Tareas"), about: () => t("Quién hace qué") },
+  { kind: "conversation", list: "conversations", more: "moreConversations", title: () => t("Resultados"), about: () => t("Qué terminó cada agente") },
 ];
 
 export const STATES = { open: () => t("Pendiente"), doing: () => t("En curso"), done: () => t("Hecha") };
@@ -36,7 +38,14 @@ export function entryOf(path) {
 }
 
 /** What to call it in the list and over its content. */
-export const labelOf = (kind, one) => (kind === "topic" ? one.name : kind === "conversation" ? (one.by ?? t("Un agente")) : one.about || one.name);
+export function labelOf(kind, one) {
+  if (kind === "topic") return one.name;
+  if (kind !== "conversation") return one.about || one.name;
+  return (!one.broken && plainText(one.about ?? "")) || one.by || t("Un agente");
+}
+
+/** The results of a conversation that say something, the newest first. */
+export const resultsOf = (data) => (data.results ?? []).filter((one) => one.summary?.trim()).reverse();
 
 /** The one that is open, or else the first one that there is. */
 export function chosen(contents, selected) {

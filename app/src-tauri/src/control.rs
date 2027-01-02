@@ -231,17 +231,19 @@ fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
     // A result must not be lost because many agents end at once.
     replies.admit_within(ADMIT_TIME)?;
     let mut reply = replies.send(app, "ui-control", Asked::new(request, session, None), REPLY_TIMEOUT)?;
+    let mut reminders = String::new();
     let keep = || -> Result<(), String> {
         let (Some(memory), Some(terminal)) = (take_memory(&mut reply)?, session) else { return Ok(()) };
         let (author, folder) = author_of(app, terminal)?;
-        let work = folder.or(cwd).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
-        memory.finished(&author, &summary, work)?;
-        reply.message += &memory.reminders(&author);
-        Ok(())
+        let has_summary = !summary.trim().is_empty();
+        let work = folder.or(cwd).filter(|_| has_summary).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
+        reminders = memory.reminders(&author);
+        memory.finished(&author, &summary, work)
     };
     if let Err(e) = keep() {
         reply.message += &format!("; not saved in the memory of the Space: {e}");
     }
+    reply.message += &reminders;
     Ok(reply)
 }
 

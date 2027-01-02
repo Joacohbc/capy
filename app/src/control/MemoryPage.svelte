@@ -1,7 +1,8 @@
 <script>
   // What one thing of the memory says. An agent wrote it: it is shown as a message of the chat.
   import ChatText from "@/chat/ChatText.svelte";
-  import { STATES, withAddresses } from "@/control/memoryView.js";
+  import { resultsOf, STATES, withAddresses } from "@/control/memoryView.js";
+  import { dateTime } from "@/git/model.js";
   import { t } from "@/lib/i18n.js";
 
   let {
@@ -15,6 +16,8 @@
     onNotice,
   } = $props();
 
+  /** In the time of the user; one that is not a date stays as it is. */
+  const timeOf = (at) => dateTime(Date.parse(at) / 1000) || at;
   const whoOf = (by) => by?.guest ?? by?.agent ?? null;
 </script>
 
@@ -31,9 +34,9 @@
     <p class="meta">{page.name} · {STATES[page.data.state]?.() ?? page.data.state}{whoOf(page.data.by) ? ` · ${whoOf(page.data.by)}` : ""}</p>
     <ChatText text={String(page.data.text ?? "")} {themeTick} {onOpenPath} {onNotice} />
   {:else}
-    {#each [...(page.data.results ?? [])].reverse() as result, i (i)}
+    {#each resultsOf(page.data) as result, i (i)}
       <article>
-        <p class="meta">{[result.at?.slice(0, 16).replace("T", " "), result.branch, result.commit?.slice(0, 8)].filter(Boolean).join(" · ")}</p>
+        <p class="meta">{[timeOf(result.at), result.branch, result.commit?.slice(0, 8)].filter(Boolean).join(" · ")}</p>
         <ChatText text={String(result.summary ?? "")} {themeTick} {onOpenPath} {onNotice} />
         {#if result.files?.length}
           <details>

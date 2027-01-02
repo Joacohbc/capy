@@ -1,8 +1,17 @@
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+const mocks = vi.hoisted(() => {
+  // Not UTC, to tell a local time from the one that is saved.
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Bogota";
+  return { invoke: vi.fn(), zone };
+});
+afterAll(() => {
+  if (mocks.zone === undefined) delete process.env.TZ;
+  else process.env.TZ = mocks.zone;
+});
 vi.mock("@/lib/ipc.js", () => ({ invoke: mocks.invoke, isWebMode: () => false, isTauriRuntime: () => true, listen: async () => () => {} }));
 import MemoryPanel from "@/control/MemoryPanel.svelte";
 
@@ -82,6 +91,27 @@ it("shows what was chosen, and tells the choice", async () => {
   expect(text(".content")).toContain("Do it");
   document.querySelectorAll("nav .entry")[1].click();
   expect(onSelect).toHaveBeenCalledWith({ kind: "topic", name: "ui" });
+});
+
+it("shows every kind, also without anything, with what it is for", async () => {
+  contents = { topics: [], decisions: [], moreDecisions: 0, tasks: [], conversations: [], moreConversations: 0 };
+  await show();
+  expect([...document.querySelectorAll("nav h3")].map((one) => one.textContent)).toEqual(["Temas 0", "Decisiones 0", "Tareas 0", "Resultados 0"]);
+  expect(document.querySelectorAll("nav .about")).toHaveLength(4);
+  expect(document.querySelectorAll("nav .none")).toHaveLength(4);
+});
+
+it("shows the results in the time of the user, without the empty ones", async () => {
+  contents.conversations = [entry("c-1", { about: "Red panda", by: "agy" })];
+  const at = "2026-01-01T10:00:00Z";
+  const plain = mocks.invoke.getMockImplementation();
+  const results = [{ at: "some day", summary: "Before" }, { at, summary: "Red panda" }, { at, summary: "" }];
+  mocks.invoke.mockImplementation((command, args) => (args.kind === "conversation" ? Promise.resolve({ path: "/m/sessions/c-1.json", at: 1, data: { results } }) : plain(command, args)));
+  await show({ selected: { kind: "conversation", name: "c-1" } });
+  expect(text("nav [aria-current]")).toMatch(/Red panda.*agy/);
+  expect(document.querySelectorAll(".content article")).toHaveLength(2);
+  expect(text(".content .meta")).toContain("05:00");
+  expect(text(".content")).toContain("some day");
 });
 
 it("changes from one kind of thing to another, and never shows one under the name of another", async () => {

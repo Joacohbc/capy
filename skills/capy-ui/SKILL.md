@@ -24,7 +24,7 @@ capy ui diff src/main.rs                        # its uncommitted changes
 capy ui compare main                            # this branch against main
 capy ui mark src/a.rs src/b.rs --color warning --note "Check the error path"
 capy ui unmark                                  # remove your marks
-capy ui report working "Migrate the login"      # your task; later: report asking "Which database?", report done
+capy ui report working "Migrate the login"      # your task; later: report asking "Which database?", report done "Login fixed, 12 tests pass"
 capy ui report working "unit tests" --subagent codex  # a subagent, or another agent you started
 capy ui progress 60 "running tests"             # then: capy ui progress done
 capy ui notify "The migration needs your answer"
@@ -50,7 +50,7 @@ capy ui run git.history                          # one of them
 ## Rules
 
 - Everything opens in the background with a small notice. Only `focus` and `--focus` move the user: use them when they asked to see something ("show me where the token is checked"), not to get attention. To walk them through several parts, wait for their answer between one and the next. Tell the user in your answer what you opened.
-- `report working` when you start a task, `report asking` just before a turn that ends with a question, `report done` at the end. capy cannot see your subagents: report each one when it starts and when it is done or failed. Do not report every step.
+- `report working` when you start a task, `report asking` just before a turn that ends with a question, `report done` at the end with what you finished, which stays in the memory. capy cannot see your subagents: report each one when it starts and when it is done or failed. Do not report every step.
 - To explain how something works, a `note` with a short text and one `mermaid` diagram is clearer than a long answer. Each call creates a new note.
 - `ask` is for a decision that needs context, a diagram or a long answer: the user reads it in a panel, chooses or writes, and the answer arrives as their next message. End your turn after it, do not poll. One question at a time; a short one goes in your answer. It already shows you as waiting, so skip `report asking`.
 - `board` is for something the user understands better by touching it: steps, a comparison, a simulation. Run `board-components` first and use its elements and variables, so it looks like capy and needs little code. It has no network: put everything inline. It runs only while the user looks at it: once they opened it, `board-log` tells if your code failed. Give it a `--description` of what it is for, and `--expires 7d` if it will be out of date. A new board replaces your last one; to correct or extend it, use `--update` with only what changes. The user may be on a phone: `screens` tells the width. If a diagram is enough, use `note`; for a real page, `web-open`.

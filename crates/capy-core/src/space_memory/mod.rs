@@ -47,6 +47,8 @@ pub const MAX_CONVERSATIONS: usize = 2000;
 pub const MAX_RESULTS: usize = 20;
 const MAX_SESSIONS_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_FILE: usize = 4 * 1024 * 1024;
+/// A result without words helps nobody.
+const NO_SUMMARY: &str = "say what you finished, like report done \"Login fixed, 12 tests pass\"";
 /// The user may be saving a file at the very moment an agent writes it.
 const ATTEMPTS: usize = 5;
 const SHOWN_DECISIONS: usize = 50;
@@ -173,6 +175,13 @@ struct Conversation {
     results: Vec<Outcome>,
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+impl Conversation {
+    /// What it did last. None when no result says it: an earlier capy also kept those without words.
+    fn last_said(&self) -> Option<&str> {
+        self.results.iter().rev().map(|result| result.summary.trim()).find(|summary| !summary.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -661,6 +670,9 @@ impl Memory {
 
     /// `report done`: what a conversation did.
     pub fn finished(&self, author: &Author, summary: &str, work: Work) -> Result<(), String> {
+        if summary.trim().is_empty() {
+            return Err(NO_SUMMARY.into());
+        }
         self.write(|| {
             let at = now();
             let new = || Conversation { id: author.conversation.clone(), agent: author.agent.clone(), started: at.clone(), updated: String::new(), results: vec![], other: Map::new() };
@@ -833,19 +845,20 @@ impl Memory {
         }
         out += &more(numbers.len());
 
-        let sessions = self.sessions()?;
-        out += &format!("\n## {}\n\n", count(&t.sessions, sessions.len()));
-        for entry in sessions.iter().rev().take(README_LINES) {
-            let file = session_path(entry);
-            out += &match self.item::<Conversation>(&file) {
+        let (talks, rest) = self.talks(README_LINES)?;
+        let all_talks = talks.len() + rest;
+        out += &format!("\n## {}\n\n", count(&t.sessions, all_talks));
+        for (entry, talk) in talks {
+            let file = session_path(&entry);
+            out += &match talk {
                 Ok(Some(talk)) => {
                     let who = format!("{}, {}", talk.agent.as_deref().unwrap_or("?"), local(entry.changed));
-                    format!("- [{}]({file}): {}\n", escaped(&who), escaped(talk.results.last().map_or("", |result| &result.summary)))
+                    format!("- [{}]({file}): {}\n", escaped(&who), escaped(talk.last_said().unwrap_or_default()))
                 }
                 _ => broken(&file),
             };
         }
-        out += &more(sessions.len());
+        out += &more(all_talks);
 
         out += &format!("\n## {}\n\n", t.topics);
         let topics = self.topics()?;

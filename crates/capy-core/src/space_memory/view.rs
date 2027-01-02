@@ -62,10 +62,7 @@ impl Memory {
     pub fn contents(&self) -> Result<Contents, String> {
         let (decisions, more_decisions) = self.newest("decisions", "", ".md")?;
         let (tasks, _) = self.newest("tasks", "T", ".json")?;
-        let mut talks = self.sessions()?;
-        talks.reverse();
-        let more_conversations = talks.len().saturating_sub(LISTED);
-        talks.truncate(LISTED);
+        let (talks, more_conversations) = self.talks(LISTED)?;
         let mut topics = [self.repo.list("memory", TOPIC)?, self.repo.list("memory", OLD_TOPIC)?].concat();
         topics.retain(|entry| check_topic(&entry.name).is_ok());
         topics.sort_by(|a, b| a.name.cmp(&b.name).then(b.changed.cmp(&a.changed)));
@@ -75,12 +72,27 @@ impl Memory {
             decisions: decisions.iter().filter_map(|entry| Listed::new(entry).read(self.decision(&entry.name), |listed, one| (listed.about, listed.by) = (one_line(&one.title), Some(one.by).filter(|by| !by.is_empty())))).collect(),
             more_decisions,
             tasks: tasks.iter().filter_map(|entry| Listed::new(entry).read(self.task_of(&entry.name), |listed, one| (listed.about, listed.by, listed.state) = (one_line(&one.text), one.by.as_ref().map(|by| by.name().into()), Some(one.state.name())))).collect(),
-            conversations: talks.iter().filter_map(|entry| Listed::new(entry).read(self.item::<Conversation>(&session_file(&entry.name)), |listed, one| (listed.about, listed.by) = (one.results.last().map_or(String::new(), |last| first_line(&last.summary)), one.agent))).collect(),
+            conversations: talks.into_iter().filter_map(|(entry, talk)| Listed::new(&entry).read(talk, |listed, one| (listed.about, listed.by) = (one.last_said().map(first_line).unwrap_or_default(), one.agent))).collect(),
             more_conversations,
         };
         // What is left to do first, and in each group the newest.
         contents.tasks.sort_by_key(|task| task.state == Some("done"));
         Ok(contents)
+    }
+
+    /// The last `most` conversations that say what they did, and how many are left: those are not
+    /// read, so one of an earlier capy without words counts.
+    pub(super) fn talks(&self, most: usize) -> Result<(Vec<(Entry, Result<Option<Conversation>, String>)>, usize), String> {
+        let mut left = self.sessions()?;
+        let mut talks = Vec::new();
+        while talks.len() < most {
+            let Some(entry) = left.pop() else { break };
+            let talk = self.item::<Conversation>(&session_path(&entry));
+            if !matches!(&talk, Ok(None)) && !matches!(&talk, Ok(Some(talk)) if talk.last_said().is_none()) {
+                talks.push((entry, talk));
+            }
+        }
+        Ok((talks, left.len()))
     }
 
     /// The files `<prefix><number>` of a folder, the last one first, and how many are left out. All
@@ -114,6 +126,8 @@ impl Memory {
             "task" if name.strip_prefix('T').is_some_and(is_number) => (self.existing("tasks", &task_file(name))?, there(self.item(&task_file(name)).map(as_value))?),
             // One with a name that capy does not write would lead to another file.
             "conversation" if session_file(name) == format!("sessions/{name}.json") => {
+                // The page trusts its fields; what it shows is the file, with those that capy does not know.
+                self.item::<Conversation>(&session_file(name))?;
                 (self.existing("sessions", &session_file(name))?, there(self.item(&session_file(name)).map(as_value))?)
             }
             _ => return Err(NOT_THERE.into()),
@@ -132,6 +146,14 @@ impl Memory {
 
 /// Without the marks of Markdown at its start.
 fn first_line(text: &str) -> String {
-    let line = text.lines().map(|line| line.trim_start_matches(['#', '>', '-', '*', ' ']).trim()).find(|line| !line.is_empty());
-    one_line(line.unwrap_or_default())
+    let without_marks = |line: &str| {
+        let mut line = line.trim();
+        // The asterisks of a bold text stay: the page reads them.
+        while let Some(rest) = line.strip_prefix('>').or_else(|| line.trim_start_matches('#').strip_prefix(' ')).or_else(|| line.strip_prefix("- ")).or_else(|| line.strip_prefix("* ")) {
+            line = rest.trim_start();
+        }
+        line.to_string()
+    };
+    let line = text.lines().map(without_marks).find(|line| !line.trim_matches(['-', '*', ' ']).is_empty());
+    one_line(&line.unwrap_or_default())
 }

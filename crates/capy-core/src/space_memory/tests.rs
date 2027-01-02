@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::process::Command;
@@ -1956,6 +1957,40 @@ fn a_small_note_with_a_lot_inside_is_not_opened_to_write_in_it() {
         assert!(why.contains("has more than"), "{why}");
         run(&memory, &claude, "remember", json!({ "topic": "ok", "text": "y", "add": true })).expect("the others go on");
     }
+}
+
+#[test]
+fn a_result_without_words_is_not_kept_nor_hides_the_last_one() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, Some("c-1")));
+    for blank in ["", " \n"] {
+        assert!(memory.finished(&claude, blank, Work::default()).unwrap_err().contains("say what you finished"));
+    }
+    assert!(!dir.of("w1").exists(), "nothing was written");
+    memory.finished(&claude, "Login fixed", Work::default()).unwrap();
+    let file = dir.of("w1").join("sessions/claude.c-1.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let mut empty = saved["results"][0].clone();
+    empty["summary"] = json!("");
+    saved["results"].as_array_mut().unwrap().push(empty);
+    fs::write(&file, saved.to_string()).unwrap();
+    let listed = || memory.contents().unwrap().conversations.into_iter().map(|one| one.about).collect::<BTreeSet<_>>();
+    assert_eq!(listed(), BTreeSet::from(["Login fixed".to_string()]), "of a capy that kept the empty ones");
+
+    memory.finished(&agent("agy", 2, Some("c-2")), "#12 **Menu**: done", Work::default()).unwrap();
+    let other = dir.of("w1").join("sessions/agy.c-2.json");
+    let mut mute: Value = serde_json::from_slice(&fs::read(&other).unwrap()).unwrap();
+    assert_eq!(listed(), BTreeSet::from(["#12 **Menu**: done".to_string(), "Login fixed".to_string()]));
+    mute["results"][0]["summary"] = json!(" ");
+    fs::write(&other, mute.to_string()).unwrap();
+    assert_eq!(listed(), BTreeSet::from(["Login fixed".to_string()]));
+    run(&memory, &claude, "decide", json!({ "title": "Postgres", "text": "why" })).unwrap();
+    let readme = fs::read_to_string(dir.of("w1").join("README.md")).unwrap();
+    assert!(readme.contains("): Login fixed\n") && !readme.contains("agy.c-2"), "{readme}");
+    assert!(other.exists(), "hidden, not deleted");
+
+    fs::write(&other, r#"{"results": [null]}"#).unwrap();
+    assert!(memory.shown("conversation", "agy.c-2").is_err(), "the page would fail with it");
 }
 
 #[test]
