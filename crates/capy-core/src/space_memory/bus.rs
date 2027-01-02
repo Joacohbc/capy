@@ -1194,7 +1194,7 @@ impl Memory {
                     return Err("nobody listens any more".into());
                 }
                 if Instant::now() >= end {
-                    return Ok(reply(format!("Nothing new in {} seconds. Call listen again to go on.", limit.as_secs()), json!({ "quiet": true, "messages": [], "changes": [] })));
+                    return Ok(super::quiet(limit.as_secs()));
                 }
                 std::thread::sleep(LOOK_EVERY.min(limit));
             }

@@ -592,7 +592,7 @@ fn signature(command: &Command) -> String {
 pub fn usage() -> String {
     let commands: String = catalog().commands.iter().map(|c| format!("  {}\n      {}\n", signature(c), c.description)).collect();
     format!(
-        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder; not for the memory of the Space)\n  --as <code>        act as an invited guest (only for the memory and bus commands, not invite)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input. For a text that is only a dash: printf -- - | capy ui …\n\nExit code: 0 done, 1 refused or capy is not running, 2 wrong usage."
+        "usage: capy ui <command> [options]\n\n{commands}\nOptions of every command:\n  --space <name|id>  act on another Space (default: the one of this terminal or folder; not for the memory of the Space)\n  --as <code>        act as an invited guest (only for the memory and bus commands, not invite)\n  --json             print the answer as JSON\n  --help             show the options of a command\n\nA text of several lines given as - is read from the standard input. For a text that is only a dash: printf -- - | capy ui …\n\nExit code: 0 done, 1 refused or capy is not open, 2 wrong usage. The memory and the messages of the agents work with the window of capy closed."
     )
 }
 
