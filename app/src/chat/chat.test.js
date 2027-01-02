@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersElsewhere, candidates, canClear, clearing, clearQuestion, conversationOf, conversations, endOf, isFollowUp, listing, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
+import { answersElsewhere, candidates, canClear, clearing, clearQuestion, conversationOf, conversations, deliveryOf, endOf, isFollowUp, listing, orchestratorRoom, unreadForUser } from "@/chat/chat.js";
 
 let number = 0;
 const message = (from, extra) => ({ number: ++number, at: 100, from, agent: from === "user" ? null : from, isUser: from === "user", channel: "global", target: null, members: {}, space: null, text: "hi", files: [], heard: [], ...extra });
@@ -132,7 +132,7 @@ describe("the chat of the agents", () => {
       title: "boss · tester",
       room: { direct: [[1, 5], [1, 5, "tester"]] },
     });
-    expect(between.messages).toEqual([msg]);
+    expect(between.messages).toMatchObject([msg]);
     expect(find(rooms, "boss").messages).toEqual([]);
   });
 
@@ -305,5 +305,38 @@ describe("the list of the chat", () => {
   it("clears a guest as a guest", () => {
     const rooms = conversations(chat([message("user", { channel: "direct", members: { "1:5:tester": "tester" } })], guests("tester")), world);
     expect(clearing(rooms.filter((room) => room.messages.length)).rooms[0].room).toEqual({ direct: [[1, 5, "tester"]] });
+  });
+});
+
+describe("the state of a message", () => {
+  const room = { room: "global" };
+  const mine = (extra) => message("user", extra);
+
+  it("is queued, delivered to some, delivered or answered, and never read", () => {
+    const told = (extra, one = room) => deliveryOf(mine(extra), one);
+    expect(told({ waiting: ["a", "b"] })).toBe("En cola: a, b");
+    expect(told({ heard: ["a"], waiting: ["b", "c"] })).toBe("Entregado a 1 de 3: a · En cola: b, c");
+    expect(told({ heard: ["a", "b"], waiting: [] })).toBe("Entregado a a, b");
+    expect(told({ heard: ["a"], waiting: ["b"], answeredBy: ["a"] })).toBe("Respondió a · En cola: b");
+    expect(told({ waiting: ["a"] })).toBe("En cola");
+    expect(told({})).toBe("No había nadie para recibirlo");
+    const direct = { kind: "direct", members: [{ key: "1:5", isOpen: false }, { key: "2:5", isOpen: true }] };
+    expect(told({ members: { "1:5": "a" }, waiting: ["a"] }, direct)).toBe("No se entregó");
+    expect(told({ members: { "1:5": "a", "2:5": "b" }, waiting: ["a", "b"] }, direct)).toBe("En cola: b · No se entregó: a");
+    expect(deliveryOf(message("claude", {}), room), "what an agent tells the user").toBeNull();
+  });
+
+  it("finds the answers in any conversation", () => {
+    const asked = mine({ channel: "topic", target: "api" });
+    const answer = message("codex", { channel: "direct", members: { "2:5": "codex" }, replyTo: asked.number });
+    const rooms = conversations(chat([asked, answer, message("claude", { replyTo: asked.number }), message("agy", { channel: "direct", members: { "3:5": "agy", "2:5": "codex" }, replyTo: asked.number })]), world);
+    expect(find(rooms, "#api").messages[0].answeredBy).toEqual(["codex", "claude"]);
+  });
+
+  it("counts the agents of the Space that never used the bus, if they were there", () => {
+    const messages = [mine({ channel: "space", target: "s1", at: 3 }), mine({ channel: "space", target: "s1" }), mine({ channel: "space", target: "s2" }), mine({})];
+    const waiting = (known) => conversations(chat(messages, { known }), world).flatMap((one) => one.messages).sort((a, b) => a.number - b.number).map((one) => one.waiting);
+    expect(waiting(["1:5"])).toEqual([[], ["codex"], [], []]);
+    expect(waiting(["1:5", "2:5"])).toEqual([[], [], [], []]);
   });
 });

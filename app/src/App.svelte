@@ -2907,6 +2907,10 @@
       {agentIcon}
       onTarget={() => (chatTarget = null)}
       onSelect={(conversation) => patchPanelState(p.id, { conversation })}
+      onMessage={(number) => {
+        patchPanelState(p.id, { conversation: conversationOf(rooms, number) });
+        chatTarget = { panelId: p.id, number, tick: ++chatTargetTick };
+      }}
       onChanged={loadChat}
       onNotice={(text) => (notice = text)}
       view={p.state.view ?? null}
