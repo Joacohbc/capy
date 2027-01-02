@@ -84,7 +84,6 @@ it("has the button of the side bar only when something is pinned", () => {
 
 const menuOf = (title) => target.querySelector(`button[aria-haspopup="menu"][aria-label="${title}"]`);
 const items = () => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')];
-const AGENTS = "Skills, memoria y tableros de los agentes";
 const WEB = "Abrir capy en un navegador o un teléfono";
 const press = (key) => {
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
@@ -98,9 +97,9 @@ const entry = (id, more = {}) => ({ id, icon: "board", label: id, run: vi.fn(), 
 
 it("runs the chosen entry of a menu and closes it", () => {
   const entries = [entry("skills"), entry("boards")];
-  showBar({ agentEntries: entries });
-  open(AGENTS);
-  expect(menuOf(AGENTS).hasAttribute("title"), "a tooltip over the menu").toBe(false);
+  showBar({ webEntries: entries });
+  open(WEB);
+  expect(menuOf(WEB).hasAttribute("title"), "a tooltip over the menu").toBe(false);
   expect(items().map((item) => item.textContent.trim())).toEqual(["skills", "boards"]);
   items()[1].click();
   flushSync();
@@ -111,8 +110,8 @@ it("runs the chosen entry of a menu and closes it", () => {
 
 it("says why an entry cannot be used, and does not run it", () => {
   const memory = entry("memory", { why: "Solo en los espacios de esta máquina" });
-  showBar({ agentEntries: [memory] });
-  open(AGENTS);
+  showBar({ webEntries: [memory] });
+  open(WEB);
   expect(items()[0].getAttribute("aria-disabled")).toBe("true");
   expect(items()[0].textContent).toContain("Solo en los espacios de esta máquina");
   items()[0].click();
@@ -120,8 +119,8 @@ it("says why an entry cannot be used, and does not run it", () => {
 });
 
 it("goes through a menu with the arrows, and Escape gives the focus back to its button", () => {
-  showBar({ agentEntries: [entry("a"), entry("b"), entry("c")] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("a"), entry("b"), entry("c")] });
+  open(WEB);
   expect(document.activeElement).toBe(items()[0]);
   press("ArrowUp");
   expect(document.activeElement).toBe(items()[2]);
@@ -131,22 +130,22 @@ it("goes through a menu with the arrows, and Escape gives the focus back to its 
   expect(document.activeElement).toBe(items()[2]);
   press("Escape");
   expect(items()).toHaveLength(0);
-  expect(document.activeElement).toBe(menuOf(AGENTS));
+  expect(document.activeElement).toBe(menuOf(WEB));
 });
 
 it("gives the focus back before an entry runs, so that what it opens can take it", () => {
   let focused;
-  showBar({ agentEntries: [entry("boards", { run: () => { focused = document.activeElement; } })] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("boards", { run: () => { focused = document.activeElement; } })] });
+  open(WEB);
   items()[0].click();
   flushSync();
-  expect(focused).toBe(menuOf(AGENTS));
-  expect(document.activeElement).toBe(menuOf(AGENTS));
+  expect(focused).toBe(menuOf(WEB));
+  expect(document.activeElement).toBe(menuOf(WEB));
 });
 
 it("closes when something else takes the focus, like the palette", () => {
-  showBar({ agentEntries: [entry("a")] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("a")] });
+  open(WEB);
   const other = document.body.appendChild(document.createElement("input"));
   other.focus();
   other.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -157,20 +156,20 @@ it("closes when something else takes the focus, like the palette", () => {
 });
 
 it("keeps the focus on the button when the window loses it with the menu open", () => {
-  showBar({ agentEntries: [entry("a")] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("a")] });
+  open(WEB);
   window.dispatchEvent(new Event("blur"));
   flushSync();
   expect(items()).toHaveLength(0);
-  expect(document.activeElement).toBe(menuOf(AGENTS));
+  expect(document.activeElement).toBe(menuOf(WEB));
 });
 
 it("leaves the focus in an iframe that takes it from the window", () => {
-  showBar({ agentEntries: [entry("a")] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("a")] });
+  open(WEB);
   const frame = document.body.appendChild(document.createElement("iframe"));
   const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(frame);
-  const focus = vi.spyOn(menuOf(AGENTS), "focus");
+  const focus = vi.spyOn(menuOf(WEB), "focus");
   window.dispatchEvent(new Event("blur"));
   flushSync();
   active.mockRestore();
@@ -180,24 +179,24 @@ it("leaves the focus in an iframe that takes it from the window", () => {
 });
 
 it("keeps the focus on the button when it closes its own menu", () => {
-  showBar({ agentEntries: [entry("a")] });
-  open(AGENTS);
-  open(AGENTS);
+  showBar({ webEntries: [entry("a")] });
+  open(WEB);
+  open(WEB);
   expect(items()).toHaveLength(0);
-  expect(document.activeElement).toBe(menuOf(AGENTS));
+  expect(document.activeElement).toBe(menuOf(WEB));
 });
 
 it("keeps the focus on the button after a click on something that cannot take it", () => {
-  showBar({ agentEntries: [entry("a")] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("a")] });
+  open(WEB);
   target.querySelector(".fill").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   flushSync();
   expect(items()).toHaveLength(0);
-  expect(document.activeElement).toBe(menuOf(AGENTS));
+  expect(document.activeElement).toBe(menuOf(WEB));
 });
 
 it("does not take the focus when the window loses it without a menu", () => {
-  showBar({ agentEntries: [entry("a")] });
+  showBar({ webEntries: [entry("a")] });
   const before = document.activeElement;
   window.dispatchEvent(new Event("blur"));
   flushSync();
@@ -205,13 +204,13 @@ it("does not take the focus when the window loses it without a menu", () => {
 });
 
 it("lets Tab go on from the button of the menu", () => {
-  showBar({ agentEntries: [entry("a"), entry("b")] });
-  open(AGENTS);
+  showBar({ webEntries: [entry("a"), entry("b")] });
+  open(WEB);
   const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
   document.activeElement.dispatchEvent(tab);
   flushSync();
   expect(items()).toHaveLength(0);
-  expect(document.activeElement).toBe(menuOf(AGENTS));
+  expect(document.activeElement).toBe(menuOf(WEB));
   expect(tab.defaultPrevented).toBe(false);
 });
 
@@ -222,9 +221,4 @@ it("has the menu of the web only with entries, and shows that it is on", () => {
   target.remove();
   showBar({ webEntries: [entry("browser")], webServing: true });
   expect(target.querySelector(".live")).not.toBeNull();
-});
-
-it("keeps the menu of the agents on a phone and in the editor", () => {
-  showBar({ agentEntries: [entry("skills")], compact: true, editorMode: true });
-  expect(menuOf(AGENTS)).not.toBeNull();
 });

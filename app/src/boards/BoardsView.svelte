@@ -9,7 +9,7 @@
 
   const MINUTE = 60_000;
 
-  let { boards = null, shown = null, onOpen } = $props();
+  let { boards = null, shown = null, onOpen, onDelete = null } = $props();
 
   let now = $state(Date.now());
   let listEl;
@@ -50,6 +50,11 @@
       onOpen(board);
       return;
     }
+    if (e.key === "Delete" && onDelete) {
+      e.preventDefault();
+      onDelete(board);
+      return;
+    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     const buttons = rowButtons();
@@ -60,6 +65,7 @@
 </script>
 
 {#snippet boardRow(board)}
+  <div class="item">
   <button
     class="row"
     data-board={board.id}
@@ -92,6 +98,10 @@
       </span>
     </span>
   </button>
+  {#if onDelete}
+    <button class="delete" title={t("Borrar el tablero")} aria-label={t("Borrar el tablero «{title}»", { title: board.title })} onclick={() => onDelete(board)}><Icon name="trash" size={14} /></button>
+  {/if}
+  </div>
 {/snippet}
 
 <div class="boards">
@@ -141,6 +151,13 @@
   .group-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .count { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--bg-selected); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
   .row { display: flex; align-items: flex-start; gap: 6px; width: 100%; min-height: var(--list-row, 28px); padding: 4px 8px; background: none; border: 0; border-radius: var(--radius-ctl); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .item { position: relative; }
+  .delete { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-chip); background: var(--bg-raised); color: var(--fg-muted); cursor: pointer; opacity: 0; }
+  .item:hover .delete, .item:focus-within .delete { opacity: 1; }
+  .delete:hover, .delete:focus-visible { color: var(--danger); outline: none; }
+  .delete:focus-visible { outline: 1px solid var(--accent); }
+  :global(html.web-touch) .delete { width: 40px; height: 40px; background: none; opacity: 1; }
+  :global(html.web-touch) .row { padding-right: 48px; }
   .row:hover { background: var(--bg-hover); }
   .row:focus-visible, .group-head:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .row[aria-current="true"] { background: var(--bg-selected); }

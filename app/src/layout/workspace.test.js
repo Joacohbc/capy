@@ -3,6 +3,7 @@ import { findPanel, panel, panels } from "@/layout/model.js";
 import {
   activeSpace, activeTab, addSpace, addTerminalTab, addSpaceGitRepos, addTab, archiveSpace, closePanel, closeTab, cycleMru, cycleSpace, DEFAULT_SPACE_UI, deserialize, emptyWorkspace,
   gotoTab, lastPanelOf, MAX_SPACE_GIT_REPOS, MAX_TAB_TITLE, mergeSpace, movePanel, moveSpace, moveTab, removeSpace, removeSpaceGitRepo, renameTab, newTab, reopenTab, selectSpace, selectTab, serialize, setSpaceActiveGitRepo, spaceUi, splitFocused, stepSpace, terminalPanel, unsavedPanels, updateSpaceUi,
+  deleteBoard,
 } from "@/layout/workspace.js";
 
 const base = () => emptyWorkspace("/home/u");
@@ -541,6 +542,28 @@ describe("boards", () => {
     for (const bad of many.slice(2, 7)) {
       if (bad.id) expect(cleaned.some((b) => b.id === bad.id), bad.id).toBe(false);
     }
+  });
+
+  it("deletes a board with its panels, and another window does not bring it back", () => {
+    const [gone, kept] = [board(T + 2000, 2), board(T + 1000, 1)];
+    const original = withBoards(base(), [gone, kept]);
+    const space = original.spaces[0];
+    const panelOf = (id, state) => ({ type: "panel", id, kind: "board", state });
+    const own = { id: "own", title: "B", tree: panelOf("p1", gone), focus: "p1", zoom: false };
+    const shared = { id: "shared", title: "S", tree: { type: "split", id: "s", dir: "row", ratio: 0.5, a: panelOf("p2", gone), b: panelOf("p3", kept) }, focus: "p2", zoom: false };
+    const before = { ...original, spaces: [{ ...space, tabs: [...space.tabs, own, shared] }] };
+    const after = deleteBoard(before, gone.id);
+    const left = after.spaces[0];
+    expect(left.boards.map((one) => one.id)).toEqual([kept.id]);
+    expect(left.tabs.map((tab) => tab.id)).toEqual([...space.tabs.map((tab) => tab.id), "shared"]);
+    expect([left.tabs.at(-1).tree.id, left.tabs.at(-1).focus]).toEqual(["p3", "p3"]);
+    expect(after.closedTabs).toEqual([]);
+
+    for (const merged of [mergeSpace(before.spaces[0], left), mergeSpace(left, before.spaces[0])]) expect(merged.boards.map((one) => one.id)).toEqual([kept.id]);
+    const saved = deserialize(serialize(after), "/home/u").spaces[0];
+    expect(mergeSpace(saved, before.spaces[0]).boards.map((one) => one.id)).toEqual([kept.id]);
+    const elsewhere = { ...before, spaces: [{ ...before.spaces[0], host: "prod" }] };
+    expect(deleteBoard(elsewhere, gone.id).spaces).toEqual(elsewhere.spaces);
   });
 
   it("merges the boards of two windows by id, newest first", () => {

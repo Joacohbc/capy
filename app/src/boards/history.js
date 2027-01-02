@@ -2,6 +2,8 @@
 import { panels, replacePanel } from "@/layout/model.js";
 
 export const MAX_BOARDS = 30;
+/** More than the boards that another window could still have. */
+const MAX_DELETED = 100;
 const MAX_DESCRIPTION = 200;
 const BOARD_ID = /^(\d{13})-[0-9a-f]{8}-\d+$/i;
 
@@ -52,6 +54,19 @@ export function cleanBoards(raw) {
   return out;
 }
 
+/** The ids of the boards that the user deleted, the newest boards first: another window may still have them. */
+export const cleanDeleted = (raw) => [...new Set((Array.isArray(raw) ? raw : []).filter((id) => typeof id === "string" && BOARD_ID.test(id)))].sort().reverse().slice(0, MAX_DELETED);
+
+/** Without the ones that were deleted. */
+export const withoutDeleted = (boards, deleted) => (deleted?.length ? boards.filter((board) => !deleted.includes(board.id)) : boards);
+
+/** The Space without that board in its list, and it does not come back from another window. */
+export const dropBoard = (space, id) => ({
+  ...space,
+  ...(space.boards ? { boards: space.boards.filter((board) => board.id !== id) } : {}),
+  deletedBoards: cleanDeleted([id, ...(space.deletedBoards ?? [])]),
+});
+
 /** A new board first, without touching the Space it came from. */
 export function addBoard(space, board) {
   const [entry] = cleanBoards([board]);
@@ -72,7 +87,8 @@ export function boardsOf(space) {
   const open = (space?.tabs ?? []).flatMap((tab) => panels(tab.tree)).filter((panel) => panel.kind === "board").map((panel) => panel.state);
   const known = new Set((space?.boards ?? []).map((board) => board.id));
   // All of them: with its panel open, one can be older than the last 30.
-  return [...withChanges(cleanBoards(space?.boards), cleanBoards(open)), ...cleanBoards(open.filter((state) => !known.has(state.id)))].sort(byAge);
+  const all = [...withChanges(cleanBoards(space?.boards), cleanBoards(open)), ...cleanBoards(open.filter((state) => !known.has(state.id)))];
+  return withoutDeleted(all, space?.deletedBoards).sort(byAge);
 }
 
 /** Two windows kept boards at once: union by id, newest first, each one as it was changed last. */

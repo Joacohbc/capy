@@ -1,6 +1,6 @@
 // Pure workspace operations: Space → Tab → split tree. Every function returns a new workspace.
 import { savedPanels } from "@/browser/webPanels.js";
-import { boardsOf, cleanBoards, mergeBoards, refreshBoards, withChanges } from "@/boards/history.js";
+import { boardsOf, cleanBoards, cleanDeleted, dropBoard, mergeBoards, refreshBoards, withChanges, withoutDeleted } from "@/boards/history.js";
 import { findPanel, insertBeside, newId, panel, panels, remove, replacePanel, sanitize, split, swap } from "@/layout/model.js";
 import { cleanSshHost } from "@/remote/remote.js";
 
@@ -431,6 +431,23 @@ export function closePanel(ws, panelId) {
   return { ws: updateTabById(ws, tab.id, (t) => withTree(t, tree)), tabClosed: false };
 }
 
+/** Deletes a board of an agent in every Space of this machine that has it: its terminal may have moved. */
+export function deleteBoard(ws, id) {
+  const isIt = (panel) => panel.kind === "board" && panel.state?.id === id;
+  const isOpen = (space) => space.tabs.some((tab) => panels(tab.tree).some(isIt));
+  const has = (space) => !space.host && (isOpen(space) || (space.boards ?? []).some((board) => board.id === id));
+  const ids = new Set(ws.spaces.filter(has).map((space) => space.id));
+  let next = { ...ws, spaces: ws.spaces.map((space) => (ids.has(space.id) ? dropBoard(space, id) : space)) };
+  for (const tab of next.spaces.filter((space) => ids.has(space.id)).flatMap((space) => space.tabs)) {
+    const shown = panels(tab.tree).filter(isIt);
+    if (!shown.length) continue;
+    const tree = shown.reduce((rest, panel) => rest && remove(rest, panel.id), tab.tree);
+    next = tree ? updateTabById(next, tab.id, (one) => withTree(one, tree)) : closeTab(next, tab.id);
+  }
+  // It could not be shown if its tab was opened again.
+  return { ...next, closedTabs: next.closedTabs.filter(({ tab }) => !panels(tab.tree).every(isIt)) };
+}
+
 /** Where `movePanel` takes a panel: its Space and its tab, with no tab when a new one is needed. */
 function destinationOf(ws, target) {
   const own = activeSpace(ws);
@@ -550,7 +567,8 @@ export function cleanSpace(s, home) {
   if (!tabs.length) return null;
   const explorer = (Array.isArray(s.explorer) ? s.explorer : []).filter((p) => typeof p === "string").slice(0, 256);
   const host = cleanSshHost(s.host);
-  const boards = host ? [] : cleanBoards(s.boards);
+  const deletedBoards = host ? [] : cleanDeleted(s.deletedBoards);
+  const boards = host ? [] : withoutDeleted(cleanBoards(s.boards), deletedBoards);
   const gitRepos = cleanGitRepos(s.gitRepos);
   const activeGitRepo = cleanRepoPath(s.activeGitRepo);
   const ui = cleanSpaceUi(s.ui);
@@ -561,7 +579,7 @@ export function cleanSpace(s, home) {
     ...(host ? { host } : {}),
     ...(typeof s.icon === "string" && s.icon ? { icon: s.icon } : {}),
     ...(s.archived === true ? { archived: true } : {}),
-    ...(boards.length ? { boards } : {}),
+    ...(boards.length ? { boards } : {}), ...(deletedBoards.length ? { deletedBoards } : {}),
     ...(gitRepos.length ? { gitRepos } : {}),
     ...(activeGitRepo ? { activeGitRepo } : {}),
     ...(ui ? { ui } : {}),
@@ -659,11 +677,12 @@ export function mergeSpace(local, remote, base = null, keep = new Set(), rescued
   const activeTab = hasTab(local.activeTab) ? local.activeTab : remote.activeTab;
   const mru = [...new Set([...(local.mru ?? []), ...(remote.mru ?? [])])].filter(hasTab).slice(0, MAX_MRU);
   // Where the Space runs is this client's: the host's copy never moves it to another machine.
-  const { host: _h, boards: _b, ...shared } = remote;
+  const { host: _h, boards: _b, deletedBoards: _d, ...shared } = remote;
   // One that is open may not be in the list any more.
-  const open = local.host ? [] : [...boardsOf(local), ...boardsOf(remote)];
-  const boards = local.host ? [] : withChanges(mergeBoards(local.boards, remote.boards), open);
-  const merged = { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), ...(boards.length ? { boards } : {}), tabs, activeTab, mru };
+  const deletedBoards = local.host ? [] : cleanDeleted([...(local.deletedBoards ?? []), ...(remote.deletedBoards ?? [])]);
+  const open = local.host ? [] : withoutDeleted([...boardsOf(local), ...boardsOf(remote)], deletedBoards);
+  const boards = local.host ? [] : withChanges(mergeBoards(withoutDeleted(local.boards ?? [], deletedBoards), withoutDeleted(remote.boards ?? [], deletedBoards)), open);
+  const merged = { ...shared, id: local.id, ...(local.host ? { host: local.host } : {}), ...(local.ui ? { ui: local.ui } : {}), ...(boards.length ? { boards } : {}), ...(deletedBoards.length ? { deletedBoards } : {}), tabs, activeTab, mru };
   return settleSpace(withSideFocus(refreshBoards(merged, [...boards, ...open]), local.isSideFocused), { isBarKept: false });
 }
 

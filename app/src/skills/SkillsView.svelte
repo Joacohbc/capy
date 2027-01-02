@@ -32,8 +32,8 @@
   const isOpen = (id) => isFiltering || !folded.has(id);
 
   function groupTitle(id) {
-    if (id === "space-skill") return t("Skills del espacio");
-    if (id === "space-agent") return t("Agentes del espacio");
+    if (id === "space-skill") return t("Skills de esta carpeta");
+    if (id === "space-agent") return t("Agentes de esta carpeta");
     if (id === "user-skill") return t("Tus skills");
     if (id === "user-agent") return t("Tus agentes");
     return t("Incluidas con los agentes");
@@ -189,7 +189,7 @@
     {:else if !loaded && loading}
       <div class="state">{t("Cargando…")}</div>
     {:else if loaded && !files.length}
-      <div class="state">{t("No hay skills ni agentes en este espacio ni en tu carpeta personal")}</div>
+      <div class="state">{t("No hay skills ni agentes en esta carpeta ni en tu carpeta personal")}</div>
     {:else if !groups.length}
       <div class="state">{t("Sin resultados")}</div>
     {:else}

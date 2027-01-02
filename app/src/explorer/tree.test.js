@@ -141,14 +141,15 @@ describe("skillsRoot", () => {
     const root = (dir, repoRoot, spaceCwd = "/ws") => skillsRoot({ dir, repoRoot, spaceCwd });
     expect(root("/ws", "/ws")).toBe("/ws");
     expect(root("/ws/src/lib", "/ws")).toBe("/ws");
-    expect(root("/ws/src", null)).toBe("/ws");
+    expect(root("/home/u/projects", null, "/home/u"), "not those of the home folder").toBe("/home/u/projects");
+    expect(root("/home/u/projects/x/src", "/home/u/projects/x", "/home/u")).toBe("/home/u/projects/x");
     expect(root("/ws/vendor/x/src", "/ws/vendor/x")).toBe("/ws/vendor/x");
     expect(root("/opt/x/src", "/opt/x")).toBe("/opt/x");
     expect(root("/opt/plain", null)).toBe("/opt/plain");
     expect(root("/wsx/src", null)).toBe("/wsx/src");
     expect(root("/mono/app/src", "/mono", "/mono/app"), "the Space is a folder of the repository").toBe("/mono/app");
     expect(root("/mono/api", "/mono", "/mono/app")).toBe("/mono");
-    expect(root("/etc/x", null, "/")).toBe("/");
+    expect(root("/etc/x", null, "/")).toBe("/etc/x");
   });
 });
 

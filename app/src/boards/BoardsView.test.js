@@ -245,3 +245,14 @@ it("marks the shown boards with aria-current", () => {
   flushSync();
   expect(rowOf(target, stale.id).getAttribute("aria-current")).toBe("true");
 });
+
+it("asks to delete a board with its button or the key, without opening it", () => {
+  const onDelete = vi.fn();
+  const one = board(NOW - MIN, 1);
+  const { target, onOpen } = show({ boards: [one], onDelete });
+  target.querySelector(".delete").click();
+  press(rowOf(target, one.id), "Delete");
+  expect(onDelete.mock.calls).toEqual([[one], [one]]);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(target.querySelector(".delete").getAttribute("aria-label")).toContain("Tablero 1");
+});

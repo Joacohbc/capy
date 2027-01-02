@@ -112,6 +112,7 @@ macro_rules! host_commands {
             json fn notices_list() -> $crate::re::NoticeList, String;
             json fn notices_clear() -> (), String;
             json fn board_file(path: String, line: Option<u32>, end: Option<u32>, folder: String) -> serde_json::Map<String, serde_json::Value>, String;
+            json fn board_delete(id: String) -> (), String;
             json fn chat_read() -> $crate::re::Chat, String;
             json fn chat_say(room: $crate::re::Room, text: String, files: Vec<String>, names: Vec<$crate::re::Near>) -> (), String;
             json fn chat_see(conversation: String, number: u64) -> (), String;

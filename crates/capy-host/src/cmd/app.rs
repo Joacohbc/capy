@@ -189,6 +189,11 @@ pub fn board_file(_: &HostState, path: String, line: Option<u32>, end: Option<u3
     capy_core::control::validate(open, args.as_object().cloned().unwrap_or_default(), std::path::Path::new(&folder))
 }
 
+/// Only the user deletes a board: agents have no command for it.
+pub fn board_delete(_: &HostState, id: String) -> Result<(), String> {
+    capy_core::control::shelf::Shelf::boards().delete(&id).map_err(|e| format!("no se pudo borrar el tablero: {e}"))
+}
+
 /// The last things that the agents of a Space did or told each other (D71). One of `signals` changes
 /// with each new one: `file_watch` tells when.
 #[derive(serde::Serialize)]
