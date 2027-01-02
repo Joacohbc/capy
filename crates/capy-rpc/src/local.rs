@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_files_answers_with_a_skill_of_root_and_wire_version_is_twelve() {
+    fn agent_files_answers_with_a_skill_of_root_and_wire_version_is_thirteen() {
         let dir = std::env::temp_dir().join(format!("capy-rpc-agent-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("space");
@@ -498,7 +498,7 @@ mod tests {
             .expect("skill of root is listed");
         assert_eq!(found.kind, capy_core::agent_files::Kind::Skill);
         assert_eq!(found.description, "root skill");
-        assert_eq!(crate::WORKSPACE_RPC_VERSION, 12);
+        assert_eq!(crate::WORKSPACE_RPC_VERSION, 13);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

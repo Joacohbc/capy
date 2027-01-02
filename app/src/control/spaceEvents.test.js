@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "@/lib/i18n.js";
 import { dayTitle, eventAuthor, eventText, unseenCount } from "@/control/spaceEvents.js";
 import * as spaceEvents from "@/control/spaceEvents.js";
@@ -176,5 +176,81 @@ describe("what happened in a Space", () => {
     const now = at(2026, 2, 30, 12);
     expect(groupEvents([event("b", { at: at(2026, 2, 30, 0, 5) }), event("a", { at: at(2026, 2, 29, 23, 55) })])).toHaveLength(2);
     expect([dayTitle(now, now), dayTitle(at(2026, 2, 29, 0, 5), now), dayTitle(at(2026, 2, 28), now), dayTitle(at(2025, 11, 1), now)]).toEqual(["Hoy", "Ayer", "28 de marzo", "1 de diciembre de 2025"]);
+  });
+});
+
+describe("the history of a Space", () => {
+  let space;
+  let read;
+  let onChange;
+  let history;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    space = { id: "s1", name: "api", cwd: "/api" };
+    read = vi.fn(async ({ id }) => ({ signals: [], events: [event(`${id}-1`)] }));
+    onChange = vi.fn();
+    history = spaceEvents.createHistory({ spaceOf: () => space, read, onChange });
+  });
+  afterEach(() => vi.useRealTimers());
+  const shownId = () => onChange.mock.lastCall?.[0].id;
+
+  it("is not read while nothing shows it", async () => {
+    history.load();
+    history.loadSoon();
+    await vi.runAllTimersAsync();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("is read when it is shown, and forgotten when the last one closes", async () => {
+    const closeFirst = history.watch();
+    const closeSecond = history.watch();
+    await vi.runAllTimersAsync();
+    expect(read).toHaveBeenLastCalledWith({ id: "s1", name: "api", folder: "/api" });
+    expect(shownId()).toBe("s1");
+    closeFirst();
+    expect(shownId()).toBe("s1");
+    history.loadSoon();
+    closeSecond();
+    read.mockClear();
+    await vi.runAllTimersAsync();
+    expect(shownId()).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("reads once for several changes in a row", async () => {
+    history.watch();
+    await vi.runAllTimersAsync();
+    read.mockClear();
+    history.loadSoon();
+    history.loadSoon();
+    await vi.runAllTimersAsync();
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("drops what arrives late, of another Space or after closing", async () => {
+    const close = history.watch();
+    space = { id: "s2", name: "web", cwd: "/web" };
+    history.load();
+    await vi.runAllTimersAsync();
+    expect(onChange.mock.calls.map(([loaded]) => loaded.id)).toEqual(["s2"]);
+    history.load();
+    close();
+    await vi.runAllTimersAsync();
+    expect(shownId()).toBeNull();
+  });
+
+  it("is empty in a Space of another machine, and stays as it was after an error", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    history.watch();
+    await vi.runAllTimersAsync();
+    read.mockRejectedValueOnce("no");
+    onChange.mockClear();
+    history.load();
+    await vi.runAllTimersAsync();
+    expect(onChange).not.toHaveBeenCalled();
+    space = { ...space, host: "prod" };
+    history.load();
+    expect(shownId()).toBeNull();
+    vi.restoreAllMocks();
   });
 });

@@ -11,12 +11,40 @@ import { setLang } from "@/lib/i18n.js";
 import SkillsView from "@/skills/SkillsView.svelte";
 
 const files = [
-  { kind: "skill", scope: "space", name: "revisar", description: "Código para REVISAR", path: "/r/.agents/skills/revisar/SKILL.md" },
-  { kind: "skill", scope: "space", name: "pruebas", description: "Escribe pruebas", path: "/r/.claude/skills/pruebas/SKILL.md" },
-  { kind: "agent", scope: "space", name: "tester", description: "Corre pruebas", path: "/r/.agents/agents/tester.md" },
-  { kind: "skill", scope: "user", name: "diario", description: "Notas del día", path: "/home/u/.agents/skills/diario/SKILL.md" },
-  { kind: "agent", scope: "user", name: "revisor", description: "Revisa cambios", path: "/home/u/.codex/agents/revisor.md" },
+  {
+    kind: "skill", scope: "space", name: "revisar", description: "Código para REVISAR", path: "/r/.agents/skills/revisar/SKILL.md",
+    readers: [
+      { agent: "codex", folder: ".agents/skills" },
+      { agent: "agy", folder: ".agents/skills" },
+      { agent: "opencode", folder: ".agents/skills" },
+    ],
+  },
+  {
+    kind: "skill", scope: "space", name: "pruebas", description: "Escribe pruebas", path: "/r/.claude/skills/pruebas/SKILL.md",
+    readers: [
+      { agent: "claude", folder: ".claude/skills" },
+      { agent: "opencode", folder: ".claude/skills" },
+    ],
+  },
+  {
+    kind: "agent", scope: "space", name: "tester", description: "Corre pruebas", path: "/r/.agents/agents/tester.md",
+    readers: [{ agent: "agy", folder: ".agents/agents" }],
+  },
+  {
+    kind: "skill", scope: "user", name: "diario", description: "Notas del día", path: "/home/u/.agents/skills/diario/SKILL.md",
+    readers: [
+      { agent: "codex", folder: ".agents/skills" },
+      { agent: "agy", folder: ".agents/skills" },
+      { agent: "opencode", folder: ".agents/skills" },
+    ],
+  },
+  {
+    kind: "agent", scope: "user", name: "revisor", description: "Revisa cambios", path: "/home/u/.codex/agents/revisor.md",
+    readers: [{ agent: "codex", folder: ".codex/agents" }],
+  },
 ];
+
+const AGENT_LABELS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 
 let shown = null;
 
@@ -29,6 +57,7 @@ const deferred = () => {
 const rowOf = (target, path) => [...target.querySelectorAll("button[data-path]")].find((b) => b.dataset.path === path) ?? null;
 const rows = (target) => [...target.querySelectorAll("button[data-path]")];
 const groupButton = (target, title) => [...target.querySelectorAll("button")].find((b) => b.textContent.includes(title)) ?? null;
+const agentFilter = (target, agent) => [...target.querySelectorAll("button[data-agent-filter]")].find((b) => b.getAttribute("data-agent-filter") === agent) ?? null;
 const press = (element, key) => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 
 function write(input, text) {
@@ -316,4 +345,191 @@ it("opens with Enter once, without the click that forgets Ctrl", async () => {
   rows(target)[0].dispatchEvent(press);
   expect(onOpen).toHaveBeenCalledTimes(1);
   expect(press.defaultPrevented).toBe(true);
+});
+
+it("shows one icon per reader on the row, with the agent label and its folders in the title", async () => {
+  const { target } = await showReady();
+  const file = files.find((f) => f.path === "/r/.claude/skills/pruebas/SKILL.md");
+  const row = rowOf(target, file.path);
+  const icons = [...row.querySelectorAll("img[data-agent]")];
+  expect(icons).toHaveLength(2);
+  const readers = [
+    { agent: "claude", folders: [".claude/skills"] },
+    { agent: "opencode", folders: [".claude/skills"] },
+  ];
+  for (const reader of readers) {
+    const icon = icons.find((img) => img.getAttribute("data-agent") === reader.agent);
+    expect(icon, reader.agent).toBeTruthy();
+    const title = icon.getAttribute("title") ?? "";
+    expect(title).toContain(AGENT_LABELS[reader.agent]);
+    for (const folder of reader.folders) expect(title).toContain(folder);
+  }
+});
+
+it("tells the agents of a row to a screen reader in its text or aria-label", async () => {
+  const { target } = await showReady();
+  const row = rowOf(target, "/r/.claude/skills/pruebas/SKILL.md");
+  const accessible = `${row.getAttribute("aria-label") ?? ""} ${row.textContent}`;
+  expect(accessible).toContain("Claude Code");
+  expect(accessible).toContain("OpenCode");
+  expect(row.getAttribute("aria-label")).toMatch(/^Skill\. /);
+  expect(rowOf(target, "/r/.agents/agents/tester.md").getAttribute("aria-label")).toMatch(/^Subagente\. /);
+});
+
+it("filters by one agent with buttons over the list, keeping aria-pressed", async () => {
+  const { target } = await showReady();
+  const buttons = [...target.querySelectorAll("button[data-agent-filter]")];
+  expect(buttons.map((b) => b.getAttribute("data-agent-filter"))).toEqual(["claude", "codex", "agy", "opencode"]);
+  for (const button of buttons) expect(button.getAttribute("aria-pressed")).toBe("false");
+
+  agentFilter(target, "codex").click();
+  flushSync();
+  const codexPaths = files
+    .filter((f) => f.readers.some((r) => r.agent === "codex"))
+    .map((f) => f.path)
+    .sort();
+  await vi.waitFor(() => expect(rows(target).map((r) => r.dataset.path).sort()).toEqual(codexPaths));
+  expect(agentFilter(target, "codex").getAttribute("aria-pressed")).toBe("true");
+
+  agentFilter(target, "codex").click();
+  flushSync();
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(files.length));
+  expect(agentFilter(target, "codex").getAttribute("aria-pressed")).toBe("false");
+});
+
+it("combines the agent filter with the text query and says when nothing matches", async () => {
+  const { target } = await showReady();
+  const input = target.querySelector("input");
+  const codex = agentFilter(target, "codex");
+  expect(codex).toBeTruthy();
+  codex.click();
+  flushSync();
+
+  write(input, "diario");
+  await vi.waitFor(() => expect(rows(target).map((r) => r.dataset.path)).toEqual(["/home/u/.agents/skills/diario/SKILL.md"]));
+
+  write(input, "pruebas");
+  await vi.waitFor(() => expect(target.textContent).toContain("Sin resultados"));
+  expect(rows(target)).toHaveLength(0);
+});
+
+it("drops an agent filter when the list read again on focus has no files of that agent", async () => {
+  const { target } = await showReady();
+  const codex = agentFilter(target, "codex");
+  expect(codex).toBeTruthy();
+  codex.click();
+  flushSync();
+  expect(rows(target)).toHaveLength(files.filter((f) => f.readers.some((r) => r.agent === "codex")).length);
+
+  const withoutCodex = files
+    .filter((f) => !f.readers.some((r) => r.agent === "codex"))
+    .map((f) => ({ ...f }));
+  mocks.invoke.mockImplementationOnce(async () => withoutCodex);
+  window.dispatchEvent(new Event("focus"));
+  flushSync();
+  await vi.waitFor(() => expect(rows(target).map((r) => r.dataset.path).sort()).toEqual(
+    withoutCodex.map((f) => f.path).sort(),
+  ));
+
+  mocks.invoke.mockImplementationOnce(async () => files.map((f) => ({ ...f })));
+  window.dispatchEvent(new Event("focus"));
+  flushSync();
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(files.length));
+});
+
+it("shows bundled files in a folded group that opens on click and filters with the query", async () => {
+  const bundledSkill = {
+    kind: "skill",
+    scope: "bundled",
+    name: "incluida",
+    description: "Habilidad incluida",
+    path: "/home/u/.gemini/antigravity-cli/builtin/skills/incluida/SKILL.md",
+    readers: [{ agent: "agy", folder: ".gemini/antigravity-cli/builtin/skills" }],
+  };
+  const bundledAgent = {
+    kind: "agent",
+    scope: "bundled",
+    name: "incluido",
+    description: "Agente incluido",
+    path: "/home/u/.gemini/antigravity-cli/builtin/agents/incluido.md",
+    readers: [{ agent: "agy", folder: ".gemini/antigravity-cli/builtin/agents" }],
+  };
+  mocks.invoke.mockImplementationOnce(async () => [...files.map((f) => ({ ...f })), bundledSkill, bundledAgent]);
+  const { target } = show();
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(files.length));
+
+  const title = "Incluidas con los agentes";
+  const head = groupButton(target, title);
+  expect(head).toBeTruthy();
+  expect(head.getAttribute("aria-expanded")).toBe("false");
+  expect(head.textContent).toContain("2");
+  expect(rowOf(target, bundledSkill.path)).toBeNull();
+  expect(rowOf(target, bundledAgent.path)).toBeNull();
+
+  head.click();
+  flushSync();
+  expect(groupButton(target, title).getAttribute("aria-expanded")).toBe("true");
+  expect(rowOf(target, bundledSkill.path)).not.toBeNull();
+  expect(rowOf(target, bundledAgent.path)).not.toBeNull();
+
+  groupButton(target, title).click();
+  flushSync();
+  expect(rowOf(target, bundledSkill.path)).toBeNull();
+
+  const input = target.querySelector("input");
+  write(input, "habilidad");
+  await vi.waitFor(() => expect(rows(target).map((r) => r.dataset.path)).toEqual([bundledSkill.path]));
+  expect(groupButton(target, title).textContent).toContain("1");
+});
+
+it("opens the folded groups of the chosen agent, which can be folded again, and goes back to how they were", async () => {
+  const bundled = { kind: "skill", scope: "bundled", name: "memory", description: "", path: "/b/memory/SKILL.md", readers: [{ agent: "agy", folder: "~/b" }] };
+  mocks.invoke.mockImplementationOnce(async () => [...files, bundled]);
+  const { target } = show();
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(files.length));
+  const head = () => groupButton(target, "Incluidas con los agentes");
+
+  agentFilter(target, "agy").click();
+  flushSync();
+  expect(rowOf(target, bundled.path)).not.toBeNull();
+  head().click();
+  flushSync();
+  expect(rowOf(target, bundled.path)).toBeNull();
+  agentFilter(target, "agy").click();
+  flushSync();
+  expect(head().getAttribute("aria-expanded")).toBe("false");
+  expect(rows(target)).toHaveLength(files.length);
+});
+
+it.each([
+  ["only one agent is left, which has no buttons", files.slice(4)],
+  ["the list is empty", []],
+])("drops the agent filter when %s", async (_, list) => {
+  const { target } = await showReady();
+  agentFilter(target, "codex").click();
+  flushSync();
+  mocks.invoke.mockImplementationOnce(async () => list);
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(list.length));
+  expect(agentFilter(target, "codex")).toBeNull();
+
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(rows(target)).toHaveLength(files.length));
+  expect(agentFilter(target, "codex").getAttribute("aria-pressed")).toBe("false");
+});
+
+it("shows a file without readers and no agent icons", async () => {
+  const sinLectores = {
+    kind: "skill",
+    scope: "space",
+    name: "suelta",
+    description: "Sin lectores",
+    path: "/r/.agents/skills/suelta/SKILL.md",
+  };
+  mocks.invoke.mockImplementationOnce(async () => [sinLectores, files[1]]);
+  const { target } = show();
+  await vi.waitFor(() => expect(rowOf(target, sinLectores.path)).not.toBeNull());
+  const row = rowOf(target, sinLectores.path);
+  expect(row.querySelectorAll("img[data-agent]")).toHaveLength(0);
+  expect(rowOf(target, files[1].path).querySelectorAll("img[data-agent]")).toHaveLength(2);
 });
