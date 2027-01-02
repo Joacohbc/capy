@@ -45,7 +45,7 @@
   import { memoryOf } from "@/control/memory.js";
   import { pruneOwners, removeMarks } from "@/control/marks.js";
   import { boards, hearBoards } from "@/boards/boards.js";
-  import { boardTime, boardsOf, neighbours, showBoard } from "@/boards/history.js";
+  import { boardKey, boardTime, boardsOf, neighbours, showBoard } from "@/boards/history.js";
   import { hasOpenQuestion, questionOf, stillAsked, takesPatch } from "@/questions/questions.js";
   import { addPet, linkedEntry, linkPet, MAX_PETS, movePet, parsePets, removeLabels, removePet, renamePet, serializePets, typedName } from "@/pets/instances.js";
   import Icon from "@/lib/Icon.svelte";
@@ -68,6 +68,7 @@
   import { explorerRoot, relativeTo } from "@/explorer/tree.js";
   import SearchView from "@/search/SearchView.svelte";
   import SkillsView from "@/skills/SkillsView.svelte";
+  import BoardsView from "@/boards/BoardsView.svelte";
   import GitPanel from "@/git/GitPanel.svelte";
   import { compareLabel, createGitModel, fileDecorations, fileDiffState, dateTimeAgo, splitPath, sameDiffPanel, shownRepo, statusForFile, totalChangeCount } from "@/git/model.js";
   import { compareTexts } from "@/git/compare.js";
@@ -149,6 +150,7 @@
   let lastNotified = {};
   let searchView = $state();
   let skillsView = $state();
+  let boardsView = $state();
   let searchModel = $state({ query: "", include: "", exclude: "", caseSensitive: false, wholeWord: false, regex: false, files: [], collapsed: new Set(), summary: null, running: false, error: "" });
   let iconsReady = $state(false);
   let explorer = $state();
@@ -219,11 +221,11 @@
   const spUi = $derived(W.spaceUi(space, ui));
   /** capy-web on a small or touch screen (D55): a local view, never written to the shared layout. */
   let view = $state.raw(DESKTOP_VIEW);
-  /** Compact view: the one sidebar open over the panel ("nav", "files", "search", "skills" or "git"), or null. */
+  /** Compact view: the one sidebar open over the panel ("nav", "files", "search", "skills", "boards" or "git"), or null. */
   let drawer = $state(null);
   const navVisible = $derived(view.compact ? drawer === "nav" : ui.nav.open);
   // Editor mode pins the explorer; normal mode lets it be hidden for a terminal-first layout.
-  const explorerVisible = $derived(view.compact ? drawer === "files" || drawer === "search" || drawer === "skills" : spUi.mode === "editor" || spUi.filesOpen);
+  const explorerVisible = $derived(view.compact ? drawer === "files" || W.LEFT_VIEWS.includes(drawer) : spUi.mode === "editor" || spUi.filesOpen);
   const gitVisible = $derived(view.compact ? drawer === "git" : spUi.gitOpen);
   const sideVisible = $derived(!!sideTab && (view.compact ? drawer === "side" : spUi.sideOpen));
   const shownTab = $derived(tab ? `${tab.id}\n${tab.focus}` : null);
@@ -246,8 +248,8 @@
     onDestroy(watchScreen((screen) => invoke("screen_tell", { screen }).catch(() => {})));
   }
 
-  /** What the files sidebar shows, "explorer", "search" or "skills". */
-  const leftView = $derived(view.compact ? (drawer === "search" || drawer === "skills" ? drawer : "explorer") : spUi.leftView);
+  /** What the files sidebar shows: one of `W.LEFT_VIEWS`. */
+  const leftView = $derived(view.compact ? (W.LEFT_VIEWS.includes(drawer) ? drawer : "explorer") : spUi.leftView);
 
   function showLeftView(next) {
     if (view.compact) drawer = next === "explorer" ? "files" : next;
@@ -260,9 +262,11 @@
     if (!view.touch) setTimeout(() => skillsView?.focus(), 0);
   }
 
+  const isLeftViewShown = (name) => explorerVisible && leftView === name;
+
   /** Editor mode always has the side bar: there, a view gives its place back to the explorer. */
-  function toggleSkills() {
-    if (!explorerVisible || leftView !== "skills") return showSkills();
+  function toggleLeftView(name, show) {
+    if (!isLeftViewShown(name)) return show();
     if (view.compact) drawer = null;
     else setSpaceUi(spUi.mode === "editor" ? { leftView: "explorer" } : { filesOpen: false });
     focusTick++;
@@ -732,13 +736,20 @@
     return boardsOf(ws.spaces.find((s) => s.id === spaceId)).filter((board) => board.terminal === sessionId && (started == null || board.started === started));
   }
 
-  function pickBoard(list = boardsOf(space), spaceId = space.id) {
-    if (!list.length) return (notice = t("Ningún agente mostró un tablero en este espacio"));
+  function showBoards() {
+    showLeftView("boards");
+    if (!view.touch) setTimeout(() => boardsView?.focus(), 0);
+  }
+  const panelsInView = (one) => (one.zoom || view.compact ? [findPanel(one.tree, one.focus)].filter(Boolean) : panels(one.tree));
+  const shownBoards = $derived(leftView === "boards" ? new Set([mainTab, sideVisible ? sideTab : null].flatMap((one) => (one ? panelsInView(one) : [])).filter((p) => p.kind === "board").map((p) => p.state.id)) : null);
+
+  /** The boards of one agent, to choose without leaving the place. */
+  function pickBoard(list, spaceId) {
     const shown = new Set(panels(tab.tree).map((p) => p.state.id));
     palette = {
       initial: "",
       picker: {
-        placeholder: t("Tableros de este espacio"),
+        placeholder: t("Tableros de este agente"),
         items: list.map((board) => ({ key: board.id, label: board.title, detail: [board.agent, dateTimeAgo(boardTime(board.id))].filter(Boolean).join(" · "), icon: "board", active: shown.has(board.id) })),
         onPick: ({ key }) => openBoard(list.find((board) => board.id === key), spaceId),
       },
@@ -765,7 +776,7 @@
         { label: t("Tablero siguiente"), icon: "chevronRight", disabled: !next, run: () => openBoard(next) },
       ] : []),
       ...(titles.length >= 3 ? [{ label: t("Secciones"), icon: "lines", run: () => pickBoardSection(p, titles) }] : []),
-      { label: t("Tableros de este espacio"), icon: "board", run: () => pickBoard() },
+      { label: t("Tableros del espacio"), icon: "board", run: showBoards },
     ];
   }
 
@@ -1987,9 +1998,9 @@
     const why = space?.host ? t("Solo en los espacios de esta máquina") : null;
     const focusedKind = tab && findPanel(tab.tree, tab.focus)?.kind;
     return [
-      { id: "skills", icon: "skills", label: t("Skills y agentes"), active: explorerVisible && leftView === "skills", run: toggleSkills },
+      { id: "skills", icon: "skills", label: t("Skills y agentes"), active: isLeftViewShown("skills"), run: () => toggleLeftView("skills", showSkills) },
       { id: "memory", icon: "archive", label: t("Memoria del espacio"), why, run: openMemory },
-      { id: "boards", icon: "board", label: t("Tableros del espacio"), why, run: () => pickBoard() },
+      { id: "boards", icon: "board", label: t("Tableros del espacio"), why, active: isLeftViewShown("boards"), run: () => toggleLeftView("boards", showBoards) },
       { id: "history", icon: "activity", label: t("Ver histórico"), why, separated: true, active: focusedKind === "activity", run: openActivity },
     ];
   });
@@ -2284,7 +2295,7 @@
     commands.register("chat.open", t("Agentes: abrir el chat"), () => openChat());
     commands.register("chat.orchestrator", t("Agentes: hablar con el orquestador"), openOrchestratorChat);
     commands.register("activity.open", t("Actividad: ver todo"), openActivity);
-    commands.register("board.list", t("Tableros: ver los anteriores"), () => pickBoard());
+    commands.register("board.list", t("Tableros del espacio: mostrar"), showBoards);
     commands.register("space.memory", t("Espacio: abrir su memoria"), openMemory);
     commands.register("space.setRoot", t("Espacio: usar la carpeta de la terminal como raíz"), async () => {
       const cwd = await focusedCwd();
@@ -2936,7 +2947,7 @@
     >
       {#snippet controls()}{@render paneControls(p, tb)}{/snippet}
     {#await loadBoard() then { default: BoardPanel }}
-    {#key p.state.id}
+    {#key boardKey(p.state)}
     <BoardPanel
       bind:this={boardRefs[p.id]}
       panelId={p.id}
@@ -3092,7 +3103,7 @@
       showLogo={!navVisible || view.compact}
       onShowNav={() => commands.run("nav.toggle")}
       editorMode={spUi.mode === "editor" && !view.compact}
-      filesOpen={explorerVisible && leftView !== "skills"}
+      filesOpen={explorerVisible && leftView !== "skills" && leftView !== "boards"}
       onToggleFiles={() => commands.run("sidebar.left.toggle")}
       sideOpen={sideTab ? sideVisible : null}
       onToggleSide={() => commands.run("sidebar.pinned.toggle")}
@@ -3101,10 +3112,13 @@
     <ConnectionBar state={connection} onReload={reloadPage} />
     <div class="body">
     {#if explorerVisible}
-      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
+      <Sidebar side="left" width={ui.left.width} title={leftView === "search" ? t("Buscar") : leftView === "skills" ? t("Skills y agentes") : leftView === "boards" ? t("Tableros") : t("Explorador")} subtitle={leftView === "skills" ? "" : filesFollowing && leftView === "explorer" ? homeShort(filesRoot) : space.name} onResize={(width) => saveUi({ ...ui, left: { ...ui.left, width } })}>
         {#snippet actions()}
           <button title={leftView === "search" ? t("Volver al explorador") : t("Buscar (Ctrl+Shift+F)")} class:on={leftView === "search"} onclick={() => (leftView === "search" ? showLeftView("explorer") : commands.run("search.open"))}><Icon name="search" /></button>
           <button title={leftView === "skills" ? t("Volver al explorador") : t("Skills y agentes")} aria-pressed={leftView === "skills"} class:on={leftView === "skills"} onclick={() => (leftView === "skills" ? showLeftView("explorer") : commands.run("skills.open"))}><Icon name="skills" /></button>
+          {#if leftView === "boards"}
+            <button class="on" title={t("Volver al explorador")} aria-pressed="true" onclick={() => showLeftView("explorer")}><Icon name="board" /></button>
+          {/if}
           {#if leftView === "explorer"}
             <button title={settings["explorer.showHidden"] ? t("Ocultar archivos ocultos") : t("Mostrar archivos ocultos")} onclick={() => commands.run("explorer.toggleHidden")}><Icon name={settings["explorer.showHidden"] ? "eye" : "eyeOff"} /></button>
             <button title={t("Nuevo archivo")} onclick={() => explorer?.newFile()}><Icon name="plus" /></button>
@@ -3125,6 +3139,8 @@
           <SearchView bind:this={searchView} root={space.cwd} remoteHost={space.host ?? null} model={searchModel} {iconsReady} onOpen={openFile} />
         {:else if leftView === "skills"}
           <SkillsView bind:this={skillsView} root={space.cwd} remoteHost={space.host ?? null} onOpen={(path) => openFile(path)} />
+        {:else if leftView === "boards"}
+          {#key space.id}<BoardsView bind:this={boardsView} boards={space.host ? null : boardsOf(space)} shown={shownBoards} onOpen={(board) => openBoard(board)} />{/key}
         {:else}
         {#key `${space.id}\n${filesRoot}`}
           <!-- Following the terminal, Files is rooted at its folder; the Space's own open folders stay untouched. -->

@@ -287,12 +287,15 @@
     },
     {
       "name": "board",
-      "description": "Show a board: Markdown, diagrams and live HTML, no network. Call board-components first. It replaces your last board; a page: web-open. If the user may be on a phone, see screens for its width.",
+      "description": "Show a board: Markdown, diagrams and live HTML, no network. Call board-components first. It replaces your last board, or changes it with update. A page: web-open. Width of a phone: screens.",
       "readOnly": false,
       "args": [
-        { "name": "title", "type": "text", "positional": true, "required": true, "max": 80, "description": "Title of the board." },
+        { "name": "title", "type": "text", "positional": true, "max": 80, "description": "Title of the board. Only an update can go without it." },
         { "name": "text", "type": "lines", "maxBytes": 60000, "description": "Explanation in Markdown. A ```mermaid block is drawn as a diagram." },
         { "name": "html", "type": "lines", "maxBytes": 500000, "description": "The live part: a fragment or a whole document, with everything inline. What it holds is lost when it loads again, 30 seconds after leaving the screen." },
+        { "name": "description", "type": "text", "max": 200, "description": "What it is for, in one line: the user sees it in the list of boards." },
+        { "name": "expires", "type": "text", "max": 40, "description": "When it will be out of date: 12h, 7d or an ISO date. Then it goes apart in the list; nothing is deleted." },
+        { "name": "update", "type": "boolean", "description": "Change your last board instead of showing another. What you do not give stays as it was." },
         { "name": "focus", "type": "boolean", "description": "Take the user there now. Use it when they asked to see it." }
       ]
     },

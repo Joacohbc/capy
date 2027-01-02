@@ -1,3 +1,4 @@
+import { boardKey } from "@/boards/history.js";
 import { describe, expect, it } from "vitest";
 import catalog from "@assets/control/commands.json";
 import { HANDLERS, handleControl, resolveCaller } from "@/control/handlers.js";
@@ -383,6 +384,91 @@ describe("board", () => {
     expect(refused.reply.ok).toBe(false);
     expect(refused.ws).toBeUndefined();
     expect(full.spaces[0].boards.map((b) => b.id)).toEqual([older]);
+  });
+
+  describe("update", () => {
+    const ID = "1767225601000-00000000-1";
+    const NOW = 1767225700000;
+    const change = (args, files, ws, more = {}) => run("board", { update: true, ...args }, { started: 5, now: NOW, ...(files ? { board: { id: ID, ...files } } : {}), ...more }, ws);
+    const first = () => show("One", ID, { started: 5, args: { description: "Why" } }).ws;
+
+    it("tells which board it is, and then changes only what is given", () => {
+      const ws = first();
+      const asked = change({ expires: "12h" }, null, ws);
+      expect(asked.reply).toMatchObject({ ok: true, data: { board: ID } });
+      expect(asked.ws).toBeUndefined();
+      const done = change({ expires: "12h" }, { html: "/s/new.html" }, ws);
+      const entry = { id: ID, title: "One", description: "Why", terminal: 7, started: 5, text: "/s/b.md", html: "/s/new.html", updated: NOW, liveAt: NOW, expires: NOW + 12 * 3_600_000 };
+      expect(done.ws.spaces[0].boards).toEqual([{ ...entry, agent: "claude" }]);
+      expect(shown(done.ws).map((p) => p.state)).toEqual([entry]);
+      expect(shown(done.ws)[0].id).toBe(shown(ws)[0].id);
+      expect(done.board).toBe(`${ID}@${NOW}`);
+    });
+
+    it("needs an earlier board of the same terminal and start", () => {
+      expect(change({ title: "Two" }, null).reply.message).toMatch(/no board to change/);
+      expect(change({ title: "Two" }, null, first(), { started: 6 }).reply.ok).toBe(false);
+      expect(change({ title: "Two" }, { id: "1767225600000-00000000-9" }, first()).reply.ok).toBe(false);
+    });
+
+    it("does not refuse once the files changed: the expiry passed, or a newer board came", () => {
+      const { at } = change({ expires: "2026-01-01T00:02:00Z" }, null, first()).reply.data;
+      const newer = show("Two", "1767225602000-00000000-2", { started: 5 }, first()).ws;
+      const late = change({ expires: "2026-01-01T00:02:00Z" }, { html: "/s/new.html", at }, newer, { now: NOW + 60_000 });
+      expect(late.reply.ok).toBe(true);
+      expect(late.ws.spaces[0].boards.find((b) => b.id === ID)).toMatchObject({ html: "/s/new.html", expires: NOW + 20_000 });
+      expect(shown(late.ws)[0].state.title).toBe("Two");
+    });
+
+    it("neither refuses then for lack of a tab or of permission to move the user", () => {
+      const ws = first();
+      const closed = { ...ws, spaces: ws.spaces.map((s, i) => (i ? s : { ...s, tabs: [...s.tabs.filter((t) => t.tree.kind !== "board"), ...Array.from({ length: MAX_TABS }, (_, n) => tabOf(`x${n}`, terminal(`q${n}`, null)))] })) };
+      const full = change({ focus: true }, { html: "/s/new.html", at: NOW }, closed);
+      expect([full.reply.ok, full.ws.spaces[0].boards[0].html, shown(full.ws)]).toEqual([true, "/s/new.html", []]);
+      expect(change({ focus: true }, null, ws, { busy: true }).reply.ok).toBe(false);
+      const busy = change({ focus: true }, { html: "/s/new.html", at: NOW }, ws, { busy: true });
+      expect([busy.reply.ok, busy.ws.spaces[0].boards[0].html, front(busy.ws)]).toEqual([true, "/s/new.html", front(ws)]);
+    });
+
+    it("changes the panel too when the clock went back", () => {
+      const once = change({ title: "Two" }, {}, first());
+      const again = change({ title: "Three" }, {}, once.ws, { now: NOW - 5000 });
+      expect(shown(again.ws)[0].state).toMatchObject({ title: "Three", updated: NOW + 1 });
+    });
+
+    it("neither loads the live part again nor lets it run when its HTML is the same", () => {
+      const ws = first();
+      for (const args of [{ description: "New" }, { title: "Two", focus: true }]) {
+        const done = change(args, { text: "/s/b.md" }, ws);
+        expect(done.board).toBeUndefined();
+        expect(boardKey(shown(done.ws)[0].state)).toBe(ID);
+      }
+    });
+
+    it("keeps the agent when the panel is in another Space", () => {
+      const ws = first();
+      const tab = ws.spaces[0].tabs.find((t) => t.tree.kind === "board");
+      const moved = { ...ws, spaces: [{ ...ws.spaces[1], tabs: [...ws.spaces[1].tabs, tab] }, { ...ws.spaces[0], tabs: ws.spaces[0].tabs.filter((t) => t !== tab) }] };
+      expect(change({ title: "Two" }, {}, moved).ws.spaces[1].boards[0]).toMatchObject({ title: "Two", agent: "claude" });
+    });
+
+    it("leaves the user where they are when no panel shows it, unless it takes them there", () => {
+      const ws = first();
+      const closed = { ...ws, spaces: ws.spaces.map((s) => ({ ...s, tabs: s.tabs.filter((t) => t.tree.kind !== "board") })) };
+      const quiet = change({ title: "Two" }, {}, closed);
+      expect([quiet.reply.ok, shown(quiet.ws), quiet.ws.spaces[0].boards[0].title]).toEqual([true, [], "Two"]);
+      const asked = change({ title: "Two", focus: true }, null, closed);
+      expect([asked.reply.ok, asked.ws]).toEqual([true, undefined]);
+      const taken = change({ title: "Two", focus: true }, {}, closed);
+      expect(shown(taken.ws)[0].state.title).toBe("Two");
+      expect(W.activeTab(taken.ws).tree.kind).toBe("board");
+    });
+
+    it("refuses a wrong expiry and a new board without a title", () => {
+      expect(change({ expires: "soon" }, null, first()).reply.message).toMatch(/12h, 7d/);
+      expect(show("One", ID, { args: { expires: "2020-01-01" }, now: NOW }).reply.ok).toBe(false);
+      expect(show(undefined, ID).reply.message).toMatch(/title/);
+    });
   });
 
   it("says the user is looking at an earlier board and lists no errors", () => {
