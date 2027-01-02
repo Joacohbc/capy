@@ -163,14 +163,14 @@ fn tell_orchestrator_reaches_only_the_one_of_its_space_even_if_not_connected() {
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
     lounge.lead("w2", Some((3, 5)), &OPEN).unwrap();
 
-    one.tell(BusTarget::One("orchestrator"), "for w1", &[], &near(), &codex, &OPEN).unwrap();
+    one.tell(BusTarget::One("orchestrator"), "for w1", &[], None, &near(), &codex, &OPEN).unwrap();
     assert_eq!(hear(&one, &claude), ["for w1"]);
     assert!(hear(&one, &codex).is_empty());
     assert!(hear(&other, &agy).is_empty(), "another Space's orchestrator is not told");
     assert!(hear(&other, &far).is_empty());
 
     // From an agent of another Space it goes to its own Space's orchestrator.
-    other.tell(BusTarget::One("orchestrator"), "for w2", &[], &near(), &far, &OPEN).unwrap();
+    other.tell(BusTarget::One("orchestrator"), "for w2", &[], None, &near(), &far, &OPEN).unwrap();
     assert_eq!(hear(&other, &agy), ["for w2"]);
     assert!(hear(&one, &claude).is_empty());
 
@@ -181,7 +181,7 @@ fn tell_orchestrator_reaches_only_the_one_of_its_space_even_if_not_connected() {
     quiet.connect("sender", &[], &[], &sender, &OPEN).unwrap();
     lounge.lead("w3", Some((2, 5)), &OPEN).unwrap();
     let near = vec![Near { agent: "sender".into(), terminal: 4 }, Near { agent: "chosen".into(), terminal: 2 }];
-    quiet.tell(BusTarget::One("orchestrator"), "for chosen", &[], &near, &sender, &OPEN).unwrap();
+    quiet.tell(BusTarget::One("orchestrator"), "for chosen", &[], None, &near, &sender, &OPEN).unwrap();
     assert_eq!(hear(&quiet, &chosen), ["for chosen"]);
 }
 
@@ -189,7 +189,7 @@ fn tell_orchestrator_reaches_only_the_one_of_its_space_even_if_not_connected() {
 fn tell_orchestrator_without_one_says_who_chooses_it() {
     let dir = Dir::new();
     let claude = agent("claude", 1);
-    let err = dir.memory("w1").tell(BusTarget::One("orchestrator"), "hello", &[], &near(), &claude, &OPEN).unwrap_err();
+    let err = dir.memory("w1").tell(BusTarget::One("orchestrator"), "hello", &[], None, &near(), &claude, &OPEN).unwrap_err();
     assert!(err.contains("this Space has no orchestrator: the user chooses it in the chat of capy"), "{err}");
 }
 
@@ -247,20 +247,20 @@ fn messages_and_listen_offer_the_notice_only_to_the_orchestrator() {
     memory.connect("backend", &[], &[], &claude, &OPEN).unwrap();
     memory.connect("worker", &[], &[], &codex, &OPEN).unwrap();
 
-    memory.tell(BusTarget::One("orchestrator"), "to orchestrator", &[], &near(), &codex, &OPEN).unwrap();
+    memory.tell(BusTarget::One("orchestrator"), "to orchestrator", &[], None, &near(), &codex, &OPEN).unwrap();
     let news = memory.messages(false, &claude).unwrap();
     assert!(news.message.contains("You are the orchestrator of this Space"), "{}", news.message);
     assert_eq!(news.data["isOrchestrator"], json!(true));
-    memory.tell(BusTarget::One("worker"), "to codex", &[], &near(), &claude, &OPEN).unwrap();
+    memory.tell(BusTarget::One("worker"), "to codex", &[], None, &near(), &claude, &OPEN).unwrap();
     let news = memory.messages(false, &codex).unwrap();
     assert!(!news.message.contains("You are the orchestrator of this Space"), "{}", news.message);
     assert_ne!(news.data["isOrchestrator"], json!(true));
 
-    memory.tell(BusTarget::One("orchestrator"), "listen news", &[], &near(), &codex, &OPEN).unwrap();
+    memory.tell(BusTarget::One("orchestrator"), "listen news", &[], None, &near(), &codex, &OPEN).unwrap();
     let news = memory.listen(Duration::ZERO, &claude, || false).unwrap();
     assert!(news.message.contains("You are the orchestrator of this Space"), "{}", news.message);
     assert_eq!(news.data["isOrchestrator"], json!(true));
-    memory.tell(BusTarget::One("worker"), "listen too", &[], &near(), &claude, &OPEN).unwrap();
+    memory.tell(BusTarget::One("worker"), "listen too", &[], None, &near(), &claude, &OPEN).unwrap();
     let news = memory.listen(Duration::ZERO, &codex, || false).unwrap();
     assert!(!news.message.contains("You are the orchestrator of this Space"), "{}", news.message);
     assert_ne!(news.data["isOrchestrator"], json!(true));
@@ -278,7 +278,7 @@ fn listening_shows_while_listen_waits_and_clears_after_news() {
         let now = wait_listening(&lounge, &OPEN, "2:5");
         let until = now["listening"]["2:5"].as_u64().unwrap();
         assert!(until >= before + 20 && until <= before + 40, "until {until}, before {before}");
-        memory.tell(BusTarget::One("codex"), "wake up", &[], &near(), &claude, &OPEN).unwrap();
+        memory.tell(BusTarget::One("codex"), "wake up", &[], None, &near(), &claude, &OPEN).unwrap();
         assert!(waiting.join().unwrap().unwrap().message.contains("wake up"));
     });
     assert_eq!(listening(&chat(&lounge, &OPEN)).get("2:5"), None, "gone after news");
@@ -361,7 +361,7 @@ fn an_orchestrator_whose_terminal_moved_leads_the_old_space_no_more() {
     lounge.lead("w1", Some((1, 5)), &OPEN).unwrap();
     dir.memory("w2").listen(Duration::ZERO, &claude, || false).unwrap();
     assert_eq!(orchestrators(&chat(&lounge, &OPEN)).get("w1"), None, "also if it only listens");
-    assert!(dir.memory("w1").tell(BusTarget::One("orchestrator"), "hi", &[], &near(), &codex, &OPEN).is_err());
+    assert!(dir.memory("w1").tell(BusTarget::One("orchestrator"), "hi", &[], None, &near(), &codex, &OPEN).is_err());
 }
 
 #[test]
@@ -404,13 +404,13 @@ fn a_guest_of_the_orchestrator_is_not_it_and_can_write_to_it() {
 
     let connected = memory.connect("tester", &[], &[], &tester, &OPEN).unwrap();
     assert!(!connected.message.contains("You are the orchestrator"), "{}", connected.message);
-    memory.tell(BusTarget::One("tester"), "go", &[], &near(), &claude, &OPEN).unwrap();
+    memory.tell(BusTarget::One("tester"), "go", &[], None, &near(), &claude, &OPEN).unwrap();
     let news = memory.messages(false, &tester).unwrap();
     assert!(news.message.contains("go") && news.data.get("isOrchestrator").is_none(), "{}", news.message);
 
-    memory.tell(BusTarget::One("orchestrator"), "done", &[], &near(), &tester, &OPEN).unwrap();
+    memory.tell(BusTarget::One("orchestrator"), "done", &[], None, &near(), &tester, &OPEN).unwrap();
     assert_eq!(hear(&memory, &claude), ["done"]);
-    assert!(memory.tell(BusTarget::One("orchestrator"), "me", &[], &near(), &claude, &OPEN).unwrap_err().contains("you are the orchestrator"));
+    assert!(memory.tell(BusTarget::One("orchestrator"), "me", &[], None, &near(), &claude, &OPEN).unwrap_err().contains("you are the orchestrator"));
     assert!(memory.invite("orchestrator", &[], &[], &claude, &OPEN).is_err(), "a guest cannot take that name");
 }
 
@@ -442,7 +442,7 @@ fn a_guest_listens_apart_from_its_terminal_and_leaves_nothing_when_it_ends() {
 }
 
 fn tell(memory: &Memory, target: BusTarget, text: &str, who: &Author) -> String {
-    memory.tell(target, text, &[], &near(), who, &OPEN).unwrap().message
+    memory.tell(target, text, &[], None, &near(), who, &OPEN).unwrap().message
 }
 
 fn clear(lounge: &Lounge, rooms: Value) -> Result<(), String> {
@@ -568,7 +568,7 @@ fn only_what_the_user_saw_of_a_conversation_is_cleared() {
     lounge.say(serde_json::from_value(json!({ "direct": [[1, 5]] })).unwrap(), "5 from the user", &[], &near(), &OPEN).unwrap();
     let before = chat(&lounge, &OPEN);
     let waiting: Vec<_> = before["messages"].as_array().unwrap().iter().map(|one| one["waiting"].clone()).collect();
-    assert_eq!(waiting, [json!([]), json!(["codex"]), json!([]), json!(["backend"]), json!(["backend"])]);
+    assert_eq!(waiting, [json!([]), json!(["codex"]), json!(["backend"]), json!(["backend"]), json!(["backend"])]);
 
     // One more arrives while the user confirms.
     tell(&memory, BusTarget::One("user"), "6 late", &claude);
@@ -639,4 +639,73 @@ fn a_topic_does_not_wait_for_a_guest_that_was_dismissed() {
     assert!(!is_over());
     memory.dismiss("tester", &claude).unwrap();
     assert!(is_over());
+}
+
+#[test]
+fn an_answer_says_which_message_it_is_for_if_the_agent_could_read_it() {
+    let dir = Dir::new();
+    let (memory, lounge) = (dir.memory("w1"), dir.lounge());
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    let say = |room: Value, text: &str| lounge.say(serde_json::from_value(room).unwrap(), text, &[], &near(), &OPEN).unwrap();
+    say(json!({ "direct": [[1, 5]] }), "Which port?");
+    let heard = memory.messages(false, &claude).unwrap();
+    assert!(heard.message.contains("\n#1 ") && heard.message.contains("--reply-to"), "{}", heard.message);
+    assert_eq!(heard.data["messages"][0]["number"], 1);
+
+    let answer = |who: &Author, number, text: &str| memory.tell(BusTarget::One("user"), text, &[], Some(number), &near(), who, &OPEN).map(|reply| reply.message);
+    answer(&claude, 1, "80").unwrap();
+    assert!(answer(&codex, 1, "x").unwrap_err().contains("not for you"));
+    assert!(answer(&claude, 9, "x").unwrap_err().contains("no message #9"));
+    assert_eq!(chat(&lounge, &OPEN)["messages"][1]["replyTo"], 1);
+    memory.tell(BusTarget::One("codex"), "see", &[], Some(1), &near(), &claude, &OPEN).unwrap();
+    assert!(memory.messages(false, &codex).unwrap().message.contains("from claude (terminal 1), answering #1:"));
+
+    say(json!({ "direct": [[1, 5]] }), "Forget it");
+    clear(&lounge, json!([{ "room": { "direct": [[1, 5]] }, "until": 4 }])).unwrap();
+    assert!(answer(&claude, 4, "done").unwrap().contains("#4 is no longer there"));
+    assert_eq!(chat(&lounge, &OPEN)["messages"].as_array().unwrap().last().unwrap()["replyTo"], 4);
+}
+
+#[test]
+fn a_follower_that_moved_to_another_space_can_answer_what_it_heard_there() {
+    let dir = Dir::new();
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    dir.memory("w1").connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
+    tell(&dir.memory("w1"), BusTarget::Topic("api"), "ready?", &codex);
+    let moved = dir.memory("w2");
+    assert_eq!(hear(&moved, &claude), ["ready?"]);
+    assert!(moved.tell(BusTarget::One("2"), "yes", &[], Some(1), &near(), &claude, &OPEN).is_ok());
+}
+
+#[test]
+fn the_chat_tells_who_got_each_message_and_who_did_not() {
+    let dir = Dir::new();
+    let (memory, lounge) = (dir.memory("w1"), dir.lounge());
+    let (claude, codex, far) = (agent("claude", 1), agent("codex", 2), agent("far", 4));
+    memory.connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
+    memory.connect("tests", &["api"], &[], &codex, &OPEN).unwrap();
+    dir.memory("w2").connect("front", &[], &[], &far, &OPEN).unwrap();
+    for room in [json!({ "topic": "api@w1" }), json!({ "space": "w1" }), json!("global")] {
+        lounge.say(serde_json::from_value(room).unwrap(), "hi", &[], &near(), &OPEN).unwrap();
+    }
+    hear(&memory, &claude);
+    let who = |open: &[Open]| chat(&lounge, open)["messages"].as_array().unwrap().iter().map(|one| (one["heard"].clone(), one["waiting"].clone())).collect::<Vec<_>>();
+    assert_eq!(who(&OPEN), [(json!(["backend"]), json!(["tests"])), (json!(["backend"]), json!(["tests"])), (json!(["backend"]), json!(["tests", "front"]))]);
+    assert_eq!(who(&[(1, 5)])[2].1, json!([]), "who closed is not waiting");
+    assert_eq!(chat(&lounge, &[(1, 5), (3, 5)])["known"], json!(["1:5"]));
+}
+
+#[test]
+fn who_got_a_message_stays_when_it_moves_or_closes_and_who_wrote_does_not_wait_for_it() {
+    let dir = Dir::new();
+    let (memory, lounge) = (dir.memory("w1"), dir.lounge());
+    let (claude, codex) = (agent("claude", 1), agent("codex", 2));
+    tell(&memory, BusTarget::Space, "hi", &codex);
+    assert_eq!(chat(&lounge, &OPEN)["known"], json!(["2:5"]), "it only wrote");
+    hear(&memory, &claude);
+    dir.memory("w2").messages(false, &claude).unwrap();
+    memory.connect("later", &[], &[], &claude, &OPEN).unwrap();
+    let first = |open: &[Open]| chat(&lounge, open)["messages"][0].clone();
+    assert_eq!((&first(&OPEN)["heard"], &first(&OPEN)["waiting"]), (&json!(["claude"]), &json!([])));
+    assert_eq!(first(&[])["heard"], json!(["claude"]));
 }

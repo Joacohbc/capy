@@ -66,6 +66,7 @@ export function conversations(chat, { spaces, agents, currentSpace }, now = Date
         name: nameOf(peer?.name ?? name),
         isNamed: !isOpen || Boolean(peer || guest),
         tab: own?.label ?? "",
+        state: entry?.state ?? null,
         agent: guest ? null : (peer?.agent ?? entry?.agent ?? null),
         space: own?.space ?? peer?.space?.name ?? entry?.space ?? "",
         spaceId: own?.spaceId ?? peer?.space?.id ?? (isOpen ? Object.keys(orchestrators).find((space) => orchestrators[space] === id) : null) ?? "",
@@ -85,7 +86,20 @@ export function conversations(chat, { spaces, agents, currentSpace }, now = Date
   for (const peer of chat.connected) peer.topics.forEach((key) => addTopic(key, peer.space));
   for (const { agent, sessionId } of agents) if (open.has(sessionId)) addDirect({ [`${sessionId}:${open.get(sessionId)}`]: agent });
   for (const peer of chat.connected) if (!peer.guest || guestKeys.has(peerKey(peer))) addDirect({ [peerKey(peer)]: peer.name });
-  for (const message of chat.messages) {
+  const known = new Set(chat.known ?? []);
+  // The bus only knows who used it: one that never did waits for what is said to its Space.
+  const silent = agents.filter((one) => !one.detached && open.has(one.sessionId) && !known.has(`${one.sessionId}:${open.get(one.sessionId)}`));
+  const silentFor = ({ channel, target, at }) => (channel === "space" ? silent.filter((one) => one.spaceId === target && at >= open.get(one.sessionId)).map((one) => one.agent) : []);
+  const answers = new Map();
+  const asked = new Map(chat.messages.map((one) => [one.number, one]));
+  // What the user asked is not answered by what one agent tells another of it.
+  const isAnswer = ({ replyTo, channel, members }) => replyTo != null && !(asked.get(replyTo)?.isUser && channel === "direct" && Object.keys(members).length > 1);
+  for (const one of chat.messages.filter(isAnswer)) {
+    const { replyTo, from } = one;
+    answers.set(replyTo, [...new Set([...(answers.get(replyTo) ?? []), from])]);
+  }
+  for (const said of chat.messages) {
+    const message = { ...said, waiting: [...(said.waiting ?? []), ...silentFor(said)], answeredBy: answers.get(said.number) ?? [] };
     const { channel, target, space } = message;
     const conversation =
       channel === "direct" ? addDirect(message.members) : channel === "topic" ? addTopic(target, space) : channel === "space" ? addSpace(target, space?.id === target ? space.name : null) : found.get("global");
@@ -215,6 +229,27 @@ export function answersElsewhere(rooms, room) {
   };
   const unreadOf = (one) => (one.unread ? one.messages.filter((message) => !message.isUser).slice(-one.unread) : []);
   return rooms.filter((one) => isOnlyForUser(one) && unreadOf(one).some((message) => message.number > asked && couldRead(one, message)));
+}
+
+/**
+ * What capy knows of a message: if it still waits, who got it, and who answered it. Never that it was
+ * read: an agent gets it, and nobody can tell what it did with it.
+ */
+export function deliveryOf(message, room) {
+  const { heard = [], waiting = [], answeredBy = [], isUser } = message;
+  const names = (list) => list.map(nameOf).join(", ");
+  const total = heard.length + waiting.length;
+  // What agents tell the user, who has it in front.
+  if (!isUser && !total && !answeredBy.length) return null;
+  // In a direct one somebody may have closed: that one does not get it any more.
+  const isThere = (name) => room.kind !== "direct" || room.members.some((one) => one.isOpen && message.members[one.key] === name);
+  const [queued, lost] = [waiting.filter(isThere), waiting.filter((name) => !isThere(name))];
+  const left = [queued.length ? t("En cola: {names}", { names: names(queued) }) : "", lost.length ? t("No se entregó: {names}", { names: names(lost) }) : ""].filter(Boolean).join(" · ");
+  const withLeft = (text) => [text, left].filter(Boolean).join(" · ");
+  if (answeredBy.length) return withLeft(t("Respondió {names}", { names: names(answeredBy) }));
+  if (!total) return t("No había nadie para recibirlo");
+  if (!heard.length) return total > 1 ? left : lost.length ? t("No se entregó") : t("En cola");
+  return withLeft(waiting.length ? t("Entregado a {n} de {total}: {names}", { n: heard.length, total, names: names(heard) }) : t("Entregado a {names}", { names: names(heard) }));
 }
 
 /** Whether a message goes under the name of the one before it. */

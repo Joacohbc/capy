@@ -265,7 +265,8 @@
         { "name": "text", "type": "lines", "required": true, "maxBytes": 4000, "description": "What to tell them, in Markdown, up to 4000 bytes. The user sees it in a chat, with its mermaid diagrams drawn. Longer things go in a file or the memory." },
         { "name": "files", "type": "file", "many": true, "maxItems": 10, "description": "Files to point at, like a plan in Markdown. Only their paths are sent." },
         { "name": "topic", "type": "text", "max": 60, "description": "Send it to those who follow this topic of the Space; with global, the topic that all Spaces share." },
-        { "name": "global", "type": "boolean", "description": "Send it to everyone who is connected, in any Space; with topic, to a global topic." }
+        { "name": "global", "type": "boolean", "description": "Send it to everyone who is connected, in any Space; with topic, to a global topic." },
+        { "name": "reply-to", "type": "integer", "min": 1, "max": 9007199254740991, "description": "The number of the message this answers, as messages and listen tell it: the user sees which one." }
       ]
     },
     {

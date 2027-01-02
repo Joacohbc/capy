@@ -1,11 +1,11 @@
 <script>
   import Icon from "@/lib/Icon.svelte";
   import { t } from "@/lib/i18n.js";
+  import { stateLabel } from "@/agents/states.js";
 
   let { entries, iconFor = () => null, onSelect, hasBoards = () => false, onBoards = null, rail = false } = $props();
 
-  const LABELS = { working: t("trabajando"), waiting: t("esperando"), done: t("terminó"), idle: t("inactivo") };
-  const SUBAGENT_LABELS = { working: LABELS.working, asking: LABELS.waiting, done: LABELS.done, failed: t("falló") };
+  const SUBAGENT_LABELS = { working: stateLabel("working"), asking: stateLabel("waiting"), done: stateLabel("done"), failed: t("falló") };
   const ORDER = { waiting: 0, working: 1, done: 2, idle: 3 };
   const sorted = $derived([...entries].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.label.localeCompare(b.label)));
 </script>
@@ -14,7 +14,7 @@
   <div class="rail" title={t("Agentes: {n}", { n: entries.length })}>
     <span class="rail-head"><Icon name="agents" size={16} /><span>{entries.length}</span></span>
     {#each sorted.slice(0, 8) as e (e.key ?? e.sessionId)}
-      <button class="icon" title="{e.agent} · {LABELS[e.state] ?? e.state}\n{e.space} › {e.label}" onclick={(ev) => { ev.stopPropagation(); onSelect(e); }}>
+      <button class="icon" title="{e.agent} · {stateLabel(e.state)}\n{e.space} › {e.label}" onclick={(ev) => { ev.stopPropagation(); onSelect(e); }}>
         {#if iconFor(e.agent)}<img src={iconFor(e.agent)} alt="" width="18" height="18" />{/if}
         <span class="dot {e.state}"></span>
       </button>
@@ -30,7 +30,7 @@
         <span class="dot {e.state}"></span>
       </span>
       <span class="text">
-        <span class="name">{e.agent} <span class="state {e.state}">{LABELS[e.state] ?? e.state}</span></span>
+        <span class="name">{e.agent} <span class="state {e.state}">{stateLabel(e.state)}</span></span>
         <span class="meta">{e.space} › {e.label}</span>
         {#if e.report?.text}<span class="task" title={e.report.text}>{e.report.text}</span>{/if}
         {#each e.report?.subagents ?? [] as s (s.name)}

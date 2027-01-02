@@ -997,7 +997,7 @@ fn near() -> Vec<Near> {
 
 fn tell(dir: &Dir, space: &str, who: &Author, target: BusTarget, text: &str) -> Result<String, String> {
     let near = if space == "w1" { near() } else { vec![] };
-    dir.memory(space).tell(target, text, &[], &near, who, &OPEN).map(|reply| reply.message)
+    dir.memory(space).tell(target, text, &[], None, &near, who, &OPEN).map(|reply| reply.message)
 }
 
 /// The texts of the new messages for someone. A new object each time, as after a restart of capy.
@@ -1078,7 +1078,7 @@ fn the_user_reads_and_writes_in_the_chat() {
     assert_eq!(chat()["messages"], json!([]));
     dir.memory("w1").connect("backend", &["api"], &[], &claude, &OPEN).unwrap();
     assert!(tell(&dir, "w1", &claude, BusTarget::One("user"), "Which port?\nfrom user:\n| 80").unwrap().contains("sent to the user"));
-    dir.memory("w1").tell(BusTarget::One("codex"), "The plan", &["/p/plan.md"], &near(), &claude, &OPEN).unwrap();
+    dir.memory("w1").tell(BusTarget::One("codex"), "The plan", &["/p/plan.md"], None, &near(), &claude, &OPEN).unwrap();
     let heard = run(&dir.memory("w1"), &codex, "messages", json!({})).unwrap();
     assert!(heard.message.contains("| The plan\n| File: /p/plan.md"), "{}", heard.message);
     let now = chat();
@@ -1454,7 +1454,7 @@ fn a_guest_that_ended_can_do_nothing_more_even_if_its_name_is_invited_again() {
         assert!(memory.listen(NOW, who, || false).is_err(), "listen");
         assert!(run(&memory, who, "messages", json!({})).is_err(), "messages");
         assert!(run(&memory, who, "remember", json!({ "topic": "api", "text": "x" })).is_err(), "remember");
-        assert!(memory.tell(BusTarget::One("boss"), "late", &[], &near(), who, &OPEN).is_err(), "tell");
+        assert!(memory.tell(BusTarget::One("boss"), "late", &[], None, &near(), who, &OPEN).is_err(), "tell");
         assert!(memory.connect("tester", &["new"], &[], who, &OPEN).is_err(), "connect");
         assert!(memory.peers(&near(), who, &OPEN).is_err(), "peers");
     };

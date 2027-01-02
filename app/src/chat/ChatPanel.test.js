@@ -320,7 +320,7 @@ it("says whether the agent listens and offers its terminal when it does not", ()
   const talking = agentRoom("talking", { leads: null, listens: true, spaceId: "s1", terminal: 2, started: 5 });
   let view = show([talking], { selected: talking.key, currentSpace: "s1", spaces, onTerminal });
   expect(view.target.textContent).toContain("Escucha ahora");
-  expect(view.target.textContent).not.toContain("No está escuchando: lo leerá cuando revise sus mensajes");
+  expect(view.target.textContent).not.toContain("No está escuchando: lo recibirá cuando revise sus mensajes");
   expect(buttonWith(view.target, "Ir a su terminal")).toBeUndefined();
   unmount(shown);
   shown = null;
@@ -328,7 +328,7 @@ it("says whether the agent listens and offers its terminal when it does not", ()
 
   const quiet = agentRoom("quiet", { leads: null, listens: false, spaceId: "s1", terminal: 3, started: 5 });
   view = show([quiet], { selected: quiet.key, currentSpace: "s1", spaces, onTerminal });
-  expect(view.target.textContent).toContain("No está escuchando: lo leerá cuando revise sus mensajes");
+  expect(view.target.textContent).toContain("No está escuchando: lo recibirá cuando revise sus mensajes");
   expect(view.target.textContent).not.toContain("Escucha ahora");
   const terminal = buttonWith(view.target, "Ir a su terminal");
   expect(terminal).toBeDefined();
@@ -457,4 +457,26 @@ it("unfolds what ended for the conversation that is shown, and cuts a preview wi
   state.set("gone");
   flushSync();
   expect(fold().getAttribute("aria-expanded")).toBe("true");
+});
+
+it("quotes the message that is answered, and goes to it", () => {
+  const onMessage = vi.fn();
+  const asked = said(1, { from: "user", agent: null, isUser: true, text: "**Which** port?", heard: ["backend"], answeredBy: ["backend"] });
+  const rooms = [roomOf("a", [said(2, { replyTo: 1 }), said(3, { replyTo: 9 })]), roomOf("b", [asked])];
+  const { target } = show(rooms, { onMessage });
+  const [quote, gone] = target.querySelectorAll(".quote");
+  expect(quote.textContent).toBe("Tú: Which port?");
+  quote.click();
+  expect(onMessage).toHaveBeenCalledWith(1);
+  expect([gone.tagName, gone.textContent]).toEqual(["P", "Responde a un mensaje que ya no está"]);
+});
+
+it("shows the state of the agent apart from the one of the message", () => {
+  const room = agentRoom("backend", { listens: true });
+  Object.assign(room, { messages: [said(1, { from: "user", agent: null, isUser: true, members: { "1:5": "backend" }, waiting: ["backend"] })] });
+  Object.assign(room.members[0], { key: "1:5", state: "working" });
+  const { target } = show([room]);
+  expect(target.querySelector("header").textContent).toContain("Escucha ahora · claude, trabajando");
+  expect(target.querySelector("nav .room").textContent).toContain("trabajando");
+  expect(target.querySelector(".heard").textContent).toContain("En cola");
 });

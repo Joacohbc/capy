@@ -231,7 +231,7 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
         "peers" => memory.peers(&near(&mut told)?, &author, &open_terminals(app)?)?,
         "tell" => {
             let target = target_of(text("to"), text("topic"), request.args.get("global").is_some_and(|global| global == true))?;
-            memory.tell(target, text("text").unwrap_or_default(), &many("files"), &near(&mut told)?, &author, &open_terminals(app)?)?
+            memory.tell(target, text("text").unwrap_or_default(), &many("files"), request.args.get("reply-to").and_then(|number| number.as_u64()), &near(&mut told)?, &author, &open_terminals(app)?)?
         }
         "listen" => {
             let _turn = Turn::take(&WAITING, MAX_WAITING).ok_or("too many agents listen at once; try again when one ends")?;
