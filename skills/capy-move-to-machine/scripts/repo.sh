@@ -5,7 +5,7 @@
 # The working tree and the index travel as two throwaway commits, so git itself hashes and checks
 # every byte. A snapshot writes nothing in the source repository.
 
-die() { printf 'capy-delegate: %s\n' "$*" >&2; exit 1; }
+die() { printf 'capy-move-to-machine: %s\n' "$*" >&2; exit 1; }
 
 g() { git -C "$ROOT" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false -c advice.addEmbeddedRepo=false -c log.showSignature=false "$@"; }
 
@@ -78,7 +78,7 @@ print_state() {
 
 commit_tree() {
   tree=$1; message=$2; shift 2
-  GIT_AUTHOR_NAME=capy-delegate GIT_AUTHOR_EMAIL=capy-delegate@localhost GIT_COMMITTER_NAME=capy-delegate GIT_COMMITTER_EMAIL=capy-delegate@localhost \
+  GIT_AUTHOR_NAME=capy-move-to-machine GIT_AUTHOR_EMAIL=capy-move-to-machine@localhost GIT_COMMITTER_NAME=capy-move-to-machine GIT_COMMITTER_EMAIL=capy-move-to-machine@localhost \
     g commit-tree "$tree" -m "$message" "$@"
 }
 
@@ -113,11 +113,11 @@ cmd_snapshot() {
   # A fixed date gives the same commits again when an interrupted command is repeated.
   GIT_AUTHOR_DATE="@$(g show -s --format=%ct "$HEAD_OID") +0000"; GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
   export GIT_AUTHOR_DATE GIT_COMMITTER_DATE
-  index_commit=$(commit_tree "$INDEX_TREE" 'capy-delegate: index' -p "$HEAD_OID")
-  work_commit=$(commit_tree "$WORK_TREE" 'Work in progress (capy-delegate)' -p "$HEAD_OID")
+  index_commit=$(commit_tree "$INDEX_TREE" 'capy-move-to-machine: index' -p "$HEAD_OID")
+  work_commit=$(commit_tree "$WORK_TREE" 'Work in progress (capy-move-to-machine)' -p "$HEAD_OID")
   unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
   # Always new, because git refuses to write a bundle with nothing in it.
-  unique=$(commit_tree "$INDEX_TREE" "capy-delegate: $(date +%s%N)" -p "$HEAD_OID")
+  unique=$(commit_tree "$INDEX_TREE" "capy-move-to-machine: $(date +%s%N)" -p "$HEAD_OID")
   plain_objects
   list_refs > "$out/refs"
   g stash list --format='%H %gs' > "$out/stashes"
@@ -185,7 +185,7 @@ add_stashes() {
   g stash list --format='%H' > "$2/have"
   awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) print line[i] }' "$1/stashes" > "$2/stashes"
   while read -r oid message; do
-    grep -qx "$oid" "$2/have" || GIT_COMMITTER_NAME=capy-delegate GIT_COMMITTER_EMAIL=capy-delegate@localhost g stash store -m "$message" "$oid"
+    grep -qx "$oid" "$2/have" || GIT_COMMITTER_NAME=capy-move-to-machine GIT_COMMITTER_EMAIL=capy-move-to-machine@localhost g stash store -m "$message" "$oid"
   done < "$2/stashes"
 }
 
@@ -212,7 +212,7 @@ hide() { [ ! -e "$ROOT/$2" ] && [ ! -L "$ROOT/$2" ] || g update-index "$1" -- "$
 
 # Makes the working copy equal to the snapshot in $2, keeping what it replaces under
 # refs/capy-delegate/backup/$3. The files change first, because that is
-# the step that can refuse. With $4 = own the copy belongs to this delegation: a branch renamed on
+# the step that can refuse. With $4 = own the copy belongs to this move: a branch renamed on
 # the other side (`a` to `a/b`) replaces the old one, which is kept in the backup.
 cmd_restore() {
   open_repo "$1"; in=$2; stamp=$3; own=${4:-}
@@ -252,8 +252,8 @@ cmd_restore() {
   if [ "$HEAD_OID" != none ]; then set -- -p "$HEAD_OID"; else set --; fi
   if [ "$HEAD_OID" != none ] || [ -n "$(g ls-tree "$WORK_TREE" | head -n 1)" ]; then
     {
-      printf 'create %s/index %s\n' "$backup" "$(commit_tree "$INDEX_TREE" 'capy-delegate: replaced index' "$@")"
-      printf 'create %s/work %s\n' "$backup" "$(commit_tree "$WORK_TREE" 'capy-delegate: replaced files' "$@")"
+      printf 'create %s/index %s\n' "$backup" "$(commit_tree "$INDEX_TREE" 'capy-move-to-machine: replaced index' "$@")"
+      printf 'create %s/work %s\n' "$backup" "$(commit_tree "$WORK_TREE" 'capy-move-to-machine: replaced files' "$@")"
       awk -v b="$backup" '$3 != "none" { print "create " b "/" $2 " " $3 }' "$tmp/changes"
     } | g update-ref --stdin
     printf 'backup=%s\n' "$backup"
@@ -263,11 +263,11 @@ cmd_restore() {
   g diff-tree -r --no-renames --diff-filter=D --name-only -z "$WORK_TREE" "$(value work_tree "$in/manifest")" | tr '\0' '\n' | sort | comm -12 - "$tmp/untracked" | sed 's/^/removed=/'
   hidden_files '[Ss]' > "$tmp/skip"; hidden_files '[a-z]' > "$tmp/assume"
   GIT_INDEX_FILE=$tmp/index g read-tree -m -u "$WORK_TREE" "$(value work_tree "$in/manifest")" || { drop_incoming; die "git could not update the files of $ROOT"; }
-  g update-ref -m 'capy-delegate' --stdin < "$tmp/updates"
+  g update-ref -m 'capy-move-to-machine' --stdin < "$tmp/updates"
   if [ "$head_ref" = detached ]; then
-    g update-ref --no-deref -m 'capy-delegate' HEAD "$(value head_oid "$in/manifest")"
+    g update-ref --no-deref -m 'capy-move-to-machine' HEAD "$(value head_oid "$in/manifest")"
   else
-    g symbolic-ref -m 'capy-delegate' HEAD "$head_ref"
+    g symbolic-ref -m 'capy-move-to-machine' HEAD "$head_ref"
   fi
   g read-tree "$(value index_tree "$in/manifest")"
   g update-index -q --refresh >/dev/null || :
@@ -302,7 +302,7 @@ cmd_branches() {
   done < "$tmp/new"
   awk '{ print "update " $2 " " $1 }' "$tmp/new" > "$tmp/updates"
   try_refs "$tmp/updates"
-  g update-ref -m 'capy-delegate' --stdin < "$tmp/updates"
+  g update-ref -m 'capy-move-to-machine' --stdin < "$tmp/updates"
   add_stashes "$in" "$tmp"
   drop_incoming
   sed -e 's/^[^ ]* refs\/heads\//branch=/' -e 's/^[^ ]* refs\/tags\//tag=/' "$tmp/new"
@@ -326,7 +326,7 @@ expand() { case $1 in '~') printf %s "$HOME" ;; '~/'*) printf '%s/%s' "$HOME" "$
 
 marker() { cat "$GITDIR/capy-delegate/$1" 2>/dev/null || :; }
 
-# What is in the destination folder: absent, empty, ours (an earlier delegation of this project),
+# What is in the destination folder: absent, empty, ours (an earlier move of this project),
 # clone (a clean clone of the same repository) or blocked:<reason>.
 cmd_target() {
   target=$(expand "$1"); project=$2; root_commit=$3
@@ -342,9 +342,9 @@ cmd_target() {
   if [ "$top" != "$(cd "$target" && pwd -P)" ]; then echo 'target=blocked:the folder has other content'; return; fi
   open_repo "$target"
   if [ -n "$(marker project)" ]; then
-    if [ "$(marker project)" != "$project" ]; then echo 'target=blocked:it holds a delegation of another project'; return; fi
+    if [ "$(marker project)" != "$project" ]; then echo 'target=blocked:it holds a move of another project'; return; fi
     # The same id means the answer to `mark` was lost on the way, so this side never knew.
-    if [ "$(marker phase)" = remote ] && [ "$(marker id)" != "${4:-}" ]; then echo "target=blocked:the delegation $(marker id) is still working there; bring it back first"; return; fi
+    if [ "$(marker phase)" = remote ] && [ "$(marker id)" != "${4:-}" ]; then echo "target=blocked:the move $(marker id) is still working there; bring it back first"; return; fi
     echo target=ours; return
   fi
   if ! g cat-file -e "$root_commit^{commit}" 2>/dev/null; then echo 'target=blocked:it is another repository'; return; fi

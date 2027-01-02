@@ -1,12 +1,12 @@
 // @vitest-environment node
-// capy-delegate: the way back, and every agent there and back.
+// capy-move-to-machine: the way back, and every agent there and back.
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ID, PLAN, SCRIPTS, claudeFile, cleanups, delegated, picture, planLib, read, world, write } from "@/agents/delegate-skill.fixture.js";
+import { ID, PLAN, SCRIPTS, claudeFile, cleanups, delegated, picture, planLib, read, world, write } from "@/agents/move-skill.fixture.js";
 
-describe("capy-delegate: coming back", () => {
+describe("capy-move-to-machine: coming back", () => {
   const work = (w) => {
     const there = w.gitIn(w.there);
     there("add", "-A");
@@ -153,7 +153,7 @@ describe("capy-delegate: coming back", () => {
   });
 });
 
-describe("capy-delegate: the other agents, there and back", () => {
+describe("capy-move-to-machine: the other agents, there and back", () => {
   const trip = (w, agent, id, change) => {
     write(join(w.base, "note.md"), "note");
     w.ok(["plan", "server", "--agent", agent, "--conversation", id, "--task", "x", "--dir", w.there]);

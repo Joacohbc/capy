@@ -1,4 +1,4 @@
-// The `capy-delegate` skill leaves capy-web running on the destination, once the agent can resume there.
+// The `capy-move-to-machine` skill leaves capy-web running on the destination, once the agent can resume there.
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { networkInterfaces } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { cleanSpace } from "@/layout/workspace.js";
-import { AT, cleanups, claudeFile, command, KEY, mess, PLAN, planLib, read, runningWeb, SCRIPTS, webBundle, webServer, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
+import { AT, cleanups, claudeFile, command, KEY, mess, PLAN, planLib, read, runningWeb, SCRIPTS, webBundle, webServer, withClaude, world, write } from "@/agents/move-skill.fixture.js";
 
 const { describeBundle, findBundle, freePort, packArgs, programArch } = await import(/* @vite-ignore */ pathToFileURL(join(SCRIPTS, "lib/web.mjs")).href);
 
@@ -283,7 +283,7 @@ describe("a destination where capy-web already runs", () => {
     expect(out).toMatch(new RegExp(`-L 2\\d{4}:127\\.0\\.0\\.2:${port} -- server`));
     expect(out).toMatch(/stops working when this machine is off/);
     expect(w.ok(["web", "--web-at", AT], { answer: "" })).toContain(`${AT}/#token=${KEY}`);
-    expect(w.ok(["web", "--web-at", AT])).toMatch(new RegExp(`capy-delegate web --web-at ${AT}\n$`));
+    expect(w.ok(["web", "--web-at", AT])).toMatch(new RegExp(`capy-move-to-machine web --web-at ${AT}\n$`));
   });
 
   it("warns when the key would cross a network unencrypted, in the plan and later", () => {

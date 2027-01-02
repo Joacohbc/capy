@@ -1,14 +1,14 @@
 // @vitest-environment node
-// capy-delegate over a real SSH server.
+// capy-move-to-machine over a real SSH server.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PLAN, cleanups, mess, picture, remoteLib, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
+import { PLAN, cleanups, mess, picture, remoteLib, withClaude, world, write } from "@/agents/move-skill.fixture.js";
 
 const SSHD = "/usr/sbin/sshd";
-describe.skipIf(!existsSync(SSHD))("capy-delegate over a real SSH server", () => {
+describe.skipIf(!existsSync(SSHD))("capy-move-to-machine over a real SSH server", () => {
   it("goes and comes back", async () => {
     const w = world({ project: "delegate project" });
     mess(w);

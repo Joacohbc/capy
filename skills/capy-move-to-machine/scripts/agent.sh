@@ -2,7 +2,7 @@
 # machines as `sh -s -- <command> <args>`. Conversation files are copied as they are: their format
 # is private to each agent and changes between versions.
 
-die() { printf 'capy-delegate: %s\n' "$*" >&2; exit 1; }
+die() { printf 'capy-move-to-machine: %s\n' "$*" >&2; exit 1; }
 sum() { sha256sum < "$1" | cut -d ' ' -f 1; }
 # The conversation $2 of agent $1 and, for Antigravity, what is still only in its write-ahead log $3.
 sum_all() { if [ "$1" = agy ] && [ -s "$3" ]; then cat "$2" "$3" | sha256sum | cut -d ' ' -f 1; else sum "$2"; fi; }
@@ -239,7 +239,7 @@ cmd_resumable() {
     codex)
       scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT; reply=$scratch/reply; : > "$reply"
       # It leaves when its input ends, so that stays open until it answers.
-      { printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"capy-delegate","version":"1"}}}' '{"method":"initialized"}' \
+      { printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"capy-move-to-machine","version":"1"}}}' '{"method":"initialized"}' \
         "{\"id\":2,\"method\":\"thread/read\",\"params\":{\"threadId\":\"$id\",\"includeTurns\":false}}"
         tries=0
         while [ "$tries" -lt 50 ] && [ ! -e "$reply.done" ] && ! grep -q '"id":2[,}]' "$reply"; do sleep 0.2; tries=$((tries + 1)); done

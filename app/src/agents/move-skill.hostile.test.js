@@ -1,12 +1,12 @@
 // @vitest-environment node
-// capy-delegate: what a compromised destination sends back.
+// capy-move-to-machine: what a compromised destination sends back.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { delegated, picture, read, remoteLib, world, write } from "@/agents/delegate-skill.fixture.js";
+import { delegated, picture, read, remoteLib, world, write } from "@/agents/move-skill.fixture.js";
 
-describe("capy-delegate: a hostile destination", () => {
+describe("capy-move-to-machine: a hostile destination", () => {
   const tamper = (w, script) => write(w.env.FAKE_TAMPER, `cd "$1" && ${script}\n`);
 
   it.each([
@@ -84,13 +84,13 @@ describe("capy-delegate: a hostile destination", () => {
     const w = delegated();
     writeFileSync(join(w.there, ".git/config"), "[broken\n");
     w.fails(["back"], /./, { answer: "yes" });
-    expect(w.errors.trim().split("\n").every((l, i) => l.startsWith(i ? "  server| " : "capy-delegate: server| "))).toBe(true);
+    expect(w.errors.trim().split("\n").every((l, i) => l.startsWith(i ? "  server| " : "capy-move-to-machine: server| "))).toBe(true);
   });
 
   it("cannot write escape sequences on the terminal", () => {
     const w = delegated();
     writeFileSync(join(w.there, ".git/capy-delegate/id"), "\u001b]0;x\u0007\n");
-    w.fails(["back"], /another delegation/, { answer: "yes" });
+    w.fails(["back"], /another move/, { answer: "yes" });
     expect(w.errors).not.toMatch(/[\u001b\u0007]/);
   });
 });

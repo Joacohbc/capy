@@ -130,7 +130,7 @@ fn data_dir() -> PathBuf {
 
 /// Replaces the UI bundle and the user skills in `data` with those of the extracted archive `src`;
 /// one that the archive lacks stays as it is. Agents see the skills through links to this folder,
-/// so the links are never touched.
+/// so the links stay as they are ([`relink`] changes those of a skill with a new name).
 fn swap_data(src: &Path, data: &Path) -> Result<(), String> {
     for (name, sample) in [("dist", "dist/index.html"), ("skills", "skills")] {
         if src.join(sample).exists() {
@@ -138,6 +138,43 @@ fn swap_data(src: &Path, data: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// When capy opens: the version that downloads an update is the previous one, and does not know the
+/// new names.
+pub fn relink_skills() {
+    let (home, data) = (PathBuf::from(std::env::var_os("HOME").unwrap_or_default()), data_dir());
+    // A relative path would start at the current folder.
+    if home.is_absolute() && data.is_absolute() {
+        relink(&home, &data);
+    }
+}
+
+/// Skills that changed their name.
+const RENAMED: [(&str, &str); 1] = [("capy-delegate", "capy-move-to-machine")];
+
+/// Where capy's link to the old name of a skill was, puts one to the new name, as install.sh does.
+/// Whatever is not that exact link belongs to the user. A failure leaves the old link: only the
+/// agents would notice, and `install.sh --skills` corrects it.
+fn relink(home: &Path, data: &Path) {
+    let skills = data.join("capy/skills");
+    for (old, new) in RENAMED {
+        if skills.join(old).exists() || !skills.join(new).is_dir() {
+            continue;
+        }
+        for agent in [".agents/skills", ".claude/skills"] {
+            let (from, to) = (home.join(agent).join(old), home.join(agent).join(new));
+            // The exact text, as install.sh compares it: for `Path`, `a/b/` is the same as `a/b`.
+            let mut ours = data.as_os_str().to_owned();
+            ours.push(format!("/capy/skills/{old}"));
+            if !std::fs::read_link(&from).is_ok_and(|target| target.as_os_str() == ours) {
+                continue;
+            }
+            if std::fs::symlink_metadata(&to).is_ok() || std::os::unix::fs::symlink(skills.join(new), &to).is_ok() {
+                let _ = std::fs::remove_file(&from);
+            }
+        }
+    }
 }
 
 /// Replaces a folder whole, the way install.sh does: copied beside it, then swapped in. The old one
@@ -270,6 +307,41 @@ mod tests {
     fn the_update_takes_the_desktop_archive_not_capy_web_or_capyd() {
         let names = ["capy-web-0.18.0-linux-x86_64.tar.gz", "capyd-0.18.0-linux-x86_64.tar.gz", "capy-0.18.0-linux-x86_64.tar.gz"];
         assert_eq!(names.iter().find(|n| **n == desktop_archive("0.18.0")), Some(&"capy-0.18.0-linux-x86_64.tar.gz"));
+    }
+
+    #[test]
+    fn a_skill_with_a_new_name_takes_the_place_of_the_link_of_capy_and_of_nothing_else() {
+        let root = std::env::temp_dir().join(format!("capy-relink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (data, [old, new]) = (root.join("share"), ["capy-delegate", "capy-move-to-machine"]);
+        let skills = data.join("capy/skills");
+        let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+        let at = |home: &str, agent: &str, name: &str| root.join(home).join(agent).join("skills").join(name);
+        for home in ["a", "b"] {
+            for agent in [".agents", ".claude"] {
+                std::fs::create_dir_all(root.join(home).join(agent).join("skills")).unwrap();
+            }
+        }
+        std::fs::create_dir_all(skills.join(old)).unwrap();
+        link(skills.join(old), at("a", ".claude", old)).unwrap();
+        relink(&root.join("a"), &data);
+        assert!(at("a", ".claude", old).exists(), "before the update");
+
+        std::fs::rename(skills.join(old), skills.join(new)).unwrap();
+        let mine = PathBuf::from(format!("{}/", skills.join(old).display()));
+        link(mine.clone(), at("a", ".agents", old)).unwrap();
+        relink(&root.join("a"), &data);
+        assert_eq!(std::fs::read_link(at("a", ".claude", new)).unwrap(), skills.join(new));
+        assert!(std::fs::symlink_metadata(at("a", ".claude", old)).is_err());
+        assert_eq!(std::fs::read_link(at("a", ".agents", old)).unwrap().as_os_str(), mine.as_os_str(), "one of the user");
+        assert!(std::fs::symlink_metadata(at("a", ".agents", new)).is_err(), "it was not linked there");
+
+        link(skills.join(old), at("b", ".claude", old)).unwrap();
+        std::fs::create_dir_all(at("b", ".claude", new)).unwrap();
+        relink(&root.join("b"), &data);
+        assert!(at("b", ".claude", new).is_dir() && std::fs::read_link(at("b", ".claude", new)).is_err(), "a folder of the user");
+        assert!(std::fs::symlink_metadata(at("b", ".claude", old)).is_err(), "capy's link led nowhere");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

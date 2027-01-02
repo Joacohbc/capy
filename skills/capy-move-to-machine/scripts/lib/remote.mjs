@@ -82,7 +82,7 @@ export function machine(env, host = null) {
   };
   const checked = (argv, options) => {
     const result = run(argv, options);
-    if (result.code !== 0) fail(quoted(host, result.stderr.trim().replace(/^capy-delegate: /gm, "")) || `${argv[0]} failed (${result.code})`);
+    if (result.code !== 0) fail(quoted(host, result.stderr.trim().replace(/^capy-move-to-machine: /gm, "")) || `${argv[0]} failed (${result.code})`);
     return result.stdout;
   };
   const call = (name, args, options) => checked(["sh", "-s", "--", ...args], { stdin: script(name), ...options });

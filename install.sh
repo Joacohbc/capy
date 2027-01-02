@@ -8,6 +8,7 @@
 #
 # --skills also links capy's skills for AI agents (<data>/capy/skills, replaced by every install
 # and update) in ~/.agents/skills and ~/.claude/skills. Whatever is there and is not capy's stays.
+# Without it those folders do not change, except for capy's own link to a skill with a new name.
 # --web installs only capy-web (with capyd and its UI bundle) from the static release tarball, for
 # x86_64 or aarch64 and without any desktop library: a server, a Raspberry Pi or a container.
 # --check only reports dependencies and the links of the skills. A missing system library stops the
@@ -88,6 +89,20 @@ check_skills() {
     done
   done
   [ "$found" = 1 ] || say "no skills installed"
+}
+
+# A skill that changed its name: where capy's link to the old one was, now goes the new one. It asks
+# for no option, because the user had already linked it.
+rename_skill() {
+  [ -d "$SKILLS_DIR/$2" ] && [ ! -d "$SKILLS_DIR/$1" ] || return 0
+  for agent in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+    is_skill_link "$agent/$1" || continue
+    if ! exists "$agent/$2"; then
+      ln -s "$SKILLS_DIR/$2" "$agent/$2" 2>/dev/null || { say "could not link $agent/$2"; continue; }
+      say "the skill $1 is now $2, in $agent"
+    fi
+    rm -f -- "$agent/$1" || say "could not remove $agent/$1"
+  done
 }
 
 # One folder that cannot be written does not stop the other, nor the install.
@@ -345,6 +360,7 @@ has update-desktop-database && update-desktop-database "$DATA_DIR/applications" 
 
 install_folder dist
 install_folder skills
+rename_skill capy-delegate capy-move-to-machine
 
 # Releases before uninstall.sh was packaged simply lack it. One from before the skills would leave
 # their links broken, so it does not replace the installed one while there are skills.

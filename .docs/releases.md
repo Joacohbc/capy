@@ -27,7 +27,7 @@ Código en `app/src-tauri/src/update.rs`.
 - **Quién:** solo binarios compilados por CI (`CAPY_RELEASE`). Un `cargo build` local nunca reemplaza su propio binario (D27).
 - **Cuándo:** 15 s después de abrir y cada 6 h, `update_check` consulta el último release (API de GitHub vía `curl`). La paleta tiene «capy: buscar actualizaciones».
 - **Modos** (`updates.mode`): `null` = auto (por defecto), `"notify"` (solo avisa; un clic instala), `"off"`.
-- **Instalar:** descarga, verifica con `sha256sum -c`, extrae y reemplaza `capy`, `capyd` y `capy-web` por `rename` en su carpeta, y enteras las carpetas `dist` y `skills` de `~/.local/share/capy/` (`swap_data`; la que el tar no traiga queda como está). No crea ni cambia enlaces de skills. Si la carpeta de los binarios o la de datos no se puede escribir, pide usar `install.sh` antes de descargar nada.
+- **Instalar:** descarga, verifica con `sha256sum -c`, extrae y reemplaza `capy`, `capyd` y `capy-web` por `rename` en su carpeta, y enteras las carpetas `dist` y `skills` de `~/.local/share/capy/` (`swap_data`; la que el tar no traiga queda como está). No toca los enlaces de skills; al abrirse, la versión nueva cambia los de una skill de capy que cambió de nombre (`relink_skills`). Si la carpeta de los binarios o la de datos no se puede escribir, pide usar `install.sh` antes de descargar nada.
 - **Reiniciar:** guarda el workspace, lanza el binario nuevo (ruta recordada al arrancar, porque `/proc/self/exe` apunta al archivo reemplazado) y cierra la ventana. Con archivos sin guardar pide guardarlos primero. Las terminales siguen en `capyd`.
 - **Protocolo:** antes de instalar se pregunta al `capyd` nuevo `--protocol-version`. Si difiere, el reinicio pide confirmación y detiene `capyd` (cierra las terminales), porque el viejo rechazaría a la UI nueva. Si no responde (releases anteriores al flag), se asume el mismo ([daemon.md §2](daemon.md#2-framing-y-versionado)).
 
@@ -45,7 +45,7 @@ Código en `app/src-tauri/src/update.rs`.
 
 `app/src/plugins/plugins.test.js` falla si un plugin incluido declara un `exec:<programa>` que no está en `OPTIONAL`.
 
-**Skills** (D72). Cada instalación de escritorio reemplaza `~/.local/share/capy/skills`. Solo `--skills` las enlaza, con rutas absolutas, en `~/.agents/skills` y `~/.claude/skills`; sin esa opción el script solo la menciona si alguna skill no tiene ninguna entrada en alguna de las dos.
+**Skills** (D72). Cada instalación de escritorio reemplaza `~/.local/share/capy/skills`. Solo `--skills` las enlaza, con rutas absolutas, en `~/.agents/skills` y `~/.claude/skills`; sin esa opción el script solo la menciona si alguna skill no tiene ninguna entrada en alguna de las dos. Si una skill cambió de nombre (`RENAMED` en `update.rs` y `rename_skill` en `install.sh`, que van juntos), el enlace que capy tenía pasa al nombre nuevo sin pedir la opción: el usuario ya la había enlazado.
 
 - **De quién es un enlace:** es de capy si su texto (`readlink`) es exactamente `<datos>/capy/skills/<nombre del enlace>`. `install.sh` y `uninstall.sh` usan esa única regla para comprobar, enlazar y borrar; cualquier otra entrada se queda. `install.sh` informa de las que tienen el nombre de una skill.
 - **Repetir** `--skills` no cambia nada, salvo enlazar las skills nuevas y quitar los enlaces de capy a las que ya no existen. Una carpeta que no se puede escribir solo avisa. Con `--skills`, `XDG_DATA_HOME` debe ser una ruta absoluta.

@@ -1,12 +1,12 @@
 // @vitest-environment node
-// capy-delegate: nothing of the user's is lost on the way back.
+// capy-move-to-machine: nothing of the user's is lost on the way back.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SCRIPTS, delegated, picture, read, world, write } from "@/agents/delegate-skill.fixture.js";
+import { SCRIPTS, delegated, picture, read, world, write } from "@/agents/move-skill.fixture.js";
 
-describe("capy-delegate: coming back without losing anything", () => {
+describe("capy-move-to-machine: coming back without losing anything", () => {
   const commitThere = (w, name, text) => {
     write(join(w.there, name), text);
     w.gitIn(w.there)("add", name);

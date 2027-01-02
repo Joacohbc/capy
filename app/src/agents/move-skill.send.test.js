@@ -1,12 +1,12 @@
 // @vitest-environment node
-// capy-delegate: the git state, the conversation and the note on their way out.
+// capy-move-to-machine: the git state, the conversation and the note on their way out.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ID, PLAN, claudeFile, cleanups, delegated, mess, picture, read, withClaude, world, write } from "@/agents/delegate-skill.fixture.js";
+import { ID, PLAN, claudeFile, cleanups, delegated, mess, picture, read, withClaude, world, write } from "@/agents/move-skill.fixture.js";
 
-describe("capy-delegate: git state", () => {
+describe("capy-move-to-machine: git state", () => {
   it("arrives identical and leaves the origin untouched", () => {
     const w = world();
     mess(w);
@@ -158,7 +158,7 @@ describe("capy-delegate: git state", () => {
   });
 });
 
-describe("capy-delegate: interruptions and odd settings", () => {
+describe("capy-move-to-machine: interruptions and odd settings", () => {
   const ready = (w, ...extra) => {
     withClaude(w);
     w.ok([...PLAN, ...extra]);
@@ -233,14 +233,14 @@ describe("capy-delegate: interruptions and odd settings", () => {
     w.ok(["back"], { answer: "yes" });
   });
 
-  it("a command does not start while another one of the same delegation runs", () => {
+  it("a command does not start while another one of the same move runs", () => {
     const w = world();
     ready(w);
     w.ok(["send"]);
     const dir = join(w.local, ".local/state/capy/delegate");
     const lock = join(dir, readdirSync(dir)[0], "lock");
     write(lock, String(process.pid));
-    for (const args of [["run"], ["send"], PLAN]) w.fails(args, /another command of this delegation is running/);
+    for (const args of [["run"], ["send"], PLAN]) w.fails(args, /another command of this move is running/);
     rmSync(lock);
     w.ok(["run"]);
   });
@@ -291,7 +291,7 @@ describe("capy-delegate: interruptions and odd settings", () => {
   });
 });
 
-describe("capy-delegate: hand-off", () => {
+describe("capy-move-to-machine: hand-off", () => {
   it("moves the conversation, its companions and the note, and says how to resume", () => {
     const w = delegated();
     const moved = claudeFile(w.remote, w.there);
