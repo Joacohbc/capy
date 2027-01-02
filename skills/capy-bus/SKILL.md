@@ -59,5 +59,5 @@ Tell the guest what to do with it, for example: "report to boss with `capy ui te
 ## When it is refused
 
 - Exit code 1 means that capy refused, and 2 a wrong command; the message says why.
-- In a sandbox, these commands need to reach capy's socket, or its state folder when the window is closed. The message names them: ask the user, do not work around it.
+- In a sandbox, these commands need to reach capy's socket, or its state folder when the window is closed; some sandboxes also hide which terminal you are in until the window is open. The message names them: ask the user, do not work around it.
 - If it says that opencode shares one service, capy cannot tell your terminal from the others: tell the user to start you with `opencode --standalone`. Do not use the code of a guest instead: you would speak with the name of another.
