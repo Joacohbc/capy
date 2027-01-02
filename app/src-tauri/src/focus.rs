@@ -6,7 +6,7 @@
 //!   the `pet-control` event and answers through `pet_control_reply`.
 //! - `ctl <json>` (`capy ui …` and `capy mcp`): see `control.rs`.
 
-use capy_core::control::{Reply, MAX_REQUEST};
+use capy_core::control::{receive_start, Reply, MAX_REQUEST};
 use capy_core::petctl::{self, PetReply, PetRequest};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -25,6 +25,9 @@ const PET_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 const RATE: usize = 20;
 /// A `focus` or `pet` line longer than this is refused (a `say` is at most 140 characters).
 const MAX_LINE: usize = 4096;
+
+/// The bytes that tell the kind of a request. Its files come with them.
+pub const START: usize = 4;
 
 /// Requests from `ui.sock` waiting for the window's answer, by id, and when the last ones arrived.
 pub struct Replies<R> {
@@ -285,10 +288,8 @@ impl Drop for Turn<'_> {
 
 fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut kind = [0; 4];
-    if stream.read_exact(&mut kind).is_err() {
-        return;
-    }
+    let mut kind = [0; START];
+    let Ok(files) = receive_start(&stream, &mut kind) else { return };
     let is_control = kind == *b"ctl ";
     let turn = if is_control { Turn::take(&SERVED, MAX_SERVED) } else { None };
     if is_control && turn.is_none() {
@@ -296,7 +297,7 @@ fn serve(app: tauri::AppHandle, mut stream: UnixStream) {
     }
     let Some(line) = read_request(kind.chain(&stream), Duration::from_secs(5)) else { return };
     if is_control {
-        let reply = crate::control::answer(&app, &stream, &line);
+        let reply = crate::control::answer(&app, &stream, &line, &files);
         return write_reply(&stream, &reply, WRITE_TIME);
     }
     if line.trim() == "focus" {

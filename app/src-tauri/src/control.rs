@@ -2,7 +2,7 @@
 //! `ctl` requests from `ui.sock`.
 
 use crate::headless::{self, conversation_of, UNKNOWN_TERMINAL};
-use crate::focus::{connect_own, Replies, Turn, MAX_WAITING, NO_ANSWER};
+use crate::focus::{connect_own, Replies, Turn, MAX_WAITING, NO_ANSWER, START};
 use capy_core::browser::{self, Action, Outcome, Pool};
 use capy_core::control::asker::{in_front_of, Process};
 use capy_core::control::shelf::Shelf;
@@ -12,10 +12,11 @@ use capy_core::space_memory::{self, Around, Author, Memory, Near, Open, Target, 
 use capy_host::cmd;
 use capy_host::HostState;
 use capy_proto::SessionInfo;
+use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -95,19 +96,19 @@ pub fn ui_control_reply(replies: State<Arc<Replies<Reply>>>, id: u64, reply: Rep
 }
 
 /// Answers a `ctl` line that arrived through `stream`.
-pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str) -> Reply {
+pub fn answer(app: &tauri::AppHandle, stream: &UnixStream, line: &str, files: &[File]) -> Reply {
     let session = caller_session(stream);
-    respond(app, stream, session, line)
+    respond(app, stream, session, line, files)
 }
 
-fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, line: &str) -> Reply {
+fn respond(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, line: &str, files: &[File]) -> Reply {
     let mut request = match control::parse_request_line(line) {
         Ok(request) => request,
         Err(message) => return with_shared_hint(Reply::refused(message), stream, session, false),
     };
     let names_guest = request.guest.is_some();
     let reply = match create_note(&mut request) {
-        Ok(created) => dispatch(app, stream, session, request, created),
+        Ok(created) => dispatch(app, stream, session, request, files, created),
         Err(message) => Reply::refused(message),
     };
     with_shared_hint(reply, stream, session, names_guest)
@@ -120,7 +121,7 @@ fn with_shared_hint(mut reply: Reply, stream: &UnixStream, session: Option<u64>,
     reply
 }
 
-fn dispatch(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, request: Request, created: Option<PathBuf>) -> Reply {
+fn dispatch(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, request: Request, files: &[File], created: Option<PathBuf>) -> Reply {
     let repo = control::repo_of(&request);
     let replies = app.state::<Arc<Replies<Reply>>>();
     if request.command == "ask" {
@@ -134,7 +135,7 @@ fn dispatch(app: &tauri::AppHandle, stream: &UnixStream, session: Option<u64>, r
         return asked.and_then(|asked| Ok(replies.ask(app, "ui-control", asked, REPLY_TIMEOUT)?)).unwrap_or_else(Reply::refused);
     }
     if space_memory::COMMANDS.contains(&request.command.as_str()) {
-        return memory(app, &replies, stream, request, session).unwrap_or_else(Reply::refused);
+        return memory(app, &replies, stream, request, files, session).unwrap_or_else(Reply::refused);
     }
     if request.command == "report" {
         return report(app, &replies, request, session).unwrap_or_else(Reply::refused);
@@ -181,7 +182,7 @@ fn use_web(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, s
 
 /// The commands of the shared memory: the window only tells the Space of the terminal, and who a
 /// message is for.
-fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, mut request: Request, session: Option<u64>) -> Result<Reply, String> {
+fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream, mut request: Request, files: &[File], session: Option<u64>) -> Result<Reply, String> {
     replies.admit_within(ADMIT_TIME)?;
     let guest = match request.guest.take() {
         Some(code) => match space_memory::guest_of(&space_memory::root(), &code, &open_terminals(app)?) {
@@ -206,7 +207,7 @@ fn memory(app: &tauri::AppHandle, replies: &Replies<Reply>, stream: &UnixStream,
         _ => None,
     };
     let near: Option<Vec<Near>> = serde_json::from_value(told.data["near"].take()).map_err(|e| e.to_string())?;
-    let around = Around { near: near.unwrap_or_default(), open: &|| open_terminals(app), is_gone: &|| is_gone(stream) };
+    let around = Around { near: near.unwrap_or_default(), files: control::read_held(&request, files)?, open: &|| open_terminals(app), is_gone: &|| is_gone(stream) };
     memory.keep_texts();
     space_memory::serve(&memory, &request, &author, &around)
 }
@@ -399,21 +400,26 @@ enum Silence {
     Failed(String),
 }
 
-fn send(request: &Request) -> Reply {
+/// `within`: see [`control::hold`].
+fn send(request: &Request, within: Option<&Path>) -> Reply {
+    let files = match control::hold(request, within) {
+        Ok(files) => files,
+        Err(why) => return Reply::refused(why),
+    };
     let asked_at = Instant::now();
     let is_shared = space_memory::COMMANDS.contains(&request.command.as_str());
-    match exchange(request) {
+    match exchange(request, &files) {
         // Its window is still loading: it takes requests, but has done nothing with this one.
-        Ok(reply) if is_shared && !reply.ok && reply.message == NO_ANSWER => headless::answer(request),
+        Ok(reply) if is_shared && !reply.ok && reply.message == NO_ANSWER => headless::answer(request, &files),
         Ok(reply) => reply,
-        Err(Silence::Closed) if is_shared => headless::answer(request),
+        Err(Silence::Closed) if is_shared => headless::answer(request, &files),
         // What it told and nobody got is not repeated, but nothing new is lost.
         Err(Silence::Cut) if request.command == "listen" => {
             let asked = space_memory::listen_time(request);
             let left = seconds(asked.saturating_sub(asked_at.elapsed()));
             let mut rest = request.clone();
             rest.args.insert("seconds".into(), left.into());
-            waited(headless::answer(&rest), left, asked.as_secs())
+            waited(headless::answer(&rest, &[]), left, asked.as_secs())
         }
         Err(Silence::Closed) => Reply::refused(format!("capy is not open, or this sandbox cannot reach it: {} needs its window. Only the memory and the messages of the agents work without it", request.command)),
         Err(Silence::Cut) => Reply::refused(no_answer(&request.command)),
@@ -434,7 +440,7 @@ fn waited(mut reply: Reply, last: u64, all: u64) -> Reply {
     reply
 }
 
-fn exchange(request: &Request) -> Result<Reply, Silence> {
+fn exchange(request: &Request, files: &[File]) -> Result<Reply, Silence> {
     let line = control::request_line(request);
     if line.len() > control::MAX_REQUEST {
         return Err(Silence::Failed("the request is too large".into()));
@@ -442,12 +448,17 @@ fn exchange(request: &Request) -> Result<Reply, Silence> {
     let mut stream = connect_own().ok_or(Silence::Closed)?;
     let _ = stream.set_read_timeout(Some(wait_of(request)));
     // A window that refuses a request may answer before it has read all of it.
-    let _ = stream.write_all(line.as_bytes());
+    let (start, rest) = line.as_bytes().split_at(START);
+    let started = control::send_start(&stream, start, files);
+    if started.is_ok() {
+        let _ = stream.write_all(rest);
+    }
     let mut reply = String::new();
     let read = BufReader::new(stream).take(MAX_REPLY).read_line(&mut reply);
     match read {
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Err(Silence::Failed(no_answer(&request.command).into())),
         Ok(_) if !reply.is_empty() => serde_json::from_str(&reply).map_err(|_| Silence::Failed("capy did not answer; it may be an older version: restart it".into())),
+        _ if started.is_err() => Err(Silence::Closed),
         _ => Err(Silence::Cut),
     }
 }
@@ -469,7 +480,7 @@ pub fn cli(args: &[String]) -> i32 {
     if request.command == "listen" {
         return listen(request, json);
     }
-    let reply = send(&request);
+    let reply = send(&request, None);
     let code = i32::from(!reply.ok);
     if json {
         return print(&serde_json::to_string(&reply).unwrap_or_default(), code);
@@ -497,7 +508,7 @@ fn listen(mut request: Request, json: bool) -> i32 {
     loop {
         let left = end.map_or(LISTEN_SLICE, |end| seconds(end.saturating_duration_since(Instant::now())).min(LISTEN_SLICE));
         request.args.insert("seconds".into(), left.into());
-        let reply = waited(send(&request), left, asked.unwrap_or(left));
+        let reply = waited(send(&request, None), left, asked.unwrap_or(left));
         if !reply.ok {
             eprintln!("{}", reply.message);
             return 1;
@@ -550,7 +561,7 @@ pub fn mcp(args: &[String]) -> i32 {
         };
     }
     let served = control::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &folder(), |request| {
-        send(&control::with_invite(request.clone(), invite_code()))
+        send(&control::with_invite(request.clone(), invite_code()), Some(&folder()))
     });
     i32::from(served.inspect_err(|e| eprintln!("capy mcp: {e}")).is_err())
 }

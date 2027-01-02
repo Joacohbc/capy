@@ -8,6 +8,7 @@ use capy_core::space_memory::{self, Around, Author, Memory, Near, Open};
 use capy_core::space_state::SpaceStore;
 use capy_core::state::state_dir;
 use capy_proto::{default_socket_path, is_decode_error, read_msg, write_msg, ClientMsg, DaemonMsg, SessionInfo, PROTOCOL_VERSION};
+use std::fs::File;
 use std::io::{BufReader, ErrorKind};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -26,11 +27,11 @@ struct Terminals {
 }
 
 /// Answers one of [`space_memory::COMMANDS`].
-pub fn answer(request: &Request) -> Reply {
+pub fn answer(request: &Request, files: &[File]) -> Reply {
     let caller = i32::try_from(std::process::id()).unwrap_or_default();
     let done = terminals(&default_socket_path()).and_then(|now| {
         let session = control::session_of(caller, now.capyd);
-        run(request, session, &now).map_err(|why| match session {
+        run(request, files, session, &now).map_err(|why| match session {
             None if request.guest.is_none() && control::is_from_service(caller) => format!("{why}. {}", control::SHARED_HINT),
             _ => why,
         })
@@ -46,7 +47,7 @@ fn with_sandbox_hint(why: String) -> String {
     format!("{why}. If this command runs in a sandbox, run it outside of it, or let it reach {} and write in {}", default_socket_path().display(), state_dir().display())
 }
 
-fn run(request: &Request, session: Option<u64>, now: &Terminals) -> Result<Reply, String> {
+fn run(request: &Request, files: &[File], session: Option<u64>, now: &Terminals) -> Result<Reply, String> {
     if request.space.is_some() {
         return Err(format!("{} is only about the Space of this terminal: it takes no space", request.command));
     }
@@ -63,7 +64,8 @@ fn run(request: &Request, session: Option<u64>, now: &Terminals) -> Result<Reply
     };
     let author = guest.unwrap_or_else(|| Author { agent: info.agent.clone(), conversation: conversation_of(info), guest: None, code: None, terminal, started: info.started_unix });
     let memory = Memory::new(&root, space, space_memory::last_texts(&root))?;
-    let around = Around { near, open: &|| Ok(opened(&terminals(&default_socket_path())?.open)), is_gone: &|| false };
+    let files = control::read_held(request, files)?;
+    let around = Around { near, files, open: &|| Ok(opened(&terminals(&default_socket_path())?.open)), is_gone: &|| false };
     space_memory::serve(&memory, request, &author, &around)
 }
 

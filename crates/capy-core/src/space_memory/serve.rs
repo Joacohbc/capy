@@ -1,7 +1,7 @@
 //! What a command of the memory or the bus does, for whoever has it: the window, or the command
 //! itself when there is no window (D83).
 
-use super::{Author, BusTarget, Memory, Near, Open};
+use super::{Attached, Author, BusTarget, Memory, Near, Open};
 use crate::control::{Reply, Request};
 use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
@@ -14,6 +14,8 @@ const GUEST_CHECK: Duration = Duration::from_secs(5);
 /// The agents of the Space, and what is known of the terminals at each moment.
 pub struct Around<'a> {
     pub near: Vec<Near>,
+    /// What `remember --files` copies, already read.
+    pub files: Vec<Attached>,
     pub open: &'a dyn Fn() -> Result<Vec<Open>, String>,
     /// Nobody waits for the answer any more.
     pub is_gone: &'a dyn Fn() -> bool,
@@ -58,7 +60,7 @@ pub fn serve(memory: &Memory, request: &Request, author: &Author, around: &Aroun
             heard.message += memory.name_reminder(author);
             return Ok(heard);
         }
-        _ => memory.run(request, author)?,
+        _ => memory.run(request, &around.files, author)?,
     };
     reply.message += &if request.command == "messages" { memory.name_reminder(author).into() } else { memory.reminders(author) };
     Ok(reply)

@@ -2,6 +2,7 @@
 //! after its panel id; images travel by path (`note_asset_bytes`/`note_media_bytes`) or raw bodies, never as JSON.
 
 use capy_note::archive::{self, Contents, Payload, PayloadAsset};
+use capy_core::space_memory::{self, Turn};
 use capy_note::history::{self, Status};
 use capy_rpc::local::is_plain_name;
 use capy_rpc::ops::Exported;
@@ -314,6 +315,36 @@ pub struct Opened {
     source_version: u64,
     history: bool,
     history_error: Option<String>,
+    /// What the file said when it was read; `note_save` refuses to replace anything else.
+    version: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Saved {
+    #[serde(flatten)]
+    status: Status,
+    /// What the file says now.
+    version: Option<String>,
+    /// Someone else changed it since `expected`: nothing was written.
+    conflict: bool,
+    /// In a conflict: what the file says now is in the history of the memory, so replacing it loses nothing.
+    kept: bool,
+}
+
+/// A mark of what the file says, or None if there is none.
+fn version_now(path: &str, remote: Option<&dyn capy_rpc::Workspace>) -> Result<Option<String>, String> {
+    let version = match remote {
+        Some(ws) => ws.file_version(path.to_string())?,
+        None => match capy_core::files::current_version(Path::new(path)) {
+            None if Path::new(path).symlink_metadata().is_ok() => return Err(format!("no se pudo leer {path} para saber si cambió, así que no se guardó")),
+            version => version,
+        },
+    };
+    Ok(version.map(mark))
+}
+
+fn mark(version: capy_core::files::Version) -> String {
+    format!("{:016x}", version.hash.0)
 }
 
 /// Creates an empty note, refusing to replace an existing file on either side.
@@ -428,6 +459,7 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
             source_version,
             history,
             history_error: history_error_marker(dir),
+            version: None,
         });
     }
     if path.is_empty() {
@@ -442,6 +474,7 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
             source_version,
             history,
             history_error: history_error_marker(dir),
+            version: None,
         });
     }
     let cached_remote = dir.join(CACHED_REMOTE);
@@ -497,6 +530,7 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
         let _ = fs::remove_dir_all(dir);
         return Err(error);
     }
+    let version = format!("{:016x}", capy_core::files::fnv1a(&bytes).0);
     drop(bytes);
     let mut history_error = None;
     let _ = fs::remove_file(dir.join(HISTORY_ERROR_FILE));
@@ -519,6 +553,7 @@ fn open_note(dir: &Path, path: String, remote: Option<&dyn capy_rpc::Workspace>)
         source_version,
         history,
         history_error,
+        version: Some(version),
     })
 }
 
@@ -799,16 +834,17 @@ pub async fn note_media_bytes(path: String, host: Option<String>, ws: State<'_, 
 
 /// Checkpoints and writes the archive with the history inside (local or remote).
 #[tauri::command]
-pub async fn note_save(token: String, path: String, payload: Payload, host: Option<String>, ws: State<'_, Workspaces>) -> Result<Status, String> {
+pub async fn note_save(token: String, path: String, payload: Payload, host: Option<String>, expected: Option<String>, ws: State<'_, Workspaces>) -> Result<Saved, String> {
     let remote = host.as_deref().filter(|h| !h.is_empty()).map(|h| ws.get(Some(h))).transpose()?;
     blocking(move || {
         let dir = stage(&token)?;
-        save_note(&dir, path, payload, remote.as_deref())
+        save_note(&dir, path, payload, remote.as_deref(), expected.as_deref())
     })
     .await
 }
 
-fn save_note(dir: &Path, path: String, payload: Payload, remote: Option<&dyn capy_rpc::Workspace>) -> Result<Status, String> {
+/// `expected`: what the file said when it was opened. None: it is replaced, whatever it says.
+fn save_note(dir: &Path, path: String, payload: Payload, remote: Option<&dyn capy_rpc::Workspace>, expected: Option<&str>) -> Result<Saved, String> {
     archive::ensure_writable(&payload)?;
     if remote.is_some() {
         let current = match remote {
@@ -831,6 +867,15 @@ fn save_note(dir: &Path, path: String, payload: Payload, remote: Option<&dyn cap
     archive::ensure_source_writable(dir)?;
     let repo = dir.join("repo");
     let bundle = history_bundle_for_save(dir, &repo, &payload, "Guardar")?;
+    // Agents write in the topics of a memory too: nobody does from the check to the end (D84).
+    let turn = if remote.is_none() { Turn::for_file(&space_memory::root(), Path::new(&path))? } else { None };
+    if let Some(expected) = expected {
+        let now = version_now(&path, remote)?;
+        if now.as_deref().is_some_and(|now| now != expected) {
+            let kept = turn.as_ref().is_some_and(|turn| turn.keep().inspect_err(|e| eprintln!("capy: the memory did not keep {path}: {e}")).is_ok());
+            return Ok(Saved { status: history::status(&repo), version: now, conflict: true, kept });
+        }
+    }
     match remote {
         None => archive::pack(Path::new(&path), dir, &payload, bundle.as_deref())?,
         Some(ws) => {
@@ -857,7 +902,10 @@ fn save_note(dir: &Path, path: String, payload: Payload, remote: Option<&dyn cap
         let _ = fs::remove_file(out);
     }
     let _ = fs::remove_file(dir.join("draft.json"));
-    Ok(history::status(&repo))
+    if let Some(turn) = turn {
+        turn.announce();
+    }
+    Ok(Saved { status: history::status(&repo), version: version_now(&path, remote).unwrap_or_default(), conflict: false, kept: false })
 }
 
 #[tauri::command]
@@ -1048,7 +1096,7 @@ mod tests {
         assert_eq!(contents.title, "Con dos imágenes");
         assert_eq!(contents.assets.len(), 2);
         let payload = payload_from_contents(contents);
-        let status = save_note(&stage_dir, path.clone(), payload, None).unwrap();
+        let status = save_note(&stage_dir, path.clone(), payload, None, None).unwrap().status;
         assert!(status.current.is_some());
 
         let stage_after = root.join("stage-after");
@@ -1063,6 +1111,27 @@ mod tests {
         capy_note::history::forget(&stage_dir.join("repo"));
         capy_note::history::forget(&stage_after.join("repo"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_save_does_not_replace_what_another_program_wrote() {
+        capy_note::archive::set_test_free_space_override(Some((u64::MAX / 2, u64::MAX / 2)));
+        let dir = std::env::temp_dir().join(format!("capy-note-conflict-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (stage_dir, path) = (dir.join("stage"), dir.join("a.carpi").to_string_lossy().into_owned());
+        fs::create_dir_all(stage_dir.join("assets")).unwrap();
+        fs::create_dir_all(stage_dir.join("repo")).unwrap();
+        let first = save_note(&stage_dir, path.clone(), test_payload(), None, None).unwrap();
+        let other = fs::read(&path).unwrap().into_iter().chain(*b"more").collect::<Vec<u8>>();
+        fs::write(&path, &other).unwrap();
+        let refused = save_note(&stage_dir, path.clone(), test_payload(), None, first.version.as_deref()).unwrap();
+        assert!(refused.conflict && refused.version != first.version);
+        assert_eq!(fs::read(&path).unwrap(), other);
+        let saved = save_note(&stage_dir, path.clone(), test_payload(), None, refused.version.as_deref()).unwrap();
+        assert!(!saved.conflict && fs::read(&path).unwrap() != other);
+        fs::remove_file(&path).unwrap();
+        assert!(!save_note(&stage_dir, path.clone(), test_payload(), None, saved.version.as_deref()).unwrap().conflict, "one that is gone is written again");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1093,7 +1162,7 @@ mod tests {
         capy_note::history::restore(&restored_repo, &exported).unwrap();
         assert_eq!(capy_note::history::status(&restored_repo).total, 3);
 
-        save_note(&stage_dir, path.clone(), payload, None).unwrap();
+        save_note(&stage_dir, path.clone(), payload, None, None).unwrap();
         let reopened_stage = root.join("reopened");
         let reopened = open_note(&reopened_stage, path, None).unwrap();
         assert!(reopened.contents.as_ref().unwrap().has_history);
@@ -1172,7 +1241,7 @@ mod tests {
         let original = stage_dir.join(ORIGINAL_ARCHIVE);
         assert_eq!(fs::read(&original).unwrap(), fs::read(&note_path).unwrap());
         let payload = payload_from_contents(contents);
-        save_note(&stage_dir, path.clone(), payload, None).unwrap();
+        save_note(&stage_dir, path.clone(), payload, None, None).unwrap();
         let reopened_stage = root.join("reopened");
         let reopened = open_note(&reopened_stage, path, None).unwrap();
         let saved = reopened.contents.as_ref().unwrap();

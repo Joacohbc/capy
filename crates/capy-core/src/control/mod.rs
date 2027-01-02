@@ -6,6 +6,7 @@
 pub mod asker;
 pub mod board;
 mod caller;
+mod held;
 pub mod shelf;
 pub mod connect;
 pub mod mcp;
@@ -16,6 +17,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
+pub use held::{hold, read_held, receive_start, send_start};
 pub use caller::{is_from_service, session_of, SHARED_HINT};
 
 /// Version of the request line; both ends must match.

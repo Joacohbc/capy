@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 capy-agents = { path = "../capy-agents" }
+# The topics of the memory of a Space are notes (D84).
+carpinote-core.workspace = true
 libc.workspace = true
 serde_json.workspace = true
 notify = "9"
@@ -25,3 +27,5 @@ sha2 = { version = "0.11", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 hkdf = "0.13"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+# To read the text of a note without its attachments (D84).
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

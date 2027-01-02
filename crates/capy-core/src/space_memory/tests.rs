@@ -51,8 +51,12 @@ fn agent(name: &str, terminal: u64, conversation: Option<&str>) -> Author {
 }
 
 fn run(memory: &Memory, who: &Author, command: &str, args: Value) -> Result<Reply, String> {
+    give(memory, who, command, args, &[])
+}
+
+fn give(memory: &Memory, who: &Author, command: &str, args: Value, files: &[Attached]) -> Result<Reply, String> {
     let Value::Object(args) = args else { panic!() };
-    memory.run(&Request { v: 1, command: command.into(), args, space: None, cwd: None, guest: None }, who)
+    memory.run(&Request { v: 1, command: command.into(), args, space: None, cwd: None, guest: None }, files, who)
 }
 
 /// Replaces a topic as an agent does: with the version it just read.
@@ -61,8 +65,27 @@ fn replace(memory: &Memory, who: &Author, topic: &str, text: &str) -> Result<Rep
     run(memory, who, "remember", json!({ "topic": topic, "text": text, "version": version }))
 }
 
+/// What a file says; of a note, its text.
 fn read(dir: &Dir, file: &str) -> String {
-    fs::read_to_string(dir.of("w1").join(file)).unwrap()
+    said_by(fs::read(dir.of("w1").join(file)).unwrap(), file)
+}
+
+fn said_by(bytes: Vec<u8>, file: &str) -> String {
+    let text = if file.ends_with(TOPIC) { note::said(Cursor::new(bytes), MAX_FILE).unwrap().text } else { bytes };
+    String::from_utf8(text).unwrap()
+}
+
+/// The same in an older commit.
+fn read_at(dir: &Dir, commit: &str, file: &str) -> String {
+    let out = Command::new("git").arg("-C").arg(dir.of("w1")).args(["show", &format!("{commit}:{file}")]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    said_by(out.stdout, file)
+}
+
+/// A note as the editor saves it: with what its text cannot say.
+fn by_hand(text: &str) -> Vec<u8> {
+    let doc = json!({ "version": 3, "title": "Mine", "blocks": [{ "id": "b1", "type": "paragraph", "children": [{ "type": "text", "text": text }], "color": "red" }] });
+    carpinote_core::pack(carpinote_core::PackInput { markdown: text.into(), doc_json: doc.to_string(), meta: r#"{"mine":1}"#.into(), title: "Mine".into(), assets: vec![], bundle: None, source_version: 3 }, 1).unwrap()
 }
 
 #[test]
@@ -84,7 +107,7 @@ fn what_an_agent_saves_is_read_by_the_others_of_its_space_only() {
     assert!(run(&other, &codex, "memory", json!({ "topic": "api" })).unwrap_err().contains("nothing is remembered about api"));
     assert!(!run(&other, &codex, "memory", json!({})).unwrap().message.contains("REST"));
     let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!((mode(dir.of("w1")), mode(dir.of("w1").join("memory/api.md"))), (0o700, 0o600));
+    assert_eq!((mode(dir.of("w1")), mode(dir.of("w1").join("memory/api.carpi"))), (0o700, 0o600));
 }
 
 #[test]
@@ -94,13 +117,13 @@ fn a_topic_is_replaced_and_the_one_before_stays_in_git() {
     run(&memory, &claude, "remember", json!({ "topic": "api", "text": "old" })).unwrap();
     let again = replace(&memory, &claude, "api", "new").unwrap();
     assert!(again.message.contains("replaced"));
-    assert_eq!(read(&dir, "memory/api.md"), "new\n");
-    assert_eq!(git(&dir.of("w1"), &["show", "HEAD~1:memory/api.md"]), "old\n");
+    assert_eq!(read(&dir, "memory/api.carpi"), "new\n");
+    assert_eq!(read_at(&dir, "HEAD~1", "memory/api.carpi"), "old\n");
     assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Remember api", "capy capy@localhost Create the memory"]);
     assert!(git(&dir.of("w1"), &["log", "-1", "--format=%b"]).contains("By claude in terminal 1, conversation c-1"));
     // Every write can be undone with git, and the next one goes on from there.
     git(&dir.of("w1"), &["revert", "--no-edit", "HEAD"]);
-    assert_eq!(read(&dir, "memory/api.md"), "old\n");
+    assert_eq!(read(&dir, "memory/api.carpi"), "old\n");
     run(&memory, &claude, "remember", json!({ "topic": "db", "text": "x" })).unwrap();
     run(&memory, &claude, "remember", json!({ "topic": "db", "text": "x" })).unwrap();
     assert_eq!(dir.log()[..2], ["capy capy@localhost Remember db", "capy capy@localhost Update the index"]);
@@ -164,36 +187,36 @@ fn what_the_user_saves_during_a_write_is_kept() {
     let dir = Dir::new();
     let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
     run(&memory, &claude, "remember", json!({ "topic": "api", "text": "old" })).unwrap();
-    let api = dir.of("w1").join("memory/api.md");
+    let api = dir.of("w1").join("instructions.md");
     let write_while = |saved: &str, times: u32| {
         let done = AtomicU32::new(0);
         memory.write(|| {
             if done.fetch_add(1, Ordering::Relaxed) < times {
                 fs::write(&api, format!("{saved} {}", done.load(Ordering::Relaxed))).unwrap();
             }
-            Ok(Change { files: vec![("memory/other.md".into(), Some(b"x".to_vec())), ("memory/api.md".into(), Some(b"of the agent".to_vec()))], message: "Agent".into(), result: () })
+            Ok(Change { files: vec![("memory/other.txt".into(), Some(b"x".to_vec())), ("instructions.md".into(), Some(b"of the agent".to_vec()))], message: "Agent".into(), result: () })
         })
     };
     write_while("mine", 1).unwrap();
-    assert_eq!((read(&dir, "memory/api.md").as_str(), git(&dir.of("w1"), &["show", "HEAD~1:memory/api.md"]).as_str()), ("of the agent", "mine 1"));
-    assert_eq!(dir.log()[..3], ["capy capy@localhost Agent", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy"]);
-    git(&dir.of("w1"), &["rm", "-q", "memory/other.md"]);
+    assert_eq!((read(&dir, "instructions.md").as_str(), git(&dir.of("w1"), &["show", "HEAD~1:instructions.md"]).as_str()), ("of the agent", "mine 1"));
+    assert_eq!(dir.log()[..2], ["capy capy@localhost Agent", "capy capy@localhost Changes made outside of capy"]);
+    git(&dir.of("w1"), &["rm", "-q", "memory/other.txt"]);
     assert!(write_while("again", 99).unwrap_err().contains("is changing the same file"));
-    assert_eq!(read(&dir, "memory/api.md"), "again 5", "the last thing the user wrote stays");
-    assert!(!dir.of("w1").join("memory/other.md").exists(), "nothing of a write that was not made");
+    assert_eq!(read(&dir, "instructions.md"), "again 5", "the last thing the user wrote stays");
+    assert!(!dir.of("w1").join("memory/other.txt").exists(), "nothing of a write that was not made");
     // Even one that arrives after the last look at the file.
-    let changed = memory.repo.replace("memory/api.md", Some(b"another"), Some(b"of the agent"));
-    assert_eq!((changed.unwrap(), read(&dir, "memory/api.md").as_str()), (false, "again 5"));
-    assert!(!memory.repo.replace("memory/api.md", None, Some(b"of the agent")).unwrap());
-    assert!(!memory.repo.replace("memory/none.md", Some(b"x"), Some(b"of the agent")).unwrap());
-    assert!(!memory.repo.replace("memory/api.md", Some(b"another"), None).unwrap());
-    assert_eq!(read(&dir, "memory/api.md"), "again 5");
+    let changed = memory.repo.replace("instructions.md", Some(b"another"), Some(b"of the agent"));
+    assert_eq!((changed.unwrap(), read(&dir, "instructions.md").as_str()), (false, "again 5"));
+    assert!(!memory.repo.replace("instructions.md", None, Some(b"of the agent")).unwrap());
+    assert!(!memory.repo.replace("memory/none.txt", Some(b"x"), Some(b"of the agent")).unwrap());
+    assert!(!memory.repo.replace("instructions.md", Some(b"another"), None).unwrap());
+    assert_eq!(read(&dir, "instructions.md"), "again 5");
     // And one that the user told git to ignore.
     fs::write(dir.of("w1").join(".gitignore"), "memory/draft*").unwrap();
-    fs::write(dir.of("w1").join("memory/draft.md"), "mine").unwrap();
+    fs::write(dir.of("w1").join("memory/draft.carpi"), by_hand("mine")).unwrap();
     replace(&memory, &claude, "draft", "x").unwrap();
-    assert_eq!(git(&dir.of("w1"), &["show", "HEAD~1:memory/draft.md"]), "mine");
-    assert_eq!(read(&dir, "memory/draft.md"), "x\n");
+    assert_eq!(read_at(&dir, "HEAD~1", "memory/draft.carpi"), "mine");
+    assert_eq!(read(&dir, "memory/draft.carpi"), "x\n");
 }
 
 #[test]
@@ -201,17 +224,19 @@ fn what_the_user_saves_just_before_the_commit_is_theirs() {
     let dir = Dir::new();
     let claude = agent("claude", 1, None);
     run(&dir.memory("w1"), &claude, "remember", json!({ "topic": "api", "text": "old" })).unwrap();
-    let (api, once) = (dir.of("w1").join("memory/api.md"), dir.0.join("once"));
+    let (api, once) = (dir.of("w1").join("memory/api.carpi"), dir.0.join("once"));
     // Before git takes the file, and after.
     for (n, when) in ["", "/usr/bin/env git \"$@\"; "].into_iter().enumerate() {
         let text = format!("of the user {n}");
-        let script = format!("if [ ! -e {once} ]; then case \"$*\" in *add*api.md*) touch {once}; {when}printf '{text}' > {api}; {} esac; fi", if when.is_empty() { "" } else { "exit 0;" }, once = once.display(), api = api.display());
+        let mine = dir.0.join("mine");
+        fs::write(&mine, by_hand(&text)).unwrap();
+        let script = format!("if [ ! -e {once} ]; then case \"$*\" in *add*api.carpi*) touch {once}; {when}cat {mine} > {api}; {} esac; fi", if when.is_empty() { "" } else { "exit 0;" }, once = once.display(), api = api.display(), mine = mine.display());
         let memory = Memory::with_git(&dir.0.join("memories"), space("w1", "Work"), texts(), odd_git(&dir, "add", &script)).unwrap();
         let e = replace(&memory, &claude, "api", &format!("of the agent {n}")).unwrap_err();
         assert!(e.contains("changed after you read it") && once.exists(), "{e}");
-        assert_eq!(read(&dir, "memory/api.md"), text);
+        assert_eq!(read(&dir, "memory/api.carpi"), text);
         replace(&memory, &claude, "api", &format!("of the agent {n}")).unwrap();
-        assert_eq!(git(&dir.of("w1"), &["show", "HEAD~1:memory/api.md"]), text);
+        assert_eq!(read_at(&dir, "HEAD~1", "memory/api.carpi"), text);
         assert_eq!(dir.log()[1], "capy capy@localhost Changes made outside of capy");
         assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
         fs::remove_file(&once).unwrap();
@@ -235,21 +260,21 @@ fn a_write_cut_by_a_crash_is_finished_with_its_own_message() {
     let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
     memory.open().unwrap();
     let x: Option<&[u8]> = Some(b"x");
-    memory.repo.start(&[Commit::new("Remember api", [("memory/api.md", x), ("memory/never.md", x), ("memory/mine.md", x)].into_iter())]).unwrap();
-    fs::write(dir.of("w1").join("memory/api.md"), "x").unwrap();
-    fs::write(dir.of("w1").join("memory/mine.md"), "the user changed it after the crash").unwrap();
+    memory.repo.start(&[Commit::new("Remember api", [("memory/api.txt", x), ("memory/never.txt", x), ("memory/mine.txt", x)].into_iter())]).unwrap();
+    fs::write(dir.of("w1").join("memory/api.txt"), "x").unwrap();
+    fs::write(dir.of("w1").join("memory/mine.txt"), "the user changed it after the crash").unwrap();
     for lock in ["HEAD.lock", "refs/heads/main.lock"] {
         fs::write(dir.of("w1").join(".git").join(lock), "").unwrap();
     }
     fs::write(dir.of("w1").join(".git/index.lock"), "").unwrap();
     run(&memory, &claude, "decide", json!({ "title": "One", "text": "x" })).unwrap();
     assert_eq!(dir.log(), ["Decide: One", "Update the index", "Changes made outside of capy", "Remember api", "Create the memory"].map(|title| format!("capy capy@localhost {title}")));
-    assert_eq!(git(&dir.of("w1"), &["show", "--name-only", "--format=", "HEAD~2"]), "memory/mine.md\n");
+    assert_eq!(git(&dir.of("w1"), &["show", "--name-only", "--format=", "HEAD~2"]), "memory/mine.txt\n");
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
     // Something prepared for a commit that says nothing new does not stop a write.
-    fs::write(dir.of("w1").join("memory/api.md"), "y").unwrap();
+    fs::write(dir.of("w1").join("memory/api.txt"), "y").unwrap();
     git(&dir.of("w1"), &["add", "."]);
-    fs::write(dir.of("w1").join("memory/api.md"), "x").unwrap();
+    fs::write(dir.of("w1").join("memory/api.txt"), "x").unwrap();
     run(&memory, &claude, "decide", json!({ "title": "Two", "text": "x" })).unwrap();
 }
 
@@ -258,9 +283,9 @@ fn when_the_second_commit_fails_the_first_keeps_its_files() {
     let dir = Dir::new();
     let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
     memory.open().unwrap();
-    fs::write(dir.of("w1").join(".gitattributes"), "memory/bad.md working-tree-encoding=no-such\n").unwrap();
+    fs::write(dir.of("w1").join(".gitattributes"), "memory/bad.carpi working-tree-encoding=no-such\n").unwrap();
     assert!(run(&memory, &claude, "remember", json!({ "topic": "bad", "text": "x" })).is_err());
-    assert!(!dir.of("w1").join("memory/bad.md").exists() && dir.of("w1").join("README.md").exists());
+    assert!(!dir.of("w1").join("memory/bad.carpi").exists() && dir.of("w1").join("README.md").exists());
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
     run(&memory, &claude, "remember", json!({ "topic": "good", "text": "x" })).unwrap();
     assert!(!read(&dir, "README.md").contains("bad"));
@@ -503,7 +528,7 @@ fn what_the_user_changes_by_hand_gets_its_own_commit() {
     assert_eq!(git(&dir.of("w1"), &["show", "HEAD~2:README.md"]), "mine");
     assert_eq!(git(&dir.of("w1"), &["show", "--name-only", "--format=", "HEAD~2"]), "README.md\ninstructions.md\n");
     let readme = read(&dir, "README.md");
-    assert!(readme.contains("> Made by capy") && readme.contains("- [api](memory/api.md)") && readme.contains("(instructions.md)"), "{readme}");
+    assert!(readme.contains("> Made by capy") && readme.contains("- [api](memory/api.carpi)") && readme.contains("(instructions.md)"), "{readme}");
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
 }
 
@@ -544,17 +569,18 @@ fn a_failed_commit_leaves_the_files_as_they_were() {
     let readme = read(&dir, "README.md");
     assert!(replace(&memory, &claude, "api", "new").is_err());
     assert!(run(&memory, &claude, "remember", json!({ "topic": "db", "text": "new" })).is_err());
-    assert_eq!((read(&dir, "memory/api.md"), read(&dir, "README.md"), dir.of("w1").join("memory/db.md").exists()), ("old\n".into(), readme, false));
+    assert_eq!((read(&dir, "memory/api.carpi"), read(&dir, "README.md"), dir.of("w1").join("memory/db.carpi").exists()), ("old\n".into(), readme, false));
     fs::remove_file(lock).unwrap();
     assert!(git(&dir.of("w1"), &["status", "--porcelain"]).is_empty());
     fs::write(dir.of("w1").join(".git/MERGE_HEAD"), "x").unwrap();
     assert!(run(&memory, &claude, "remember", json!({ "topic": "db", "text": "new" })).unwrap_err().contains("middle of a git operation"));
     fs::remove_file(dir.of("w1").join(".git/MERGE_HEAD")).unwrap();
-    fs::write(dir.of("w1").join("memory/api.md"), "stashed").unwrap();
+    fs::write(dir.of("w1").join("instructions.md"), "stashed").unwrap();
     git(&dir.of("w1"), &["stash", "-q"]);
-    replace(&memory, &claude, "api", "other").unwrap();
+    fs::write(dir.of("w1").join("instructions.md"), "other").unwrap();
+    memory.open().unwrap();
     let _ = Command::new("git").arg("-C").arg(dir.of("w1")).args(["-c", "user.name=u", "-c", "user.email=u@u", "stash", "pop", "-q"]).output();
-    assert!(read(&dir, "memory/api.md").contains("<<<<<<<"));
+    assert!(read(&dir, "instructions.md").contains("<<<<<<<"));
     assert!(run(&memory, &claude, "remember", json!({ "topic": "db", "text": "new" })).unwrap_err().starts_with(BUSY));
     git(&dir.of("w1"), &["checkout", "-q", "-f", "HEAD"]);
     git(&dir.of("w1"), &["checkout", "-q", "--detach"]);
@@ -572,7 +598,7 @@ fn names_links_and_sizes_out_of_place_are_refused() {
     for name in ["../README", "a/b", "."] {
         assert!(run(&memory, &claude, "memory", json!({ "topic": name })).is_err(), "{name}");
     }
-    assert!(!dir.of("w1").join("memory/a.md").exists());
+    assert!(!dir.of("w1").join("memory/a.carpi").exists());
     assert!(remember(&"a".repeat(60), &"x".repeat(MAX_TOPIC_BYTES)).is_ok());
     let whole = run(&memory, &claude, "memory", json!({ "topic": "a".repeat(60) })).unwrap();
     assert_eq!((whole.data["cut"].as_bool(), whole.message.contains("(cut")), (Some(false), false));
@@ -583,7 +609,7 @@ fn names_links_and_sizes_out_of_place_are_refused() {
 
     let secret = dir.0.join("secret");
     fs::write(&secret, "secret").unwrap();
-    symlink(&secret, dir.of("w1").join("memory/link.md")).unwrap();
+    symlink(&secret, dir.of("w1").join("memory/link.carpi")).unwrap();
     assert!(run(&memory, &claude, "memory", json!({ "topic": "link" })).unwrap_err().contains(NOT_PLAIN));
     assert!(remember("link", "x").is_err());
     assert_eq!(fs::read_to_string(&secret).unwrap(), "secret");
@@ -652,8 +678,8 @@ fn neither_hooks_nor_the_configuration_of_the_user_are_used() {
     let out = Command::new(me).args(["--exact", "space_memory::tests::writes_in_the_folder_of_the_environment", "--ignored"])
         .env("CAPY_TEST_MEMORY", &dir.0).env("XDG_CONFIG_HOME", &home).env("GIT_DIR", "/nowhere").env("GIT_AUTHOR_NAME", "Real").env("GIT_INDEX_FILE", "/nowhere").output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
-    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
-    assert!(git(&dir.of("w1"), &["ls-files"]).contains("instructions.md\nmemory/api.md\nmemory/mine.md\n"), "what the user ignores elsewhere counts here");
+    assert_eq!(dir.log(), ["capy capy@localhost Remember api", "capy capy@localhost Update the index", "capy capy@localhost Make a note of mine", "capy capy@localhost Update the index", "capy capy@localhost Changes made outside of capy", "capy capy@localhost Create the memory"]);
+    assert!(git(&dir.of("w1"), &["ls-files"]).contains("instructions.md\nmemory/api.carpi\nmemory/mine.carpi\n"), "what the user ignores elsewhere counts here");
     assert!(!git(&dir.of("w1"), &["cat-file", "-p", "HEAD"]).contains("latin1"));
     plant(&dir.of("w1").join(".git/hooks"));
     run(&dir.memory("w1"), &agent("claude", 1, None), "remember", json!({ "topic": "db", "text": "x" })).unwrap();
@@ -973,16 +999,16 @@ fn of_two_agents_that_read_the_same_text_the_second_does_not_erase_the_first() {
     assert_eq!(saved.iter().filter(|one| one.is_ok()).count(), 1);
     assert!(saved.iter().filter_map(|one| one.as_ref().err()).all(|e| e.contains("changed after you read it") && e.contains("nothing was saved")));
     let winner = saved.iter().position(Result::is_ok).unwrap();
-    assert_eq!(read(&dir, "memory/api.md"), format!("of {winner}\n"));
+    assert_eq!(read(&dir, "memory/api.carpi"), format!("of {winner}\n"));
     assert!(save(1, json!({ "topic": "api", "text": "blind" })).unwrap_err().contains("already has a text"));
     let next = saved[winner].as_ref().unwrap().data["version"].clone();
     assert!(save(1, json!({ "topic": "api", "text": "merged", "version": next })).is_ok(), "its own write gives the next version");
     // At the end there is room for all.
     std::thread::scope(|scope| (0..6).for_each(|n| drop(scope.spawn({ let save = &save; move || save(n, json!({ "topic": "api", "text": format!("line {n}"), "add": true })).unwrap() }))));
-    let text = read(&dir, "memory/api.md");
+    let text = read(&dir, "memory/api.carpi");
     assert!(text.starts_with("merged\n\n") && (0..6).all(|n| text.contains(&format!("line {n}\n"))), "{text}");
     assert!(save(1, json!({ "topic": "api", "text": "x".repeat(MAX_TOPIC_BYTES), "add": true })).unwrap_err().contains("up to 60000 bytes"));
-    fs::remove_file(dir.of("w1").join("memory/api.md")).unwrap();
+    fs::remove_file(dir.of("w1").join("memory/api.carpi")).unwrap();
     assert!(save(1, json!({ "topic": "api", "text": "x", "version": next })).unwrap_err().contains("was removed"));
     assert!(memory.topics().unwrap().is_empty());
 }
@@ -1566,7 +1592,7 @@ fn file_of_finds_the_file_of_a_topic_task_and_decision() {
     let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
     run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
     let topic = memory.file_of("topic", "api").unwrap();
-    assert_eq!(topic, dir.of("w1").join("memory/api.md"));
+    assert_eq!(topic, dir.of("w1").join("memory/api.carpi"));
     assert!(topic.exists());
     run(&memory, &claude, "task", json!({ "task": "T1 Probar" })).unwrap();
     let task = memory.file_of("task", "T1 Probar").unwrap();
@@ -1605,7 +1631,7 @@ fn file_of_does_not_invent_files_that_are_gone() {
         let err = memory.file_of(kind, what).unwrap_err();
         assert!(err == NOT_THERE, "{kind} {what}: {err}");
     }
-    fs::remove_file(dir.of("w1").join("memory/soon.md")).unwrap();
+    fs::remove_file(dir.of("w1").join("memory/soon.carpi")).unwrap();
     let err = memory.file_of("topic", "soon").unwrap_err();
     assert!(err == NOT_THERE, "{err}");
 }
@@ -1616,7 +1642,8 @@ fn file_of_opens_a_long_topic_and_skips_a_decision_that_cannot_be_read() {
     let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
     run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
     run(&memory, &claude, "decide", json!({ "title": "Use X", "text": "x" })).unwrap();
-    fs::write(dir.of("w1").join("memory/api.md"), "x".repeat(MAX_TOPIC_BYTES * 2)).unwrap();
+    fs::write(dir.of("w1").join("memory/api.carpi"), by_hand(&"x".repeat(MAX_TOPIC_BYTES * 2))).unwrap();
+    assert_eq!(run(&memory, &claude, "memory", json!({ "topic": "api" })).unwrap().data["cut"], true);
     std::os::unix::fs::symlink("/etc/hostname", dir.of("w1").join("decisions/0002.md")).unwrap();
     assert!(memory.file_of("topic", "api").is_ok());
     assert_eq!(memory.file_of("decision", "Use X").unwrap(), dir.of("w1").join("decisions/0001.md"));
@@ -1651,7 +1678,7 @@ fn file_of_rejects_a_topic_that_is_a_link_outside_the_memory() {
     run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
     let secret = dir.0.join("secret.md");
     fs::write(&secret, "outside").unwrap();
-    let topic = dir.of("w1").join("memory/api.md");
+    let topic = dir.of("w1").join("memory/api.carpi");
     fs::remove_file(&topic).unwrap();
     symlink(&secret, &topic).unwrap();
     assert!(memory.file_of("topic", "api").is_err());
@@ -1671,4 +1698,298 @@ fn without_a_window_the_page_keeps_the_last_texts_or_stays_as_it_is() {
     assert!(page("w1").starts_with("# Memory of «Work»\n"));
     save(&alone("w2"), "web");
     assert!(page("w2").starts_with("# Memory of «Home»\n") && page("w2").contains("[web]"));
+}
+
+fn api(memory: &Memory) -> Reply {
+    run(memory, &agent("codex", 2, None), "memory", json!({ "topic": "api" })).unwrap()
+}
+
+fn opened(dir: &Dir) -> carpinote_core::Opened {
+    carpinote_core::open(&fs::read(dir.of("w1").join("memory/api.carpi")).unwrap()).unwrap()
+}
+
+fn names(note: &carpinote_core::Opened) -> Vec<&str> {
+    let mut names: Vec<&str> = note.assets.iter().map(|asset| asset.asset_name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+fn file(path: &str, bytes: &[u8]) -> Attached {
+    Attached { path: path.into(), bytes: bytes.into() }
+}
+
+#[test]
+fn a_topic_is_a_note_that_says_the_same_in_the_editor() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let text = "# The API\n\nUses **REST**\n\n- one\n- two";
+    let saved = run(&memory, &claude, "remember", json!({ "topic": "api", "text": text })).unwrap();
+    assert_eq!((&api(&memory).data["version"], &api(&memory).data["writtenByAgents"]["text"]), (&saved.data["version"], &json!(format!("{text}\n"))));
+    let note = opened(&dir);
+    let doc: Value = serde_json::from_str(&note.doc_json.unwrap()).unwrap();
+    let kinds: Vec<&str> = doc["blocks"].as_array().unwrap().iter().map(|block| block["type"].as_str().unwrap()).collect();
+    assert_eq!((kinds, note.title.as_str(), note.source_version), (vec!["heading", "paragraph", "bullet", "bullet"], "api", 3));
+}
+
+#[test]
+fn old_topics_become_notes_each_in_its_commit_and_keep_their_version() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    memory.open().unwrap();
+    for topic in ["api", "db"] {
+        fs::write(dir.of("w1").join(format!("memory/{topic}.md")), format!("old {topic}\n")).unwrap();
+    }
+    let before = api(&memory);
+    assert!(before.message.contains("| old api") && run(&memory, &claude, "memory", json!({})).unwrap().message.contains("Topics (2)"));
+    assert!(memory.file_of("topic", "api").unwrap().ends_with("memory/api.md"), "reading moves nothing");
+    // With the version it read before the change.
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "new", "version": before.data["version"] })).unwrap();
+    assert_eq!(dir.log()[..5], ["Remember api", "Make a note of db", "Update the index", "Make a note of api", "Update the index"].map(|title| format!("capy capy@localhost {title}"))[..]);
+    assert_eq!((read(&dir, "memory/api.carpi"), read(&dir, "memory/db.carpi")), ("new\n".into(), "old db\n".into()));
+    assert!(!dir.of("w1").join("memory/api.md").exists() && !dir.of("w1").join("memory/db.md").exists());
+    let moved = git(&dir.of("w1"), &["log", "--format=%H", "--grep=Make a note of api"]);
+    assert_eq!(git(&dir.of("w1"), &["show", &format!("{}~1:memory/api.md", moved.trim())]), "old api\n", "the original stays in the history");
+    assert!(memory.events().unwrap().0.iter().all(|event| !event.what.contains("Make a note")), "it is no news");
+    assert!(read(&dir, "README.md").contains("[db](memory/db.carpi)"));
+}
+
+#[test]
+fn a_move_cut_in_the_middle_goes_on_with_the_next_write() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    memory.open().unwrap();
+    for n in 0..MOVED_AT_ONCE + 3 {
+        fs::write(dir.of("w1").join(format!("memory/t{n}.md")), format!("old {n}")).unwrap();
+    }
+    // Its note was written, and the process ended before the old file left.
+    fs::write(dir.of("w1").join("memory/cut.md"), "once").unwrap();
+    memory.repo.start(&[Commit::new("Make a note of cut", [("memory/cut.carpi", Some(by_hand("once").as_slice())), ("memory/cut.md", None)].into_iter())]).unwrap();
+    fs::write(dir.of("w1").join("memory/cut.carpi"), by_hand("once")).unwrap();
+    run(&memory, &claude, "task", json!({ "task": "x" })).unwrap();
+    assert_eq!(memory.names_in_memory(OLD_TOPIC).unwrap().len(), 4);
+    run(&memory, &claude, "task", json!({ "task": "y" })).unwrap();
+    assert!(memory.names_in_memory(OLD_TOPIC).unwrap().is_empty());
+    assert_eq!((memory.topics().unwrap().len(), read(&dir, "memory/t22.carpi").as_str()), (MOVED_AT_ONCE + 4, "old 22"));
+    assert_eq!(read(&dir, "memory/cut.carpi").trim(), "once", "the text is not there twice");
+}
+
+#[test]
+fn what_an_older_capy_writes_next_to_a_note_is_put_in_it() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "of now" })).unwrap();
+    fs::write(dir.of("w1").join("memory/api.md"), "of the older one\n").unwrap();
+    assert_eq!(api(&memory).data["writtenByAgents"]["text"], "of now\n\nof the older one\n");
+    let both = api(&memory).data["version"].clone();
+    run(&memory, &claude, "task", json!({ "task": "join them" })).unwrap();
+    assert_eq!(api(&memory).data["version"], both, "what was read can be replaced, although they are one note now");
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "last", "add": true })).unwrap();
+    assert_eq!(read(&dir, "memory/api.carpi"), "of now\n\nof the older one\n\nlast\n");
+    assert!(!dir.of("w1").join("memory/api.md").exists());
+    fs::write(dir.of("w1").join("memory/api.md"), "ast\n").unwrap();
+    run(&memory, &claude, "task", json!({ "task": "x" })).unwrap();
+    assert!(read(&dir, "memory/api.carpi").ends_with("last\n\nast\n"), "the end of a word is not what was written");
+}
+
+#[test]
+fn what_the_user_did_in_the_editor_is_kept_or_tells_the_agent_to_read_again() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let version = run(&memory, &claude, "remember", json!({ "topic": "api", "text": "same" })).unwrap().data["version"].clone();
+    // The same text, with something that Markdown does not say.
+    fs::write(dir.of("w1").join("memory/api.carpi"), by_hand("same")).unwrap();
+    let e = run(&memory, &claude, "remember", json!({ "topic": "api", "text": "blind", "version": version })).unwrap_err();
+    assert!(e.contains("changed after you read it"), "{e}");
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "**more**", "add": true })).unwrap();
+    let note = opened(&dir);
+    let doc: Value = serde_json::from_str(note.doc_json.as_deref().unwrap()).unwrap();
+    assert_eq!((&doc["blocks"][0]["color"], &doc["blocks"][1]["children"][0]["bold"]), (&json!("red"), &json!(true)));
+    assert_eq!((note.markdown.as_str(), note.title.as_str()), ("same\n\n**more**\n", "Mine"));
+    assert_eq!(serde_json::from_str::<Value>(&note.meta).unwrap()["mine"], 1);
+    let before = api(&memory).data["version"].clone();
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "all new", "version": before })).unwrap();
+    assert_eq!(read(&dir, "memory/api.carpi"), "all new\n");
+}
+
+#[test]
+fn another_attachment_with_the_same_name_is_another_version_and_a_long_name_fits() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let save = |topic: &str, path: &str, bytes: &[u8]| give(&memory, &claude, "remember", json!({ "topic": topic, "text": "x" }), &[file(path, bytes)]).unwrap().data["version"].clone();
+    assert_ne!(save("one", "/w/a.png", b"1"), save("two", "/w/a.png", b"2"));
+    save("long", &format!("/w/{}.pdf", "ñ".repeat(125)), b"pdf");
+}
+
+#[test]
+fn adding_keeps_what_capy_does_not_know_of_the_note() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    let doc = json!({ "version": 3, "title": "Mine", "blocks": [{ "id": "b1", "type": "sketch", "picture": "assets/a.png" }] });
+    let assets = vec![carpinote_core::PackAsset { export_name: "a.png".into(), bytes: b"a".to_vec() }];
+    let note = carpinote_core::pack(carpinote_core::PackInput { markdown: String::new(), doc_json: doc.to_string(), meta: "{}".into(), title: "Mine".into(), assets, bundle: None, source_version: 3 }, 1).unwrap();
+    fs::write(dir.of("w1").join("memory/api.carpi"), note).unwrap();
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "more", "add": true })).unwrap();
+    let note = opened(&dir);
+    let doc: Value = serde_json::from_str(note.doc_json.as_deref().unwrap()).unwrap();
+    assert_eq!((&doc["blocks"][0]["picture"], names(&note)), (&json!("assets/a.png"), vec!["a.png"]));
+    assert!(doc["blocks"].as_array().unwrap().len() == 2 && note.markdown.trim() == "more");
+}
+
+#[test]
+fn files_are_copied_where_the_text_names_them_and_stay_while_it_does() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let png = [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &300u32.to_be_bytes(), &200u32.to_be_bytes()].concat();
+    let files = [file("/w/img/menu.png", &png), file("/w/demo.mp4", b"video"), file("/w/a plan.pdf", b"pdf"), file("/w/other/menu.png", b"other")];
+    let text = "See ![The menu](img/menu.png) and\n\nthe end";
+    let saved = give(&memory, &claude, "remember", json!({ "topic": "api", "text": text }), &files).unwrap();
+    let note = opened(&dir);
+    assert_eq!(names(&note), ["a plan.pdf", "a plan.pdf.svg", "demo.mp4", "menu-2.png", "menu.png"]);
+    assert_eq!(note.markdown, "See ![The menu](assets/menu.png) and\n\nthe end\n\n[Video: demo.mp4](assets/demo.mp4)\n\n![a plan.pdf](assets/a plan.pdf.svg)\n\n![menu-2.png](assets/menu-2.png)\n");
+    assert_eq!(note.source_version, 4, "a video makes it so");
+    let doc: Value = serde_json::from_str(note.doc_json.as_deref().unwrap()).unwrap();
+    let menu = &doc["blocks"][0]["children"][1];
+    assert_eq!((&menu["width"], &menu["height"], &menu["caption"]), (&json!(300), &json!(200), &json!("The menu")));
+    assert_eq!(doc["blocks"][3]["children"][0]["files"][0]["archivePath"], "assets/a plan.pdf");
+    let read = api(&memory);
+    assert_eq!(read.data["version"], saved.data["version"]);
+    assert!(read.message.contains("memory/api.carpi, which is a zip"), "{}", read.message);
+
+    let less = "Only ![The menu](assets/menu.png) and ![](assets/a plan.pdf.svg)";
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": less, "version": saved.data["version"] })).unwrap();
+    let note = opened(&dir);
+    assert_eq!((names(&note), note.source_version), (vec!["a plan.pdf", "a plan.pdf.svg", "menu.png"], 3));
+    let bytes = fs::read(dir.of("w1").join("memory/api.carpi")).unwrap();
+    let menu = note.assets.iter().find(|asset| asset.asset_name == "menu.png").unwrap();
+    assert_eq!(carpinote_core::asset_bytes(&bytes, menu.entry_index).unwrap(), png);
+
+    // One with the name of another does not take its place.
+    give(&memory, &claude, "remember", json!({ "topic": "api", "text": "New: ![](menu.png), old: ![](assets/menu.png)", "add": true }), &[file("/w/menu.png", b"new")]).unwrap();
+    assert!(opened(&dir).markdown.ends_with("New: ![](assets/menu-2.png), old: ![](assets/menu.png)\n"));
+    assert_eq!(names(&opened(&dir)), ["a plan.pdf", "a plan.pdf.svg", "menu-2.png", "menu.png"]);
+}
+
+#[test]
+fn a_note_that_cannot_be_read_stays_and_does_not_hide_the_rest() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "db", "text": "fine" })).unwrap();
+    fs::write(dir.of("w1").join("memory/api.carpi"), "not a zip").unwrap();
+    let index = run(&memory, &claude, "memory", json!({})).unwrap().message;
+    assert!(index.contains("fine") && index.contains("api.carpi cannot be read"), "{index}");
+    assert!(run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x", "add": true })).unwrap_err().contains("left as it is"));
+    let newer = carpinote_core::pack(carpinote_core::PackInput { markdown: "of tomorrow".into(), doc_json: r#"{"version":4,"blocks":[]}"#.into(), meta: "{}".into(), title: "x".into(), assets: vec![], bundle: None, source_version: 4 }, 1).unwrap();
+    let newer = newer_note(&newer);
+    fs::write(dir.of("w1").join("memory/api.carpi"), &newer).unwrap();
+    assert_eq!(api(&memory).data["writtenByAgents"]["text"], "of tomorrow", "it can still be read");
+    let e = run(&memory, &claude, "remember", json!({ "topic": "api", "text": "x", "add": true })).unwrap_err();
+    assert!(e.contains("a newer capy wrote it"), "{e}");
+    assert_eq!(fs::read(dir.of("w1").join("memory/api.carpi")).unwrap(), newer);
+}
+
+/// The same note, as a version that does not exist yet would write it.
+fn newer_note(note: &[u8]) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let mut from = zip::ZipArchive::new(Cursor::new(note)).unwrap();
+    let mut to = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..from.len() {
+        let mut entry = from.by_index(index).unwrap();
+        let mut text = String::new();
+        entry.read_to_string(&mut text).unwrap();
+        to.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        to.write_all(text.replace("\"version\":4", "\"version\":99").as_bytes()).unwrap();
+    }
+    to.finish().unwrap().into_inner()
+}
+
+#[test]
+fn an_agent_waits_while_the_editor_saves_a_topic() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "api", "text": "old" })).unwrap();
+    let (root, api) = (dir.0.join("memories"), dir.of("w1").join("memory/api.carpi"));
+    assert!(Turn::for_file(&root, &dir.0.join("other.carpi")).unwrap().is_none());
+    let turn = Turn::for_file(&root, &api).unwrap().unwrap();
+    std::thread::scope(|scope| {
+        let agent = scope.spawn(|| run(&dir.memory("w1"), &claude, "remember", json!({ "topic": "api", "text": "of the agent", "add": true })));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!agent.is_finished());
+        fs::write(&api, by_hand("of the user")).unwrap();
+        turn.announce();
+        drop(turn);
+        agent.join().unwrap().unwrap();
+    });
+    assert_eq!(read(&dir, "memory/api.carpi"), "of the user\n\nof the agent\n");
+}
+
+#[test]
+fn what_another_window_saved_is_in_the_history_before_it_is_replaced() {
+    let dir = Dir::new();
+    run(&dir.memory("w1"), &agent("claude", 1, None), "remember", json!({ "topic": "api", "text": "old" })).unwrap();
+    let api = dir.of("w1").join("memory/api.carpi");
+    let other = by_hand("of the other window");
+    fs::write(&api, &other).unwrap();
+    let turn = Turn::for_file(&dir.0.join("memories"), &api).unwrap().unwrap();
+    turn.keep().unwrap();
+    fs::write(&api, by_hand("mine")).unwrap();
+    let out = Command::new("git").arg("-C").arg(dir.of("w1")).args(["show", "HEAD:memory/api.carpi"]).output().unwrap();
+    assert_eq!(out.stdout, other);
+}
+
+#[test]
+fn a_small_note_with_a_lot_inside_is_not_opened_to_write_in_it() {
+    use std::io::Write;
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    run(&memory, &claude, "remember", json!({ "topic": "ok", "text": "x" })).unwrap();
+    let plant = |entry: &str, size: usize| {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(entry, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).unwrap();
+        let zeros = vec![b' '; 1024 * 1024];
+        (0..size).for_each(|_| zip.write_all(&zeros).unwrap());
+        fs::write(dir.of("w1").join("memory/big.carpi"), zip.finish().unwrap().into_inner()).unwrap();
+    };
+    for (entry, size) in [("note.md", 17), ("assets/a.png", 513)] {
+        plant(entry, size);
+        let why = run(&memory, &claude, "remember", json!({ "topic": "big", "text": "x", "add": true })).unwrap_err();
+        assert!(why.contains("has more than"), "{why}");
+        run(&memory, &claude, "remember", json!({ "topic": "ok", "text": "y", "add": true })).expect("the others go on");
+    }
+}
+
+/// `CAPY_MEASURE=<MB of the video> cargo test --release -p capy-core --lib -- --ignored --nocapture measure_a_video`.
+#[test]
+#[ignore = "it measures, and takes a while"]
+fn measure_a_video_and_twenty_changes_of_text() {
+    let dir = Dir::new();
+    let (memory, claude) = (dir.memory("w1"), agent("claude", 1, None));
+    let mib: usize = std::env::var("CAPY_MEASURE").ok().and_then(|mib| mib.parse().ok()).unwrap_or(50);
+    // What no compression makes smaller, as a video is.
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let video: Vec<u8> = (0..mib * 1024 * 128).flat_map(|_| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state.to_le_bytes()
+    }).collect();
+    let size = || {
+        let counted = git(&dir.of("w1"), &["count-objects", "-v"]);
+        let kib = |name: &str| counted.lines().find_map(|line| line.strip_prefix(name)?.parse::<u64>().ok()).unwrap() / 1024;
+        (kib("size: "), kib("size-pack: "))
+    };
+    give(&memory, &claude, "remember", json!({ "topic": "api", "text": "start" }), &[file("/w/a.mp4", &video)]).unwrap();
+    println!("{mib} MB: first write {:?} MB (loose, packed)", size());
+    let (mut slowest, mut most) = (Duration::ZERO, 0);
+    for n in 0..20 {
+        let start = std::time::Instant::now();
+        let done = run(&memory, &claude, "remember", json!({ "topic": "api", "text": format!("line {n}"), "add": true }));
+        slowest = slowest.max(start.elapsed());
+        most = most.max(size().0 + size().1);
+        println!("{n}: {:?} {:?} MB {}", start.elapsed(), size(), done.err().unwrap_or_default());
+    }
+    std::thread::sleep(Duration::from_secs(8));
+    let _ = run(&memory, &claude, "remember", json!({ "topic": "db", "text": "x" }));
+    std::thread::sleep(Duration::from_secs(8));
+    println!("at the end {:?} MB; at most {most} MB; slowest write {slowest:?}", size());
 }
