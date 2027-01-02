@@ -26,6 +26,15 @@ fn words(line: &str) -> Vec<String> {
     String::from_utf8(out.stdout).unwrap().split_terminator('\0').map(String::from).collect()
 }
 
+/// An agent that uses a skill reads it whole.
+#[test]
+fn a_skill_is_short() {
+    for skill in SKILLS {
+        let size = std::fs::metadata(repo().join("skills").join(skill).join("SKILL.md")).unwrap().len();
+        assert!(size <= 8 * 1024, "{skill}: {size} bytes");
+    }
+}
+
 #[test]
 fn each_command_is_taught_in_one_skill_with_an_example_that_works() {
     let folder = std::env::temp_dir().join(format!("capy-skills-{}", std::process::id()));

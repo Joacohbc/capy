@@ -780,7 +780,7 @@
 
   async function openActivityEvent(event) {
     if (event.kind === "message") return openChat(Number(event.id.slice(1)));
-    if (event.kind === "topic" || event.kind === "decision" || event.kind === "task") {
+    if (event.kind === "topic" || event.kind === "plan" || event.kind === "decision" || event.kind === "task") {
       const { host, id } = space ?? {};
       if (host) return (notice = t("La memoria solo existe en los espacios de esta máquina"));
       const path = await invoke("space_memory_file", { ...memoryOf(space), kind: event.kind, what: event.what }).catch((e) => void (notice = String(e)));

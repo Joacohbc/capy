@@ -201,11 +201,11 @@
     },
     {
       "name": "edit",
-      "description": "Change one part of a topic or a decision, without writing the rest again. Nothing changes unless that part is there exactly once. Never secrets: git keeps them.",
+      "description": "Change one part of a topic, a plan or a decision, without writing the rest again. Nothing changes unless that part is there exactly once. Never secrets: git keeps them.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "A topic, or the id of a decision, like D12." },
+        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "A topic or a plan, or the id of a decision, like D12." },
         { "name": "old", "type": "lines", "required": true, "maxBytes": 60000, "description": "The text to change, exactly as memory shows it, without the «| » of each line. It has to be there once." },
         { "name": "text", "type": "lines", "maxBytes": 60000, "description": "What it says instead. Leave it out to take that part away." },
         { "name": "version", "type": "text", "required": true, "max": 32, "description": "The version that memory <name> told you." }
@@ -224,12 +224,25 @@
     },
     {
       "name": "archive",
-      "description": "Put away a topic, a decision or a task that is not needed any more: memory stops showing it at the start, and still reads it by its name. Only the user deletes.",
+      "description": "Put away a topic, a plan, a decision or a task that is not needed: memory stops showing it at the start, and still reads it by its name. Only the user deletes.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
-        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "A topic, or the id of a decision or a task, like D12 or T3." },
+        { "name": "name", "type": "text", "positional": true, "required": true, "max": 60, "description": "A topic or a plan, or the id of a decision or a task, like D12 or T3." },
         { "name": "restore", "type": "boolean", "description": "Bring it back." }
+      ]
+    },
+    {
+      "name": "plan",
+      "description": "Read or write a plan: free text, what comes next and a state. For work of several sessions; without a name, it lists them. It never asks for a format. Never secrets: git keeps them.",
+      "readOnly": false,
+      "ownSpace": true,
+      "args": [
+        { "name": "name", "type": "text", "positional": true, "max": 60, "description": "Its name: up to 60 lowercase letters, digits and dashes. Alone, it reads the plan and its tasks." },
+        { "name": "text", "type": "lines", "maxBytes": 58000, "description": "All that the plan says, in Markdown and as you like. To change only a part, use edit." },
+        { "name": "next", "type": "text", "max": 300, "description": "What comes next, in a sentence: whoever starts reads it first. none takes it away." },
+        { "name": "state", "type": "text", "choices": ["active", "paused", "done"], "description": "active: it is shown at the start of memory. A new plan is active." },
+        { "name": "version", "type": "text", "max": 32, "description": "The version that plan <name> told you. Only to replace a text." }
       ]
     },
     {
@@ -237,16 +250,27 @@
       "description": "List the tasks that the agents of this Space share, and who does each one.",
       "readOnly": true,
       "ownSpace": true,
-      "args": []
+      "args": [
+        { "name": "next", "type": "boolean", "description": "Only those that nobody does and that wait for no other." },
+        { "name": "plan", "type": "text", "max": 60, "description": "Only those of this plan." }
+      ]
     },
     {
       "name": "task",
-      "description": "Add a shared task, or show, take or end one by its id. Only one agent can have a task: take it with --state doing before you start.",
+      "description": "Add a shared task, or show, take, change or end one by its id. Only one agent has a task: take it with --state doing before you start, also when you add it.",
       "readOnly": false,
       "ownSpace": true,
       "args": [
         { "name": "task", "type": "text", "positional": true, "required": true, "max": 300, "description": "The text of a new task, up to 300 characters, or the id of one, like T3." },
-        { "name": "state", "type": "text", "choices": ["open", "doing", "done"], "description": "doing: you do it now. done: it is ready. open: nobody does it; also frees the task of an agent that is gone." }
+        { "name": "state", "type": "text", "choices": ["open", "doing", "done"], "description": "doing: you do it now. done: it is ready. open: nobody does it; also frees the task of an agent that is gone." },
+        { "name": "text", "type": "text", "max": 300, "description": "Another text for a task that exists." },
+        { "name": "plan", "type": "text", "max": 60, "description": "The plan that it is part of. none takes it out." },
+        { "name": "after", "type": "text", "many": true, "maxItems": 20, "max": 20, "description": "The ids of the tasks that have to be done before, like T3. none for no one." },
+        { "name": "branch", "type": "text", "max": 200, "description": "The branch where it is done. none takes it away." },
+        { "name": "pr", "type": "text", "max": 300, "description": "Its pull request: the address or the number. none takes it away." },
+        { "name": "steps", "type": "text", "many": true, "maxItems": 30, "max": 200, "description": "Its parts, in order. They replace those that it has; one with the same text keeps its mark." },
+        { "name": "step", "type": "text", "max": 60, "description": "The numbers of the steps that are ready, like 2 or 1,2." },
+        { "name": "result", "type": "lines", "max": 2000, "description": "What came out, for who comes next." }
       ]
     },
     {

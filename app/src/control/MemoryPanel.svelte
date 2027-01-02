@@ -7,7 +7,7 @@
   import DocsList from "@/control/DocsList.svelte";
   import MemoryVersions from "@/control/MemoryVersions.svelte";
   import MemoryPage from "@/control/MemoryPage.svelte";
-  import { assetOf, chosen, idOf, KINDS, labelOf, pictureType, STATES } from "@/control/memoryView.js";
+  import { assetOf, chosen, idOf, KINDS, labelOf, pictureType, PLAN_STATES, STATES } from "@/control/memoryView.js";
   import { plainText } from "@/control/spaceEvents.js";
   import { invoke } from "@/lib/ipc.js";
   import { t } from "@/lib/i18n.js";
@@ -258,6 +258,7 @@
               <time title={dateTimeAgo(one.at, now)}>{relativeTime(one.at, now)}</time>
             </span>
             {#if one.broken}<span class="last">{t("No se puede leer")}</span>
+            {:else if kind === "plan"}<span class="last">{PLAN_STATES[one.state]()}{one.about ? ` · ${plainText(one.about)}` : ""}</span>
             {:else if kind === "task"}<span class="last">{one.name} · {STATES[one.state]()}{one.by ? ` · ${one.by}` : ""}</span>
             {:else if kind === "decision"}<span class="last">{idOf(kind, one.name)}{one.by ? ` · ${one.by}` : ""}</span>
             {:else if kind === "conversation"}{#if one.by && one.by !== labelOf(kind, one)}<span class="last">{one.by}</span>{/if}
@@ -295,8 +296,8 @@
             <b>{labelOf(current.kind, listed)}</b>
             <span class="status">{current.archived ? t("Archivado") : t("Cambió {when}", { when: relativeTime(listed.at, now) })}</span>
           </div>
-          {#if current.kind === "topic" && !current.archived}
-            <button class="action" title={t("Versiones anteriores")} aria-label={t("Versiones anteriores")} onclick={() => showVersions("topic", current.name)}><Icon name="versions" size={14} /></button>
+          {#if ["topic", "plan"].includes(current.kind) && !current.archived}
+            <button class="action" title={t("Versiones anteriores")} aria-label={t("Versiones anteriores")} onclick={() => showVersions(current.kind, current.name)}><Icon name="versions" size={14} /></button>
           {/if}
           {#if current.kind !== "conversation"}
             {@const label = current.archived ? t("Restaurar") : t("Archivar: los agentes no lo leen al empezar")}

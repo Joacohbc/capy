@@ -19,6 +19,7 @@ const INSTRUCTIONS_FILE: &str = "instructions.md";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Topic,
+    Plan,
     Decision,
     Task,
     Conversation,
@@ -54,6 +55,7 @@ impl Thing {
     pub fn new(kind: &str, name: &str) -> Result<Self, String> {
         let (kind, is_plain) = match kind {
             "topic" => (Kind::Topic, check_topic(name).is_ok()),
+            "plan" => (Kind::Plan, plans::check_name(name).is_ok()),
             "decision" => (Kind::Decision, is_number(name)),
             "task" => (Kind::Task, name.strip_prefix('T').is_some_and(is_number)),
             // One with a name that capy does not write would lead to another file.
@@ -66,6 +68,7 @@ impl Thing {
     pub fn kind(&self) -> &'static str {
         match self.kind {
             Kind::Topic => "topic",
+            Kind::Plan => "plan",
             Kind::Decision => "decision",
             Kind::Task => "task",
             Kind::Conversation => "conversation",
@@ -80,6 +83,7 @@ impl Thing {
     pub fn file(&self) -> String {
         match self.kind {
             Kind::Topic => topic_file(&self.name),
+            Kind::Plan => plans::file_of(&self.name),
             Kind::Decision => decision_file(&self.name),
             Kind::Task => task_file(&self.name),
             Kind::Conversation => session_file(&self.name),
@@ -95,7 +99,8 @@ impl Thing {
         let (name, extension) = name.rsplit_once('.')?;
         let kind = match extension {
             "carpi" => "topic",
-            "md" => "decision",
+            "md" if is_number(name) => "decision",
+            "md" => "plan",
             "json" => "task",
             _ => return None,
         };
@@ -118,7 +123,7 @@ impl Memory {
             return found.map_or(Err(format!("there is no decision {what}")), |(_, name)| thing(Kind::Decision, name));
         }
         check_topic(what)?;
-        thing(Kind::Topic, what)
+        thing(if self.has_plan(what)? { Kind::Plan } else { Kind::Topic }, what)
     }
 
     fn is_file(&self, file: &str) -> Result<bool, String> {
@@ -150,7 +155,25 @@ impl Memory {
         Ok(vec![(old.archived_file(), Some(decisions::replaced_by(&page, id).into_bytes())), (old.file(), None)])
     }
 
+    /// The plan with the name of a topic, or the opposite: an agent could not tell them apart.
+    fn namesake(&self, thing: &Thing) -> Result<Option<&'static str>, String> {
+        let kind = match thing.kind {
+            Kind::Topic if plans::check_name(&thing.name).is_ok() => Kind::Plan,
+            Kind::Plan => Kind::Topic,
+            _ => return Ok(None),
+        };
+        let other = Thing { kind, name: thing.name.clone() };
+        Ok(self.is_file(&self.place_of_thing(&other, false))?.then(|| other.kind()))
+    }
+
     /// Only there: an earlier capy, which does not see the archive, may have given its name again.
+    /// Also one that is archived. An earlier capy may have written a topic with its name: then it is the topic.
+    pub(super) fn has_plan(&self, name: &str) -> Result<bool, String> {
+        let plan = Thing { kind: Kind::Plan, name: name.into() };
+        let is_plan = plans::check_name(name).is_ok() && (self.is_file(&plan.file())? || self.is_archived(&plan)?);
+        Ok(is_plan && !self.is_file(&self.file_of_topic(name))? && !self.is_file(&Thing { kind: Kind::Topic, name: name.into() }.archived_file())?)
+    }
+
     pub(super) fn is_archived(&self, thing: &Thing) -> Result<bool, String> {
         Ok(self.is_file(&thing.archived_file())? && !self.is_file(&self.place_of_thing(thing, false))?)
     }
@@ -177,7 +200,7 @@ impl Memory {
     pub(super) fn edit(&self, what: &str, old: &str, new: &str, version: &str, author: &Author) -> Result<Reply, String> {
         let thing = self.named(what)?;
         if thing.kind == Kind::Task {
-            return Err("edit changes topics and decisions: for a task, use task".into());
+            return Err("edit changes topics, plans and decisions: for a task, use task <id> --text".into());
         }
         let topic = (thing.kind == Kind::Topic).then_some(thing.name.as_str());
         let saved = self.write_on(topic, || {
@@ -215,11 +238,11 @@ impl Memory {
                         return Err(changed());
                     }
                     let page = String::from_utf8(bytes).ok().filter(|_| !is_cut).ok_or("its text is not valid: the user has to correct it")?;
-                    let page = decisions::with_text(&page, |text| with_part(text, old, new))?;
+                    let page = if thing.kind == Kind::Plan { plans::with_text(&page, |text| with_part(text, old, new))? } else { decisions::with_text(&page, |text| with_part(text, old, new))? };
                     if page.len() > MAX_TOPIC_BYTES {
-                        return Err(format!("a decision takes up to {MAX_TOPIC_BYTES} bytes"));
+                        return Err(format!("it takes up to {MAX_TOPIC_BYTES} bytes"));
                     }
-                    title = format!("{EDIT_DECISION}{}", decisions::parse(&page).title);
+                    title = if thing.kind == Kind::Plan { format!("Plan {}, {}", thing.name, plans::parse(&page).head.state.name()) } else { format!("{EDIT_DECISION}{}", decisions::parse(&page).title) };
                     let version = version_of(page.as_bytes());
                     (page.into_bytes(), version)
                 }
@@ -255,6 +278,9 @@ impl Memory {
                 return Err(format!("there is already another {id} {}", if is_back { "in the memory" } else { "in the archive" }));
             }
             if is_back {
+                if let Some(other) = self.namesake(thing)? {
+                    return Err(format!("there is already another {id} in the memory: a {other}"));
+                }
                 self.check_room(thing.kind)?;
             } else if self.archived_things()?.len() >= MAX_ARCHIVED {
                 return Err(format!("the archive already has {MAX_ARCHIVED} things: the user can delete some"));
@@ -276,6 +302,7 @@ impl Memory {
     fn check_room(&self, kind: Kind) -> Result<(), String> {
         let (count, most, what) = match kind {
             Kind::Topic => (self.topics()?.len(), MAX_TOPICS, "topics"),
+            Kind::Plan => (self.plan_names()?.len(), MAX_PLANS, "plans"),
             Kind::Decision => (self.numbered("decisions", "", ".md")?.len(), MAX_DECISIONS, "decisions"),
             Kind::Task => (self.numbered("tasks", "T", ".json")?.len(), MAX_TASKS, "tasks"),
             Kind::Conversation => return Ok(()),
@@ -296,6 +323,7 @@ impl Memory {
         Ok(match thing.kind {
             Kind::Topic => self.repo.open(&file)?.map(|file| note::start(file, 400).map_err(|e| self.unreadable(&thing.name, &e))).transpose()?.map(|(bytes, is_cut)| view::first_line(&shown_text(bytes, is_cut))),
             Kind::Decision => self.decision_in(&file, &thing.name)?.map(|one| one_line(&one.title)),
+            Kind::Plan => self.plan_in(&file)?.map(|plan| view::first_line(&plan.text)),
             _ => self.item::<Task>(&file)?.map(|task| one_line(&task.text)),
         })
     }
@@ -358,6 +386,9 @@ impl Memory {
                 return Err(TAKEN.into());
             }
             if !archived {
+                if self.namesake(&thing)?.is_some() {
+                    return Err(TAKEN.into());
+                }
                 self.check_room(thing.kind)?;
             }
             let (commit, file) = self.repo.last_deleted(&files)?.ok_or(NOT_THERE)?;
@@ -370,6 +401,7 @@ impl Memory {
     fn files_with_versions(&self, kind: &str, name: &str) -> Result<Vec<String>, String> {
         match kind {
             INSTRUCTIONS => Ok(vec![INSTRUCTIONS_FILE.into()]),
+            "plan" => plans::check_name(name).map(|()| vec![plans::file_of(name)]),
             "topic" => check_topic(name).map(|()| vec![topic_file(name), old_topic_file(name)]),
             _ => Err(NOT_THERE.into()),
         }
@@ -400,6 +432,7 @@ impl Memory {
         let _turn = self.repo.lock()?;
         self.repo.check_safe()?;
         let (file, bytes) = self.version_at(kind, name, commit)?;
+        let bytes = if kind == "plan" { plans::parse(&String::from_utf8_lossy(&bytes)).text.into_bytes() } else { bytes };
         let said = if file.ends_with(TOPIC) { note::said(Cursor::new(&bytes), MAX_TOPIC_BYTES + 1).map(|said| (said.text, said.is_cut))? } else { (bytes, false) };
         let (mut text, is_cut) = said;
         let is_cut = is_cut || text.len() > MAX_TOPIC_BYTES;
@@ -416,9 +449,10 @@ impl Memory {
                 // It may be archived or deleted meanwhile: then there would be two.
                 Some(topic) if !self.is_file(&topic_file(topic))? => return Err(NOT_THERE.into()),
                 Some(topic) if !file.ends_with(TOPIC) => (topic_file(topic), note::written(topic, None, &String::from_utf8_lossy(&bytes), note::How::Replace, &[], now_ms())?),
+                None if kind == "plan" && !self.is_file(&file)? => return Err(NOT_THERE.into()),
                 _ => (file, bytes),
             };
-            let what = if topic.is_some() { name } else { INSTRUCTIONS };
+            let what = if kind != INSTRUCTIONS { name } else { INSTRUCTIONS };
             Ok(Change { files: vec![(file, Some(bytes))], message: format!("Go back to an earlier version of {what}"), result: () })
         })
     }

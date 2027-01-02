@@ -1425,4 +1425,13 @@ export default {
   "Versiones de «{name}»": "Versions of “{name}”",
   "La de ahora": "The one of now",
   "La reemplazó {id}": "{id} replaced it",
+  "Plan": "Plan",
+  "Planes": "Plans",
+  "Hacia dónde va el trabajo y qué sigue": "Where the work goes, and what comes next",
+  "En pausa": "Paused",
+  "Terminado": "Done",
+  "Qué sigue:": "What comes next:",
+  "Después de": "After",
+  "Rama": "Branch",
+  "cambió el plan «{plan}»": "changed the plan “{plan}”",
 };

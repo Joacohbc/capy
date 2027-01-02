@@ -18,6 +18,7 @@ export function eventText({ kind, what, state }) {
   if (kind === "topic") return t("guardó «{topic}»", { topic: what });
   if (kind === "decision") return t("decidió: {title}", { title: what });
   if (kind === "task") return t("tarea {task} · {state}", { task: what, state: STATES()[state] ?? state });
+  if (kind === "plan") return t("cambió el plan «{plan}»", { plan: what });
   if (kind === "result") return t("terminó un turno");
   if (kind === "outside") return t("cambios hechos a mano");
   return what;

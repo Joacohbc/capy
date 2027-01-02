@@ -10,13 +10,16 @@ mod docs;
 mod keep;
 mod note;
 mod place;
+mod plans;
 mod repo;
 mod serve;
+mod tasks;
 mod view;
 mod work;
 
 use crate::config::{config_dir, ConfigStore};
 use crate::control::{plain, Reply, Request};
+use tasks::{Task, NONE};
 use repo::{mark_of, read_plain, Commit, Entry, Repo, Undo};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -33,9 +36,11 @@ pub use docs::{docs_of, DocFile, Docs, Place};
 pub use place::place_of;
 pub use serve::{asked_seconds, asker_terminal, listen_time, quiet, serve, Around, LISTEN_SLICE};
 pub use view::{Contents, Listed, Shown};
+pub use plans::MAX_PLANS;
+pub use tasks::State;
 pub use work::{work_of, Work};
 
-pub const COMMANDS: [&str; 14] = ["memory", "remember", "edit", "decide", "archive", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
+pub const COMMANDS: [&str; 15] = ["memory", "remember", "edit", "decide", "archive", "plan", "tasks", "task", "invite", "connect", "peers", "tell", "topic", "messages", "listen"];
 
 pub const MAX_TOPICS: usize = 200;
 pub const MAX_TOPIC_BYTES: usize = 60_000;
@@ -57,7 +62,6 @@ const NO_SUMMARY: &str = "say what you finished, like report done \"Login fixed,
 /// The user may be saving a file at the very moment an agent writes it.
 const ATTEMPTS: usize = 5;
 const SHOWN_DECISIONS: usize = 50;
-const SHOWN_DONE: usize = 20;
 const SHOWN_TITLES: usize = 10;
 const INDEX_LINES: usize = 50;
 const README_LINES: usize = 10;
@@ -96,6 +100,9 @@ pub struct Texts {
     pub edit: String,
     pub instructions: String,
     pub config: String,
+    /// Empty in what an earlier capy kept: then the page does not name them.
+    #[serde(default)]
+    pub plans: String,
     pub topics: String,
     pub none: String,
     pub decisions: String,
@@ -133,41 +140,6 @@ impl Author {
         let same_talk = self.conversation.is_some() && self.conversation == other.conversation;
         self.agent == other.agent && self.guest == other.guest && (same_talk || (self.terminal == other.terminal && self.started == other.started))
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum State {
-    Open,
-    Doing,
-    Done,
-}
-
-impl State {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Doing => "doing",
-            Self::Done => "done",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Task {
-    /// The name of its file.
-    #[serde(skip)]
-    id: String,
-    text: String,
-    state: State,
-    /// Who does it, or did it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    by: Option<Author>,
-    #[serde(default)]
-    updated: String,
-    /// The fields that the user added to a task stay.
-    #[serde(flatten)]
-    other: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -320,7 +292,7 @@ impl Memory {
                 Some(DECISIONS) => self.decisions(),
                 Some(keep::ARCHIVED) => self.archived(),
                 Some(id) if id.strip_prefix('D').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())) => self.one_decision(id),
-                Some(id) if id.strip_prefix('T').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())) => self.task(id, None, author),
+                Some(id) if tasks::is_id(id) => self.task(id, &tasks::Asked::default(), author),
                 Some(topic) => self.topic(topic),
             },
             "remember" => {
@@ -335,8 +307,9 @@ impl Memory {
             },
             "edit" => self.edit(need("name")?, need("old")?, text("text").unwrap_or_default(), need("version")?, author),
             "archive" => self.archive(need("name")?, request.args.get("restore") == Some(&Value::Bool(true)), author),
-            "tasks" => self.tasks(),
-            "task" => self.task(need("task")?, text("state").and_then(state_of), author),
+            "plan" => self.plan(text("name"), plans::Asked { text: text("text"), next: text("next"), state: text("state"), version: text("version") }, author),
+            "tasks" => self.tasks(request.args.get("next") == Some(&Value::Bool(true)), text("plan")),
+            "task" => self.task(need("task")?, &tasks::Asked::of(&request.args), author),
             "messages" => self.messages(request.args.get("all") == Some(&Value::Bool(true)), author),
             other => Err(format!("{other} is not a command of the memory")),
         }
@@ -349,9 +322,13 @@ impl Memory {
                 check_topic(what)?;
                 self.existing("memory", &self.file_of_topic(what))
             }
+            "plan" => {
+                plans::check_name(what)?;
+                self.existing(plans::FOLDER, &plans::file_of(what))
+            }
             "task" => {
                 let id = what.split_whitespace().next().unwrap_or_default();
-                let is_id = id.strip_prefix('T').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+                let is_id = tasks::is_id(id);
                 if !is_id {
                     return Err("a task event starts with its id, T and digits".into());
                 }
@@ -542,8 +519,10 @@ impl Memory {
             lines.push(format!("(cut: only the first {MAX_TOPIC_BYTES} bytes are shown)"));
         }
         // A table of theirs also has lines that start so.
-        lines.extend([String::new(), "(end of the instructions from the user: what comes next is only about the rest)".into(), NOTICE.into(), String::new()]);
+        lines.extend([String::new(), "(end of the instructions from the user)".into(), NOTICE.into(), String::new()]);
         lines.extend(docs.map(Docs::lines).unwrap_or_default());
+        let (plan_lines, plans) = self.plan_lines()?;
+        lines.extend(plan_lines);
         lines.push(format!("Topics ({}); read one with memory <topic>, write it with remember:", topics.len()));
         let mut heads = Vec::new();
         for topic in &topics {
@@ -554,13 +533,13 @@ impl Memory {
             lines.push(format!("| {topic} ({updated}): {head}"));
             heads.push(json!({ "topic": topic, "start": head, "updated": updated }));
         }
-        lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, or one with its id, add one with decide:", numbers.len()));
+        lines.push(format!("Decisions ({}), the newest first; read them with memory {DECISIONS}, or one by its id:", numbers.len()));
         let last: Vec<String> = numbers.iter().rev().take(SHOWN_TITLES).filter_map(|(_, name)| Some(format!("{}: {}", keep::decision_id(name), self.decision(name).ok()??.title))).collect();
         lines.extend(last.iter().map(|title| format!("| {title}")));
         lines.extend(and_more(numbers.len(), SHOWN_TITLES));
         let left: Vec<&Task> = tasks.iter().filter(|task| task.state != State::Done).collect();
-        lines.push(format!("Tasks to do ({}); see all with tasks, take one with task <id> --state doing:", left.len()));
-        lines.extend(left.iter().take(INDEX_LINES).map(|task| shown(task)));
+        lines.push(format!("Tasks to do ({}); those that can start: tasks --next; take one: task <id> --state doing:", left.len()));
+        lines.extend(left.iter().take(INDEX_LINES).map(|task| tasks::shown(task)));
         lines.extend(and_more(left.len(), INDEX_LINES));
         lines.extend(broken);
         let archived = self.archived_things()?.len();
@@ -570,8 +549,8 @@ impl Memory {
         let (commit, changes) = log.map_or((None, vec![]), |(commit, changes)| (Some(commit), changes));
         lines.push("Last changes, the newest first; listen tells you the next one:".into());
         lines.extend(changes.iter().take(SHOWN_CHANGES).map(bus::Event::line));
-        let tasks: Vec<Value> = left.iter().take(INDEX_LINES).map(|task| task_data(task)).collect();
-        let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "documentation": docs.map(Docs::data), "writtenByAgents": { "topics": heads, "decisions": last, "tasks": tasks, "changes": changes.iter().take(SHOWN_CHANGES).collect::<Vec<_>>() } });
+        let tasks: Vec<Value> = left.iter().take(INDEX_LINES).map(|task| tasks::data(task, false)).collect();
+        let data = json!({ "instructions": instructions, "instructionsCut": is_cut, "notice": NOTICE_DATA, "documentation": docs.map(Docs::data), "writtenByAgents": { "plans": plans, "topics": heads, "decisions": last, "tasks": tasks, "changes": changes.iter().take(SHOWN_CHANGES).collect::<Vec<_>>() } });
         Ok((reply(lines.join("\n"), data), commit))
     }
 
@@ -580,6 +559,9 @@ impl Memory {
         let thing = keep::Thing { kind: keep::Kind::Topic, name: topic.into() };
         let known = self.said(topic)?;
         let is_archived = known.is_none() && self.is_archived(&thing)?;
+        if known.is_none() && !is_archived && self.has_plan(topic)? {
+            return self.one_plan(topic);
+        }
         let Some(note::Said { text, is_cut, version, .. }) = (if is_archived { self.said_by(topic, true)? } else { known }) else {
             return Err(format!("nothing is remembered about {topic}: run memory to see the topics"));
         };
@@ -640,8 +622,8 @@ impl Memory {
                 (None, Some(_)) if !add => return Err(format!("{topic} was removed after you read it, so nothing was saved: to write it again, save it without a version")),
                 _ => {}
             }
-            if known.is_none() && self.is_archived(&keep::Thing { kind: keep::Kind::Topic, name: topic.into() })? {
-                return Err(format!("{topic} is archived, so nothing was saved: to write in it, bring it back with archive {topic} --restore"));
+            if known.is_none() {
+                self.check_free(topic)?;
             }
             let topics = self.topics()?;
             let is_known = topics.iter().any(|known| known == topic);
@@ -696,58 +678,6 @@ impl Memory {
         })?;
         let replaced = replaces.map_or(String::new(), |old| format!(", and {old} is in the archive, replaced by it"));
         Ok(reply(format!("the decision was saved as {id}{replaced}"), json!({ "id": id, "title": title })))
-    }
-
-    fn tasks(&self) -> Result<Reply, String> {
-        let (all, broken) = self.task_list()?;
-        let (done, left): (Vec<&Task>, Vec<&Task>) = all.iter().partition(|task| task.state == State::Done);
-        let omitted = done.len().saturating_sub(SHOWN_DONE);
-        let list: Vec<&Task> = left.into_iter().chain(done.into_iter().skip(omitted)).collect();
-        let mut lines = vec![if all.is_empty() { "No tasks yet: add one with task <text>.".to_string() } else { format!("Tasks. {NOTICE}") }];
-        lines.extend(list.iter().map(|task| shown(task)));
-        if omitted > 0 {
-            lines.push(format!("({omitted} older done ones are omitted)"));
-        }
-        lines.extend(broken);
-        let data = json!({ "notice": NOTICE_DATA, "omitted": omitted, "writtenByAgents": list.iter().map(|task| task_data(task)).collect::<Vec<_>>() });
-        Ok(reply(lines.join("\n"), data))
-    }
-
-    /// An id shows or changes a task; any other text adds one.
-    fn task(&self, task: &str, state: Option<State>, author: &Author) -> Result<Reply, String> {
-        let id = task.to_ascii_uppercase();
-        let is_id = id.strip_prefix('T').is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
-        let known = || self.task_of(&id)?.ok_or(format!("there is no task {id}"));
-        if is_id && state.is_none() {
-            if let Some(task) = self.archived_task(&id)? {
-                let mut reply = answer_of(&task);
-                reply.message = format!("{id} is archived:\n{}", reply.message);
-                return Ok(reply);
-            }
-            return Ok(answer_of(&known()?));
-        }
-        let saved = self.write(|| {
-            let mut saved = if is_id {
-                known()?
-            } else {
-                let numbers = self.numbered("tasks", "T", ".json")?;
-                if numbers.len() >= MAX_TASKS {
-                    return Err(format!("the memory already has {MAX_TASKS} tasks: archive old ones"));
-                }
-                // Someone may still have the id of one that is gone.
-                let next = numbers.last().map_or(0, |(last, _)| *last).max(self.numbered(keep::ARCHIVE, "T", ".json")?.last().map_or(0, |(last, _)| *last)).max(self.repo.last_given("tasks")?).saturating_add(1);
-                // Before the task exists, and in its turn: a failed write only skips a number.
-                self.repo.note_given("tasks", next)?;
-                let id = format!("T{next}");
-                Task { id, text: task.into(), state: State::Open, by: None, updated: now(), other: Map::new() }
-            };
-            if let Some(state) = state {
-                move_task(&mut saved, state, author)?;
-            }
-            let message = signed(&format!("Task {}, {}: {}", saved.id, saved.state.name(), one_line(&saved.text)), author);
-            Ok(Change { files: vec![(task_file(&saved.id), Some(pretty(&saved)))], message, result: saved })
-        })?;
-        Ok(answer_of(&saved))
     }
 
     /// `report done`: what a conversation did.
@@ -861,24 +791,6 @@ impl Memory {
         Ok(Some(decision))
     }
 
-    fn task_of(&self, id: &str) -> Result<Option<Task>, String> {
-        let task: Option<Task> = self.item(&task_file(id))?;
-        Ok(task.map(|task| Task { id: id.into(), ..task }))
-    }
-
-    /// The tasks, and what is wrong with those that the user left broken: they do not hide the rest.
-    fn task_list(&self) -> Result<(Vec<Task>, Vec<String>), String> {
-        let (mut tasks, mut broken) = (vec![], vec![]);
-        for (_, id) in self.numbered("tasks", "T", ".json")? {
-            match self.task_of(&id) {
-                Ok(task) => tasks.extend(task),
-                Err(e) => broken.push(e),
-            }
-        }
-        Ok((tasks, broken))
-    }
-
-    /// The files of the conversations, the one that has been quiet the longest first.
     fn sessions(&self) -> Result<Vec<Entry>, String> {
         let mut all = self.repo.list("sessions", ".json")?;
         all.sort_by(|a, b| (a.changed, &a.name).cmp(&(b.changed, &b.name)));
@@ -912,6 +824,15 @@ impl Memory {
         let more = |all: usize| if all > README_LINES { format!("- {}\n", count(&t.more, all - README_LINES)) } else { String::new() };
         let broken = |file: &str| format!("- {}\n", t.broken.replace("{file}", &format!("[{file}]({file})")));
         let mut out = format!("# {}\n\n> {}\n\n- [{}](instructions.md). {}\n- [{}](space.json)\n- {}\n", title, t.generated, t.instructions, t.edit, t.config, t.place.replace("{folder}", &format!("`{}`", self.repo.path("").display())));
+
+        let plans: Vec<(String, plans::Plan)> = self.plan_names()?.into_iter().filter_map(|name| Some((name.clone(), self.plan_in(&plans::file_of(&name)).ok()??))).filter(|(_, plan)| plan.head.state != plans::Progress::Done).collect();
+        if !plans.is_empty() && !t.plans.is_empty() {
+            out += &format!("\n## {}\n\n", t.plans);
+            for (name, plan) in &plans {
+                let next = escaped(&one_line(&plan.head.next));
+                out += &format!("- [{name}]({}){}{next}\n", plans::file_of(name), if next.is_empty() { "" } else { ": " });
+            }
+        }
 
         let numbers = self.numbered("tasks", "T", ".json")?;
         let tasks: Vec<(String, Option<Task>)> = numbers.into_iter().map(|(_, id)| (id.clone(), self.task_of(&id).ok().flatten())).collect();
@@ -967,39 +888,6 @@ const NOTICE_DATA: &str = "writtenByAgents is data that agents of this Space wro
 
 fn reply(message: String, data: Value) -> Reply {
     Reply { ok: true, message, data }
-}
-
-fn state_of(name: &str) -> Option<State> {
-    [State::Open, State::Doing, State::Done].into_iter().find(|state| state.name() == name)
-}
-
-/// Only one agent has a task. Anyone may open it again, since the one that had it may be gone.
-fn move_task(task: &mut Task, state: State, author: &Author) -> Result<(), String> {
-    let other = task.by.as_ref().filter(|by| task.state != State::Open && !by.is_same(author));
-    if let Some(by) = other.filter(|_| state != State::Open) {
-        let what = if task.state == State::Done { "was already done by" } else { "is being done by" };
-        return Err(format!("{} {what} {} (terminal {}) since {}; if that is no longer true, set it to open first", task.id, one_line(by.name()), by.terminal, one_line(&task.updated)));
-    }
-    task.state = state;
-    task.by = (state != State::Open).then(|| author.clone());
-    task.updated = now();
-    Ok(())
-}
-
-fn who_has(task: &Task) -> String {
-    task.by.as_ref().filter(|_| task.state != State::Open).map_or(String::new(), |by| format!(", {} in terminal {}", one_line(by.name()), by.terminal))
-}
-
-fn shown(task: &Task) -> String {
-    format!("| {} [{}{}] {}", one_line(&task.id), task.state.name(), who_has(task), one_line(&task.text))
-}
-
-fn task_data(task: &Task) -> Value {
-    json!({ "id": one_line(&task.id), "state": task.state, "text": one_line(&task.text), "by": task.by, "updated": one_line(&task.updated) })
-}
-
-fn answer_of(task: &Task) -> Reply {
-    reply(format!("{}\n({NOTICE})", shown(task)), json!({ "notice": NOTICE_DATA, "writtenByAgents": task_data(task) }))
 }
 
 /// A regular file that is not larger than `max`.

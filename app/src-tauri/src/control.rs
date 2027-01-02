@@ -231,18 +231,20 @@ fn report(app: &tauri::AppHandle, replies: &Replies<Reply>, request: Request, se
     // A result must not be lost because many agents end at once.
     replies.admit_within(ADMIT_TIME)?;
     let mut reply = replies.send(app, "ui-control", Asked::new(request, session, None), REPLY_TIMEOUT)?;
-    let mut reminders = String::new();
+    let (mut reminders, mut doing) = (String::new(), String::new());
     let keep = || -> Result<(), String> {
         let (Some(memory), Some(terminal)) = (take_memory(&mut reply)?, session) else { return Ok(()) };
         let (author, folder) = author_of(app, terminal)?;
         let has_summary = !summary.trim().is_empty();
         let work = folder.or(cwd).filter(|_| has_summary).map(|folder| space_memory::work_of(&folder)).unwrap_or_default();
         reminders = memory.reminders(&author);
+        doing = memory.still_doing(&author);
         memory.finished(&author, &summary, work)
     };
     if let Err(e) = keep() {
         reply.message += &format!("; not saved in the memory of the Space: {e}");
     }
+    reply.message += &doing;
     reply.message += &reminders;
     Ok(reply)
 }
@@ -387,7 +389,7 @@ fn wait_of(request: &Request) -> Duration {
 /// A write goes on after nobody waits for it: one that is repeated would be there twice.
 fn no_answer(command: &str) -> &'static str {
     match command {
-        "remember" | "edit" | "decide" | "archive" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
+        "remember" | "edit" | "decide" | "archive" | "plan" | "task" | "report" => "capy did not answer in time, but it may still save it: look with memory or tasks before you try again",
         "tell" => "capy did not answer in time, but it may still send it: look with messages --all before you try again",
         _ => NO_ANSWER,
     }

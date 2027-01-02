@@ -454,6 +454,7 @@ impl Event {
     pub fn line(&self) -> String {
         let what = match (self.kind, &self.state) {
             ("topic", _) => format!("wrote the topic {}", self.what),
+            ("plan", Some(state)) => format!("wrote the plan {}, {state}", self.what),
             ("decision", _) => format!("decided: {}", self.what),
             ("task", Some(state)) => format!("task {} is {state}", self.what),
             ("result", _) => "ended a turn".into(),
@@ -475,6 +476,9 @@ fn said_by_an_agent(subject: &str) -> (&'static str, String, Option<String>) {
     }
     if let Some(title) = subject.strip_prefix(super::keep::EDIT_DECISION) {
         return ("decision", title.into(), None);
+    }
+    if let Some((name, state)) = subject.strip_prefix("Plan ").and_then(|rest| rest.split_once(", ")) {
+        return ("plan", name.into(), Some(state.into()));
     }
     match (subject.strip_prefix("Remember ").or_else(|| subject.strip_prefix("Edit ")), subject.strip_prefix("Decide: "), subject) {
         (Some(topic), ..) => ("topic", topic.into(), None),

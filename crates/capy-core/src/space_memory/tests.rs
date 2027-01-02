@@ -38,7 +38,7 @@ fn space(id: &str, name: &str) -> Space {
 
 fn texts() -> Texts {
     let t = |s: &str| s.to_string();
-    Texts { title: t("Memory of «Work»"), generated: t("Made by capy"), edit: t("Press edit"), instructions: t("Your instructions"), topics: t("Topics"), none: t("None yet"), decisions: t("Decisions: {n}"), tasks: t("Tasks to do: {n}"), sessions: t("Conversations: {n}"), config: t("Data"), more: t("and {n} more"), broken: t("{file} is broken"), place: t("In {folder}") }
+    Texts { title: t("Memory of «Work»"), generated: t("Made by capy"), edit: t("Press edit"), instructions: t("Your instructions"), plans: t("Plans"), topics: t("Topics"), none: t("None yet"), decisions: t("Decisions: {n}"), tasks: t("Tasks to do: {n}"), sessions: t("Conversations: {n}"), config: t("Data"), more: t("and {n} more"), broken: t("{file} is broken"), place: t("In {folder}") }
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -2344,4 +2344,158 @@ fn the_user_goes_back_to_an_earlier_version() {
     fs::write(&config, usual).unwrap();
     memory.delete("topic", "api", false).unwrap();
     assert!(memory.go_back("topic", "api", &all[0].commit).is_err(), "it is not there any more");
+}
+
+#[test]
+fn a_plan_says_what_comes_next_without_asking_for_a_format() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    let plan = |args: Value| run(&memory, &who, "plan", args);
+    let start = || run(&memory, &who, "memory", json!({})).unwrap().message;
+    assert!(plan(json!({})).unwrap().message.contains("No plans yet") && !start().contains("Plans"));
+    assert!(plan(json!({ "name": "hub", "next": "x" })).unwrap_err().contains("--text") && plan(json!({ "name": "hub" })).is_err());
+    plan(json!({ "name": "hub", "text": "Anything goes", "next": "Write --> tests" })).unwrap();
+    assert!(start().contains("Plans in progress (1)") && start().contains("| hub, next: Write --> tests"));
+
+    let read = plan(json!({ "name": "hub" })).unwrap();
+    assert!(read.message.contains("| Next: Write --> tests") && read.message.contains("| Anything goes"), "{}", read.message);
+    assert!(plan(json!({ "name": "hub", "text": "Other" })).unwrap_err().contains("already has a text"));
+    plan(json!({ "name": "hub", "text": "Other", "version": read.data["version"] })).unwrap();
+    plan(json!({ "name": "hub", "next": "none", "state": "paused" })).unwrap();
+    assert!(start().contains("Plans in progress (0)") && start().contains("1 paused or done"));
+    let version = version_of_it(&memory, &who, "hub");
+    run(&memory, &who, "edit", json!({ "name": "hub", "old": "Other", "text": "Another", "version": version })).unwrap();
+    let read = plan(json!({ "name": "hub" })).unwrap();
+    assert_eq!((&read.data["writtenByAgents"]["text"], &read.data["writtenByAgents"]["state"]), (&json!("Another\n"), &json!("paused")));
+
+    assert!(memory.events().unwrap().0[0].line().contains("wrote the plan hub, paused"));
+    assert!(memory.file_of("plan", "hub").is_ok());
+
+    assert!(super::tests::read(&dir, "README.md").contains("## Plans\n\n- [hub](plans/hub.md)\n"));
+
+    // One name is one thing.
+    assert!(run(&memory, &who, "remember", json!({ "topic": "hub", "text": "x" })).unwrap_err().contains("already a plan"));
+    run(&memory, &who, "remember", json!({ "topic": "api", "text": "x" })).unwrap();
+    assert!(plan(json!({ "name": "api", "text": "x" })).unwrap_err().contains("already a topic"));
+    for name in ["0001", "Hub", "decisions", "none", "../x"] {
+        assert!(plan(json!({ "name": name, "text": "x" })).is_err(), "{name}");
+    }
+
+    run(&memory, &who, "archive", json!({ "name": "hub" })).unwrap();
+    assert!(plan(json!({ "name": "hub" })).unwrap().message.starts_with("hub [paused, archived]"));
+    assert!(plan(json!({ "name": "hub", "text": "x" })).unwrap_err().contains("--restore"));
+    assert_eq!(memory.contents().unwrap().archived[0].kind, Some("plan"));
+    run(&memory, &who, "archive", json!({ "name": "hub", "restore": true })).unwrap();
+    assert_eq!(memory.shown("plan", "hub", false).unwrap().data["state"], "paused");
+    let versions = memory.versions("plan", "hub").unwrap();
+    memory.go_back("plan", "hub", &versions.last().unwrap().commit).unwrap();
+    assert!(read_plan(&dir).contains("Anything goes"));
+}
+
+fn read_plan(dir: &Dir) -> String {
+    fs::read_to_string(dir.of("w1").join("plans/hub.md")).unwrap()
+}
+
+#[test]
+fn a_task_has_what_it_waits_for_and_how_it_goes() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let (one, two) = (agent("claude", 1, None), agent("codex", 2, None));
+    let task = |who: &Author, args: Value| run(&memory, who, "task", args);
+    run(&memory, &one, "plan", json!({ "name": "hub", "text": "x" })).unwrap();
+    task(&one, json!({ "task": "Design", "state": "doing", "plan": "hub", "steps": ["draw", "ask"] })).unwrap();
+    task(&one, json!({ "task": "Write", "plan": "hub", "after": ["t1"] })).unwrap();
+    task(&one, json!({ "task": "Publish", "after": ["T2", "T1"] })).unwrap();
+    let next = |args: Value| run(&memory, &one, "tasks", args).unwrap();
+    assert!(next(json!({ "next": true })).message.contains("No task can be started now"));
+    assert!(next(json!({ "plan": "hub" })).data["writtenByAgents"].as_array().unwrap().len() == 2);
+
+    for args in [json!({ "task": "T1", "after": ["T3"] }), json!({ "task": "T1", "after": ["T1"] }), json!({ "task": "T1", "after": ["T9"] }), json!({ "task": "T1", "plan": "none-such" }), json!({ "task": "T1", "step": "3" }), json!({ "task": "T1", "step": "x" }), json!({ "task": "New", "text": "x" })] {
+        let before = fs::read(dir.of("w1").join("tasks/T1.json")).unwrap();
+        assert!(task(&one, args.clone()).is_err(), "{args}");
+        assert_eq!(fs::read(dir.of("w1").join("tasks/T1.json")).unwrap(), before);
+    }
+    assert!(task(&one, json!({ "task": "T1", "after": ["T3"] })).unwrap_err().contains("wait for itself"));
+
+    // Only who has it tells how it goes; anyone can say what it is.
+    assert!(task(&two, json!({ "task": "T1", "step": "1" })).unwrap_err().contains("claude"));
+    assert!(task(&two, json!({ "task": "T2", "step": "1" })).unwrap_err().contains("take it first"));
+    task(&two, json!({ "task": "T1", "text": "Design it" })).unwrap();
+    let said = task(&one, json!({ "task": "T1", "step": "1", "branch": "feat/x" })).unwrap().message;
+    assert!(said.contains("Design it (plan hub; 1/2 steps; branch feat/x)") && said.contains("1. [x] draw") && said.contains("2. [ ] ask"), "{said}");
+    task(&one, json!({ "task": "T1", "steps": ["ask", "draw", "send"] })).unwrap();
+    assert!(memory.still_doing(&one).contains("in progress: T1.") && memory.still_doing(&two).is_empty());
+    let done = task(&one, json!({ "task": "T1", "state": "done", "result": "Two screens", "pr": "#7" })).unwrap();
+    assert_eq!(done.data["writtenByAgents"]["steps"], json!([{ "text": "ask", "done": false }, { "text": "draw", "done": true }, { "text": "send", "done": false }]));
+    assert!(done.message.contains("Result: Two screens") && memory.still_doing(&one).is_empty());
+
+    // Another one cannot empty it by opening it again, and a name leads to no other folder.
+    assert!(task(&two, json!({ "task": "T1", "state": "open", "pr": "none" })).unwrap_err().contains("claude"));
+    assert!(task(&one, json!({ "task": "T2", "plan": "../plans/hub" })).unwrap_err().contains("no plan"));
+    let file = dir.of("w1").join("tasks/T1.json");
+    let good = fs::read(&file).unwrap();
+    fs::write(&file, "{").unwrap();
+    assert!(!next(json!({ "next": true })).message.contains("| T2"), "what cannot be read may not be done");
+    fs::write(&file, r#"{"text":"x","state":"done","after":"T2"}"#).unwrap();
+    assert!(memory.shown("task", "T1", false).is_err(), "the page trusts its fields");
+    fs::write(&file, good).unwrap();
+
+    let ready = next(json!({ "next": true })).message;
+    assert!(ready.contains("T2") && !ready.contains("| T3"), "{ready}");
+    // What is put away holds nobody.
+    run(&memory, &one, "archive", json!({ "name": "T2" })).unwrap();
+    assert!(next(json!({ "next": true })).message.contains("| T3"));
+    task(&one, json!({ "task": "T3", "after": ["none"] })).unwrap();
+    assert!(!read(&dir, "tasks/T3.json").contains("after"));
+    assert!(run(&memory, &one, "plan", json!({ "name": "hub" })).unwrap().message.contains("Its tasks (1)"));
+}
+
+/// The start of every agent is paid in tokens: the same data must not take more than before the plans.
+#[test]
+fn the_start_is_not_longer_than_before() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    for n in 1..=4 {
+        run(&memory, &who, "remember", json!({ "topic": format!("topic-{n}"), "text": "x" })).unwrap();
+        run(&memory, &who, "decide", json!({ "title": format!("Decision {n}"), "text": "x" })).unwrap();
+        run(&memory, &who, "task", json!({ "task": format!("Task {n}") })).unwrap();
+    }
+    let said = run(&memory, &who, "memory", json!({})).unwrap().message;
+    // Measured with the same calls before D87 and D88.
+    assert!(said.len() <= BEFORE, "{} bytes:\n{said}", said.len());
+}
+const BEFORE: usize = 1372;
+
+#[test]
+fn a_plan_and_another_thing_are_never_taken_one_for_the_other() {
+    let dir = Dir::new();
+    let memory = dir.memory("w1");
+    let who = agent("claude", 1, None);
+    let plan = |name: &str| run(&memory, &who, "plan", json!({ "name": name, "text": "The plan" }));
+    // An archived decision has a number as its name.
+    run(&memory, &who, "decide", json!({ "title": "One", "text": "x" })).unwrap();
+    run(&memory, &who, "archive", json!({ "name": "D1" })).unwrap();
+    run(&memory, &who, "remember", json!({ "topic": "0001", "text": "x" })).unwrap();
+
+    run(&memory, &who, "remember", json!({ "topic": "hub", "text": "The topic" })).unwrap();
+    memory.delete("topic", "hub", false).unwrap();
+    plan("hub").unwrap();
+    assert_eq!(memory.undelete("topic", "hub", false).unwrap_err(), TAKEN);
+
+    // An earlier capy, which sees neither plans nor the archive, writes a topic with the name.
+    run(&memory, &who, "archive", json!({ "name": "hub" })).unwrap();
+    let page = note::written("hub", None, "The topic", note::How::Replace, &[], now_ms()).unwrap();
+    fs::write(dir.of("w1").join("memory/hub.carpi"), page).unwrap();
+    assert!(memory.archive_by_user("plan", "hub", true).unwrap_err().contains("a topic"));
+    assert!(run(&memory, &who, "memory", json!({ "topic": "hub" })).unwrap().message.contains("The topic"));
+
+    // A file that cannot be read hides nothing.
+    plan("good").unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", dir.of("w1").join("plans/bad.md")).unwrap();
+    for command in ["memory", "plan"] {
+        let said = run(&memory, &who, command, json!({})).unwrap().message;
+        assert!(said.contains("| good") && !said.contains("root:"), "{said}");
+    }
 }

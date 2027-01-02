@@ -10,6 +10,7 @@ const MAX_PICTURE: u64 = 20 * 1024 * 1024;
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contents {
+    pub plans: Vec<Listed>,
     pub topics: Vec<Listed>,
     pub decisions: Vec<Listed>,
     pub more_decisions: usize,
@@ -30,7 +31,7 @@ pub struct Listed {
     pub about: String,
     /// The agent of a task or a conversation.
     pub by: Option<String>,
-    /// Of a task: `open`, `doing` or `done`.
+    /// Of a task: `open`, `doing` or `done`. Of a plan: `active`, `paused` or `done`.
     pub state: Option<&'static str>,
     /// When its file changed.
     pub at: u64,
@@ -72,7 +73,11 @@ impl Memory {
         topics.sort_by(|a, b| a.name.cmp(&b.name).then(b.changed.cmp(&a.changed)));
         topics.dedup_by(|a, b| a.name == b.name);
         let archived = self.archived_things()?;
+        let mut plans = self.repo.list(plans::FOLDER, ".md")?;
+        plans.retain(|entry| plans::check_name(&entry.name).is_ok());
+        plans.sort_by(|a, b| a.name.cmp(&b.name));
         let mut contents = Contents {
+            plans: plans.iter().filter_map(|entry| Listed::new(entry).read(self.plan_in(&plans::file_of(&entry.name)), |listed, one| (listed.about, listed.state) = (one_line(&one.head.next), Some(one.head.state.name())))).collect(),
             topics: topics.iter().filter_map(|entry| Listed::new(entry).read(self.start_of(&entry.name).map(Some), |listed, start| listed.about = first_line(&start))).collect(),
             decisions: decisions.iter().filter_map(|entry| Listed::new(entry).read(self.decision(&entry.name), |listed, one| (listed.about, listed.by) = (one_line(&one.title), Some(one.by).filter(|by| !by.is_empty())))).collect(),
             more_decisions,
@@ -83,6 +88,7 @@ impl Memory {
             archived: archived.iter().take(LISTED).filter_map(|(thing, entry)| Listed { kind: Some(thing.kind()), name: thing.name.clone(), ..Listed::new(entry) }.read(self.about_archived(thing), |listed, about| listed.about = about)).collect(),
         };
         // What is left to do first, and in each group the newest.
+        contents.plans.sort_by_key(|plan| plan.state.map(|state| ["active", "paused", "done"].iter().position(|one| *one == state)));
         contents.tasks.sort_by_key(|task| task.state == Some("done"));
         Ok(contents)
     }
@@ -122,8 +128,9 @@ impl Memory {
         // The page trusts the fields; what it shows is the file, with those that capy does not know.
         let data = match thing.kind {
             keep::Kind::Topic => self.said_by(name, archived)?.map(|said| json!({ "text": shown_text(said.text, said.is_cut), "cut": said.is_cut, "isNote": file.ends_with(TOPIC) })),
+            keep::Kind::Plan => self.plan_in(&file)?.map(|one| json!(one)),
             keep::Kind::Decision => self.decision_in(&file, name)?.map(|one| json!(one)),
-            keep::Kind::Task => self.item::<Map<String, Value>>(&file)?.map(Value::Object),
+            keep::Kind::Task => self.item::<Task>(&file)?.and(self.item::<Map<String, Value>>(&file)?).map(Value::Object),
             keep::Kind::Conversation => self.item::<Conversation>(&file)?.and(self.item::<Map<String, Value>>(&file)?).map(Value::Object),
         };
         let at = path.symlink_metadata().and_then(|meta| meta.modified()).map(unix).unwrap_or_default();

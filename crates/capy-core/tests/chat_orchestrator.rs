@@ -48,6 +48,7 @@ fn texts() -> Texts {
         generated: t("Made by capy"),
         edit: t("Press edit"),
         instructions: t("Your instructions"),
+        plans: t("Plans"),
         topics: t("Topics"),
         none: t("None yet"),
         decisions: t("Decisions: {n}"),

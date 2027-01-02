@@ -14,7 +14,7 @@
   let commit = $state(null);
   let page = $state.raw(null);
   let turn = 0;
-  const title = $derived(kind === "topic" ? name : t("Tus instrucciones"));
+  const title = $derived(kind === "instructions" ? t("Tus instrucciones") : name);
 
   let isGone = false;
   onDestroy(() => (isGone = true, turn++));

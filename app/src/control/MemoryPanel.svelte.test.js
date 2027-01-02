@@ -26,7 +26,7 @@ let current;
 
 beforeEach(() => {
   projects = [];
-  contents = { topics: [entry("api"), entry("ui")], decisions: [entry("0001", { by: "claude" })], moreDecisions: 3, tasks: [entry("T1", { state: "doing", by: "codex" })], conversations: [], moreConversations: 0, archived: [], moreArchived: 0 };
+  contents = { plans: [], topics: [entry("api"), entry("ui")], decisions: [entry("0001", { by: "claude" })], moreDecisions: 3, tasks: [entry("T1", { state: "doing", by: "codex" })], conversations: [], moreConversations: 0, archived: [], moreArchived: 0 };
   texts = { api: "See ![The menu](assets/the menu.png) and [Video: x](assets/x.mp4)", ui: "The **ui**" };
   mocks.invoke.mockReset().mockImplementation(async (command, { kind, name }) => {
     if (command === "project_docs") return projects;
@@ -99,11 +99,11 @@ it("shows what was chosen, and tells the choice", async () => {
 });
 
 it("shows every kind, also without anything, with what it is for", async () => {
-  contents = { topics: [], decisions: [], moreDecisions: 0, tasks: [], conversations: [], moreConversations: 0, archived: [], moreArchived: 0 };
+  contents = { plans: [], topics: [], decisions: [], moreDecisions: 0, tasks: [], conversations: [], moreConversations: 0, archived: [], moreArchived: 0 };
   await show();
-  expect([...document.querySelectorAll("nav h3")].map((one) => one.textContent)).toEqual(["Temas 0", "Decisiones 0", "Tareas 0", "Resultados 0"]);
-  expect(document.querySelectorAll("nav .about")).toHaveLength(4);
-  expect(document.querySelectorAll("nav .none")).toHaveLength(4);
+  expect([...document.querySelectorAll("nav h3")].map((one) => one.textContent)).toEqual(["Planes 0", "Temas 0", "Decisiones 0", "Tareas 0", "Resultados 0"]);
+  expect(document.querySelectorAll("nav .about")).toHaveLength(5);
+  expect(document.querySelectorAll("nav .none")).toHaveLength(5);
 });
 
 it("shows the results in the time of the user, without the empty ones", async () => {
@@ -318,4 +318,22 @@ it("does not offer in another Space to bring back what was deleted in this one",
   await settle();
   expect(document.querySelector(".deleted")).toBe(null);
   expect(action("Eliminar").disabled).toBe(false);
+});
+
+it("shows a plan with what comes next, and a task with how it goes", async () => {
+  contents.plans = [entry("hub", { about: "Write it", state: "active" })];
+  const usual = mocks.invoke.getMockImplementation();
+  mocks.invoke.mockImplementation(async (command, args) => {
+    if (args.kind === "plan") return { path: "/m/plans/hub.md", at: 1, data: { text: "Free text", next: "Write it", state: "active", by: "claude" } };
+    if (args.kind === "task") return { path: "/m/tasks/T1.json", at: 1, data: { text: "Do it", state: "doing", by: { agent: "codex" }, plan: "hub", after: ["T3"], branch: "feat/x", steps: [{ text: "one", done: true }, { text: "two" }], result: "Fine" } };
+    return usual(command, args);
+  });
+  await show({ selected: { kind: "plan", name: "hub" } });
+  expect(text("nav [aria-current]")).toContain("En curso · Write it");
+  expect(text(".content")).toMatch(/Qué sigue: Write it.*Free text/s);
+  current.selected = { kind: "task", name: "T1" };
+  await settle();
+  const said = text(".content");
+  for (const part of ["Plan: hub", "Después de: T3", "Rama: feat/x", "Fine"]) expect(said).toContain(part);
+  expect([...document.querySelectorAll(".content li")].map((one) => one.classList.contains("done"))).toEqual([true, false]);
 });
