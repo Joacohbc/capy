@@ -1,14 +1,16 @@
 <script>
-  // The whole activity of a local Space, by day: the list of the side bar without its limit.
+  // The whole activity of a local Space, by day.
   import { untrack } from "svelte";
   import { t } from "@/lib/i18n.js";
   import SpaceEvents from "@/control/SpaceEvents.svelte";
 
-  let { isLocal = true, focused = false, focusTick = 0, zoom = 1, onFocusRequest = () => {}, ...list } = $props();
+  let { isLocal = true, focused = false, focusTick = 0, zoom = 1, onFocusRequest = () => {}, onWatch = () => {}, ...list } = $props();
 
   // Derived: `focused` is read again with every change of the tab, and would take the focus each time.
   const isFocused = $derived(focused);
   let root = $state(null);
+
+  $effect(() => (isLocal ? untrack(onWatch) : undefined));
 
   $effect(() => {
     void focusTick;
@@ -20,7 +22,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="activity" bind:this={root} tabindex="-1" role="group" aria-label={t("Actividad")} style="zoom:{zoom}" onmousedown={onFocusRequest}>
   {#if isLocal}
-    <SpaceEvents {...list} hasDays />
+    <SpaceEvents {...list} />
   {:else}
     <p>{t("La actividad solo existe en los espacios de esta máquina")}</p>
   {/if}
