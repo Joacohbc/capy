@@ -26,6 +26,7 @@ pub struct Agent {
     pub inherited_env: Vec<String>,
     pub config: Option<AgentConfig>,
     pub mcp: McpCommands,
+    pub files: AgentFolders,
     /// Date the rules were last checked against real screens.
     pub rules_version: String,
     pub rules: Vec<Rule>,
@@ -52,6 +53,43 @@ pub struct McpCommands {
 pub struct AgentConfig {
     pub env: String,
     pub home: String,
+}
+
+/// Where the agent reads skills and subagents, as its own documentation says: relative to the folder of the
+/// project, and to the home of the user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentFolders {
+    pub skills: Folders,
+    pub agents: SubagentFolders,
+    /// Skills that come with the agent, in the home.
+    pub bundled_skills: Vec<String>,
+    /// The list of its installed plugins, in the home.
+    pub plugins: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Folders {
+    pub project: Vec<String>,
+    pub home: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentFolders {
+    pub project: Vec<String>,
+    pub home: Vec<String>,
+    pub format: SubagentFormat,
+    /// Whether it also looks in the folders inside.
+    pub nested: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubagentFormat {
+    Markdown,
+    Toml,
 }
 
 static CATALOG: OnceLock<Vec<Agent>> = OnceLock::new();

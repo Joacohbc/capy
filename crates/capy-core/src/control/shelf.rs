@@ -7,9 +7,11 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MARK: &str = "sent";
+/// No write takes this long.
+const DRAFT_AGE: Duration = Duration::from_secs(60);
 
 pub struct Shelf {
     folder: PathBuf,
@@ -45,6 +47,23 @@ impl Shelf {
             write().inspect_err(|_| self.remove(&id))?;
         }
         Ok(id)
+    }
+
+    /// Changes files of an entry that is still kept: none, unless all of them could be written.
+    pub fn replace(&self, id: &str, texts: &[(&str, &str)]) -> io::Result<()> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        if !self.file(id, self.extensions[0])?.exists() {
+            return Err(ErrorKind::NotFound.into());
+        }
+        let turn = NEXT.fetch_add(1, Ordering::Relaxed);
+        let draft = |extension: &str| self.folder.join(format!(".{id}.{extension}-{}-{turn}", std::process::id()));
+        let write = || {
+            for (extension, text) in texts {
+                OpenOptions::new().write(true).create_new(true).mode(0o600).open(draft(extension))?.write_all(text.as_bytes())?;
+            }
+            texts.iter().try_for_each(|(extension, _)| fs::rename(draft(extension), self.file(id, extension)?))
+        };
+        write().inspect_err(|_| texts.iter().for_each(|(extension, _)| drop(fs::remove_file(draft(extension)))))
     }
 
     pub fn path(&self, id: &str, extension: &str) -> io::Result<PathBuf> {
@@ -96,9 +115,14 @@ impl Shelf {
         Ok(self.folder.join(format!("{id}.{extension}")))
     }
 
-    /// Removes the oldest entries over the limit, never `newest`, and the marks without a file.
+    /// Removes the oldest entries over the limit, never `newest`, the marks without a file and the drafts of a
+    /// change that was cut.
     pub fn prune(&self, newest: &str) {
         let names = || fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        let is_old = |path: &PathBuf| path.metadata().and_then(|data| data.modified()).is_ok_and(|time| time.elapsed().is_ok_and(|age| age > DRAFT_AGE));
+        for draft in names().filter(|path| path.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))).filter(is_old) {
+            let _ = fs::remove_file(draft);
+        }
         let ids_of = |extension: &str| -> Vec<String> {
             names().filter(|path| path.extension().is_some_and(|e| e == extension)).filter_map(|path| Some(path.file_stem()?.to_str()?.to_string())).collect()
         };
@@ -153,6 +177,35 @@ mod tests {
         assert_eq!((mode(&folder.0), mode(&shelf.path(&last, "md").unwrap())), (0o700, 0o600));
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 200, "the oldest and its mark are gone, and the mark without a file");
         assert!(!shelf.path(&ids[0], "md").unwrap().exists() && shelf.path(&ids[1], "md").unwrap().exists());
+    }
+
+    #[test]
+    fn a_change_keeps_the_other_file_and_needs_the_entry() {
+        let folder = Folder::new("replace");
+        let shelf = Shelf::new(folder.0.clone(), &["md", "html"], 5);
+        let id = shelf.add(&["text", "live"]).unwrap();
+        shelf.replace(&id, &[("html", "new")]).unwrap();
+        let read = |extension| fs::read_to_string(shelf.path(&id, extension).unwrap()).unwrap();
+        assert_eq!((read("md"), read("html")), ("text".into(), "new".into()));
+        assert_eq!(fs::metadata(shelf.path(&id, "html").unwrap()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(shelf.replace(&id, &[("md", "half"), ("no/html", "x")]).is_err());
+        assert_eq!(read("md"), "text", "all or none");
+        shelf.remove(&id);
+        assert_eq!(shelf.replace(&id, &[("html", "late")]).unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(shelf.replace("../a", &[("md", "x")]).is_err());
+        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0, "no draft is left");
+    }
+
+    #[test]
+    fn the_draft_of_a_cut_change_leaves_once_it_is_old() {
+        let folder = Folder::new("draft");
+        let shelf = folder.shelf(5);
+        let id = shelf.add(&["a"]).unwrap();
+        let (old, new) = (folder.0.join(".a.md-1-1"), folder.0.join(".a.md-1-2"));
+        File::create(&old).unwrap().set_modified(SystemTime::now() - 2 * DRAFT_AGE).unwrap();
+        File::create(&new).unwrap();
+        shelf.prune(&id);
+        assert_eq!((old.exists(), new.exists()), (false, true));
     }
 
     #[test]

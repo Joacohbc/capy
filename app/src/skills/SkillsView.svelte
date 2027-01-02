@@ -4,7 +4,8 @@
   import { invoke } from "@/lib/ipc.js";
   import Icon from "@/lib/Icon.svelte";
   import { onSshConnected } from "@/remote/status.js";
-  import { groupFiles } from "@/skills/skills.js";
+  import { groupFiles, readersOf, agentsOf } from "@/skills/skills.js";
+  import { DEFAULT_AGENTS, agentIconUrl } from "@/agents/agents.js";
   import { t } from "@/lib/i18n.js";
 
   let { root, remoteHost = null, onOpen } = $props();
@@ -16,18 +17,26 @@
   let loaded = $state(false);
   let loading = $state(false);
   let error = $state("");
-  let collapsed = $state.raw(new Set());
+  let collapsed = $state.raw(new Set(["bundled"]));
+  let agentFilter = $state(null);
+  /** The groups folded since an agent was chosen: what it reads must be seen at first. */
+  let collapsedOfAgent = $state.raw(new Set());
   let requestId = 0;
   let alive = true;
 
   const isFiltering = $derived(query.trim().length > 0);
-  const groups = $derived(groupFiles(files, query));
+  const groups = $derived(groupFiles(files, query, agentFilter));
+  const filterAgents = $derived(agentsOf(files));
+
+  const folded = $derived(agentFilter ? collapsedOfAgent : collapsed);
+  const isOpen = (id) => isFiltering || !folded.has(id);
 
   function groupTitle(id) {
     if (id === "space-skill") return t("Skills del espacio");
     if (id === "space-agent") return t("Agentes del espacio");
     if (id === "user-skill") return t("Tus skills");
-    return t("Tus agentes");
+    if (id === "user-agent") return t("Tus agentes");
+    return t("Incluidas con los agentes");
   }
 
   async function load(loadRoot, loadHost) {
@@ -38,6 +47,9 @@
       const list = await invoke("agent_files", { root: loadRoot, host: loadHost });
       if (id !== requestId || !alive) return;
       files = list;
+      const agents = agentsOf(list);
+      // Without its button, nothing could remove it.
+      if (agents.length < 2 || !agents.includes(agentFilter)) agentFilter = null;
       loaded = true;
       loading = false;
     } catch (e) {
@@ -79,9 +91,28 @@
   });
 
   function toggle(id) {
-    collapsed = collapsed.has(id)
-      ? new Set([...collapsed].filter((one) => one !== id))
-      : new Set([...collapsed, id]);
+    const next = folded.has(id) ? new Set([...folded].filter((one) => one !== id)) : new Set([...folded, id]);
+    if (agentFilter) collapsedOfAgent = next;
+    else collapsed = next;
+  }
+
+  function toggleAgent(agent) {
+    agentFilter = agentFilter === agent ? null : agent;
+    collapsedOfAgent = new Set();
+  }
+
+  function agentLabel(agent) {
+    return DEFAULT_AGENTS.find((one) => one.name === agent)?.label ?? agent;
+  }
+
+  function readerTitle(reader) {
+    return `${agentLabel(reader.agent)}: ${reader.folders.join(", ")}`;
+  }
+
+  /** What the icons tell, for a screen reader. */
+  function rowAria(file, fileReaders) {
+    const kind = file.kind === "skill" ? t("Skill") : t("Subagente");
+    return [kind, file.name, file.description, fileReaders.map((reader) => agentLabel(reader.agent)).join(", ")].filter(Boolean).join(". ");
   }
 
   function rowButtons() {
@@ -131,6 +162,23 @@
         spellcheck="false"
       />
     </div>
+    {#if filterAgents.length > 1}
+      <div class="agent-filters">
+        {#each filterAgents as agent (agent)}
+          {@const agentName = agentLabel(agent)}
+          <button
+            class="agent-filter"
+            data-agent-filter={agent}
+            aria-pressed={agentFilter === agent}
+            title={t("Solo lo que lee {agent}", { agent: agentName })}
+            aria-label={t("Solo lo que lee {agent}", { agent: agentName })}
+            onclick={() => toggleAgent(agent)}
+          >
+            <img src={agentIconUrl(DEFAULT_AGENTS, agent)} alt="" />
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
   <div class="list" bind:this={listEl}>
     {#if error}
@@ -148,18 +196,20 @@
       <div class="groups">
         {#each groups as group (group.id)}
           <div class="group">
-            <button class="group-head" aria-expanded={isFiltering || !collapsed.has(group.id)} onclick={() => toggle(group.id)}>
-              <span class="chevron"><Icon name={isFiltering || !collapsed.has(group.id) ? "chevronDown" : "chevronRight"} size={12} /></span>
+            <button class="group-head" aria-expanded={isOpen(group.id)} onclick={() => toggle(group.id)}>
+              <span class="chevron"><Icon name={isOpen(group.id) ? "chevronDown" : "chevronRight"} size={12} /></span>
               <span class="group-title">{groupTitle(group.id)}</span>
               <span class="count">{group.files.length}</span>
             </button>
-            {#if isFiltering || !collapsed.has(group.id)}
+            {#if isOpen(group.id)}
               <div class="rows">
                 {#each group.files as file (file.path)}
+                  {@const fileReaders = readersOf(file)}
                   <button
                     class="row"
                     data-path={file.path}
                     title={rowTitle(file)}
+                    aria-label={rowAria(file, fileReaders)}
                     onclick={() => onOpen(file.path)}
                     onkeydown={(e) => onRowKey(e, file.path)}
                   >
@@ -168,6 +218,20 @@
                       <span class="name">{file.name}</span>
                       {#if file.description}<span class="desc">{file.description}</span>{/if}
                     </span>
+                    {#if fileReaders.length}
+                      <span class="readers">
+                        {#each fileReaders as reader (reader.agent)}
+                          {@const label = agentLabel(reader.agent)}
+                          <img
+                            class="reader"
+                            src={agentIconUrl(DEFAULT_AGENTS, reader.agent)}
+                            alt={label}
+                            title={readerTitle(reader)}
+                            data-agent={reader.agent}
+                          />
+                        {/each}
+                      </span>
+                    {/if}
                   </button>
                 {/each}
               </div>
@@ -187,6 +251,12 @@
   .field:focus-within { border-color: var(--accent); }
   .field input { flex: 1; min-width: 0; height: 28px; border: 0; background: none; color: var(--fg); font: inherit; padding: 0 8px; outline: none; }
   .field input::placeholder { color: var(--fg-faint); }
+  .agent-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .agent-filter { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: var(--radius-chip); cursor: pointer; }
+  .agent-filter:hover { background: var(--bg-hover); }
+  .agent-filter[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--line); }
+  :global(html.web-touch) .agent-filter { width: 40px; height: 40px; }
+  .agent-filter img { width: 14px; height: 14px; display: block; }
   .list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 6px 8px; }
   .state { padding: 8px 4px; font-size: 11px; color: var(--fg-muted); }
   .error-state { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -204,4 +274,6 @@
   .text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .name { font-size: 12px; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desc { font-size: 11px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .readers { display: flex; align-items: center; gap: 4px; flex: none; }
+  .reader { width: 14px; height: 14px; display: block; }
 </style>
